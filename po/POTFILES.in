@@ -1,0 +1,8 @@
+# List of source files containing translatable strings.
+# Please keep this file sorted alphabetically.
+data/io.github.erwanbr.Carnet.desktop.in
+data/io.github.erwanbr.Carnet.metainfo.xml.in
+data/io.github.erwanbr.Carnet.gschema.xml
+src/main.py
+src/window.py
+src/window.ui

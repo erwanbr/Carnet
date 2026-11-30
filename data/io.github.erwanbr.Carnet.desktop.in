@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Carnet
+Exec=carnet
+Icon=io.github.erwanbr.Carnet
+Terminal=false
+Type=Application
+Categories=Utility;
+Keywords=GTK;
+StartupNotify=true
+DBusActivatable=true
