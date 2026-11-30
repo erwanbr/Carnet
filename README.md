@@ -1,3 +1,3 @@
 # carnet
 
-A description of this project.
+A photojournalism fieldwork management app.
