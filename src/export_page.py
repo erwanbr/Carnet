@@ -35,7 +35,7 @@ from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
 from .pitch import Photo, Pitch, quotes_from_notes, write_pitch
 from .richtext import load as load_blocks
-from .xmp import fields_for, write as write_xmp
+from .xmp import fields_for, strip_sorting, write as write_xmp
 
 JPEG = {'.jpg', '.jpeg'}
 
@@ -317,6 +317,8 @@ class ExportPage(Adw.Bin):
         title = self.project.title
         fields = {item.name: fields_for(item.media, title, people, author,
                                         rights) for item in items}
+        for value in fields.values():   # the photographer's own sorting
+            value.rating, value.label = 0, ''
         stop = threading.Event()
         task = self.app.activity.add(_('Delivering %s') % title, stop.set)
 
@@ -325,6 +327,7 @@ class ExportPage(Adw.Bin):
                 raise InterruptedError
             try:
                 write_xmp(copy, fields[item.name])
+                strip_sorting(copy)
             except (OSError, GLib.Error, ValueError) as error:
                 print(f'carnet: cannot write into {copy}: {error}',
                       file=sys.stderr)

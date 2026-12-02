@@ -340,6 +340,29 @@ def write_inside(path: Path, fields: Fields) -> None:
         raise OSError(error.message) from error
 
 
+SORTING_TAGS = ('Xmp.xmp.Rating', 'Xmp.xmp.Label', 'Xmp.darktable.colorlabels',
+                'Xmp.MicrosoftPhoto.Rating', 'Exif.Image.Rating',
+                'Exif.Image.RatingPercent')
+
+
+def strip_sorting(path: Path) -> None:
+    """Remove the stars and colour labels of an image (written by Carnet
+    or a RAW editor): they are the photographer's, not the editor's.
+    Raises OSError on failure."""
+    module = gexiv2()
+    if module is None:
+        raise OSError('GExiv2 is not installed')
+    from gi.repository import GLib
+    try:
+        metadata = module.Metadata()
+        metadata.open_path(str(path))
+        for tag in SORTING_TAGS:
+            metadata.clear_tag(tag)
+        metadata.save_file(str(path))
+    except GLib.Error as error:
+        raise OSError(error.message) from error
+
+
 def write(path: Path, fields: Fields, inside: bool = True,
           style: str = BOTH) -> Path:
     """Write the fields where they belong for this file; returns the file

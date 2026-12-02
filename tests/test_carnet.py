@@ -1279,4 +1279,16 @@ ok([(q.text, q.source) for q in pt.quotes_from_notes([qn], lambda n: _load(n.bod
 pdf_ = out_dir / 'pitch.pdf'
 pages_ = pt.write_pitch(pdf_, pt.Pitch('Sahel', '16 nov. 2026', 'Résumé ' * 300, None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', 'Légende'), pt.Photo(dev / 'lr' / 'Reportage-007.jpg'), pt.Photo(dev / 'missing.jpg')], [pt.Quote('Q', 'S')], 'E. B.', 'contact'))
 ok(pages_ == 4 and pdf_.read_bytes()[:5] == b'%PDF-' and b'/DCTDecode' in pdf_.read_bytes(), 'pitch: cover, photos (two lengthwise on a page, unreadable ones left out), quotes, contact; photos kept as JPEG')
+# delivered copies lose the photographer's stars and colour labels
+from carnet import xmp as _xmp
+_gx = _xmp.gexiv2()
+if _gx is not None:
+    sorted_ = out_dir / 'sorted.jpg'; jpeg(sorted_)
+    md_ = _gx.Metadata(); md_.open_path(str(sorted_))
+    for tag_, value_ in (('Xmp.xmp.Rating', '5'), ('Xmp.xmp.Label', 'Green'), ('Exif.Image.Rating', '5'), ('Exif.Image.RatingPercent', '99'), ('Xmp.dc.title', 'kept')):
+        md_.try_set_tag_string(tag_, value_) if hasattr(md_, 'try_set_tag_string') else md_.set_tag_string(tag_, value_)
+    md_.save_file(str(sorted_))
+    _xmp.strip_sorting(sorted_)
+    md_ = _gx.Metadata(); md_.open_path(str(sorted_))
+    ok(not any(md_.has_tag(t) for t in _xmp.SORTING_TAGS if not t.startswith(('Xmp.darktable', 'Xmp.MicrosoftPhoto'))) and md_.has_tag('Xmp.dc.title'), 'delivery: stars and colour labels removed, the rest kept')
 print('ALL OK')
