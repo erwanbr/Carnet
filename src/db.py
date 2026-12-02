@@ -47,10 +47,14 @@ PHOTO = 'photo'
 VIDEO = 'video'
 AUDIO = 'audio'
 MEDIA_KINDS = (PHOTO, VIDEO, AUDIO)
+# Colour labels, in Lightroom's order (keys 6 to 9, then purple).
+LABELS = ('red', 'yellow', 'green', 'blue', 'purple')
+REJECTED = -1                       # the rating of a rejected media
 
 # Table -> kind of record, as remembered in `deletions`.
 KINDS = {'agenda': 'agenda', 'transactions': 'transaction', 'notes': 'note',
-         'folders': 'folder', 'files': 'file', 'media': 'media'}
+         'folders': 'folder', 'files': 'file', 'media': 'media',
+         'pins': 'pin'}
 
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
@@ -310,6 +314,26 @@ MIGRATIONS = [
     """
     ALTER TABLE transactions ADD COLUMN receipt TEXT NOT NULL DEFAULT '';
     """,
+    # Colour labels of media (red, yellow, green, blue, purple), as in
+    # Lightroom and darktable; a rating of -1 means rejected.
+    """
+    ALTER TABLE media ADD COLUMN label TEXT NOT NULL DEFAULT '';
+    """,
+    # Pins put on the map of a project (meeting points, checkpoints…).
+    """
+    CREATE TABLE pins (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        latitude REAL NOT NULL,
+        longitude REAL NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX pins_project ON pins (project_id);
+    """,
 ]
 
 
@@ -535,6 +559,20 @@ class StoredFile:
     updated_at: str = ''
 
 
+@dataclass
+class Pin:
+    """A place marked on the map of a project."""
+
+    id: int | None
+    project_id: int
+    latitude: float
+    longitude: float
+    title: str = ''
+    notes: str = ''
+    uuid: str = ''
+    updated_at: str = ''
+
+
 def safe_filename(name: str) -> str:
     """The last part of a file name, usable on any common file system."""
     name = name.replace('\\', '/').rpartition('/')[2].strip()
@@ -586,6 +624,7 @@ class Media:
     tags: list[str] = field(default_factory=list)
     people: list[int] = field(default_factory=list)   # person ids
     updated_at: str = ''
+    label: str = ''                 # colour label ('' or LABELS)
 
     @property
     def day(self) -> str:
@@ -778,14 +817,17 @@ class Database:
         return [self._load(row) for row in rows.fetchall()]
 
     def delete_project(self, project_id: int,
-                       deleted_at: str | None = None) -> None:
+                       deleted_at: str | None = None,
+                       remember: bool = True) -> None:
         """Delete a project, with everything recorded and stored inside.
 
-        The deletion is remembered, for the other machines.
+        The deletion is remembered for the other machines, unless
+        `remember` is false (a project put away in border mode is only
+        removed from this machine).
         """
         project = self.get_project(project_id)
         with self.conn:
-            if project is not None:
+            if project is not None and remember:
                 self._bury('project', project.uuid, project.uuid,
                            deleted_at)
             self.conn.execute(
@@ -823,6 +865,33 @@ class Database:
             'SELECT deleted_at FROM deletions WHERE uuid = ?',
             (uuid,)).fetchone()
         return row['deleted_at'] if row else ''
+
+    def hidden_projects(self) -> set[str]:
+        """Projects put away in border mode on this machine (uuids)."""
+        try:
+            return set(json.loads(self.get_setting('hidden_projects',
+                                                   '[]')))
+        except (ValueError, TypeError):
+            return set()
+
+    def set_hidden(self, project_uuid: str, hidden: bool) -> None:
+        uuids = self.hidden_projects()
+        if hidden:
+            uuids.add(project_uuid)
+        else:
+            uuids.discard(project_uuid)
+        self.set_setting('hidden_projects', json.dumps(sorted(uuids)))
+
+    def forget_media_places(self, project_uuid: str,
+                            media_uuids: Iterable[str]) -> None:
+        """Forget where a project's media are on this machine."""
+        uuids = list(media_uuids)
+        with self.conn:
+            self.conn.execute('DELETE FROM media_roots WHERE project_uuid = ?',
+                              (project_uuid,))
+            self.conn.executemany(
+                'DELETE FROM media_paths WHERE media_uuid = ?',
+                [(uuid,) for uuid in uuids])
 
     def get_setting(self, key: str, default: str = '') -> str:
         """A setting of this machine (never exported nor synchronised)."""
@@ -1296,7 +1365,8 @@ class Database:
             'SELECT stored_name FROM files WHERE project_id = ?',
             (project_id,))]
         with self.conn:
-            tables = ['agenda', 'transactions', 'notes', 'files', 'folders']
+            tables = ['agenda', 'transactions', 'notes', 'files', 'folders',
+                      'pins']
             if with_media:
                 tables.append('media')
             for table in tables:
@@ -1479,3 +1549,17 @@ class Database:
         if not root:
             return None
         return Path(root) / item.rel_path
+
+    # -- map pins -----------------------------------------------------------
+
+    def save_pin(self, pin: Pin, touch: bool = True) -> Pin:
+        pin.title = pin.title.strip()
+        with self.conn:
+            self._save_record('pins', pin, touch)
+        return pin
+
+    def delete_pin(self, pin_id: int, deleted_at: str | None = None) -> None:
+        self._delete_record('pins', pin_id, deleted_at)
+
+    def pins(self, project_id: int) -> list[Pin]:
+        return self._records(Pin, 'pins', project_id, 'title, id')

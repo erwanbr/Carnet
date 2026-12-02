@@ -27,9 +27,9 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME,
+from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
                  MEDIA_KINDS, TASK, AgendaItem, Database, Folder, Media,
-                 Note, Project, StoredFile, Transaction)
+                 Note, Pin, Project, StoredFile, Transaction)
 from .media import source_key
 from .richtext import MARKDOWN, PLAIN
 
@@ -39,7 +39,7 @@ DATA_FILE = 'carnet.json'
 COVERS_DIR = 'covers'
 FILES_DIR = 'files'
 CONTENT_KEYS = ('agenda', 'transactions', 'notes', 'folders', 'files',
-                'media')
+                'media', 'pins')
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp')
 MAX_COVER_BYTES = 20 * 1024 * 1024
 
@@ -158,6 +158,9 @@ def _project_content(db: Database, project: Project,
         'files': [],
         'media': [_media_entry(item, people_uuids)
                   for item in db.media(project.id)],
+        'pins': [{'uuid': pin.uuid, 'latitude': pin.latitude,
+                  'longitude': pin.longitude, 'title': pin.title,
+                  'notes': pin.notes} for pin in db.pins(project.id)],
     }
     stored = []
     for item in db.files(project.id):
@@ -181,7 +184,7 @@ def _media_entry(item: Media, people_uuids: dict[int, str]) -> dict:
         'uuid', 'kind', 'rel_path', 'original_name', 'size', 'source_key',
         'checksum', 'captured_at', 'imported_at', 'camera', 'lens', 'width',
         'height', 'duration', 'latitude', 'longitude', 'caption', 'place',
-        'category', 'rating', 'tags')}
+        'category', 'rating', 'tags', 'label')}
     entry['people'] = [people_uuids[pid] for pid in item.people
                        if pid in people_uuids]
     return entry
@@ -430,6 +433,14 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
 
     folders = _import_folders(db, pid, _entries(entry, 'folders'))
     _import_media(db, pid, _entries(entry, 'media'), people, uuid)
+    for item in _entries(entry, 'pins'):
+        lat = _number(item.get('latitude'), float, None)
+        lon = _number(item.get('longitude'), float, None)
+        if lat is not None and lon is not None and -90 <= lat <= 90 \
+                and -180 <= lon <= 180:
+            db.save_pin(Pin(None, pid, lat, lon, _text(item.get('title')),
+                            _text(item.get('notes')), uuid(item, 'pins')),
+                        touch=False)
 
     for item in _entries(entry, 'files'):
         name = _text(item.get('name')).strip()
@@ -520,9 +531,10 @@ def _import_media(db: Database, project_id: int, entries: list[dict],
             float(longitude) if position_ok else None,
             _text(item.get('caption')), _text(item.get('place')),
             _text(item.get('category')),
-            min(5, max(0, _number(item.get('rating'), int))),
+            min(5, max(-1, _number(item.get('rating'), int))),
             uuid(item, 'media'), _names(item.get('tags')),
-            [people[p] for p in _names(item.get('people')) if p in people]))
+            [people[p] for p in _names(item.get('people')) if p in people],
+            label=item.get('label') if item.get('label') in LABELS else ''))
     db.save_media(items, touch=False)
 
 

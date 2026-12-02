@@ -114,6 +114,16 @@ class PeoplePage(Gtk.Stack):
             [person['name'], person['role'], person['contact'],
              person['notes']]))
 
+    def edit_uuid(self, uuid: str) -> None:
+        stored = {row['uuid']: row for row in self.db.list_people()}
+        found = stored.get(uuid)
+        if found is None:
+            return
+        for person in self.db.project_people(self.project.id):
+            if person['id'] == found['id']:
+                self.edit(person, found)
+                return
+
     def edit(self, person, stored=None) -> None:
         PersonDialog(person, stored, self._save,
                      self._remove).present(self.window)

@@ -282,3 +282,127 @@ gridview.media-grid > child {
 picture.media-preview.letterbox {
   background-color: black;
 }
+
+/* Colour labels on the media grid: a band at the bottom of the frame. */
+#label-red { box-shadow: inset 0 -4px #e01b24; }
+#label-yellow { box-shadow: inset 0 -4px #f6d32d; }
+#label-green { box-shadow: inset 0 -4px #33d17a; }
+#label-blue { box-shadow: inset 0 -4px #3584e4; }
+#label-purple { box-shadow: inset 0 -4px #9141ac; }
+
+.media-thumb.rejected picture {
+  opacity: 0.35;
+}
+
+/* The light table: prints on a dark grey table. */
+.lighttable-window,
+.lighttable {
+  background-color: #2e2e2e;
+  color: #e8e8e8;
+}
+
+.lighttable-header {
+  background-color: #1f1f1f;
+  color: #eeeeee;
+}
+
+gridview.lighttable-grid {
+  background: none;
+}
+
+gridview.lighttable-grid > child,
+gridview.lighttable-grid > child:hover,
+gridview.lighttable-grid > child:selected {
+  background: none;
+  outline: none;
+}
+
+.print {
+  background-color: white;
+  padding: 7px;
+  border-radius: 2px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5), 0 8px 18px rgba(0, 0, 0, 0.35);
+}
+
+/* The grease pencil around what is selected. */
+gridview.lighttable-grid > child:selected .print {
+  box-shadow: 0 0 0 4px #e5243b, 0 8px 18px rgba(0, 0, 0, 0.45);
+}
+
+.print.rejected picture {
+  opacity: 0.4;
+}
+
+.reject-mark {
+  color: #e5243b;
+  font-size: 64px;
+  font-weight: 900;
+}
+
+.frame-number {
+  font-family: monospace;
+  font-size: 0.8em;
+  color: #a8a8a8;
+}
+
+.print-stars {
+  color: #f6c344;
+  font-size: 0.95em;
+}
+
+/* Slide stickers for the colour labels. */
+.sticker {
+  min-width: 16px;
+  min-height: 16px;
+  border-radius: 9999px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.sticker.red { background-color: #e01b24; }
+.sticker.yellow { background-color: #f6d32d; }
+.sticker.green { background-color: #33d17a; }
+.sticker.blue { background-color: #3584e4; }
+.sticker.purple { background-color: #9141ac; }
+
+/* The loupe: one picture, on black. */
+.loupe {
+  background-color: rgba(10, 10, 10, 0.97);
+  padding: 18px;
+}
+
+.loupe-info {
+  color: #eeeeee;
+  font-size: 1.05em;
+}
+
+/* Map: photos as small framed prints, pins with their names. */
+.map-photo {
+  border: 2px solid white;
+  border-radius: 4px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+.map-pin image {
+  color: #e01b24;
+}
+
+.map-pin-label {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background-color: rgba(255, 255, 255, 0.9);
+  color: #222222;
+  font-size: 0.85em;
+  font-weight: 700;
+}
+
+.track-dot {
+  min-width: 12px;
+  min-height: 12px;
+  border-radius: 9999px;
+}
+
+#track-0 { background-color: #e01b24; }
+#track-1 { background-color: #3584e4; }
+#track-2 { background-color: #2ec27e; }
+#track-3 { background-color: #e66100; }
+#track-4 { background-color: #9141ac; }

@@ -26,7 +26,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from .calendar_view import MonthCalendar
 from .dates import day_number, format_date, format_day
-from .db import AUDIO, PHOTO, VIDEO, Media
+from .db import AUDIO, LABELS, PHOTO, VIDEO, Media
 from .import_dialog import ImportDialog, ProgressDialog
 from .importer import removable_sources
 from .media import (Cancelled, categories_for, category_label, checksum,
@@ -37,7 +37,8 @@ from .textutils import fold, unique_names
 from .thumbnails import make_thumbnail, thumbnail_file
 from .tokenentry import TokenEntryRow
 from .widgets import clear_box, confirm
-from .xmp import fields_for, write as write_xmp, writes_inside
+from .lighttable import LightTable, label_name, table_items
+from .xmp import BOTH, fields_for, write as write_xmp, writes_inside
 
 KIND_ICONS = {PHOTO: 'camera-photo-symbolic', VIDEO: 'camera-video-symbolic',
               AUDIO: 'audio-x-generic-symbolic'}
@@ -55,6 +56,7 @@ class MediaItem(GObject.Object):
 
     texture = GObject.Property(type=Gdk.Texture)
     available = GObject.Property(type=bool, default=True)
+    version = GObject.Property(type=int, default=0)   # its data changed
 
     def __init__(self, media: Media, path: Path | None):
         super().__init__()
@@ -178,6 +180,12 @@ class MediaPage(Gtk.Stack):
         self.person_filter = Gtk.DropDown.new_from_strings([_('Everyone')])
         self.person_filter.connect('notify::selected',
                                    lambda *_a: self._on_person_filter())
+        table = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='view-grid-symbolic',
+                                    label=_('Light Table')),
+            tooltip_text=_('Edit the media shown, like prints on a light '
+                           'box'))
+        table.connect('clicked', lambda _btn: self.open_light_table())
         import_small = Gtk.Button(
             child=Adw.ButtonContent(icon_name='media-flash-symbolic',
                                     label=_('Import…')),
@@ -202,7 +210,7 @@ class MediaPage(Gtk.Stack):
         filters = Gtk.Box(spacing=6, margin_top=12, margin_bottom=6,
                           margin_start=12, margin_end=12)
         for widget in (self.search, self.kind_filter, self.camera_filter,
-                       self.person_filter, import_small, more):
+                       self.person_filter, table, import_small, more):
             filters.append(widget)
         self.title = Gtk.Label(xalign=0, css_classes=['title-3'],
                                hexpand=True, ellipsize=Pango.EllipsizeMode.END)
@@ -526,8 +534,18 @@ class MediaPage(Gtk.Stack):
             text = []
             if media.kind != PHOTO and media.duration:
                 text.append(duration_text(media.duration))
-            if media.rating:
+            if media.rating > 0:
                 text.append('★' * media.rating)
+            elif media.rating < 0:
+                text.append('✕')
+            if media.label:
+                overlay.set_name(f'label-{media.label}')
+            else:
+                overlay.set_name('')
+            if media.rating < 0:
+                overlay.add_css_class('rejected')
+            else:
+                overlay.remove_css_class('rejected')
             badge_icon.set_from_icon_name(KIND_ICONS[media.kind])
             badge_icon.set_tooltip_text(kind_name(media.kind))
             badge_text.set_label(' '.join(text))
@@ -541,7 +559,8 @@ class MediaPage(Gtk.Stack):
             cell.set_tooltip_text(_tooltip(media))
 
         cell.handlers = [item.connect('notify::texture', update),
-                         item.connect('notify::available', update)]
+                         item.connect('notify::available', update),
+                         item.connect('notify::version', update)]
         cell.item = item
         update()
         self.loader.request(item)
@@ -554,6 +573,23 @@ class MediaPage(Gtk.Stack):
             item.disconnect(handler)
         cell.handlers = []
         cell.item = None
+
+    def select_uuid(self, uuid: str) -> None:
+        """Select a media (from the global search), whatever the filters."""
+        self._day = None
+        self._select_day_row()
+        self.search.set_text('')
+        self.kind_filter.set_selected(0)
+        self.camera_filter.set_selected(0)
+        self.person_filter.set_selected(0)
+        self._refilter()
+        model = self.selection.get_model()
+        for position in range(model.get_n_items()):
+            if model.get_item(position).media.uuid == uuid:
+                self.selection.select_item(position, True)
+                self.grid.scroll_to(position, Gtk.ListScrollFlags.FOCUS,
+                                    None)
+                return
 
     def selected_items(self) -> list[MediaItem]:
         bitset = self.selection.get_selection()
@@ -722,14 +758,26 @@ class MediaPage(Gtk.Stack):
             self.window.people_changed(from_media=True)
         return ids
 
-    def save(self, items: list[MediaItem]) -> None:
+    def save(self, items: list[MediaItem], write: bool = False) -> None:
+        """Save media; `write` also writes their files' metadata (as the
+        light table does for every rating), else only if automatic."""
         self.db.save_media([item.media for item in items])
         for item in items:
-            item.notify('available')   # redraw the cell
+            item.version += 1           # redraw the cells
         self._refilter()
         self.window.people.refresh()   # how many media each person is in
-        if self.db.get_setting('write_metadata_auto') == '1':
+        if write or self.db.get_setting('write_metadata_auto') == '1':
             self.write_metadata(items, quiet=True)
+        self.panel.refresh_if_showing(items)
+
+    def open_light_table(self) -> None:
+        """The light table, with the RAW photos shown (see table_items)."""
+        model = self.selection.get_model()
+        items = [model.get_item(i) for i in range(model.get_n_items())]
+        if not table_items(items):
+            self.window.toast(_('No photos to edit here'))
+            return
+        LightTable(self, items).present()
 
     # -- metadata in the files --------------------------------------------
 
@@ -746,6 +794,7 @@ class MediaPage(Gtk.Stack):
         author = db.get_setting('author_name')
         rights = db.get_setting('copyright')
         inside = db.get_setting('write_inside', '1') == '1'
+        style = db.get_setting('sidecar_style', BOTH)
         todo = [(item, item.path) for item in items
                 if item.available and item.path is not None]
         skipped = len(items) - len(todo)
@@ -762,7 +811,7 @@ class MediaPage(Gtk.Stack):
             changed, errors = [], []
             for item, path, fields in jobs:
                 try:
-                    written = write_xmp(path, fields, inside)
+                    written = write_xmp(path, fields, inside, style)
                     if written == path:
                         changed.append((item, checksum(path),
                                         path.stat().st_size))
@@ -858,6 +907,12 @@ class MediaPanel(Gtk.ScrolledWindow):
         if self._items:
             self.show(self._items)
 
+    def refresh_if_showing(self, items: list[MediaItem]) -> None:
+        """Items changed elsewhere (the light table): show them again."""
+        if not self._save_source and any(i in self._items for i in items):
+            self._loading = True
+            self.show(self._items)
+
     def show(self, items: list[MediaItem]) -> None:
         self.flush()
         if self._watch is not None:
@@ -931,6 +986,8 @@ class MediaPanel(Gtk.ScrolledWindow):
         self.category.set_selected(keys.index(media.category) + 1
                                    if media.category in keys else 0)
         self._set_stars(media.rating)
+        self.label_row.set_selected(LABELS.index(media.label) + 1
+                                    if media.label in LABELS else 0)
         self._loading = False
 
         info = Adw.PreferencesGroup(title=_('Details'))
@@ -1018,6 +1075,11 @@ class MediaPanel(Gtk.ScrolledWindow):
             model=Gtk.StringList.new(
                 ['—' if single else _('Unchanged'),
                  *[category_label(key) for key in self._category_keys]]))
+        self.label_row = Adw.ComboRow(
+            title=_('Colour Label'), use_markup=False,
+            model=Gtk.StringList.new(
+                ['—' if single else _('Unchanged'),
+                 *[label_name(name) for name in LABELS]]))
         stars = Adw.ActionRow(title=_('Rating'))
         self.stars = []
         star_box = Gtk.Box(valign=Gtk.Align.CENTER)
@@ -1030,13 +1092,14 @@ class MediaPanel(Gtk.ScrolledWindow):
             self.stars.append(button)
         stars.add_suffix(star_box)
         for row in (self.caption, self.place, self.tags, self.people,
-                    self.category, stars):
+                    self.category, self.label_row, stars):
             group.add(row)
         self.box.append(group)
         if single:
             for row in (self.caption, self.place, self.tags, self.people):
                 row.connect('changed', self._on_changed)
             self.category.connect('notify::selected', self._on_changed)
+            self.label_row.connect('notify::selected', self._on_changed)
 
     def _set_stars(self, rating: int) -> None:
         self._rating = rating
@@ -1075,6 +1138,8 @@ class MediaPanel(Gtk.ScrolledWindow):
         media.people = self.page.person_ids(_split(self.people.get_text()))
         media.category = self._category() or ''
         media.rating = self._rating
+        index = self.label_row.get_selected()
+        media.label = LABELS[index - 1] if index > 0 else ''
         self.page.save([item])
         return GLib.SOURCE_REMOVE
 
@@ -1101,6 +1166,9 @@ class MediaPanel(Gtk.ScrolledWindow):
                 media.category = category
             if self._rating:
                 media.rating = self._rating
+            index = self.label_row.get_selected()
+            if index > 0:
+                media.label = LABELS[index - 1]
         self.page.save(self._items)
         self.page.window.toast(ngettext('%d media updated',
                                         '%d media updated',

@@ -1,0 +1,476 @@
+# map_page.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""The Map tab: located photos, pins and GPS tracks of the reportage.
+
+Map tiles come from OpenStreetMap (and are kept in a cache): looking at a
+place tells their servers which area is looked at. They can be switched
+off in the preferences (Privacy); the photos, pins and tracks stay.
+GPS tracks (GPX) are kept as files of the project (a "GPS Tracks"
+folder), so they travel with it; photos without position can be located
+with them (see `geo`).
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable
+from datetime import date
+from gettext import gettext as _
+from gettext import ngettext
+from pathlib import Path
+
+import gi
+
+gi.require_version('Shumate', '1.0')
+
+from gi.repository import Adw, Gdk, GLib, Gtk, Pango, Shumate  # noqa: E402
+
+from . import geo  # noqa: E402
+from .dates import format_date  # noqa: E402
+from .db import Pin  # noqa: E402
+from .files_store import add_file  # noqa: E402
+from .widgets import RecordDialog, clear_box, heading, plain_row  # noqa: E402
+
+USER_AGENT = 'Carnet/0.1 (GNOME; reportage notebook)'
+TRACK_COLOURS = ('#e01b24', '#3584e4', '#2ec27e', '#e66100', '#9141ac')
+
+
+def tracks_folder() -> str:
+    return _('GPS Tracks')
+
+
+class MapPage(Gtk.Box):
+    """The map, and beside it the pins and tracks of the project."""
+
+    def __init__(self, window, **kwargs):
+        super().__init__(**kwargs)
+        self.window = window
+        self._adding = False
+        self._fitted = False
+        self._tracks: list[tuple[object, geo.Track]] = []
+        Shumate.set_user_agent(USER_AGENT)
+
+        self.map = Shumate.SimpleMap(hexpand=True, vexpand=True)
+        self._source = Shumate.MapSourceRegistry.new_with_defaults() \
+            .get_by_id(Shumate.MAP_SOURCE_OSM_MAPNIK)
+        self.viewport = self.map.get_viewport()
+        self.photo_layer = Shumate.MarkerLayer.new(self.viewport)
+        self.pin_layer = Shumate.MarkerLayer.new(self.viewport)
+        self._path_layers: list = []
+        self.map.add_overlay_layer(self.photo_layer)
+        self.map.add_overlay_layer(self.pin_layer)
+        click = Gtk.GestureClick()
+        click.connect('released', self._on_map_click)
+        self.map.get_map().add_controller(click)
+        self.offline = Adw.Banner(
+            title=_('Map tiles are switched off (Preferences › Privacy)'))
+
+        # The side: what is on the map, and what can be added.
+        self.add_pin = Gtk.ToggleButton(
+            child=Adw.ButtonContent(icon_name='mark-location-symbolic',
+                                    label=_('Add a Pin')),
+            tooltip_text=_('Then click on the map'))
+        self.add_pin.connect('toggled', self._on_add_toggled)
+        import_track = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='document-open-symbolic',
+                                    label=_('Import a GPS Track…')))
+        import_track.connect('clicked', lambda _b: self._choose_gpx())
+        self.locate = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='find-location-symbolic',
+                                    label=_('Locate the Media…')),
+            tooltip_text=_('Place the photos, videos and sounds recorded '
+                           'without GPS, with the tracks of the phone, and '
+                           'write their position into the files'))
+        self.locate.connect('clicked', lambda _b: self._locate_dialog())
+        buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        for widget in (self.add_pin, import_track, self.locate):
+            buttons.append(widget)
+        self.summary = Gtk.Label(xalign=0, wrap=True,
+                                 css_classes=['dim-label', 'caption'])
+        self.lists = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                             spacing=12)
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                       margin_top=18, margin_bottom=18, margin_start=18,
+                       margin_end=18)
+        for widget in (buttons, self.summary, self.lists):
+            side.append(widget)
+        side_scroll = Gtk.ScrolledWindow(
+            child=side, width_request=300,
+            hscrollbar_policy=Gtk.PolicyType.NEVER)
+        map_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                          hexpand=True)
+        map_box.append(self.offline)
+        map_box.append(self.map)
+        self.append(side_scroll)
+        self.append(Gtk.Separator())
+        self.append(map_box)
+        self.connect('map', lambda _w: self._fit_once())
+        self.refresh()
+
+    @property
+    def db(self):
+        return self.window.db
+
+    @property
+    def project(self):
+        return self.window.project
+
+    # -- content --------------------------------------------------------
+
+    def refresh(self) -> None:
+        online = self.db.get_setting('map_tiles', '1') == '1'
+        self.map.set_map_source(self._source if online else None)
+        self.offline.set_revealed(not online)
+        self._fill_photos()
+        self._fill_pins()
+        self._fill_tracks()
+        located = len(self._photo_items)
+        self.summary.set_label(
+            ngettext('%d located media', '%d located media', located)
+            % located + ' · ' + ngettext('%d pin', '%d pins',
+                                         len(self._pins)) % len(self._pins)
+            + ' · ' + ngettext('%d track', '%d tracks', len(self._tracks))
+            % len(self._tracks))
+        self.locate.set_sensitive(bool(self._tracks))
+        self._fill_lists()
+
+    def _fill_photos(self) -> None:
+        """Every located media (photos, videos, sounds), as a thumbnail."""
+        self.photo_layer.remove_all()
+        self._photo_items = [
+            item for item in self.window.media._items
+            if item.media.latitude is not None
+            and item.media.longitude is not None]
+        for item in self._photo_items:
+            picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER,
+                                  width_request=44, height_request=44,
+                                  paintable=item.texture)
+            frame = Gtk.Box(css_classes=['map-photo'],
+                            tooltip_text=Path(item.media.rel_path).name)
+            frame.append(picture)
+            item.connect('notify::texture', lambda i, _p, pic=picture:
+                         pic.set_paintable(i.texture))
+            self.window.media.loader.request(item)
+            marker = Shumate.Marker(child=frame)
+            marker.set_location(item.media.latitude, item.media.longitude)
+            click = Gtk.GestureClick()
+            click.connect('released', lambda *_a, uuid=item.media.uuid:
+                          self._show_photo(uuid))
+            frame.add_controller(click)
+            self.photo_layer.add_marker(marker)
+
+    def _fill_pins(self) -> None:
+        self.pin_layer.remove_all()
+        self._pins = self.db.pins(self.project.id)
+        for pin in self._pins:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                          css_classes=['map-pin'])
+            box.append(Gtk.Image(icon_name='mark-location-symbolic',
+                                 pixel_size=28))
+            if pin.title:
+                box.append(Gtk.Label(label=pin.title,
+                                     css_classes=['map-pin-label'],
+                                     ellipsize=Pango.EllipsizeMode.END,
+                                     max_width_chars=22))
+            click = Gtk.GestureClick()
+            click.connect('released', lambda *_a, p=pin: self._edit_pin(p))
+            box.add_controller(click)
+            marker = Shumate.Marker(child=box)
+            marker.set_location(pin.latitude, pin.longitude)
+            self.pin_layer.add_marker(marker)
+
+    def _fill_tracks(self) -> None:
+        for layer in self._path_layers:
+            self.map.remove_overlay_layer(layer)
+        self._path_layers = []
+        self._tracks = []
+        folder_name = tracks_folder()
+        folders = {f.id: f.name for f in self.db.folders(self.project.id)}
+        for stored in self.db.files(self.project.id):
+            if folders.get(stored.folder_id) != folder_name and \
+                    not stored.name.lower().endswith('.gpx'):
+                continue
+            path = self.db.stored_path(stored)
+            if path is None or not path.is_file():
+                continue
+            try:
+                track = geo.read_gpx(path)
+            except ValueError:
+                continue
+            if not track.points:
+                continue
+            colour = Gdk.RGBA()
+            colour.parse(TRACK_COLOURS[len(self._tracks)
+                                       % len(TRACK_COLOURS)])
+            layer = Shumate.PathLayer.new(self.viewport)
+            layer.set_stroke_color(colour)
+            layer.set_stroke_width(4)
+            for _when, lat, lon in track.points:
+                layer.add_node(Shumate.Coordinate.new_full(lat, lon))
+            self.map.insert_overlay_layer_behind(layer, self.photo_layer)
+            self._path_layers.append(layer)
+            self._tracks.append((stored, track))
+
+    def _fill_lists(self) -> None:
+        clear_box(self.lists)
+        if self._pins:
+            self.lists.append(heading(_('Pins')))
+            box = Gtk.ListBox(css_classes=['boxed-list'],
+                              selection_mode=Gtk.SelectionMode.NONE)
+            for pin in self._pins:
+                row = plain_row(pin.title or _('Pin'), pin.notes,
+                                activatable=True)
+                row.add_prefix(Gtk.Image(icon_name='mark-location-symbolic'))
+                row.connect('activated', lambda _r, p=pin: self._go_to(
+                    p.latitude, p.longitude, 14))
+                box.append(row)
+            self.lists.append(box)
+        if self._tracks:
+            self.lists.append(heading(_('GPS Tracks')))
+            box = Gtk.ListBox(css_classes=['boxed-list'],
+                              selection_mode=Gtk.SelectionMode.NONE)
+            for index, (stored, track) in enumerate(self._tracks):
+                start = track.start.astimezone()
+                subtitle = ngettext('%d point', '%d points',
+                                    len(track.points)) % len(track.points)
+                subtitle += ' · ' + format_date(start.date())
+                row = plain_row(track.name or stored.name, subtitle,
+                                activatable=True)
+                dot = Gtk.Box(css_classes=['track-dot'],
+                              valign=Gtk.Align.CENTER)
+                dot.set_name(f'track-{index % len(TRACK_COLOURS)}')
+                row.add_prefix(dot)
+                row.connect('activated', lambda _r, t=track: self._fit(
+                    [(p[1], p[2]) for p in t.points]))
+                box.append(row)
+            self.lists.append(box)
+
+    # -- view -----------------------------------------------------------
+
+    def _coordinates(self) -> list[tuple[float, float]]:
+        found = [(i.media.latitude, i.media.longitude)
+                 for i in self._photo_items]
+        found += [(p.latitude, p.longitude) for p in self._pins]
+        for _stored, track in self._tracks:
+            found += [(p[1], p[2]) for p in track.points]
+        return found
+
+    def _fit_once(self) -> None:
+        if not self._fitted:
+            self._fitted = True
+            GLib.idle_add(self._fit_later)
+
+    def _fit_later(self) -> bool:
+        self._fit(self._coordinates())
+        return GLib.SOURCE_REMOVE
+
+    def _fit(self, coordinates: list[tuple[float, float]]) -> None:
+        box = geo.bounds(coordinates)
+        if box is None:
+            self._go_to(20, 0, 2)
+            return
+        width = max(400, self.map.get_width())
+        height = max(300, self.map.get_height())
+        self._go_to((box[0] + box[2]) / 2, (box[1] + box[3]) / 2,
+                    geo.zoom_for(box, width, height))
+
+    def _go_to(self, lat: float, lon: float, zoom: float) -> None:
+        self.viewport.set_zoom_level(zoom)
+        self.map.get_map().center_on(lat, lon)
+
+    def _show_photo(self, uuid: str) -> None:
+        self.window.stack.set_visible_child_name('media')
+        self.window.media.select_uuid(uuid)
+
+    # -- pins -----------------------------------------------------------
+
+    def _on_add_toggled(self, button) -> None:
+        self._adding = button.get_active()
+        self.map.get_map().set_cursor_from_name(
+            'crosshair' if self._adding else None)
+
+    def _on_map_click(self, gesture, n_press: int, x: float,
+                      y: float) -> None:
+        if not self._adding:
+            return
+        lat, lon = self.viewport.widget_coords_to_location(
+            self.map.get_map(), x, y)
+        self.add_pin.set_active(False)
+        PinDialog(Pin(None, self.project.id, lat, lon), self._save_pin,
+                  None).present(self.window)
+
+    def _edit_pin(self, pin: Pin) -> None:
+        PinDialog(pin, self._save_pin, self._delete_pin).present(self.window)
+
+    def _save_pin(self, pin: Pin) -> None:
+        self.db.save_pin(pin)
+        self.refresh()
+
+    def _delete_pin(self, pin: Pin) -> None:
+        self.db.delete_pin(pin.id)
+        self.refresh()
+        self.window.toast(_('Pin removed'))
+
+    # -- tracks ---------------------------------------------------------
+
+    def _choose_gpx(self) -> None:
+        tracks = Gtk.FileFilter(name=_('GPS Tracks (GPX)'))
+        tracks.add_pattern('*.gpx')
+        tracks.add_pattern('*.GPX')
+        dialog = Gtk.FileDialog(title=_('Import a GPS Track'),
+                                default_filter=tracks)
+        dialog.open(self.window, None, self._on_gpx_chosen)
+
+    def _on_gpx_chosen(self, dialog, result) -> None:
+        try:
+            path = Path(dialog.open_finish(result).get_path())
+        except GLib.Error:
+            return
+        self.import_gpx(path)
+
+    def import_gpx(self, path: Path) -> None:
+        """Keep a GPX file in the project; its waypoints become pins."""
+        try:
+            track = geo.read_gpx(path)
+        except ValueError as error:
+            print(f'carnet: {path}: {error}', file=sys.stderr)
+            self.window.toast(_('This is not a GPS track (GPX)'))
+            return
+        try:
+            add_file(self.db, self.project, path, tracks_folder(),
+                     tags=[_('GPS')])
+        except OSError as error:
+            print(f'carnet: cannot copy {path}: {error}', file=sys.stderr)
+            self.window.toast(_('The track could not be copied'))
+            return
+        for name, lat, lon in track.waypoints:
+            self.db.save_pin(Pin(None, self.project.id, lat, lon, name))
+        self.window.files.refresh()
+        self.refresh()
+        self._fit(self._coordinates())
+        self.window.toast(ngettext('Track imported: %d point',
+                                   'Track imported: %d points',
+                                   len(track.points)) % len(track.points))
+
+    def _locate_dialog(self) -> None:
+        LocateDialog(self, [t for _s, t in self._tracks]).present(
+            self.window)
+
+    def apply_locations(self, found: dict[str, tuple[float, float]]) -> None:
+        items = [item for item in self.window.media._items
+                 if item.media.uuid in found]
+        for item in items:
+            item.media.latitude, item.media.longitude = found[
+                item.media.uuid]
+        if items:
+            # The positions go into the files at once (XMP, JPEG).
+            self.window.media.save(items, write=True)
+        self.refresh()
+        self._fit(self._coordinates())
+        self.window.toast(ngettext('%d media located and written',
+                                   '%d media located and written',
+                                   len(items)) % len(items))
+
+
+class PinDialog(RecordDialog):
+    """Name a pin, with notes (a meeting point, a checkpoint…)."""
+
+    def __init__(self, pin: Pin, on_save: Callable[[Pin], None],
+                 on_delete: Callable[[Pin], None] | None):
+        editing = pin.id is not None
+        super().__init__(_('Pin') if editing else _('New Pin'), editing,
+                         on_save, (lambda: on_delete(pin)) if on_delete
+                         else None)
+        self._pin = pin
+        self.title_row = Adw.EntryRow(title=_('Name'), text=pin.title)
+        self.notes_row = Adw.EntryRow(title=_('Notes'), text=pin.notes)
+        group = Adw.PreferencesGroup(
+            description=f'{pin.latitude:.5f}, {pin.longitude:.5f}')
+        group.add(self.title_row)
+        group.add(self.notes_row)
+        self.content.append(group)
+        self.title_row.connect('entry-activated', lambda _r: self.save())
+        self.set_focus(self.title_row)
+        self.refresh()
+
+    def validate(self) -> bool:
+        return True
+
+    def collect(self) -> Pin:
+        self._pin.title = self.title_row.get_text().strip()
+        self._pin.notes = self.notes_row.get_text().strip()
+        return self._pin
+
+
+class LocateDialog(RecordDialog):
+    """Place the photos without position with the GPS tracks."""
+
+    def __init__(self, page: MapPage, tracks: list[geo.Track]):
+        super().__init__(_('Locate the Media'), False,
+                         lambda found: page.apply_locations(found))
+        self.save_button.set_label(_('Locate'))
+        self._page = page
+        self._tracks = tracks
+        project = page.project
+        offset = geo.local_offset_minutes(project.start_date
+                                          or date.today().isoformat())
+        self._offsets = list(range(-12 * 60, 14 * 60 + 1, 30))
+        self.zone = Adw.ComboRow(
+            title=_('Camera Time Zone'),
+            subtitle=_('The time its clock was set to'),
+            model=Gtk.StringList.new([_utc(m) for m in self._offsets]))
+        self.zone.set_selected(min(range(len(self._offsets)), key=lambda i:
+                                   abs(self._offsets[i] - offset)))
+        self.error = Adw.SpinRow.new_with_range(-180, 180, 1)
+        self.error.set_title(_('Camera Clock Ahead By (Minutes)'))
+        self.error.set_subtitle(_('Negative if it was late'))
+        self.replace = Adw.SwitchRow(
+            title=_('Also Media Already Located'),
+            subtitle=_('By their own GPS, or before'))
+        group = Adw.PreferencesGroup(description=_(
+            'Each photo, video and sound is placed where the phone was when '
+            'it was recorded (within ten minutes), and its position is '
+            'written into its file (XMP), for Lightroom, darktable and the '
+            'agencies.'))
+        for row in (self.zone, self.error, self.replace):
+            group.add(row)
+            row.connect('notify', lambda *_a: self.refresh())
+        self.result = Gtk.Label(wrap=True, xalign=0,
+                                css_classes=['dim-label'])
+        self.content.append(group)
+        self.content.append(self.result)
+        self.refresh()
+
+    def _found(self) -> dict[str, tuple[float, float]]:
+        replace = self.replace.get_active()
+        photos = [(i.media.uuid, i.media.captured_at)
+                  for i in self._page.window.media._items
+                  if i.media.captured_at
+                  and (replace or i.media.latitude is None)]
+        return geo.locate(photos, self._tracks,
+                          self._offsets[self.zone.get_selected()],
+                          int(self.error.get_value()))
+
+    def validate(self) -> bool:
+        if not hasattr(self, 'result'):
+            return False
+        found = self._found()
+        self.result.set_label(
+            ngettext('%d media will be located',
+                     '%d media will be located', len(found)) % len(found)
+            if found else _('Nothing was recorded while the tracks were: '
+                            'check the time zone.'))
+        return bool(found)
+
+    def collect(self) -> dict[str, tuple[float, float]]:
+        return self._found()
+
+
+def _utc(minutes: int) -> str:
+    sign = '+' if minutes >= 0 else '−'
+    hours, rest = divmod(abs(minutes), 60)
+    return f'UTC {sign}{hours}' + (f':{rest:02d}' if rest else '')

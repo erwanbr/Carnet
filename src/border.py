@@ -1,0 +1,346 @@
+# border.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Border mode in the interface: putting a project away, bringing it back.
+
+See `vault` for the encrypted file itself. Putting away removes the
+project from this computer only: the other computers keep theirs, and
+synchronisation leaves it alone until it is brought back.
+"""
+
+from __future__ import annotations
+
+import sys
+import threading
+from collections.abc import Callable
+from datetime import datetime
+from gettext import gettext as _
+from gettext import ngettext
+from pathlib import Path
+from uuid import uuid4
+
+from gi.repository import Adw, GLib, Gtk
+
+from .backup import BackupError, export_backup, import_backup
+from .db import Database
+from .sync import sync_folder
+from .thumbnails import thumbnail_file
+from .vault import (MINIMUM_PASSPHRASE, SUFFIX, VaultContent, VaultError,
+                    media_files, open_vault, temporary_dir, write_vault)
+
+
+class Working(Adw.Dialog):
+    """A progress bar while a vault is written or opened."""
+
+    def __init__(self, title: str, total: int):
+        super().__init__(title=title, content_width=420, can_close=False)
+        self.total = max(1, total)
+        self.done = 0
+        self.bar = Gtk.ProgressBar(show_text=True)
+        self.label = Gtk.Label(wrap=True, css_classes=['dim-label'],
+                               label=_('Encrypting, then checking every '
+                                       'byte…'))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                      margin_top=24, margin_bottom=24, margin_start=24,
+                      margin_end=24)
+        box.append(Adw.Spinner(height_request=32))
+        box.append(self.bar)
+        box.append(self.label)
+        self.set_child(box)
+
+    def advance(self, size: int) -> None:
+        """From a worker thread."""
+        self.done += size
+        GLib.idle_add(self._show)
+
+    def _show(self) -> bool:
+        fraction = min(1.0, self.done / self.total)
+        self.bar.set_fraction(fraction)
+        self.bar.set_text(f'{round(100 * fraction)} %')
+        return GLib.SOURCE_REMOVE
+
+    def finish(self) -> None:
+        self.set_can_close(True)
+        self.close()
+
+
+class BorderDialog(Adw.Dialog):
+    """Put the project of a window away, in an encrypted vault."""
+
+    def __init__(self, window):
+        super().__init__(title=_('Border Mode'), content_width=520,
+                         content_height=720)
+        self.window = window
+        db, project = window.db, window.project
+        root = db.media_root(project.uuid)
+        items = db.media(project.id)
+        self._files = media_files(Path(root), [m.rel_path for m in items]) \
+            if root else []
+        size = sum(path.stat().st_size for path, _name in self._files)
+        self._folder = str(Path.home())
+
+        header = Adw.HeaderBar(show_start_title_buttons=False,
+                               show_end_title_buttons=False)
+        cancel = Gtk.Button(label=_('Cancel'))
+        cancel.connect('clicked', lambda _b: self.close())
+        self.go = Gtk.Button(label=_('Put Away'), sensitive=False,
+                             css_classes=['destructive-action'])
+        self.go.connect('clicked', lambda _b: self._start())
+        header.pack_start(cancel)
+        header.pack_end(self.go)
+
+        page = Adw.PreferencesPage()
+        page.add(Adw.PreferencesGroup(description=_(
+            'Before a border or a checkpoint: “%s” is written into one '
+            'encrypted file, checked, then removed from this computer. With '
+            'the file and its passphrase, “Open a Border Vault…” in the '
+            'project list brings it back.') % project.title))
+        secret = Adw.PreferencesGroup(
+            title=_('Passphrase'),
+            description=_('At least %d characters; several words are best. '
+                          'Without it the vault cannot be opened: nobody can '
+                          'find it again.') % MINIMUM_PASSPHRASE)
+        self.first = Adw.PasswordEntryRow(title=_('Passphrase'))
+        self.again = Adw.PasswordEntryRow(title=_('Passphrase Again'))
+        for row in (self.first, self.again):
+            row.connect('changed', lambda _r: self._validate())
+            secret.add(row)
+        page.add(secret)
+
+        what = Adw.PreferencesGroup(title=_('What Goes'))
+        self.media_row = Adw.SwitchRow(
+            title=_('The Photos and Videos Too'),
+            subtitle=ngettext(
+                '%(count)d file on this computer (%(size)s), with its XMP',
+                '%(count)d files on this computer (%(size)s), with their '
+                'XMP', len(self._files)) % {
+                'count': len(self._files), 'size': GLib.format_size(size)}
+            if self._files else _('None of them is on this computer'),
+            active=bool(self._files), sensitive=bool(self._files))
+        what.add(self.media_row)
+        self.place_row = Adw.ActionRow(
+            title=_('Vault Saved In'), subtitle=self._folder,
+            activatable=True, use_markup=False)
+        self.place_row.add_suffix(Gtk.Image(icon_name='folder-open-symbolic'))
+        self.place_row.connect('activated', lambda _r: self._choose_place())
+        what.add(self.place_row)
+        page.add(what)
+
+        warnings = [
+            _('The other computers keep this project; synchronisation '
+              'leaves it alone on this one until it is brought back.'),
+            _('Erased files can sometimes be recovered from a disk: full '
+              'disk encryption protects them too.'),
+        ]
+        if sync_folder(db):
+            warnings.insert(0, _(
+                'This computer holds the shared synchronisation folder, '
+                'where the other computers’ copies of this project are. '
+                'Pause Syncthing and leave that folder home, or remove it '
+                'from this computer, before the border.'))
+        group = Adw.PreferencesGroup(title=_('Good to Know'))
+        for text in warnings:
+            group.add(Gtk.Label(label=text, wrap=True, xalign=0,
+                                margin_bottom=8,
+                                css_classes=['caption']))
+        page.add(group)
+
+        toolbar = Adw.ToolbarView(content=page)
+        toolbar.add_top_bar(header)
+        self.set_child(toolbar)
+        self.set_focus(self.first)
+
+    def _validate(self) -> None:
+        first = self.first.get_text()
+        self.go.set_sensitive(len(first) >= MINIMUM_PASSPHRASE
+                              and first == self.again.get_text())
+
+    def _choose_place(self) -> None:
+        dialog = Gtk.FileDialog(title=_('Vault Saved In'))
+        dialog.select_folder(self.window, None, self._on_place)
+
+    def _on_place(self, dialog, result) -> None:
+        try:
+            self._folder = dialog.select_folder_finish(result).get_path()
+        except GLib.Error:
+            return
+        self.place_row.set_subtitle(self._folder)
+
+    def _start(self) -> None:
+        window, db = self.window, self.window.db
+        project = window.project
+        passphrase = self.first.get_text()
+        files = self._files if self.media_row.get_active() else []
+        # The name says nothing of the project.
+        name = f'carnet-{datetime.now():%Y%m%d}-{uuid4().hex[:6]}{SUFFIX}'
+        target = Path(self._folder) / name
+        root = db.media_root(project.uuid)
+        self.close()
+        window.get_application().flush_windows()
+        total = 2 * sum(p.stat().st_size for p, _n in files) + 1
+        working = Working(_('Putting the Project Away'), total)
+        working.present(window)
+        path = db.path
+
+        def work() -> None:
+            error = ''
+            try:
+                thread_db = Database(path)
+                with temporary_dir(path.parent) as folder:
+                    backup = Path(folder) / 'project.zip'
+                    export_backup(thread_db, backup, [project.id])
+                    thread_db.close()
+                    write_vault(target, passphrase, VaultContent(
+                        project.uuid, backup, root, files), working.advance)
+            except (VaultError, BackupError, OSError) as failure:
+                error = str(failure)
+            GLib.idle_add(self._done, working, target, files, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _done(self, working: Working, target: Path, files: list,
+              error: str) -> bool:
+        working.finish()
+        window = self.window
+        if error:
+            print(f'carnet: border mode: {error}', file=sys.stderr)
+            window.toast(_('The vault could not be made; nothing was '
+                           'removed: %s') % error)
+            return GLib.SOURCE_REMOVE
+        put_away(window.get_application(), window.project, files)
+        app = window.get_application()
+        manager = app.show_manager()
+        manager.toast(_('Project put away in %s. Keep the file and its '
+                        'passphrase safe.') % target.name)
+        if sync_folder(app.db):
+            app.sync.run()
+        return GLib.SOURCE_REMOVE
+
+
+def put_away(app, project, files: list[tuple[Path, str]]) -> None:
+    """Remove a project from this computer only (its vault is checked)."""
+    db = app.db
+    media = db.media(project.id)
+    db.set_hidden(project.uuid, True)
+    db.forget_media_places(project.uuid, [m.uuid for m in media])
+    for item in media:
+        thumb = thumbnail_file(db.thumbnails_dir, item.uuid)
+        if thumb is not None:
+            thumb.unlink(missing_ok=True)
+    db.delete_project(project.id, remember=False)
+    db.remove_cover(project.cover_path)
+    for path, _name in files:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            print(f'carnet: cannot remove {path}: {error}', file=sys.stderr)
+
+
+class OpenVaultDialog(Adw.Dialog):
+    """Bring a project back from its vault."""
+
+    def __init__(self, manager, source: Path,
+                 on_done: Callable[[str], None]):
+        super().__init__(title=_('Open a Border Vault'), content_width=460)
+        self.manager = manager
+        self.source = source
+        self._on_done = on_done
+        header = Adw.HeaderBar(show_start_title_buttons=False,
+                               show_end_title_buttons=False)
+        cancel = Gtk.Button(label=_('Cancel'))
+        cancel.connect('clicked', lambda _b: self.close())
+        self.go = Gtk.Button(label=_('Open'), css_classes=['suggested-action'],
+                             sensitive=False)
+        self.go.connect('clicked', lambda _b: self._start())
+        header.pack_start(cancel)
+        header.pack_end(self.go)
+        self.passphrase = Adw.PasswordEntryRow(title=_('Passphrase'))
+        self.passphrase.connect('changed', lambda r: self.go.set_sensitive(
+            bool(r.get_text())))
+        self.passphrase.connect('entry-activated', lambda _r: self._start())
+        group = Adw.PreferencesGroup(description=source.name)
+        group.add(self.passphrase)
+        box = Gtk.Box(margin_top=12, margin_bottom=24, margin_start=24,
+                      margin_end=24, orientation=Gtk.Orientation.VERTICAL)
+        box.append(group)
+        toolbar = Adw.ToolbarView(content=box)
+        toolbar.add_top_bar(header)
+        self.set_child(toolbar)
+        self.set_focus(self.passphrase)
+
+    def _start(self) -> None:
+        if not self.passphrase.get_text():
+            return
+        passphrase = self.passphrase.get_text()
+        self.close()
+        app = self.manager.get_application()
+        working = Working(_('Bringing the Project Back'),
+                          self.source.stat().st_size)
+        working.present(self.manager)
+        db_path = app.db.path
+        restored = Path.home() / f'Carnet-{datetime.now():%Y%m%d-%H%M%S}'
+
+        def media_target(manifest: dict) -> Path:
+            root = Path(manifest.get('media_root') or '')
+            if root.is_absolute() and (root.is_dir()
+                                       or root.parent.is_dir()):
+                return root
+            return restored
+
+        def work() -> None:
+            error, manifest = '', None
+            try:
+                with temporary_dir(db_path.parent) as folder:
+                    backup = Path(folder) / 'project.zip'
+                    manifest = open_vault(self.source, passphrase, backup,
+                                          media_target, working.advance)
+                    GLib.idle_add(self._import, working, backup, manifest,
+                                  media_target(manifest))
+                    self._imported.wait()
+            except (VaultError, OSError) as failure:
+                error = str(failure)
+                GLib.idle_add(self._failed, working, error)
+
+        self._imported = threading.Event()
+        threading.Thread(target=work, daemon=True).start()
+
+    def _import(self, working: Working, backup: Path, manifest: dict,
+                media_root: Path) -> bool:
+        db = self.manager.db
+        try:
+            db.set_hidden(manifest['project'], False)
+            import_backup(db, backup, overwrite=True)
+            db.set_media_root(manifest['project'], str(media_root))
+        except BackupError as error:
+            self._imported.set()
+            self._failed(working, str(error))
+            return GLib.SOURCE_REMOVE
+        self._imported.set()
+        working.finish()
+        self._on_done(manifest['project'])
+        return GLib.SOURCE_REMOVE
+
+    def _failed(self, working: Working, error: str) -> bool:
+        working.finish()
+        print(f'carnet: vault: {error}', file=sys.stderr)
+        self.manager.toast(_('The vault could not be opened: %s') % error)
+        return GLib.SOURCE_REMOVE
+
+
+def choose_vault(manager, on_done: Callable[[str], None]) -> None:
+    vaults = Gtk.FileFilter(name=_('Border Vaults'))
+    vaults.add_pattern(f'*{SUFFIX}')
+    dialog = Gtk.FileDialog(title=_('Open a Border Vault'),
+                            default_filter=vaults)
+
+    def chosen(source, result) -> None:
+        try:
+            path = Path(source.open_finish(result).get_path())
+        except GLib.Error:
+            return
+        OpenVaultDialog(manager, path, on_done).present(manager)
+
+    dialog.open(manager, None, chosen)

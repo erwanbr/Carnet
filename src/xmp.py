@@ -10,12 +10,16 @@ Caption, tags, place, people, rating, the reportage (as the event), the
 author and the copyright are written as standard IPTC/XMP fields, which
 Lightroom, darktable, Photo Mechanic, digiKam and the agencies read:
 
-* RAW files, videos and sounds get an XMP sidecar next to them
-  (`DSC_0001.xmp` for `DSC_0001.NEF`, as Adobe software does). An
-  existing sidecar is updated: what other software wrote in it (develop
-  settings…) is kept;
+* RAW files, videos and sounds get an XMP sidecar next to them: Adobe's
+  `DSC_0001.xmp` (Lightroom, Bridge, Capture One, Photo Mechanic,
+  digiKam) and darktable's `DSC_0001.NEF.xmp`, or one of them (see
+  SIDECAR_STYLES). An existing sidecar is updated: what other software
+  wrote in it (develop settings…) is kept;
 * JPEG, TIFF, PNG, WebP and HEIF files get the fields inside them, as
   agencies expect, when GExiv2 is installed (else a sidecar).
+
+The rating is xmp:Rating (-1: rejected, as Bridge and darktable do); the
+colour label is xmp:Label (Lightroom's names) and darktable:colorlabels.
 
 A field Carnet has no value for is removed, so that clearing a caption
 in Carnet clears it in the files. This module does not import GTK.
@@ -29,6 +33,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .geo import xmp_coordinate
 from .media import is_raw
 
 NS = {
@@ -39,10 +44,19 @@ NS = {
     'photoshop': 'http://ns.adobe.com/photoshop/1.0/',
     'Iptc4xmpCore': 'http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/',
     'Iptc4xmpExt': 'http://iptc.org/std/Iptc4xmpExt/2008-02-29/',
+    'darktable': 'http://darktable.sf.net/',
+    'exif': 'http://ns.adobe.com/exif/1.0/',
     'xml': 'http://www.w3.org/XML/1998/namespace',
 }
 EMBEDDED = frozenset({'.jpg', '.jpeg', '.tif', '.tiff', '.png', '.webp',
                       '.heic', '.heif', '.hif'})
+ADOBE, DARKTABLE, BOTH = 'adobe', 'darktable', 'both'
+SIDECAR_STYLES = (BOTH, ADOBE, DARKTABLE)
+# Carnet's labels -> Lightroom's xmp:Label, and darktable's numbers.
+LABEL_NAMES = {'red': 'Red', 'yellow': 'Yellow', 'green': 'Green',
+               'blue': 'Blue', 'purple': 'Purple'}
+DARKTABLE_LABELS = {'red': '0', 'yellow': '1', 'green': '2', 'blue': '3',
+                    'purple': '4'}
 PACKET_START = '<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>\n'
 PACKET_END = '\n<?xpacket end="w"?>\n'
 
@@ -55,11 +69,14 @@ class Fields:
     tags: list[str] = field(default_factory=list)
     place: str = ''
     people: list[str] = field(default_factory=list)
-    rating: int = 0
+    rating: int = 0                 # 1 to 5; -1: rejected
+    label: str = ''                 # 'red', 'yellow', 'green'…
     event: str = ''                 # the reportage
     created: str = ''               # 'YYYY-MM-DDTHH:MM:SS'
     author: str = ''
     rights: str = ''
+    latitude: float | None = None
+    longitude: float | None = None
 
 
 def _q(name: str) -> str:
@@ -74,10 +91,14 @@ PROPERTIES = (
     ('Iptc4xmpCore:Location', 'text', 'place'),
     ('Iptc4xmpExt:PersonInImage', 'bag', 'people'),
     ('xmp:Rating', 'text', 'rating'),
+    ('xmp:Label', 'text', 'label_name'),
+    ('darktable:colorlabels', 'seq', 'label_number'),
     ('Iptc4xmpExt:Event', 'alt', 'event'),
     ('photoshop:DateCreated', 'text', 'created'),
     ('dc:creator', 'seq', 'author'),
     ('dc:rights', 'alt', 'rights'),
+    ('exif:GPSLatitude', 'text', 'gps_latitude'),
+    ('exif:GPSLongitude', 'text', 'gps_longitude'),
 )
 
 
@@ -86,12 +107,38 @@ def sidecar_path(path: Path) -> Path:
     return path.with_suffix('.xmp')
 
 
+def darktable_sidecar_path(path: Path) -> Path:
+    """darktable's sidecar: the whole file name, plus '.xmp'."""
+    return path.with_name(path.name + '.xmp')
+
+
+def sidecar_paths(path: Path, style: str = BOTH) -> list[Path]:
+    paths = []
+    if style in (BOTH, ADOBE):
+        paths.append(sidecar_path(path))
+    if style in (BOTH, DARKTABLE):
+        paths.append(darktable_sidecar_path(path))
+    return paths
+
+
 def writes_inside(path: Path) -> bool:
     """Whether the fields go inside the file rather than in a sidecar."""
     return path.suffix.lower() in EMBEDDED and not is_raw(path.name)
 
 
 def _values(fields: Fields, attribute: str) -> list[str]:
+    if attribute == 'label_name':
+        name = LABEL_NAMES.get(fields.label)
+        return [name] if name else []
+    if attribute == 'label_number':
+        number = DARKTABLE_LABELS.get(fields.label)
+        return [number] if number else []
+    if attribute in ('gps_latitude', 'gps_longitude'):
+        if fields.latitude is None or fields.longitude is None:
+            return []
+        if attribute == 'gps_latitude':
+            return [xmp_coordinate(fields.latitude, 'N', 'S')]
+        return [xmp_coordinate(fields.longitude, 'E', 'W')]
     value = getattr(fields, attribute)
     if attribute == 'rating':
         return [str(value)] if value else []
@@ -184,6 +231,19 @@ def read_sidecar(path: Path) -> Fields:
                 continue
             if attribute == 'rating':
                 fields.rating = int(values[0])
+            elif attribute == 'label_name':
+                names = {v: k for k, v in LABEL_NAMES.items()}
+                fields.label = names.get(values[0], '')
+            elif attribute == 'label_number':
+                continue
+            elif attribute in ('gps_latitude', 'gps_longitude'):
+                text = values[0]
+                number = float(text[:-1].split(',')[0]) + float(
+                    text[:-1].split(',')[1]) / 60
+                if text[-1] in 'SW':
+                    number = -number
+                setattr(fields, 'latitude' if attribute == 'gps_latitude'
+                        else 'longitude', round(number, 6))
             elif isinstance(getattr(fields, attribute), list):
                 setattr(fields, attribute, values)
             else:
@@ -191,16 +251,20 @@ def read_sidecar(path: Path) -> Fields:
     return fields
 
 
-def write_sidecar(path: Path, fields: Fields) -> Path:
-    """Create or update the sidecar of a media file; returns its path."""
-    sidecar = sidecar_path(path)
-    existing = sidecar.read_text(encoding='utf-8') if sidecar.is_file() \
-        else ''
-    text = update_sidecar_text(existing, fields)
-    partial = sidecar.with_name(f'.{sidecar.name}.part')
-    partial.write_text(text, encoding='utf-8')
-    partial.replace(sidecar)
-    return sidecar
+def write_sidecar(path: Path, fields: Fields,
+                  style: str = BOTH) -> Path:
+    """Create or update the sidecar(s) of a media file; returns the first.
+    """
+    written = []
+    for sidecar in sidecar_paths(path, style):
+        existing = sidecar.read_text(encoding='utf-8') \
+            if sidecar.is_file() else ''
+        text = update_sidecar_text(existing, fields)
+        partial = sidecar.with_name(f'.{sidecar.name}.part')
+        partial.write_text(text, encoding='utf-8')
+        partial.replace(sidecar)
+        written.append(sidecar)
+    return written[0]
 
 
 # -- inside the files -------------------------------------------------------
@@ -218,6 +282,7 @@ XMP_EMBEDDED = (
     ('Xmp.iptc.Location', 'place', 'text'),
     ('Xmp.iptcExt.PersonInImage', 'people', 'bag'),
     ('Xmp.xmp.Rating', 'rating', 'text'),
+    ('Xmp.xmp.Label', 'label_name', 'text'),
     ('Xmp.iptcExt.Event', 'event', 'alt'),
     ('Xmp.photoshop.DateCreated', 'created', 'text'),
     ('Xmp.dc.creator', 'author', 'seq'),
@@ -268,18 +333,21 @@ def write_inside(path: Path, fields: Fields) -> None:
                 metadata.set_tag_string(tag, values[0])
             else:
                 metadata.set_tag_multiple(tag, values)
+        if fields.latitude is not None and fields.longitude is not None:
+            metadata.set_gps_info(fields.longitude, fields.latitude, 0.0)
         metadata.save_file(str(path))
     except GLib.Error as error:
         raise OSError(error.message) from error
 
 
-def write(path: Path, fields: Fields, inside: bool = True) -> Path:
+def write(path: Path, fields: Fields, inside: bool = True,
+          style: str = BOTH) -> Path:
     """Write the fields where they belong for this file; returns the file
     written (the media itself, or its sidecar)."""
     if inside and writes_inside(path) and gexiv2() is not None:
         write_inside(path, fields)
         return path
-    return write_sidecar(path, fields)
+    return write_sidecar(path, fields, style)
 
 
 def fields_for(media, project_title: str, people: dict[int, str],
@@ -290,5 +358,6 @@ def fields_for(media, project_title: str, people: dict[int, str],
         caption=media.caption, tags=[*media.tags, *extra_tags],
         place=media.place,
         people=[people[p] for p in media.people if p in people],
-        rating=media.rating, event=project_title,
-        created=media.captured_at, author=author, rights=rights)
+        rating=media.rating, label=media.label, event=project_title,
+        created=media.captured_at, author=author, rights=rights,
+        latitude=media.latitude, longitude=media.longitude)

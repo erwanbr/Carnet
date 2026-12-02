@@ -13,10 +13,13 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
+from .border import BorderDialog
 from .budget_page import BudgetPage
 from .dashboard import DashboardPage
-from .db import Database, Project
+from .db import (AgendaItem, Database, Media, Note, Project, StoredFile,
+                 Transaction)
 from .files_page import FilesPage
+from .map_page import MapPage
 from .media_page import MediaPage
 from .notes_page import NotesPage
 from .people_page import PeoplePage
@@ -25,9 +28,9 @@ from .project_dialog import ProjectDialog
 
 @Gtk.Template(resource_path='/io/github/erwanbr/Carnet/window.ui')
 class CarnetWindow(Adw.ApplicationWindow):
-    """The project window: Dashboard, Media, Budget, Notes, People, Files.
+    """The project window: Dashboard, Map, Media, Budget, Notes, People, Files.
 
-    Alt+1 to Alt+6 switch between the tabs.
+    Alt+1 to Alt+7 switch between the tabs.
     """
 
     __gtype_name__ = 'CarnetWindow'
@@ -47,9 +50,11 @@ class CarnetWindow(Adw.ApplicationWindow):
         self.files = FilesPage(self)
         self.media = MediaPage(self)
         self.people = PeoplePage(self)
+        self.map = MapPage(self)
         pages = (
             (self.dashboard, 'dashboard', _('Dashboard'),
              'view-grid-symbolic'),
+            (self.map, 'map', _('Map'), 'mark-location-symbolic'),
             (self.media, 'media', _('Media'), 'camera-photo-symbolic'),
             (self.budget, 'budget', _('Budget'), 'carnet-wallet-symbolic'),
             (self.notes, 'notes', _('Notes'), 'document-edit-symbolic'),
@@ -79,6 +84,10 @@ class CarnetWindow(Adw.ApplicationWindow):
         edit = Gio.SimpleAction(name='edit-project')
         edit.connect('activate', lambda *_args: self.edit_project())
         self.add_action(edit)
+        border = Gio.SimpleAction(name='border')
+        border.connect('activate', lambda *_args: BorderDialog(self).present(
+            self))
+        self.add_action(border)
         self.connect('close-request', self._on_close_request)
         # Nothing focused at first: the summary would show up selected.
         self.connect('map', lambda _win: GLib.idle_add(self._unfocus))
@@ -102,6 +111,42 @@ class CarnetWindow(Adw.ApplicationWindow):
         self.dashboard.refresh()
         if not from_media:
             self.media.refresh()
+
+    def show_record(self, kind: str, uuid: str) -> None:
+        """Show a record found by the global search."""
+        db = self.db
+        if kind == 'project':
+            self.stack.set_visible_child_name('dashboard')
+        elif kind == 'note':
+            note = db.record_by_uuid(Note, 'notes', uuid)
+            self.stack.set_visible_child_name('notes')
+            if note is not None:
+                self.notes.search.set_text('')
+                self.notes.refresh(note.id)
+        elif kind == 'agenda':
+            item = db.record_by_uuid(AgendaItem, 'agenda', uuid)
+            self.stack.set_visible_child_name('dashboard')
+            if item is not None:
+                self.dashboard.show_item(item)
+        elif kind == 'transaction':
+            line = db.record_by_uuid(Transaction, 'transactions', uuid)
+            self.stack.set_visible_child_name('budget')
+            if line is not None:
+                self.budget.open_line(line)
+        elif kind == 'file':
+            stored = db.record_by_uuid(StoredFile, 'files', uuid)
+            self.stack.set_visible_child_name('files')
+            if stored is not None:
+                self.files.open_folder(stored.folder_id)
+                self.files.search.set_text(stored.name)
+        elif kind == 'media':
+            item = db.record_by_uuid(Media, 'media', uuid)
+            self.stack.set_visible_child_name('media')
+            if item is not None:
+                self.media.select_uuid(uuid)
+        elif kind == 'person':
+            self.stack.set_visible_child_name('people')
+            self.people.edit_uuid(uuid)
 
     def show_person(self, person_id: int) -> None:
         self.stack.set_visible_child_name('media')
@@ -172,5 +217,7 @@ class CarnetWindow(Adw.ApplicationWindow):
             self.files.refresh()
         if 'media' in kinds or 'project' in kinds or people:
             self.media.refresh()
+        if kinds & {'media', 'pin', 'file'}:
+            self.map.refresh()
         if people or 'project' in kinds or 'media' in kinds:
             self.people.refresh()

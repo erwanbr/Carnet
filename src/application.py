@@ -37,6 +37,7 @@ from .manager_window import ProjectManagerWindow  # noqa: E402
 from .preferences import PreferencesDialog  # noqa: E402
 from .backup_service import BackupService  # noqa: E402
 from .lock_window import LockGuard, LockWindow  # noqa: E402
+from .search_dialog import SearchDialog  # noqa: E402
 from .sync_service import SyncService  # noqa: E402
 from .widgets import remember_size  # noqa: E402
 from .window import CarnetWindow  # noqa: E402
@@ -72,6 +73,9 @@ class CarnetApplication(Adw.Application):
             ['<control>n'])
         self.create_action('lock', lambda *args: self.guard.lock(),
                            ['<control>l'])
+        self.create_action('search', lambda *args: SearchDialog(self).present(
+            self.props.active_window or self._main_window()),
+            ['<control><shift>f'])
         self.set_accels_for_action('win.focus-search', ['<control>f'])
         self.guard: LockGuard | None = None
 
@@ -194,6 +198,31 @@ class CarnetApplication(Adw.Application):
         for window in self.get_windows():
             if isinstance(window, CarnetWindow):
                 window.flush()
+
+    def show_hit(self, hit) -> None:
+        """Open what the global search found."""
+        project_uuid = hit.project_uuid
+        if hit.kind == 'person':
+            row = self.db.conn.execute(
+                'SELECT p.uuid FROM projects p JOIN project_people l ON '
+                'l.project_id = p.id JOIN people x ON x.id = l.person_id '
+                'WHERE x.uuid = ? ORDER BY p.updated_at DESC LIMIT 1',
+                (hit.uuid,)).fetchone()
+            project_uuid = row['uuid'] if row else ''
+        project = self.db.find_project_by_uuid(project_uuid) \
+            if project_uuid else None
+        if project is None:
+            return
+        window = next((w for w in self.get_windows()
+                       if isinstance(w, CarnetWindow)
+                       and w.project.uuid == project.uuid), None)
+        if window is None:
+            self.open_project(project)
+            window = next(w for w in self.get_windows()
+                          if isinstance(w, CarnetWindow))
+        window.present()
+        GLib.idle_add(lambda: window.show_record(hit.kind, hit.uuid)
+                      and False)
 
     def notify_backup_failed(self, error: str) -> None:
         notification = Gio.Notification.new(_('Automatic Backup Failed'))

@@ -42,8 +42,9 @@ from pathlib import Path
 from uuid import uuid4
 
 from .backup import _clean_date, _names, _text, _time
-from .db import (EVENT, EXPENSE, INCOME, MEDIA_KINDS, TASK, AgendaItem,
-                 Database, Folder, Media, Note, Project, StoredFile,
+from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS, TASK,
+                 AgendaItem,
+                 Database, Folder, Media, Note, Pin, Project, StoredFile,
                  Transaction, now_iso, observe_time, safe_filename)
 from .richtext import MARKDOWN, PLAIN
 
@@ -63,6 +64,7 @@ RECORDS = {
     'folder': (Folder, 'folders'),
     'file': (StoredFile, 'files'),
     'media': (Media, 'media'),
+    'pin': (Pin, 'pins'),
 }
 # Fields that belong to this machine only, never sent.
 LOCAL_FIELDS = {'id', 'project_id', 'stored_name', 'parent_id', 'folder_id'}
@@ -243,6 +245,7 @@ def build_state(db: Database) -> tuple[dict, list, list]:
             'folder': db.folders(project.id),
             'file': db.files(project.id),
             'media': db.media(project.id),
+            'pin': db.pins(project.id),
         }
         for kind, records in lists.items():
             for record in records:
@@ -399,6 +402,8 @@ class _Merger:
         self.own_name = own_name
         self.people: dict[str, int] = {}
         self.projects: dict[str, Project] = {}
+        # Put away in border mode here: what others have of them is left.
+        self.hidden = db.hidden_projects()
 
     def run(self) -> None:
         for stamp in (self.state.get('written_at'),):
@@ -408,7 +413,8 @@ class _Merger:
         records = self.state.get('records')
         records = records if isinstance(records, dict) else {}
         self._folders(_dicts(records.get('folder')))
-        for kind in ('agenda', 'transaction', 'note', 'file', 'media'):
+        for kind in ('agenda', 'transaction', 'note', 'file', 'media',
+                     'pin'):
             for data in _dicts(records.get(kind)):
                 try:
                     self._record(kind, data)
@@ -468,7 +474,7 @@ class _Merger:
         for data in _dicts(self.state.get('projects')):
             uuid = _text(data.get('uuid'))
             title = _text(data.get('title')).strip()
-            if not uuid or not title:
+            if not uuid or not title or uuid in self.hidden:
                 continue
             updated = _text(data.get('updated_at'))
             meta = _text(data.get('meta_updated_at')) or updated
@@ -592,7 +598,7 @@ class _Merger:
         save = {'agenda': self.db.save_agenda_item,
                 'transaction': self.db.save_transaction,
                 'note': self.db.save_note, 'folder': self.db.save_folder,
-                'file': self.db.save_file}.get(kind)
+                'file': self.db.save_file, 'pin': self.db.save_pin}.get(kind)
         if kind == 'media':
             self.db.save_media(record, touch=False)
         else:
@@ -654,6 +660,14 @@ class _Merger:
                           name, uuid, updated)
         if kind == 'file':
             return self._build_file(data, project, local, updated)
+        if kind == 'pin':
+            lat = _number(data.get('latitude'), float, None)
+            lon = _number(data.get('longitude'), float, None)
+            if lat is None or lon is None or not (-90 <= lat <= 90
+                                                  and -180 <= lon <= 180):
+                return None
+            return Pin(record_id, pid, lat, lon, _text(data.get('title')),
+                       _text(data.get('notes')), uuid, updated)
         return self._build_media(data, pid, record_id, updated)
 
     def _build_file(self, data: dict, project: Project, local,
@@ -706,10 +720,11 @@ class _Merger:
             max(0.0, _number(data.get('duration'), float, 0.0)),
             latitude, longitude, _text(data.get('caption')),
             _text(data.get('place')), _text(data.get('category')),
-            min(5, max(0, _number(data.get('rating'), int))),
+            min(5, max(-1, _number(data.get('rating'), int))),
             _text(data['uuid']), _names(data.get('tags')),
             [self.people[p] for p in _names(data.get('people'))
-             if p in self.people], updated)
+             if p in self.people], updated,
+            data.get('label') if data.get('label') in LABELS else '')
 
     # notes changed on both sides
 
@@ -747,7 +762,8 @@ class _Merger:
             uuid = _text(data.get('uuid'))
             kind = _text(data.get('kind'))
             when = _text(data.get('deleted_at'))
-            if not uuid or not when:
+            if not uuid or not when or uuid in self.hidden or _text(
+                    data.get('project')) in self.hidden:
                 continue
             observe_time(when)
             if self.db.deleted_at(uuid) >= when:
@@ -775,7 +791,8 @@ class _Merger:
                       'transaction': self.db.delete_transaction,
                       'note': self.db.delete_note,
                       'folder': self.db.delete_folder,
-                      'file': self.db.delete_file}.get(kind)
+                      'file': self.db.delete_file,
+                      'pin': self.db.delete_pin}.get(kind)
             if kind == 'media':
                 self.db.forget_media([local.id], when)
             else:

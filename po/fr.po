@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-02 19:09+0100\n"
+"POT-Creation-Date: 2026-12-02 20:40+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -18,7 +18,7 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
 #: data/io.github.erwanbr.Carnet.desktop.in:2
-#: data/io.github.erwanbr.Carnet.metainfo.xml.in:7 src/manager_window.py:77
+#: data/io.github.erwanbr.Carnet.metainfo.xml.in:7 src/manager_window.py:78
 #: src/window.ui:6
 msgid "Carnet"
 msgstr ""
@@ -62,22 +62,146 @@ msgstr ""
 msgid "The project manager"
 msgstr ""
 
-#: src/application.py:60
+#: src/application.py:61
 msgid "Open the project with this id"
 msgstr ""
 
-#: src/application.py:60
+#: src/application.py:61
 msgid "ID"
 msgstr ""
 
-#: src/application.py:192
+#: src/application.py:228
 msgid "Automatic Backup Failed"
 msgstr ""
 
 #. Translators: Replace "translator-credits" with your
 #. name/username, and optionally an email or URL.
-#: src/application.py:213
+#: src/application.py:249
 msgid "translator-credits"
+msgstr ""
+
+#: src/border.py:44
+msgid "Encrypting, then checking every byte…"
+msgstr ""
+
+#: src/border.py:74
+msgid "Border Mode"
+msgstr ""
+
+#: src/border.py:87 src/border.py:253 src/budget_page.py:644
+#: src/import_dialog.py:85 src/lock_window.py:121 src/manager_window.py:531
+#: src/project_dialog.py:136 src/widgets.py:135 src/widgets.py:151
+#: src/widgets.py:189
+msgid "Cancel"
+msgstr ""
+
+#: src/border.py:89
+msgid "Put Away"
+msgstr ""
+
+#: src/border.py:97
+#, python-format
+msgid ""
+"Before a border or a checkpoint: “%s” is written into one encrypted file, "
+"checked, then removed from this computer. With the file and its passphrase, "
+"“Open a Border Vault…” in the project list brings it back."
+msgstr ""
+
+#: src/border.py:102 src/border.py:106 src/border.py:260
+msgid "Passphrase"
+msgstr ""
+
+#: src/border.py:103
+#, python-format
+msgid ""
+"At least %d characters; several words are best. Without it the vault cannot "
+"be opened: nobody can find it again."
+msgstr ""
+
+#: src/border.py:107
+msgid "Passphrase Again"
+msgstr ""
+
+#: src/border.py:113
+msgid "What Goes"
+msgstr ""
+
+#: src/border.py:115
+msgid "The Photos and Videos Too"
+msgstr ""
+
+#: src/border.py:117
+#, python-format
+msgid "%(count)d file on this computer (%(size)s), with its XMP"
+msgid_plural "%(count)d files on this computer (%(size)s), with their XMP"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/border.py:121
+msgid "None of them is on this computer"
+msgstr ""
+
+#: src/border.py:125 src/border.py:162
+msgid "Vault Saved In"
+msgstr ""
+
+#: src/border.py:133
+msgid ""
+"The other computers keep this project; synchronisation leaves it alone on "
+"this one until it is brought back."
+msgstr ""
+
+#: src/border.py:135
+msgid ""
+"Erased files can sometimes be recovered from a disk: full disk encryption "
+"protects them too."
+msgstr ""
+
+#: src/border.py:140
+msgid ""
+"This computer holds the shared synchronisation folder, where the other "
+"computers’ copies of this project are. Pause Syncthing and leave that folder "
+"home, or remove it from this computer, before the border."
+msgstr ""
+
+#: src/border.py:144 src/preferences.py:637
+msgid "Good to Know"
+msgstr ""
+
+#: src/border.py:184
+msgid "Putting the Project Away"
+msgstr ""
+
+#: src/border.py:210
+#, python-format
+msgid "The vault could not be made; nothing was removed: %s"
+msgstr ""
+
+#: src/border.py:216
+#, python-format
+msgid "Project put away in %s. Keep the file and its passphrase safe."
+msgstr ""
+
+#: src/border.py:247 src/border.py:336
+msgid "Open a Border Vault"
+msgstr ""
+
+#: src/border.py:255 src/budget_page.py:481 src/files_page.py:255
+#: src/files_page.py:269 src/media_page.py:958
+msgid "Open"
+msgstr ""
+
+#: src/border.py:280
+msgid "Bringing the Project Back"
+msgstr ""
+
+#: src/border.py:329
+#, python-format
+msgid "The vault could not be opened: %s"
+msgstr ""
+
+#: src/border.py:334
+msgid "Border Vaults"
 msgstr ""
 
 #: src/budget.py:39
@@ -138,7 +262,7 @@ msgstr ""
 
 #. Translators: an amount of money; {amount} is the number and
 #. {currency} the symbol or code, e.g. '12.50 €' or '€12.50'.
-#: src/budget.py:133 src/budget_page.py:608
+#: src/budget.py:133 src/budget_page.py:611
 #, python-brace-format
 msgid "{amount} {currency}"
 msgstr ""
@@ -151,7 +275,7 @@ msgstr ""
 msgid "Type"
 msgstr ""
 
-#: src/budget.py:177 src/budget.py:354 src/budget_page.py:471
+#: src/budget.py:177 src/budget.py:354 src/budget_page.py:474
 msgid "Category"
 msgstr ""
 
@@ -159,25 +283,25 @@ msgstr ""
 msgid "Label"
 msgstr ""
 
-#: src/budget.py:178 src/budget.py:355 src/budget_page.py:468
+#: src/budget.py:178 src/budget.py:355 src/budget_page.py:471
 msgid "Amount"
 msgstr ""
 
-#: src/budget.py:178 src/budget.py:355 src/budget_page.py:470
+#: src/budget.py:178 src/budget.py:355 src/budget_page.py:473
 msgid "Currency"
 msgstr ""
 
-#: src/budget.py:178 src/budget.py:356 src/budget_page.py:474
-#: src/people_page.py:157 src/window.py:55
+#: src/budget.py:178 src/budget.py:356 src/budget_page.py:477
+#: src/map_page.py:390 src/people_page.py:167 src/window.py:60
 msgid "Notes"
 msgstr ""
 
 #: src/budget.py:180 src/budget.py:369 src/budget_page.py:59
-#: src/budget_page.py:192 src/budget_page.py:232 src/budget_page.py:465
+#: src/budget_page.py:192 src/budget_page.py:232 src/budget_page.py:468
 msgid "Income"
 msgstr ""
 
-#: src/budget.py:180 src/budget.py:369 src/budget_page.py:464
+#: src/budget.py:180 src/budget.py:369 src/budget_page.py:467
 msgid "Expense"
 msgstr ""
 
@@ -190,7 +314,7 @@ msgstr ""
 msgid "Amount in %s"
 msgstr ""
 
-#: src/budget.py:357 src/budget_page.py:475 src/budget_page.py:574
+#: src/budget.py:357 src/budget_page.py:478 src/budget_page.py:577
 msgid "Receipt"
 msgstr ""
 
@@ -203,7 +327,7 @@ msgid ""
 "Record what the reportage costs and earns: transport, food, lodging, sales…"
 msgstr ""
 
-#: src/budget_page.py:58
+#: src/budget_page.py:58 src/lighttable.py:116
 msgid "All"
 msgstr ""
 
@@ -291,7 +415,7 @@ msgstr ""
 msgid "Spending by Category"
 msgstr ""
 
-#: src/budget_page.py:292 src/media_page.py:329 src/notes_page.py:195
+#: src/budget_page.py:292 src/media_page.py:337 src/notes_page.py:195
 #: src/widgets.py:99 src/widgets.py:118
 msgid "No Date"
 msgstr ""
@@ -305,160 +429,149 @@ msgstr ""
 msgid "Today’s rate fetched for %s"
 msgstr ""
 
-#: src/budget_page.py:389
+#: src/budget_page.py:392
 msgid "Line deleted"
 msgstr ""
 
-#: src/budget_page.py:393
+#: src/budget_page.py:396
 msgid "Expense Report"
 msgstr ""
 
-#: src/budget_page.py:394
+#: src/budget_page.py:397
 #, python-format
 msgid "%s – expense report.zip"
 msgstr ""
 
-#: src/budget_page.py:414
+#: src/budget_page.py:417
 msgid "The report could not be exported"
 msgstr ""
 
-#: src/budget_page.py:418
+#: src/budget_page.py:421
 #, python-format
 msgid "Report exported with %d receipt"
 msgid_plural "Report exported with %d receipts"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/budget_page.py:421
+#: src/budget_page.py:424
 #, python-format
 msgid "%d expense without receipt"
 msgid_plural "%d expenses without receipt"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/budget_page.py:428
+#: src/budget_page.py:431
 msgid "Export the Budget"
 msgstr ""
 
-#: src/budget_page.py:442
+#: src/budget_page.py:445
 msgid "The budget could not be exported"
 msgstr ""
 
-#: src/budget_page.py:444
+#: src/budget_page.py:447
 msgid "Budget exported"
 msgstr ""
 
-#: src/budget_page.py:460
+#: src/budget_page.py:463
 msgid "Edit Line"
 msgstr ""
 
-#: src/budget_page.py:460
+#: src/budget_page.py:463
 msgid "New Line"
 msgstr ""
 
-#: src/budget_page.py:472
+#: src/budget_page.py:475
 msgid "Description"
 msgstr ""
 
-#: src/budget_page.py:473 src/dashboard.py:378 src/dashboard.py:410
+#: src/budget_page.py:476 src/dashboard.py:384 src/dashboard.py:416
 msgid "Day"
 msgstr ""
 
-#: src/budget_page.py:478 src/files_page.py:255 src/files_page.py:269
-#: src/media_page.py:903
-msgid "Open"
-msgstr ""
-
-#: src/budget_page.py:483
+#: src/budget_page.py:486
 msgid "Detach"
 msgstr ""
 
-#: src/budget_page.py:489
+#: src/budget_page.py:492
 msgid "Attach a Photo or a Document…"
 msgstr ""
 
-#: src/budget_page.py:563 src/budget_page.py:566
+#: src/budget_page.py:566 src/budget_page.py:569
 msgid "(file deleted)"
 msgstr ""
 
-#: src/budget_page.py:564
+#: src/budget_page.py:567
 msgid "None"
 msgstr ""
 
-#: src/budget_page.py:587
+#: src/budget_page.py:590
 msgid "The file could not be copied"
 msgstr ""
 
-#: src/budget_page.py:632
+#: src/budget_page.py:635
 msgid "Currencies"
 msgstr ""
 
-#: src/budget_page.py:641 src/import_dialog.py:85 src/lock_window.py:121
-#: src/manager_window.py:524 src/project_dialog.py:136 src/widgets.py:135
-#: src/widgets.py:151 src/widgets.py:189
-msgid "Cancel"
-msgstr ""
-
-#: src/budget_page.py:643 src/lock_window.py:123 src/project_dialog.py:139
+#: src/budget_page.py:646 src/lock_window.py:123 src/project_dialog.py:139
 #: src/widgets.py:192
 msgid "Save"
 msgstr ""
 
-#: src/budget_page.py:651
+#: src/budget_page.py:654
 msgid ""
 "The budget is added up in this currency. Lines in other currencies are "
 "converted at the rates below."
 msgstr ""
 
-#: src/budget_page.py:654
+#: src/budget_page.py:657
 msgid "Reference Currency"
 msgstr ""
 
-#: src/budget_page.py:659
+#: src/budget_page.py:662
 msgid "Exchange Rates"
 msgstr ""
 
-#: src/budget_page.py:660
+#: src/budget_page.py:663
 msgid "Get Today’s Rates"
 msgstr ""
 
-#: src/budget_page.py:662
+#: src/budget_page.py:665
 #, python-format
 msgid "From %s; only the reference currency is sent"
 msgstr ""
 
-#: src/budget_page.py:697
+#: src/budget_page.py:700
 #, python-format
 msgid "1 %(code)s in %(reference)s"
 msgstr ""
 
-#: src/budget_page.py:716
+#: src/budget_page.py:719
 #, python-format
 msgid "Rates of %(day)s, from %(source)s."
 msgstr ""
 
-#: src/budget_page.py:720
+#: src/budget_page.py:723
 msgid "Type the rates you paid, or get today’s rates."
 msgstr ""
 
-#: src/budget_page.py:735
+#: src/budget_page.py:738
 msgid "Getting today’s rates…"
 msgstr ""
 
-#: src/budget_page.py:750
+#: src/budget_page.py:753
 #, python-format
 msgid "The rates could not be obtained: %s"
 msgstr ""
 
-#: src/budget_page.py:751
+#: src/budget_page.py:754
 msgid "unknown currencies"
 msgstr ""
 
-#: src/budget_page.py:805
+#: src/budget_page.py:808
 msgid "Receipts"
 msgstr ""
 
-#: src/budget_page.py:827
+#: src/budget_page.py:830
 msgid "receipt"
 msgstr ""
 
@@ -501,7 +614,7 @@ msgid ""
 "%(conflicts)d, waiting files: %(waiting)d"
 msgstr ""
 
-#: src/cli.py:130 src/preferences.py:476
+#: src/cli.py:130 src/preferences.py:507
 msgid "Carnet no longer asks for a password"
 msgstr ""
 
@@ -596,7 +709,7 @@ msgstr ""
 msgid "What is this project about?"
 msgstr ""
 
-#: src/dashboard.py:159 src/window.py:56
+#: src/dashboard.py:159 src/window.py:61
 msgid "People"
 msgstr ""
 
@@ -609,11 +722,11 @@ msgstr ""
 msgid "Day %d of the reportage"
 msgstr ""
 
-#: src/dashboard.py:235 src/dashboard.py:367
+#: src/dashboard.py:235 src/dashboard.py:373
 msgid "New Event"
 msgstr ""
 
-#: src/dashboard.py:241 src/dashboard.py:367
+#: src/dashboard.py:241 src/dashboard.py:373
 msgid "New Task"
 msgstr ""
 
@@ -644,55 +757,55 @@ msgstr ""
 msgid "Overdue"
 msgstr ""
 
-#: src/dashboard.py:350
+#: src/dashboard.py:356
 msgid "Event deleted"
 msgstr ""
 
-#: src/dashboard.py:351
+#: src/dashboard.py:357
 msgid "Task deleted"
 msgstr ""
 
-#: src/dashboard.py:365
+#: src/dashboard.py:371
 msgid "Edit Event"
 msgstr ""
 
-#: src/dashboard.py:365
+#: src/dashboard.py:371
 msgid "Edit Task"
 msgstr ""
 
-#: src/dashboard.py:372 src/media.py:537
+#: src/dashboard.py:378 src/media.py:537
 msgid "Event"
 msgstr ""
 
-#: src/dashboard.py:373
+#: src/dashboard.py:379
 msgid "Task"
 msgstr ""
 
-#: src/dashboard.py:377 src/notes_page.py:99 src/project_dialog.py:67
+#: src/dashboard.py:383 src/notes_page.py:99 src/project_dialog.py:67
 msgid "Title"
 msgstr ""
 
-#: src/dashboard.py:379
+#: src/dashboard.py:385
 msgid "Start time (e.g. 9:30)"
 msgstr ""
 
-#: src/dashboard.py:380
+#: src/dashboard.py:386
 msgid "End time"
 msgstr ""
 
-#: src/dashboard.py:381 src/media_page.py:999
+#: src/dashboard.py:387 src/media_page.py:1056
 msgid "Place"
 msgstr ""
 
-#: src/dashboard.py:382 src/media_page.py:936
+#: src/dashboard.py:388 src/media_page.py:993
 msgid "Details"
 msgstr ""
 
-#: src/dashboard.py:410
+#: src/dashboard.py:416
 msgid "Due"
 msgstr ""
 
-#: src/dashboard.py:439
+#: src/dashboard.py:445
 msgid "An event needs a day"
 msgstr ""
 
@@ -751,11 +864,11 @@ msgstr ""
 msgid "Contracts, accreditations, tickets, maps… Drop files here or add them."
 msgstr ""
 
-#: src/files_page.py:144 src/files_page.py:148 src/window.py:57
+#: src/files_page.py:144 src/files_page.py:148 src/window.py:62
 msgid "Files"
 msgstr ""
 
-#: src/files_page.py:196 src/manager_window.py:191
+#: src/files_page.py:196 src/manager_window.py:196 src/search_dialog.py:89
 msgid "No Results"
 msgstr ""
 
@@ -771,7 +884,7 @@ msgstr ""
 msgid "Drop files here or add them."
 msgstr ""
 
-#: src/files_page.py:219 src/media_page.py:191
+#: src/files_page.py:219 src/media_page.py:199
 msgid "More"
 msgstr ""
 
@@ -787,7 +900,7 @@ msgid "Rename…"
 msgstr ""
 
 #: src/files_page.py:237 src/files_page.py:272 src/files_page.py:310
-#: src/files_page.py:433 src/manager_window.py:525 src/notes_page.py:310
+#: src/files_page.py:433 src/manager_window.py:532 src/notes_page.py:310
 #: src/widgets.py:204
 msgid "Delete"
 msgstr ""
@@ -827,7 +940,7 @@ msgstr ""
 msgid "Folder deleted"
 msgstr ""
 
-#: src/files_page.py:309 src/files_page.py:431 src/manager_window.py:518
+#: src/files_page.py:309 src/files_page.py:431 src/manager_window.py:525
 #: src/notes_page.py:309
 #, python-format
 msgid "Delete “%s”?"
@@ -881,19 +994,19 @@ msgstr ""
 msgid "Carnet’s copy of the file will be deleted for good."
 msgstr ""
 
-#: src/files_page.py:451 src/media_page.py:1138
+#: src/files_page.py:451 src/media_page.py:1206 src/search_dialog.py:30
 msgid "File"
 msgstr ""
 
-#: src/files_page.py:454 src/people_page.py:154
+#: src/files_page.py:454 src/map_page.py:389 src/people_page.py:164
 msgid "Name"
 msgstr ""
 
-#: src/files_page.py:455 src/media_page.py:1002 src/project_dialog.py:74
+#: src/files_page.py:455 src/media_page.py:1059 src/project_dialog.py:74
 msgid "Tags (comma separated)"
 msgstr ""
 
-#: src/files_page.py:461 src/preferences.py:291 src/preferences.py:509
+#: src/files_page.py:461 src/preferences.py:305 src/preferences.py:540
 msgid "Folder"
 msgstr ""
 
@@ -901,19 +1014,19 @@ msgstr ""
 msgid "Original name"
 msgstr ""
 
-#: src/files_page.py:475 src/media_page.py:1135
+#: src/files_page.py:475 src/media_page.py:1203
 msgid "Size"
 msgstr ""
 
-#: src/import_dialog.py:34 src/media_page.py:171
+#: src/import_dialog.py:34 src/media_page.py:173
 msgid "Photos"
 msgstr ""
 
-#: src/import_dialog.py:34 src/media_page.py:171 src/opening.py:44
+#: src/import_dialog.py:34 src/media_page.py:173 src/opening.py:44
 msgid "Videos"
 msgstr ""
 
-#: src/import_dialog.py:34 src/media_page.py:171 src/opening.py:44
+#: src/import_dialog.py:34 src/media_page.py:173 src/opening.py:44
 msgid "Sounds"
 msgstr ""
 
@@ -938,8 +1051,8 @@ msgid "Import Media"
 msgstr ""
 
 #. Banners: a card was inserted; media are missing.
-#: src/import_dialog.py:87 src/import_dialog.py:372 src/media_page.py:136
-#: src/media_page.py:145
+#: src/import_dialog.py:87 src/import_dialog.py:372 src/media_page.py:138
+#: src/media_page.py:147
 msgid "Import"
 msgstr ""
 
@@ -1031,7 +1144,7 @@ msgid_plural "%d already imported"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/import_dialog.py:273 src/media_page.py:337 src/media_page.py:453
+#: src/import_dialog.py:273 src/media_page.py:345 src/media_page.py:461
 #: src/notes_page.py:201
 #, python-format
 msgid "Day %(number)d · %(date)s"
@@ -1151,11 +1264,85 @@ msgstr ""
 msgid "The card could not be ejected: %s"
 msgstr ""
 
+#: src/lighttable.py:52
+msgid "Red"
+msgstr ""
+
+#: src/lighttable.py:52
+msgid "Yellow"
+msgstr ""
+
+#: src/lighttable.py:52
+msgid "Green"
+msgstr ""
+
+#: src/lighttable.py:53
+msgid "Blue"
+msgstr ""
+
+#: src/lighttable.py:53
+msgid "Purple"
+msgstr ""
+
+#: src/lighttable.py:58 src/lighttable.py:275
+msgid "Rejected"
+msgstr ""
+
+#: src/lighttable.py:66 src/lighttable.py:113 src/media_page.py:185
+msgid "Light Table"
+msgstr ""
+
+#: src/lighttable.py:122
+msgid "Any Colour"
+msgstr ""
+
+#: src/lighttable.py:125
+msgid "Hide Rejected"
+msgstr ""
+
+#: src/lighttable.py:131
+msgid "Full Screen (F)"
+msgstr ""
+
+#: src/lighttable.py:134
+msgid "Smaller Prints (-)"
+msgstr ""
+
+#: src/lighttable.py:137
+msgid "Bigger Prints (+)"
+msgstr ""
+
+#: src/lighttable.py:140
+msgid "Keys"
+msgstr ""
+
+#: src/lighttable.py:142
+msgid ""
+"1–5 stars · 0 none · X reject\n"
+"6 red · 7 yellow · 8 green · 9 blue · V purple\n"
+"Space loupe · ← → in the loupe · F full screen\n"
+"+ − print size · Esc leave"
+msgstr ""
+
+#: src/lighttable.py:194
+#, python-format
+msgid "%d print"
+msgid_plural "%d prints"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/lighttable.py:195
+#, python-format
+msgid "%d rated"
+msgid_plural "%d rated"
+msgstr[0] ""
+msgstr[1] ""
+
 #: src/lock_window.py:33 src/lock_window.py:57
 msgid "Carnet Is Locked"
 msgstr ""
 
-#: src/lock_window.py:43 src/preferences.py:403
+#: src/lock_window.py:43 src/preferences.py:417
 msgid "Password"
 msgstr ""
 
@@ -1188,7 +1375,7 @@ msgstr ""
 msgid "Choose a Password"
 msgstr ""
 
-#: src/lock_window.py:123 src/media_page.py:815 src/project_dialog.py:60
+#: src/lock_window.py:123 src/media_page.py:864 src/project_dialog.py:60
 msgid "Remove"
 msgstr ""
 
@@ -1215,99 +1402,107 @@ msgstr ""
 msgid "The current password is wrong"
 msgstr ""
 
-#: src/manager_window.py:108 src/manager_window.py:254
-#: src/manager_window.py:264
+#: src/manager_window.py:109 src/manager_window.py:261
+#: src/manager_window.py:271
 msgid "New Reportage"
 msgstr ""
 
-#: src/manager_window.py:114
+#: src/manager_window.py:115
 msgid "Export a Backup…"
 msgstr ""
 
-#: src/manager_window.py:117
+#: src/manager_window.py:118
 msgid "Import a Backup…"
 msgstr ""
 
-#: src/manager_window.py:120 src/window.ui:82
+#: src/manager_window.py:121
+msgid "Open a _Border Vault…"
+msgstr ""
+
+#: src/manager_window.py:122 src/window.ui:95
 msgid "_Preferences"
 msgstr ""
 
-#: src/manager_window.py:121 src/window.ui:86
+#: src/manager_window.py:123 src/window.ui:99
 msgid "_Keyboard Shortcuts"
 msgstr ""
 
-#: src/manager_window.py:122 src/window.ui:90
+#: src/manager_window.py:124 src/window.ui:103
 msgid "_About Carnet"
 msgstr ""
 
-#: src/manager_window.py:125 src/window.ui:39
+#: src/manager_window.py:127 src/window.ui:39
 msgid "Main Menu"
 msgstr ""
 
-#: src/manager_window.py:128 src/window.ui:46
+#: src/manager_window.py:130 src/window.ui:53
 msgid "Preferences"
 msgstr ""
 
-#: src/manager_window.py:131
+#: src/manager_window.py:133 src/window.ui:46
+msgid "Search Everywhere (Ctrl+Shift+F)"
+msgstr ""
+
+#: src/manager_window.py:136
 msgid "Grid View"
 msgstr ""
 
-#: src/manager_window.py:133
+#: src/manager_window.py:138
 msgid "List View"
 msgstr ""
 
-#: src/manager_window.py:148
+#: src/manager_window.py:153
 msgid "Tile Size"
 msgstr ""
 
-#: src/manager_window.py:158
+#: src/manager_window.py:163
 msgid "Search projects, tags, places, years…"
 msgstr ""
 
-#: src/manager_window.py:159
+#: src/manager_window.py:164
 msgid ""
 "Tip: #tag searches tags only, @place places only. Click a term to remove it."
 msgstr ""
 
-#: src/manager_window.py:168
+#: src/manager_window.py:173
 msgid ""
 "Carnet — A fieldwork management app for photojournalists and videographers "
 "on the go!"
 msgstr ""
 
-#: src/manager_window.py:192
+#: src/manager_window.py:197
 msgid "No project matches this search."
 msgstr ""
 
-#: src/manager_window.py:265
+#: src/manager_window.py:272
 msgid "Start a new project"
 msgstr ""
 
-#: src/manager_window.py:390
+#: src/manager_window.py:397
 msgid "Search for this tag"
 msgstr ""
 
-#: src/manager_window.py:406
+#: src/manager_window.py:413
 msgid "Search for this place"
 msgstr ""
 
-#: src/manager_window.py:421
+#: src/manager_window.py:428
 msgid "_Edit…"
 msgstr ""
 
-#: src/manager_window.py:422
+#: src/manager_window.py:429
 msgid "E_xport…"
 msgstr ""
 
-#: src/manager_window.py:425
+#: src/manager_window.py:432
 msgid "_Delete…"
 msgstr ""
 
-#: src/manager_window.py:429
+#: src/manager_window.py:436
 msgid "Project Options"
 msgstr ""
 
-#: src/manager_window.py:519
+#: src/manager_window.py:526
 msgid ""
 "The project and everything recorded in it (agenda, budget, notes, files, "
 "media descriptions) will be removed from Carnet, also on the computers "
@@ -1315,47 +1510,214 @@ msgid ""
 "touched."
 msgstr ""
 
-#: src/manager_window.py:539
+#: src/manager_window.py:546
 msgid "Project deleted"
 msgstr ""
 
-#: src/manager_window.py:557
+#: src/manager_window.py:553
+#, python-format
+msgid "“%s” is back"
+msgstr ""
+
+#: src/manager_window.py:554
+msgid "Project brought back"
+msgstr ""
+
+#: src/manager_window.py:570
 msgid "Export a Backup"
 msgstr ""
 
-#: src/manager_window.py:569
+#: src/manager_window.py:582
 msgid "Backup failed: this location is not supported"
 msgstr ""
 
-#: src/manager_window.py:574
+#: src/manager_window.py:587
 #, python-format
 msgid "Backup failed: %s"
 msgstr ""
 
-#: src/manager_window.py:576
+#: src/manager_window.py:589
 msgid "Backup saved"
 msgstr ""
 
-#: src/manager_window.py:579
+#: src/manager_window.py:592
 msgid "Carnet backups"
 msgstr ""
 
-#: src/manager_window.py:582
+#: src/manager_window.py:595
 msgid "Import a Backup"
 msgstr ""
 
-#: src/manager_window.py:593
+#: src/manager_window.py:606
 msgid "Import failed: this location is not supported"
 msgstr ""
 
-#: src/manager_window.py:599
+#: src/manager_window.py:612
 #, python-format
 msgid "Import failed: %s"
 msgstr ""
 
-#: src/manager_window.py:604
+#: src/manager_window.py:617
 #, python-format
 msgid "Imported: %(created)d new, %(updated)d updated, %(skipped)d unchanged"
+msgstr ""
+
+#: src/map_page.py:43 src/map_page.py:233
+msgid "GPS Tracks"
+msgstr ""
+
+#: src/map_page.py:70
+msgid "Map tiles are switched off (Preferences › Privacy)"
+msgstr ""
+
+#: src/map_page.py:75
+msgid "Add a Pin"
+msgstr ""
+
+#: src/map_page.py:76
+msgid "Then click on the map"
+msgstr ""
+
+#: src/map_page.py:80
+msgid "Import a GPS Track…"
+msgstr ""
+
+#: src/map_page.py:84
+msgid "Locate the Media…"
+msgstr ""
+
+#: src/map_page.py:85
+msgid ""
+"Place the photos, videos and sounds recorded without GPS, with the tracks of "
+"the phone, and write their position into the files"
+msgstr ""
+
+#: src/map_page.py:133
+#, python-format
+msgid "%d located media"
+msgid_plural "%d located media"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/map_page.py:134
+#, python-format
+msgid "%d pin"
+msgid_plural "%d pins"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/map_page.py:136
+#, python-format
+msgid "%d track"
+msgid_plural "%d tracks"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/map_page.py:221
+msgid "Pins"
+msgstr ""
+
+#: src/map_page.py:225 src/map_page.py:385
+msgid "Pin"
+msgstr ""
+
+#: src/map_page.py:238
+#, python-format
+msgid "%d point"
+msgid_plural "%d points"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/map_page.py:316
+msgid "Pin removed"
+msgstr ""
+
+#: src/map_page.py:321
+msgid "GPS Tracks (GPX)"
+msgstr ""
+
+#: src/map_page.py:324
+msgid "Import a GPS Track"
+msgstr ""
+
+#: src/map_page.py:341
+msgid "This is not a GPS track (GPX)"
+msgstr ""
+
+#: src/map_page.py:345
+msgid "GPS"
+msgstr ""
+
+#: src/map_page.py:348
+msgid "The track could not be copied"
+msgstr ""
+
+#: src/map_page.py:355
+#, python-format
+msgid "Track imported: %d point"
+msgid_plural "Track imported: %d points"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/map_page.py:374
+#, python-format
+msgid "%d media located and written"
+msgid_plural "%d media located and written"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/map_page.py:385
+msgid "New Pin"
+msgstr ""
+
+#: src/map_page.py:413
+msgid "Locate the Media"
+msgstr ""
+
+#: src/map_page.py:415
+msgid "Locate"
+msgstr ""
+
+#: src/map_page.py:423
+msgid "Camera Time Zone"
+msgstr ""
+
+#: src/map_page.py:424
+msgid "The time its clock was set to"
+msgstr ""
+
+#: src/map_page.py:429
+msgid "Camera Clock Ahead By (Minutes)"
+msgstr ""
+
+#: src/map_page.py:430
+msgid "Negative if it was late"
+msgstr ""
+
+#: src/map_page.py:432
+msgid "Also Media Already Located"
+msgstr ""
+
+#: src/map_page.py:433
+msgid "By their own GPS, or before"
+msgstr ""
+
+#: src/map_page.py:435
+msgid ""
+"Each photo, video and sound is placed where the phone was when it was "
+"recorded (within ten minutes), and its position is written into its file "
+"(XMP), for Lightroom, darktable and the agencies."
+msgstr ""
+
+#: src/map_page.py:463
+#, python-format
+msgid "%d media will be located"
+msgid_plural "%d media will be located"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/map_page.py:465
+msgid "Nothing was recorded while the tracks were: check the time zone."
 msgstr ""
 
 #: src/media.py:52
@@ -1420,7 +1782,7 @@ msgstr ""
 msgid "Street"
 msgstr ""
 
-#: src/media.py:535 src/preferences.py:161
+#: src/media.py:535 src/preferences.py:162
 msgid "Reportage"
 msgstr ""
 
@@ -1448,279 +1810,291 @@ msgstr ""
 msgid "Archive"
 msgstr ""
 
-#: src/media.py:636
+#: src/media.py:636 src/search_dialog.py:28
 msgid "Project"
 msgstr ""
 
-#: src/media_page.py:125
+#: src/media_page.py:127
 msgid "Import Media…"
 msgstr ""
 
-#: src/media_page.py:130
+#: src/media_page.py:132
 msgid "No Media Yet"
 msgstr ""
 
-#: src/media_page.py:131
+#: src/media_page.py:133
 msgid ""
 "Insert a memory card to import the photos, videos and sounds of the "
 "reportage. Every file is checked after its copy, and nothing is ever written "
 "on the card."
 msgstr ""
 
-#: src/media_page.py:148 src/media_page.py:188
+#: src/media_page.py:150 src/media_page.py:196
 msgid "Link Media…"
 msgstr ""
 
-#: src/media_page.py:167
+#: src/media_page.py:169
 msgid "Search names, captions, tags, places, people…"
 msgstr ""
 
-#: src/media_page.py:171 src/media_page.py:324 src/media_page.py:456
+#: src/media_page.py:173 src/media_page.py:332 src/media_page.py:464
 msgid "All Media"
 msgstr ""
 
-#: src/media_page.py:175 src/media_page.py:375
+#: src/media_page.py:177 src/media_page.py:383
 msgid "All Cameras"
 msgstr ""
 
-#: src/media_page.py:178 src/media_page.py:380
+#: src/media_page.py:180 src/media_page.py:388
 msgid "Everyone"
 msgstr ""
 
-#: src/media_page.py:183 src/media_page.py:607
+#: src/media_page.py:186
+msgid "Edit the media shown, like prints on a light box"
+msgstr ""
+
+#: src/media_page.py:191 src/media_page.py:643
 msgid "Import…"
 msgstr ""
 
-#: src/media_page.py:187
+#: src/media_page.py:195
 msgid "Media Folder on This Computer…"
 msgstr ""
 
-#: src/media_page.py:189
+#: src/media_page.py:197
 msgid "Write Metadata of All Media"
 msgstr ""
 
-#: src/media_page.py:233
+#: src/media_page.py:241
 msgid "No Media Here"
 msgstr ""
 
-#: src/media_page.py:234
+#: src/media_page.py:242
 msgid "Nothing matches this day and these filters."
 msgstr ""
 
-#: src/media_page.py:311
+#: src/media_page.py:319
 #, python-format
 msgid "%d media is not on this computer (imported elsewhere, or moved)"
 msgid_plural "%d media are not on this computer (imported elsewhere, or moved)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:462 src/people_page.py:97
+#: src/media_page.py:470 src/people_page.py:97
 #, python-format
 msgid "%d media"
 msgid_plural "%d media"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:487
+#: src/media_page.py:495
 msgid "Not on this computer"
 msgstr ""
 
-#: src/media_page.py:576
+#: src/media_page.py:612
 msgid "This media is not on this computer"
 msgstr ""
 
-#: src/media_page.py:601 src/media_page.py:606
+#: src/media_page.py:637 src/media_page.py:642
 #, python-format
 msgid "Memory card “%s” inserted"
 msgstr ""
 
-#: src/media_page.py:640
+#: src/media_page.py:676
 msgid "Media Folder of This Project on This Computer"
 msgstr ""
 
-#: src/media_page.py:655
+#: src/media_page.py:691
 msgid "Where Are the Media Now?"
 msgstr ""
 
-#: src/media_page.py:666
+#: src/media_page.py:702
 #, python-format
 msgid "Looking for the media in %s…"
 msgstr ""
 
-#: src/media_page.py:689
+#: src/media_page.py:725
 #, python-format
 msgid "%d media found"
 msgid_plural "%d media found"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:692
+#: src/media_page.py:728
 #, python-format
 msgid "%d still missing"
 msgid_plural "%d still missing"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:696
+#: src/media_page.py:732
 msgid "No media of this project in this folder"
 msgstr ""
 
-#: src/media_page.py:754
+#: src/media_page.py:778
+msgid "No photos to edit here"
+msgstr ""
+
+#: src/media_page.py:803
 msgid "None of these media is on this computer"
 msgstr ""
 
-#: src/media_page.py:786
+#: src/media_page.py:835
 #, python-format
 msgid "%d file could not be written"
 msgid_plural "%d files could not be written"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:789
+#: src/media_page.py:838
 #, python-format
 msgid "Metadata written for %d media"
 msgid_plural "Metadata written for %d media"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:794
+#: src/media_page.py:843
 #, python-format
 msgid "%d not on this computer"
 msgid_plural "%d not on this computer"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:808
+#: src/media_page.py:857
 msgid "Media removed from the project"
 msgstr ""
 
-#: src/media_page.py:810
+#: src/media_page.py:859
 #, python-format
 msgid "Remove %d Media From the Project?"
 msgid_plural "Remove %d Media From the Project?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:813
+#: src/media_page.py:862
 msgid ""
 "Their tags, captions and links to people are lost. The files themselves are "
 "not deleted."
 msgstr ""
 
-#: src/media_page.py:824
+#: src/media_page.py:873
 msgid "Photo"
 msgstr ""
 
-#: src/media_page.py:824
+#: src/media_page.py:873
 msgid "Video"
 msgstr ""
 
-#: src/media_page.py:824
+#: src/media_page.py:873
 msgid "Sound"
 msgstr ""
 
-#: src/media_page.py:898
+#: src/media_page.py:953
 msgid ""
 "Not on this computer: imported on another one, or moved. Use “Link Media…” "
 "to find it again."
 msgstr ""
 
-#: src/media_page.py:906
+#: src/media_page.py:961
 msgid "Show in Folder"
 msgstr ""
 
-#: src/media_page.py:912
+#: src/media_page.py:967
 msgid "Write the caption, tags, place and people into the file"
 msgstr ""
 
-#: src/media_page.py:914
+#: src/media_page.py:969
 msgid "Write the caption, tags, place and people into an XMP file beside it"
 msgstr ""
 
-#: src/media_page.py:940
+#: src/media_page.py:997
 msgid "Position"
 msgstr ""
 
-#: src/media_page.py:944
+#: src/media_page.py:1001
 msgid "Show on a Map"
 msgstr ""
 
-#: src/media_page.py:959
+#: src/media_page.py:1016
 #, python-format
 msgid "%d Media Selected"
 msgid_plural "%d Media Selected"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:963
+#: src/media_page.py:1020
 msgid ""
 "Tags and people are added to each media; the other fields replace theirs "
 "when filled."
 msgstr ""
 
-#: src/media_page.py:969
+#: src/media_page.py:1026
 #, python-format
 msgid "Apply to %d Media"
 msgid_plural "Apply to %d Media"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:976
+#: src/media_page.py:1033
 msgid "Write Metadata to the Files"
 msgstr ""
 
-#: src/media_page.py:984
+#: src/media_page.py:1041
 msgid "Remove From the Project…"
 msgstr ""
 
-#: src/media_page.py:998
+#: src/media_page.py:1055
 msgid "Caption"
 msgstr ""
 
-#: src/media_page.py:1003
+#: src/media_page.py:1060
 msgid "Add tags"
 msgstr ""
 
-#: src/media_page.py:1005
+#: src/media_page.py:1062
 msgid "People (comma separated)"
 msgstr ""
 
-#: src/media_page.py:1006
+#: src/media_page.py:1063
 msgid "Add people"
 msgstr ""
 
-#: src/media_page.py:1017
+#: src/media_page.py:1074
 msgid "Kind of Shot"
 msgstr ""
 
-#: src/media_page.py:1019
+#: src/media_page.py:1076 src/media_page.py:1081
 msgid "Unchanged"
 msgstr ""
 
-#: src/media_page.py:1021
+#: src/media_page.py:1079
+msgid "Colour Label"
+msgstr ""
+
+#: src/media_page.py:1083
 msgid "Rating"
 msgstr ""
 
-#: src/media_page.py:1105
+#: src/media_page.py:1173
 #, python-format
 msgid "%d media updated"
 msgid_plural "%d media updated"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1124
+#: src/media_page.py:1192
 msgid "Taken"
 msgstr ""
 
-#: src/media_page.py:1128
+#: src/media_page.py:1196
 msgid "Camera"
 msgstr ""
 
-#: src/media_page.py:1137
+#: src/media_page.py:1205
 msgid "Original Name"
 msgstr ""
 
-#: src/notes_page.py:31 src/sync.py:735
+#: src/notes_page.py:31 src/sync.py:750
 msgid "Untitled Note"
 msgstr ""
 
@@ -1791,28 +2165,28 @@ msgstr ""
 msgid "Show the media where this person appears"
 msgstr ""
 
-#: src/people_page.py:138
+#: src/people_page.py:148
 #, python-format
 msgid "%s is no longer in this project"
 msgstr ""
 
-#: src/people_page.py:148
+#: src/people_page.py:158
 msgid "Edit Person"
 msgstr ""
 
-#: src/people_page.py:148
+#: src/people_page.py:158
 msgid "New Person"
 msgstr ""
 
-#: src/people_page.py:151
+#: src/people_page.py:161
 msgid "Remove From the Project"
 msgstr ""
 
-#: src/people_page.py:155
+#: src/people_page.py:165
 msgid "Role in This Project"
 msgstr ""
 
-#: src/people_page.py:156
+#: src/people_page.py:166
 msgid "Contact (phone, email…)"
 msgstr ""
 
@@ -1999,74 +2373,74 @@ msgstr "Indochine"
 msgid "Amazon Basin"
 msgstr "Bassin amazonien"
 
-#: src/preferences.py:110
+#: src/preferences.py:111
 msgid "General"
 msgstr ""
 
-#: src/preferences.py:113
+#: src/preferences.py:114
 msgid "Data"
 msgstr ""
 
-#: src/preferences.py:114
+#: src/preferences.py:115
 msgid ""
 "The database, the cover images and the files of the projects. Photos and "
 "videos stay in the folders you choose for each project."
 msgstr ""
 
-#: src/preferences.py:118
+#: src/preferences.py:119
 msgid "Data Folder"
 msgstr ""
 
-#: src/preferences.py:119
+#: src/preferences.py:120
 msgid "In memory only"
 msgstr ""
 
-#: src/preferences.py:124
+#: src/preferences.py:125
 msgid "Open the Folder"
 msgstr ""
 
-#: src/preferences.py:132
+#: src/preferences.py:133
 msgid "Space Used"
 msgstr ""
 
-#: src/preferences.py:137
+#: src/preferences.py:138
 msgid "New Projects"
 msgstr ""
 
-#: src/preferences.py:138
+#: src/preferences.py:139
 msgid ""
 "What a new project starts with; each project can change it (Edit Project…)."
 msgstr ""
 
-#: src/preferences.py:141 src/preferences.py:253
+#: src/preferences.py:142 src/preferences.py:267
 msgid "Media Folders Go In"
 msgstr ""
 
-#: src/preferences.py:145
+#: src/preferences.py:146
 msgid "No Default Folder"
 msgstr ""
 
-#: src/preferences.py:153 src/project_dialog.py:96
+#: src/preferences.py:154 src/project_dialog.py:96
 msgid "Photos Go To"
 msgstr ""
 
-#: src/preferences.py:154 src/project_dialog.py:97
+#: src/preferences.py:155 src/project_dialog.py:97
 msgid "Videos Go To"
 msgstr ""
 
-#: src/preferences.py:155 src/project_dialog.py:98
+#: src/preferences.py:156 src/project_dialog.py:98
 msgid "Sounds Go To"
 msgstr ""
 
-#: src/preferences.py:162 src/project_dialog.py:109
+#: src/preferences.py:163 src/project_dialog.py:109
 msgid "Budget Currency"
 msgstr ""
 
-#: src/preferences.py:171
+#: src/preferences.py:172
 msgid "Captions in the Files"
 msgstr ""
 
-#: src/preferences.py:172
+#: src/preferences.py:173
 msgid ""
 "Caption, tags, place, people, rating and the reportage can be written into "
 "the media files (Media › Write to Files), as IPTC/XMP fields read by "
@@ -2074,74 +2448,96 @@ msgid ""
 "an XMP file beside RAW files, videos and sounds."
 msgstr ""
 
-#: src/preferences.py:178
+#: src/preferences.py:179
 msgid "Author"
 msgstr ""
 
-#: src/preferences.py:185
+#: src/preferences.py:186
 msgid "Copyright Notice"
 msgstr ""
 
-#: src/preferences.py:192
+#: src/preferences.py:193
 msgid "Write Automatically"
 msgstr ""
 
-#: src/preferences.py:193
+#: src/preferences.py:194
 msgid "Each time a media is described"
 msgstr ""
 
-#: src/preferences.py:194
+#: src/preferences.py:195
 msgid "Inside JPEG Files"
 msgstr ""
 
-#: src/preferences.py:195
+#: src/preferences.py:196
 msgid ""
 "Agencies expect it; off, JPEG files get an XMP file beside them too, and "
 "stay untouched"
 msgstr ""
 
-#: src/preferences.py:211
+#: src/preferences.py:205
+msgid "XMP Files Beside RAW Files"
+msgstr ""
+
+#: src/preferences.py:206
+msgid ""
+"Lightroom, Capture One, Photo Mechanic read DSC_0042.xmp; darktable reads "
+"DSC_0042.NEF.xmp"
+msgstr ""
+
+#: src/preferences.py:208
+msgid "Both"
+msgstr ""
+
+#: src/preferences.py:208
+msgid "Adobe (DSC_0042.xmp)"
+msgstr ""
+
+#: src/preferences.py:209
+msgid "darktable (DSC_0042.NEF.xmp)"
+msgstr ""
+
+#: src/preferences.py:225
 msgid "Open Media With"
 msgstr ""
 
-#: src/preferences.py:213
+#: src/preferences.py:227
 msgid ""
 "Carnet runs in a sandbox (Flatpak) and cannot see the applications of this "
 "computer: “Ask Every Time” shows the system’s chooser, which can remember "
 "your choice."
 msgstr ""
 
-#: src/preferences.py:219
+#: src/preferences.py:233
 #, python-format
 msgid "Default Application (%s)"
 msgstr ""
 
-#: src/preferences.py:221
+#: src/preferences.py:235
 msgid "Default Application"
 msgstr ""
 
-#: src/preferences.py:222
+#: src/preferences.py:236
 msgid "Ask Every Time"
 msgstr ""
 
-#: src/preferences.py:245
+#: src/preferences.py:259
 #, python-format
 msgid "%s/<project title>"
 msgstr ""
 
-#: src/preferences.py:246
+#: src/preferences.py:260
 msgid "None: chosen at the first import of each project"
 msgstr ""
 
-#: src/preferences.py:282
+#: src/preferences.py:296
 msgid "Backup"
 msgstr ""
 
-#: src/preferences.py:285
+#: src/preferences.py:299
 msgid "Automatic Backup"
 msgstr ""
 
-#: src/preferences.py:286
+#: src/preferences.py:300
 msgid ""
 "A backup of every project (notes, budget, agenda, files, media descriptions; "
 "not the photos and videos themselves) written regularly into a folder, "
@@ -2149,109 +2545,123 @@ msgid ""
 "list."
 msgstr ""
 
-#: src/preferences.py:297 src/preferences.py:515
+#: src/preferences.py:311 src/preferences.py:546
 msgid "Choose a Folder"
 msgstr ""
 
-#: src/preferences.py:299
+#: src/preferences.py:313
 msgid "Backup Folder"
 msgstr ""
 
-#: src/preferences.py:303
+#: src/preferences.py:317
 msgid "Back Up Automatically"
 msgstr ""
 
-#: src/preferences.py:304
+#: src/preferences.py:318
 msgid "Checked when Carnet starts, every hour and when it quits"
 msgstr ""
 
-#: src/preferences.py:311
+#: src/preferences.py:325
 msgid "How Often"
 msgstr ""
 
-#: src/preferences.py:312
+#: src/preferences.py:326
 msgid "Every day"
 msgstr ""
 
-#: src/preferences.py:312
+#: src/preferences.py:326
 msgid "Every week"
 msgstr ""
 
-#: src/preferences.py:322
+#: src/preferences.py:336
 msgid "Backups Kept"
 msgstr ""
 
-#: src/preferences.py:323
+#: src/preferences.py:337
 msgid "The oldest are removed; backups you export yourself never are"
 msgstr ""
 
-#: src/preferences.py:330
+#: src/preferences.py:344
 msgid "Last Backup"
 msgstr ""
 
-#: src/preferences.py:334
+#: src/preferences.py:348
 msgid "Back Up Now"
 msgstr ""
 
-#: src/preferences.py:362
+#: src/preferences.py:376
 msgid "This folder does not exist"
 msgstr ""
 
-#: src/preferences.py:382
+#: src/preferences.py:396
 msgid "Backing up…"
 msgstr ""
 
-#: src/preferences.py:384 src/preferences.py:663
+#: src/preferences.py:398 src/preferences.py:694
 #, python-format
 msgid "Failed: %s"
 msgstr ""
 
-#: src/preferences.py:390 src/preferences.py:414 src/preferences.py:673
+#: src/preferences.py:404 src/preferences.py:428 src/preferences.py:704
 msgid "Never"
 msgstr ""
 
-#: src/preferences.py:400
+#: src/preferences.py:414
 msgid "Privacy"
 msgstr ""
 
-#: src/preferences.py:404
+#: src/preferences.py:418
 msgid ""
 "Carnet asks for it when it starts, and hides its windows when it locks "
 "(Ctrl+L, after a while without use, or with the screen)."
 msgstr ""
 
-#: src/preferences.py:407
+#: src/preferences.py:421
 msgid "Lock Carnet With a Password"
 msgstr ""
 
-#: src/preferences.py:411
+#: src/preferences.py:425
 msgid "Change the Password…"
 msgstr ""
 
-#: src/preferences.py:415
+#: src/preferences.py:429
 #, python-format
 msgid "After %d minute"
 msgid_plural "After %d minutes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.py:417
+#: src/preferences.py:431
 msgid "Lock When Not Used"
 msgstr ""
 
-#: src/preferences.py:428
+#: src/preferences.py:442
 msgid "Lock With the Screen"
 msgstr ""
 
-#: src/preferences.py:429
+#: src/preferences.py:443
 msgid "When the computer’s screen locks"
 msgstr ""
 
-#: src/preferences.py:438
+#: src/preferences.py:452
+msgid "Load Map Tiles From the Internet"
+msgstr ""
+
+#: src/preferences.py:453
+msgid ""
+"From OpenStreetMap: their servers see which areas you look at. Off, the map "
+"shows only your photos, pins and tracks."
+msgstr ""
+
+#: src/preferences.py:460 src/window.py:57
+msgid "Map"
+msgstr ""
+
+#: src/preferences.py:464
 msgid "What a Password Does Not Do"
 msgstr ""
 
-#: src/preferences.py:440
+#: src/preferences.py:466
 msgid ""
 "The password keeps people who use this computer out of Carnet, but the data "
 "on the disk is not encrypted: anyone who takes the disk can read it, and so "
@@ -2262,15 +2672,15 @@ msgid ""
 "Format › Password protect volume)."
 msgstr ""
 
-#: src/preferences.py:475
+#: src/preferences.py:506
 msgid "Carnet now asks for its password"
 msgstr ""
 
-#: src/preferences.py:482
+#: src/preferences.py:513
 msgid "Synchronisation"
 msgstr ""
 
-#: src/preferences.py:486
+#: src/preferences.py:517
 msgid ""
 "Work on the same reportages from several computers: a laptop in the field, a "
 "desktop back home. Carnet writes what changes into a shared folder that a "
@@ -2279,128 +2689,124 @@ msgid ""
 "two of them, both versions are kept."
 msgstr ""
 
-#: src/preferences.py:494
+#: src/preferences.py:525
 msgid "This Computer"
 msgstr ""
 
-#: src/preferences.py:495
+#: src/preferences.py:526
 msgid "Name Shown to the Others"
 msgstr ""
 
-#: src/preferences.py:501
+#: src/preferences.py:532
 #, python-format
 msgid "Use the Computer’s Name (%s)"
 msgstr ""
 
-#: src/preferences.py:508 src/preferences.py:517
+#: src/preferences.py:539 src/preferences.py:548
 msgid "Shared Folder"
 msgstr ""
 
-#: src/preferences.py:521
+#: src/preferences.py:552
 msgid "Synchronise Automatically"
 msgstr ""
 
-#: src/preferences.py:522
+#: src/preferences.py:553
 msgid "When Carnet starts, every minute, and when it quits"
 msgstr ""
 
-#: src/preferences.py:528
+#: src/preferences.py:559
 msgid "Share the Thumbnails"
 msgstr ""
 
-#: src/preferences.py:529
+#: src/preferences.py:560
 msgid ""
 "The other computers show the media imported here before they are linked "
 "(about 50 KB each)"
 msgstr ""
 
-#: src/preferences.py:537
+#: src/preferences.py:568
 msgid "Last Synchronisation"
 msgstr ""
 
-#: src/preferences.py:541
+#: src/preferences.py:572
 msgid "Synchronise Now"
 msgstr ""
 
-#: src/preferences.py:549
+#: src/preferences.py:580
 msgid "Other Computers"
 msgstr ""
 
-#: src/preferences.py:554
+#: src/preferences.py:585
 msgid "Setting Up Syncthing"
 msgstr ""
 
-#: src/preferences.py:555
+#: src/preferences.py:586
 msgid ""
 "Syncthing copies a folder between your computers, directly, over the local "
 "network or the internet, without any account or cloud. Do this once on each "
 "computer."
 msgstr ""
 
-#: src/preferences.py:560
+#: src/preferences.py:591
 msgid "Syncthing on This Computer"
 msgstr ""
 
-#: src/preferences.py:561
+#: src/preferences.py:592
 msgid "Looking for it…"
 msgstr ""
 
-#: src/preferences.py:562
+#: src/preferences.py:593
 msgid "Open Syncthing"
 msgstr ""
 
-#: src/preferences.py:567
+#: src/preferences.py:598
 msgid "Get Syncthing"
 msgstr ""
 
-#: src/preferences.py:576
+#: src/preferences.py:607
 msgid "Install Syncthing"
 msgstr ""
 
-#: src/preferences.py:577
+#: src/preferences.py:608
 msgid ""
 "On each computer. On GNOME, the simplest is SyncThingy from Flathub, which "
 "keeps Syncthing running in the background. On Debian: sudo apt install "
 "syncthing, then start it with systemctl --user enable --now syncthing."
 msgstr ""
 
-#: src/preferences.py:581
+#: src/preferences.py:612
 msgid "Introduce the computers to each other"
 msgstr ""
 
-#: src/preferences.py:582
+#: src/preferences.py:613
 msgid ""
 "Open Syncthing (it opens in a web browser, at 127.0.0.1:8384). On one "
 "computer, Actions › Show ID gives its identity; on the other, Add Remote "
 "Device and paste it. Accept the request on the first one."
 msgstr ""
 
-#: src/preferences.py:586
+#: src/preferences.py:617
 msgid "Share a folder"
 msgstr ""
 
-#: src/preferences.py:587
+#: src/preferences.py:618
 msgid ""
 "Create an empty folder, for example “Carnet-Sync” in your home folder, then "
 "in Syncthing Add Folder with that path and, in its Sharing tab, tick the "
 "other computer. Accept it on the other computer, at the place you prefer."
 msgstr ""
 
-#: src/preferences.py:591
+#: src/preferences.py:622
 msgid "Choose it in Carnet"
 msgstr ""
 
-#: src/preferences.py:592
+#: src/preferences.py:623
 msgid ""
 "Above, on each computer, choose that folder and switch on automatic "
 "synchronisation. That is all."
 msgstr ""
 
-#: src/preferences.py:606
-msgid "Good to Know"
-msgstr ""
-
-#: src/preferences.py:608
+#: src/preferences.py:639
 msgid ""
 "Never share Carnet’s own data folder: only the folder chosen above. Photos "
 "and videos are not copied by Carnet: their descriptions, tags and people "
@@ -2409,41 +2815,41 @@ msgid ""
 "time: each one picks up what changed the next time it synchronises."
 msgstr ""
 
-#: src/preferences.py:616
+#: src/preferences.py:647
 msgid "Syncthing Website"
 msgstr ""
 
-#: src/preferences.py:661
+#: src/preferences.py:692
 msgid "Synchronising…"
 msgstr ""
 
-#: src/preferences.py:668
+#: src/preferences.py:699
 #, python-format
 msgid "%d conflict copies of notes made"
 msgstr ""
 
-#: src/preferences.py:671
+#: src/preferences.py:702
 msgid "some files have not arrived yet"
 msgstr ""
 
-#: src/preferences.py:688
+#: src/preferences.py:719
 msgid "None yet"
 msgstr ""
 
-#: src/preferences.py:689
+#: src/preferences.py:720
 msgid "They appear once they synchronised with the shared folder"
 msgstr ""
 
-#: src/preferences.py:696
+#: src/preferences.py:727
 #, python-format
 msgid "Last change sent: %s"
 msgstr ""
 
-#: src/preferences.py:715
+#: src/preferences.py:746
 msgid "Running: its settings open in your web browser"
 msgstr ""
 
-#: src/preferences.py:716
+#: src/preferences.py:747
 msgid "Not detected (not installed, or not running)"
 msgstr ""
 
@@ -2562,6 +2968,38 @@ msgstr ""
 msgid "Finished"
 msgstr ""
 
+#: src/search_dialog.py:28
+msgid "Note"
+msgstr ""
+
+#: src/search_dialog.py:29
+msgid "Agenda"
+msgstr ""
+
+#: src/search_dialog.py:29 src/window.py:59
+msgid "Budget"
+msgstr ""
+
+#: src/search_dialog.py:30 src/window.py:58
+msgid "Media"
+msgstr ""
+
+#: src/search_dialog.py:31
+msgid "Person"
+msgstr ""
+
+#: src/search_dialog.py:43
+msgid "Search Everywhere"
+msgstr ""
+
+#: src/search_dialog.py:49
+msgid "Notes, captions, people, places, budget, files…"
+msgstr ""
+
+#: src/search_dialog.py:58 src/search_dialog.py:90
+msgid "Search Every Project"
+msgstr ""
+
 #: src/searchfield.py:57
 msgid "Clear the Search"
 msgstr ""
@@ -2591,7 +3029,7 @@ msgstr ""
 
 #: src/shortcuts-dialog.ui:27
 msgctxt "shortcut window"
-msgid "Dashboard, Media, Budget, Notes, People, Files"
+msgid "Dashboard, Map, Media, Budget, Notes, People, Files"
 msgstr ""
 
 #: src/shortcuts-dialog.ui:33
@@ -2601,34 +3039,39 @@ msgstr ""
 
 #: src/shortcuts-dialog.ui:39
 msgctxt "shortcut window"
-msgid "Lock Carnet"
+msgid "Search Everywhere"
 msgstr ""
 
 #: src/shortcuts-dialog.ui:45
 msgctxt "shortcut window"
-msgid "Show Shortcuts"
+msgid "Lock Carnet"
 msgstr ""
 
 #: src/shortcuts-dialog.ui:51
 msgctxt "shortcut window"
+msgid "Show Shortcuts"
+msgstr ""
+
+#: src/shortcuts-dialog.ui:57
+msgctxt "shortcut window"
 msgid "Quit"
 msgstr ""
 
-#: src/sync.py:142
+#: src/sync.py:144
 msgid "No shared folder chosen"
 msgstr ""
 
-#: src/sync.py:145
+#: src/sync.py:147
 #, python-format
 msgid "The shared folder is missing: %s"
 msgstr ""
 
-#: src/sync.py:150
+#: src/sync.py:152
 msgid ""
 "The shared folder must not hold Carnet’s own data folder, nor be inside it"
 msgstr ""
 
-#: src/sync.py:737
+#: src/sync.py:752
 #, python-format
 msgid "%(title)s (conflict, %(device)s)"
 msgstr ""
@@ -2642,19 +3085,11 @@ msgstr ""
 msgid "For example: %s"
 msgstr ""
 
-#: src/window.py:51
+#: src/window.py:55
 msgid "Dashboard"
 msgstr ""
 
-#: src/window.py:53
-msgid "Media"
-msgstr ""
-
-#: src/window.py:54
-msgid "Budget"
-msgstr ""
-
-#: src/window.py:151
+#: src/window.py:196
 #, python-format
 msgid "“%s” was deleted on another computer"
 msgstr ""
@@ -2663,10 +3098,14 @@ msgstr ""
 msgid "All Projects"
 msgstr ""
 
-#: src/window.ui:72
+#: src/window.ui:79
 msgid "_Edit Project…"
 msgstr ""
 
-#: src/window.ui:76
+#: src/window.ui:83
 msgid "_All Projects"
+msgstr ""
+
+#: src/window.ui:89
+msgid "_Border Mode…"
 msgstr ""

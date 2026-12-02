@@ -16,6 +16,7 @@ from gettext import gettext as _
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 from .backup import BackupError, export_backup, import_backup
+from .border import choose_vault
 from .covers import CoverArt, set_avatar_cover
 from .dates import format_period, year_span
 from .db import Project
@@ -117,6 +118,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
             tooltip_text=_('Import a Backup…')))
 
         menu = Gio.Menu()
+        menu.append(_('Open a _Border Vault…'), 'win.open-vault')
         menu.append(_('_Preferences'), 'app.preferences')
         menu.append(_('_Keyboard Shortcuts'), 'app.shortcuts')
         menu.append(_('_About Carnet'), 'app.about')
@@ -126,6 +128,9 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         header.pack_end(Gtk.Button(
             icon_name='preferences-system-symbolic',
             action_name='app.preferences', tooltip_text=_('Preferences')))
+        header.pack_end(Gtk.Button(
+            icon_name='system-search-symbolic', action_name='app.search',
+            tooltip_text=_('Search Everywhere (Ctrl+Shift+F)')))
 
         grid_button = Gtk.ToggleButton(icon_name='view-grid-symbolic',
                                        tooltip_text=_('Grid View'))
@@ -213,6 +218,8 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
     def _install_actions(self) -> None:
         self._add_action('export-all', None, lambda *args: self._export(None))
         self._add_action('import', None, lambda *args: self._import())
+        self._add_action('open-vault', None,
+                         lambda *args: choose_vault(self, self._vault_opened))
         self._add_action('focus-search', None,
                          lambda *args: self.search.focus_text())
         self._add_action('edit-project', 'i', self._on_edit)
@@ -539,6 +546,12 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
             self.toast(_('Project deleted'))
 
     # -- backup export and import -----------------------------------------
+
+    def _vault_opened(self, project_uuid: str) -> None:
+        self.refresh()
+        project = self.db.find_project_by_uuid(project_uuid)
+        self.toast(_('“%s” is back') % project.title if project
+                   else _('Project brought back'))
 
     def toast(self, message: str) -> None:
         self.toast_overlay.add_toast(Adw.Toast(title=message))

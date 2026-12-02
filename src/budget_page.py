@@ -366,6 +366,9 @@ class BudgetPage(Gtk.Stack):
                           % ', '.join(sorted(found)))
         return GLib.SOURCE_REMOVE
 
+    def open_line(self, line: Transaction) -> None:
+        self._open_dialog(line, line.kind)
+
     def edit_rates(self) -> None:
         codes = [t.currency for t in self._all_totals]
         RatesDialog(self.reference, codes, self.rates,

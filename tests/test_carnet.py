@@ -976,4 +976,124 @@ with wave.open(str(take), 'wb') as out:
 wave_thumb = thumbnails.make_thumbnail(take, 'audio', thumbs, 'take')
 ok(wave_thumb is not None and Gdk.Texture.new_from_filename(str(wave_thumb)).get_width() == thumbnails.WAVE_WIDTH, 'a sound gets its waveform as thumbnail')
 ok(thumbnails.make_thumbnail(png, 'audio', thumbs, 'notsound') is None, 'not a sound: no waveform, no crash')
+
+# colour labels, rejects and darktable's sidecars
+dt_raw = xdir / 'DSC_0100.NEF'; dt_raw.write_bytes(b'raw')
+xmp.write(dt_raw, xmp.Fields(rating=-1, label='green', tags=['x']))
+for side in (xdir / 'DSC_0100.xmp', xdir / 'DSC_0100.NEF.xmp'):
+    got_side = xmp.read_sidecar(side)
+    ok(got_side.rating == -1 and got_side.label == 'green' and 'darktable:colorlabels' in side.read_text() and '<rdf:li>2</rdf:li>' in side.read_text() and 'Green' in side.read_text(), f'{side.name}: reject, Lightroom label and darktable label')
+xmp.write(xdir / 'DSC_0101.NEF', xmp.Fields(label='red'), style=xmp.ADOBE)
+ok((xdir / 'DSC_0101.xmp').exists() and not (xdir / 'DSC_0101.NEF.xmp').exists(), 'Adobe sidecars only, when chosen')
+lm = Media(None, mp.id, 'photo', 'P/l.jpg', 'l.jpg', 1, 'l|1', rating=-1, label='purple')
+mdb.save_media(lm)
+ok([(m.rating, m.label) for m in mdb.media(mp.id) if m.uuid == lm.uuid] == [(-1, 'purple')] and xmp.fields_for(lm, 'P', {}).label == 'purple', 'labels and rejects stored')
+backup.export_backup(mdb, tmp / 'labels.zip')
+lab = Database(tmp / 'labels' / 'carnet.db'); backup.import_backup(lab, tmp / 'labels.zip')
+ok([(m.rating, m.label) for m in lab.media(lab.find_project_by_uuid(mp.uuid).id) if m.uuid == lm.uuid] == [(-1, 'purple')], 'labels and rejects in backups')
+
+# search everywhere
+from carnet.search_index import SearchIndex
+six = SearchIndex(mdb)
+mdb.save_note(Note(None, mp.id, '2026-12-02', 'Orpailleurs', 'Les **orpailleurs** de Tchibarakaten', body_format='markdown'))
+hits = six.search('orpa tchib')
+ok([h.kind for h in hits] == ['note'] and hits[0].project_title == 'Sahel' and '\x02' in hits[0].snippet, 'search: every word, start of words, project and snippet')
+ok(six.search('ORPAILLEURS')[0].kind == 'note' and six.search('Tchîbàrakaten') and six.search('   ') == [] and six.search('"') == [], 'search ignores case and accents; empty searches')
+mdb.save_note(Note(None, mp.id, None, 'Garimpeiros', 'au Brésil'))
+ok(six.search('garimp')[0].title == 'Garimpeiros', 'the index follows new records')
+ok({h.kind for h in six.search('amadou')} >= {'person'} and six.search('mine')[0].kind in ('media', 'note'), 'people and media are searched too')
+
+# GPS tracks and locating photos
+from carnet import geo
+gpx = Path(tempfile.mkdtemp()) / 'route.gpx'
+gpx.write_text("""<?xml version="1.0"?>
+<gpx version="1.1" creator="phone" xmlns="http://www.topografix.com/GPX/1/1">
+ <metadata><name>Niamey-Agadez</name></metadata>
+ <wpt lat="16.9742" lon="7.9865"><name>Agadez</name></wpt>
+ <trk><trkseg>
+  <trkpt lat="13.5000" lon="2.1000"><time>2026-12-02T08:00:00Z</time></trkpt>
+  <trkpt lat="13.6000" lon="2.2000"><time>2026-12-02T08:10:00Z</time></trkpt>
+  <trkpt lat="14.0000" lon="3.0000"><time>2026-12-02T10:00:00Z</time></trkpt>
+  <trkpt lat="999" lon="1"><time>2026-12-02T10:05:00Z</time></trkpt>
+ </trkseg></trk>
+</gpx>""")
+track = geo.read_gpx(gpx)
+ok(track.name == 'Niamey-Agadez' and len(track.points) == 3 and track.waypoints == [('Agadez', 16.9742, 7.9865)], 'GPX read: points, name, waypoints, bad points dropped')
+for bad in ('<html/>', 'not xml'):
+    bad_file = gpx.with_name('bad.gpx'); bad_file.write_text(bad)
+    try:
+        geo.read_gpx(bad_file); ok(False, 'bad gpx')
+    except ValueError:
+        pass
+ok(True, 'not GPX files refused')
+photos = [('a', '2026-12-02T09:05:00'), ('b', '2026-12-02T09:09:00'), ('c', '2026-12-02T12:00:00'), ('d', 'junk')]
+found = geo.locate(photos, [track], 60)          # camera on UTC+1 (Niger)
+ok(found['a'] == (13.55, 2.15) and set(found) == {'a', 'b'}, f'photos placed between two points of the track, by the camera’s time zone ({found})')
+ok(geo.locate([('x', '2026-12-02T09:20:00')], [track], 60, clock_error_minutes=15) == {'x': (13.55, 2.15)}, 'a camera clock ahead is corrected')
+ok(geo.locate([('y', '2026-12-02T10:30:00')], [track], 60) == {} and geo.locate([('z', '2026-12-02T11:08:00')], [track], 60) == {'z': (14.0, 3.0)}, 'beyond ten minutes from the track: not placed')
+ok(geo.xmp_coordinate(13.512, 'N', 'S') == '13,30.720000N' and geo.xmp_coordinate(-2.25, 'E', 'W') == '2,15.000000W', 'XMP GPS coordinates')
+ok(geo.bounds([(1, 2), (3, -4)]) == (1, -4, 3, 2) and geo.bounds([]) is None and 2 <= geo.zoom_for((13, 2, 14, 3), 800, 600) <= 16, 'map bounds and zoom')
+gps_raw = xdir / 'DSC_0200.NEF'; gps_raw.write_bytes(b'raw')
+xmp.write(gps_raw, xmp.Fields(latitude=13.512, longitude=-2.25))
+back_gps = xmp.read_sidecar(xdir / 'DSC_0200.xmp')
+ok((back_gps.latitude, back_gps.longitude) == (13.512, -2.25), 'GPS positions written into the XMP files')
+
+# pins: stored, synchronised, backed up
+from carnet.db import Pin
+pin = mdb.save_pin(Pin(None, mp.id, 13.51, 2.11, 'Gare routière', 'départ des camions'))
+ok([p.title for p in mdb.pins(mp.id)] == ['Gare routière'], 'pins stored')
+backup.export_backup(mdb, tmp / 'pins.zip')
+pins2 = Database(tmp / 'pins2' / 'carnet.db'); backup.import_backup(pins2, tmp / 'pins.zip')
+ok([(p.title, p.latitude) for p in pins2.pins(pins2.find_project_by_uuid(mp.uuid).id)] == [('Gare routière', 13.51)], 'pins in backups')
+pin_shared = Path(tempfile.mkdtemp()); pins3 = Database(tmp / 'pins3' / 'carnet.db')
+sync.synchronize(mdb, pin_shared); sync.synchronize(pins3, pin_shared)
+p3 = pins3.find_project_by_uuid(mp.uuid)
+ok([p.notes for p in pins3.pins(p3.id)] == ['départ des camions'], 'pins synchronised')
+mdb.delete_pin(pin.id); sync.synchronize(mdb, pin_shared); sync.synchronize(pins3, pin_shared)
+ok(pins3.pins(p3.id) == [], 'a removed pin disappears elsewhere')
+
+# border mode: the encrypted vault
+from carnet import vault
+vdir = Path(tempfile.mkdtemp())
+(vdir / 'm' / 'Photos').mkdir(parents=True)
+(vdir / 'm' / 'Photos' / 'a.NEF').write_bytes(os.urandom(2_500_000))
+(vdir / 'm' / 'Photos' / 'a.xmp').write_text('<x/>')
+(vdir / 'backup.zip').write_bytes(b'PK backup of the project')
+content = vault.VaultContent('puuid', vdir / 'backup.zip', '/media/x', vault.media_files(vdir / 'm', ['Photos/a.NEF', 'gone.NEF']))
+ok([name for _p, name in content.files] == ['Photos/a.NEF', 'Photos/a.xmp'], 'media files with their XMP, missing ones skipped')
+vfile = vdir / 'v.carnetvault'
+try:
+    vault.write_vault(vfile, 'short', content); ok(False, 'short passphrase')
+except vault.VaultError:
+    ok(not vfile.exists(), 'too short a passphrase is refused')
+manifest = vault.write_vault(vfile, 'a long passphrase', content)
+raw = vfile.read_bytes()
+ok(raw.startswith(vault.MAGIC) and b'backup of the project' not in raw and b'Photos' not in raw and b'puuid' not in raw, 'nothing readable in the vault')
+ok(not list(vdir.glob('.*.part')), 'no part file left')
+for label, data in (('tampered', raw[:100_000] + bytes([raw[100_000] ^ 1]) + raw[100_001:]), ('cut short', raw[:len(raw) // 2]), ('extended', raw + b'x'), ('foreign', b'hello' * 20)):
+    bad = vdir / f'{label}.carnetvault'; bad.write_bytes(data)
+    try:
+        vault.check_vault(bad, 'a long passphrase', manifest); ok(False, label)
+    except vault.VaultError:
+        pass
+ok(True, 'tampered, cut short, extended or foreign vaults are refused')
+try:
+    vault.check_vault(vfile, 'another passphrase', manifest); ok(False, 'wrong passphrase')
+except vault.VaultError:
+    ok(True, 'wrong passphrase refused')
+restored_dir = vdir / 'back'
+got_manifest = vault.open_vault(vfile, 'a long passphrase', vdir / 'p.zip', lambda m: restored_dir)
+ok(got_manifest['project'] == 'puuid' and (vdir / 'p.zip').read_bytes() == b'PK backup of the project' and (restored_dir / 'Photos' / 'a.NEF').read_bytes() == (vdir / 'm' / 'Photos' / 'a.NEF').read_bytes() and (restored_dir / 'Photos' / 'a.xmp').exists(), 'the vault gives everything back')
+
+# a project put away is removed here only, and synchronisation leaves it
+hide_a = Database(tmp / 'hide_a' / 'carnet.db'); hide_b = Database(tmp / 'hide_b' / 'carnet.db')
+hp_ = hide_a.save_project(Project(None, 'Sources sensibles'))
+hide_shared = Path(tempfile.mkdtemp())
+sync.synchronize(hide_a, hide_shared); sync.synchronize(hide_b, hide_shared)
+hide_a.set_hidden(hp_.uuid, True); hide_a.delete_project(hp_.id, remember=False)
+ok(hide_a.deleted_at(hp_.uuid) == '' and hp_.uuid in hide_a.hidden_projects(), 'put away: no deletion sent to the others')
+sync.synchronize(hide_a, hide_shared); sync.synchronize(hide_b, hide_shared); sync.synchronize(hide_a, hide_shared)
+ok(hide_a.find_project_by_uuid(hp_.uuid) is None and hide_b.find_project_by_uuid(hp_.uuid) is not None, 'the other computer keeps it, synchronisation does not bring it back here')
+hide_a.set_hidden(hp_.uuid, False)
+ok(hp_.uuid not in hide_a.hidden_projects(), 'brought back: no longer hidden')
 print('ALL OK')

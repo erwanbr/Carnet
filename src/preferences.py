@@ -28,6 +28,7 @@ from .sync import (SyncError, check_folder, device_id, device_name,
 from .lock_window import DELAYS, PasswordDialog
 from .opening import (ASK, KINDS, applications, default_application,
                       sandboxed)
+from .xmp import ADOBE, BOTH, DARKTABLE
 from .opening import kind_title as open_kind_title
 from .widgets import mark_invalid, template_preview
 
@@ -199,6 +200,19 @@ class PreferencesDialog(Adw.PreferencesDialog):
             row.connect('notify::active', lambda r, _p, k=key: (
                 self.db.set_setting(k, '1' if r.get_active() else '0')))
             author.add(row)
+        styles = (BOTH, ADOBE, DARKTABLE)
+        style_row = Adw.ComboRow(
+            title=_('XMP Files Beside RAW Files'),
+            subtitle=_('Lightroom, Capture One, Photo Mechanic read '
+                       'DSC_0042.xmp; darktable reads DSC_0042.NEF.xmp'),
+            model=Gtk.StringList.new([_('Both'), _('Adobe (DSC_0042.xmp)'),
+                                      _('darktable (DSC_0042.NEF.xmp)')]))
+        current = self.db.get_setting('sidecar_style', BOTH)
+        style_row.set_selected(styles.index(current) if current in styles
+                               else 0)
+        style_row.connect('notify::selected', lambda r, _p: (
+            self.db.set_setting('sidecar_style', styles[r.get_selected()])))
+        author.add(style_row)
         page.add(author)
         page.add(self._open_with_group())
         return page
@@ -434,6 +448,18 @@ class PreferencesDialog(Adw.PreferencesDialog):
                                 '1' if r.get_active() else '0')))
         group.add(self.screen_row)
         page.add(group)
+        tiles = Adw.SwitchRow(
+            title=_('Load Map Tiles From the Internet'),
+            subtitle=_('From OpenStreetMap: their servers see which areas '
+                       'you look at. Off, the map shows only your photos, '
+                       'pins and tracks.'))
+        tiles.set_active(self.db.get_setting('map_tiles', '1') == '1')
+        tiles.connect('notify::active', lambda r, _p: (
+            self.db.set_setting('map_tiles', '1' if r.get_active()
+                                else '0'), self._refresh_maps()))
+        map_group = Adw.PreferencesGroup(title=_('Map'))
+        map_group.add(tiles)
+        page.add(map_group)
         page.add(Adw.PreferencesGroup(
             title=_('What a Password Does Not Do'),
             description=_(
@@ -448,6 +474,11 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 'Password protect volume).')))
         self._show_lock()
         return page
+
+    def _refresh_maps(self) -> None:
+        for window in self.app.get_windows():
+            if hasattr(window, 'map') and hasattr(window.map, 'refresh'):
+                window.map.refresh()
 
     def _show_lock(self) -> None:
         enabled = self.app.guard.enabled

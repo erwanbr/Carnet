@@ -333,6 +333,12 @@ class DashboardPage(Gtk.ScrolledWindow):
         self._reload_agenda()
         return GLib.SOURCE_REMOVE
 
+    def show_item(self, item: AgendaItem) -> None:
+        """Show an event or task (from the global search)."""
+        if item.day:
+            self.calendar.select(date.fromisoformat(item.day))
+        self._open_dialog(item, item.kind)
+
     def _open_dialog(self, item: AgendaItem | None, kind: str) -> None:
         AgendaDialog(self.project.id, kind, self.calendar.selected,
                      self._save_item, self._delete_item,
