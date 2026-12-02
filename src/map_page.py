@@ -44,11 +44,17 @@ def tracks_folder() -> str:
 
 
 class MapPage(Gtk.Box):
-    """The map, and beside it the pins and tracks of the project."""
+    """The map, and beside it the pins and tracks of the project.
 
-    def __init__(self, window, **kwargs):
-        super().__init__(**kwargs)
+    `compact`: the card of the dashboard, a small toolbar above the map
+    and a button opening the whole map in its own window.
+    """
+
+    def __init__(self, window, compact: bool = False, **kwargs):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL if compact
+                         else Gtk.Orientation.HORIZONTAL, **kwargs)
         self.window = window
+        self.compact = compact
         self._adding = False
         self._fitted = False
         self._tracks: list[tuple[object, geo.Track]] = []
@@ -70,29 +76,59 @@ class MapPage(Gtk.Box):
             title=_('Map tiles are switched off (Preferences › Privacy)'))
 
         # The side: what is on the map, and what can be added.
-        self.add_pin = Gtk.ToggleButton(
-            child=Adw.ButtonContent(icon_name='mark-location-symbolic',
-                                    label=_('Add a Pin')),
-            tooltip_text=_('Then click on the map'))
+        def button(icon: str, label: str, tip: str = '',
+                   toggle: bool = False) -> Gtk.Button:
+            kind = Gtk.ToggleButton if toggle else Gtk.Button
+            if compact:
+                return kind(icon_name=icon, tooltip_text=tip or label,
+                            css_classes=['flat'])
+            return kind(child=Adw.ButtonContent(icon_name=icon, label=label),
+                        tooltip_text=tip or None)
+
+        self.add_pin = button('mark-location-symbolic', _('Add a Pin'),
+                              _('Add a Pin, then click on the map'), True)
         self.add_pin.connect('toggled', self._on_add_toggled)
-        import_track = Gtk.Button(
-            child=Adw.ButtonContent(icon_name='document-open-symbolic',
-                                    label=_('Import a GPS Track…')))
+        import_track = button('document-open-symbolic',
+                              _('Import a GPS Track…'))
         import_track.connect('clicked', lambda _b: self._choose_gpx())
-        self.locate = Gtk.Button(
-            child=Adw.ButtonContent(icon_name='find-location-symbolic',
-                                    label=_('Locate the Media…')),
-            tooltip_text=_('Place the photos, videos and sounds recorded '
-                           'without GPS, with the tracks of the phone, and '
-                           'write their position into the files'))
+        self.locate = button(
+            'find-location-symbolic', _('Locate the Media…'),
+            _('Place the photos, videos and sounds recorded without GPS, '
+              'with the tracks of the phone, and write their position into '
+              'the files'))
         self.locate.connect('clicked', lambda _b: self._locate_dialog())
-        buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        for widget in (self.add_pin, import_track, self.locate):
-            buttons.append(widget)
         self.summary = Gtk.Label(xalign=0, wrap=True,
                                  css_classes=['dim-label', 'caption'])
         self.lists = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                              spacing=12)
+        if compact:
+            expand = Gtk.Button(icon_name='view-fullscreen-symbolic',
+                                tooltip_text=_('The Whole Map'),
+                                css_classes=['flat'])
+            expand.connect('clicked', lambda _b: self._expand())
+            bar = Gtk.Box(spacing=2, margin_start=12, margin_end=6,
+                          margin_top=6, margin_bottom=6)
+            titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                             hexpand=True, valign=Gtk.Align.CENTER)
+            titles.append(Gtk.Label(label=_('Map'), xalign=0,
+                                    css_classes=['heading']))
+            self.summary.set_wrap(False)
+            self.summary.set_ellipsize(Pango.EllipsizeMode.END)
+            titles.append(self.summary)
+            bar.append(titles)
+            for widget in (self.add_pin, import_track, self.locate, expand):
+                bar.append(widget)
+            self.map.set_size_request(-1, 280)
+            self.map.set_vexpand(True)
+            self.append(bar)
+            self.append(self.offline)
+            self.append(self.map)
+            self.connect('map', lambda _w: self._fit_once())
+            self.refresh()
+            return
+        buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        for widget in (self.add_pin, import_track, self.locate):
+            buttons.append(widget)
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
                        margin_top=18, margin_bottom=18, margin_start=18,
                        margin_end=18)
@@ -285,6 +321,11 @@ class MapPage(Gtk.Box):
     def _show_photo(self, uuid: str) -> None:
         self.window.stack.set_visible_child_name('media')
         self.window.media.select_uuid(uuid)
+        self.window.present()
+
+    def _expand(self) -> None:
+        """The whole map, with its pins and tracks, in a window."""
+        MapWindow(self.window).present()
 
     # -- pins -----------------------------------------------------------
 
@@ -474,3 +515,22 @@ def _utc(minutes: int) -> str:
     sign = '+' if minutes >= 0 else '−'
     hours, rest = divmod(abs(minutes), 60)
     return f'UTC {sign}{hours}' + (f':{rest:02d}' if rest else '')
+
+
+class MapWindow(Adw.Window):
+    """The project's map, large, beside its pins and tracks."""
+
+    def __init__(self, window):
+        super().__init__(application=window.get_application(),
+                         transient_for=window, modal=False,
+                         default_width=1100, default_height=760,
+                         title=_('Map of %s') % window.project.title)
+        self.window = window
+        self.page = MapPage(window, vexpand=True)
+        view = Adw.ToolbarView(content=self.page)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_content(view)
+        window.get_application().guard.watch(self)
+        # What changed here shows on the dashboard's map.
+        self.connect('close-request', lambda _w: (
+            window.dashboard.map.refresh(), False)[1])

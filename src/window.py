@@ -22,7 +22,6 @@ from .dashboard import DashboardPage
 from .db import (AgendaItem, Database, Media, Note, Project, StoredFile,
                  Transaction)
 from .files_page import FilesPage
-from .map_page import MapPage
 from .media_page import MediaPage
 from .notes_page import NotesPage
 from .people_page import PeoplePage
@@ -51,19 +50,19 @@ class CarnetWindow(Adw.ApplicationWindow):
         if getattr(app, 'activity', None) is not None:
             self.header_bar.pack_end(ActivityButton(app.activity))
 
-        self.dashboard = DashboardPage(self)
         self.budget = BudgetPage(self)
         self.notes = NotesPage(self)
         self.files = FilesPage(self)
         self.media = MediaPage(self)
         self.people = PeoplePage(self)
-        self.map = MapPage(self)
+        # After the media: its map shows them.
+        self.dashboard = DashboardPage(self)
+        self.map = self.dashboard.map
         self.cloud = CloudPage(self)
         self.export = ExportPage(self)
         pages = (
             (self.dashboard, 'dashboard', _('Dashboard'),
              'view-grid-symbolic'),
-            (self.map, 'map', _('Map'), 'mark-location-symbolic'),
             (self.media, 'media', _('Media'), 'camera-photo-symbolic'),
             (self.budget, 'budget', _('Budget'), 'carnet-wallet-symbolic'),
             (self.notes, 'notes', _('Notes'), 'document-edit-symbolic'),

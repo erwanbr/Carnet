@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-02 23:43+0100\n"
+"POT-Creation-Date: 2026-12-02 23:50+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -306,7 +306,7 @@ msgid "Currency"
 msgstr ""
 
 #: src/budget.py:178 src/budget.py:356 src/budget_page.py:477
-#: src/map_page.py:390 src/people_page.py:167 src/window.py:69
+#: src/map_page.py:431 src/people_page.py:167 src/window.py:68
 msgid "Notes"
 msgstr ""
 
@@ -498,7 +498,7 @@ msgstr ""
 msgid "Description"
 msgstr ""
 
-#: src/budget_page.py:476 src/dashboard.py:387 src/dashboard.py:419
+#: src/budget_page.py:476 src/dashboard.py:392 src/dashboard.py:424
 msgid "Day"
 msgstr ""
 
@@ -598,7 +598,7 @@ msgstr ""
 msgid "Next Month"
 msgstr ""
 
-#: src/calendar_view.py:61 src/dashboard.py:222 src/datepicker.py:36
+#: src/calendar_view.py:61 src/dashboard.py:227 src/datepicker.py:36
 msgid "Today"
 msgstr ""
 
@@ -883,7 +883,7 @@ msgstr ""
 msgid "Add a Server"
 msgstr ""
 
-#: src/cloud_prefs.py:89 src/files_page.py:454 src/map_page.py:389
+#: src/cloud_prefs.py:89 src/files_page.py:454 src/map_page.py:430
 #: src/people_page.py:164
 msgid "Name"
 msgstr ""
@@ -948,7 +948,7 @@ msgstr ""
 msgid "Connecting…"
 msgstr ""
 
-#: src/cloud_prefs.py:210 src/window.py:72
+#: src/cloud_prefs.py:210 src/window.py:71
 msgid "Cloud"
 msgstr ""
 
@@ -1094,115 +1094,115 @@ msgstr ""
 msgid "%(done)s of %(total)s"
 msgstr ""
 
-#: src/dashboard.py:34
+#: src/dashboard.py:35
 msgid "All day"
 msgstr ""
 
-#: src/dashboard.py:131
+#: src/dashboard.py:136
 msgid "No dates yet"
 msgstr ""
 
-#: src/dashboard.py:153
+#: src/dashboard.py:158
 msgid "What is this project about?"
 msgstr ""
 
-#: src/dashboard.py:159 src/export_page.py:313 src/window.py:70
+#: src/dashboard.py:164 src/export_page.py:313 src/window.py:69
 msgid "People"
 msgstr ""
 
-#: src/dashboard.py:166
+#: src/dashboard.py:171
 msgid "Edit Project…"
 msgstr ""
 
-#: src/dashboard.py:227 src/notes_page.py:235
+#: src/dashboard.py:232 src/notes_page.py:235
 #, python-format
 msgid "Day %d of the reportage"
 msgstr ""
 
-#: src/dashboard.py:238 src/dashboard.py:376
+#: src/dashboard.py:243 src/dashboard.py:381
 msgid "New Event"
 msgstr ""
 
-#: src/dashboard.py:244 src/dashboard.py:376
+#: src/dashboard.py:249 src/dashboard.py:381
 msgid "New Task"
 msgstr ""
 
-#: src/dashboard.py:258
+#: src/dashboard.py:263
 msgid "Nothing planned for this day."
 msgstr ""
 
-#: src/dashboard.py:270
+#: src/dashboard.py:275
 msgid "To Do"
 msgstr ""
 
-#: src/dashboard.py:275
+#: src/dashboard.py:280
 #, python-format
 msgid "%d task done"
 msgid_plural "%d tasks done"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:285
+#: src/dashboard.py:290
 msgid "Coming Up"
 msgstr ""
 
-#: src/dashboard.py:303
+#: src/dashboard.py:308
 msgid "Done"
 msgstr ""
 
-#: src/dashboard.py:320
+#: src/dashboard.py:325
 msgid "Overdue"
 msgstr ""
 
-#: src/dashboard.py:359
+#: src/dashboard.py:364
 msgid "Event deleted"
 msgstr ""
 
-#: src/dashboard.py:360
+#: src/dashboard.py:365
 msgid "Task deleted"
 msgstr ""
 
-#: src/dashboard.py:374
+#: src/dashboard.py:379
 msgid "Edit Event"
 msgstr ""
 
-#: src/dashboard.py:374
+#: src/dashboard.py:379
 msgid "Edit Task"
 msgstr ""
 
-#: src/dashboard.py:381 src/media.py:537
+#: src/dashboard.py:386 src/media.py:537
 msgid "Event"
 msgstr ""
 
-#: src/dashboard.py:382
+#: src/dashboard.py:387
 msgid "Task"
 msgstr ""
 
-#: src/dashboard.py:386 src/notes_page.py:99 src/project_dialog.py:67
+#: src/dashboard.py:391 src/notes_page.py:99 src/project_dialog.py:67
 msgid "Title"
 msgstr ""
 
-#: src/dashboard.py:388
+#: src/dashboard.py:393
 msgid "Start time (e.g. 9:30)"
 msgstr ""
 
-#: src/dashboard.py:389
+#: src/dashboard.py:394
 msgid "End time"
 msgstr ""
 
-#: src/dashboard.py:390 src/export_page.py:312 src/media_page.py:1105
+#: src/dashboard.py:395 src/export_page.py:312 src/media_page.py:1105
 msgid "Place"
 msgstr ""
 
-#: src/dashboard.py:391 src/media_page.py:1015
+#: src/dashboard.py:396 src/media_page.py:1015
 msgid "Details"
 msgstr ""
 
-#: src/dashboard.py:419
+#: src/dashboard.py:424
 msgid "Due"
 msgstr ""
 
-#: src/dashboard.py:448
+#: src/dashboard.py:453
 msgid "An event needs a day"
 msgstr ""
 
@@ -1531,7 +1531,7 @@ msgstr ""
 msgid "Contracts, accreditations, tickets, maps… Drop files here or add them."
 msgstr ""
 
-#: src/files_page.py:144 src/files_page.py:148 src/window.py:71
+#: src/files_page.py:144 src/files_page.py:148 src/window.py:70
 msgid "Files"
 msgstr ""
 
@@ -2205,162 +2205,175 @@ msgstr ""
 msgid "Imported: %(created)d new, %(updated)d updated, %(skipped)d unchanged"
 msgstr ""
 
-#: src/map_page.py:43 src/map_page.py:233
+#: src/map_page.py:43 src/map_page.py:269
 msgid "GPS Tracks"
 msgstr ""
 
-#: src/map_page.py:70
+#: src/map_page.py:76
 msgid "Map tiles are switched off (Preferences › Privacy)"
 msgstr ""
 
-#: src/map_page.py:75
+#: src/map_page.py:88
 msgid "Add a Pin"
 msgstr ""
 
-#: src/map_page.py:76
-msgid "Then click on the map"
+#: src/map_page.py:89
+msgid "Add a Pin, then click on the map"
 msgstr ""
 
-#: src/map_page.py:80
+#: src/map_page.py:92
 msgid "Import a GPS Track…"
 msgstr ""
 
-#: src/map_page.py:84
+#: src/map_page.py:95
 msgid "Locate the Media…"
 msgstr ""
 
-#: src/map_page.py:85
+#: src/map_page.py:96
 msgid ""
 "Place the photos, videos and sounds recorded without GPS, with the tracks of "
 "the phone, and write their position into the files"
 msgstr ""
 
-#: src/map_page.py:133
+#: src/map_page.py:106
+msgid "The Whole Map"
+msgstr ""
+
+#: src/map_page.py:113 src/preferences.py:839
+msgid "Map"
+msgstr ""
+
+#: src/map_page.py:169
 #, python-format
 msgid "%d located media"
 msgid_plural "%d located media"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:134
+#: src/map_page.py:170
 #, python-format
 msgid "%d pin"
 msgid_plural "%d pins"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:136
+#: src/map_page.py:172
 #, python-format
 msgid "%d track"
 msgid_plural "%d tracks"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:221
+#: src/map_page.py:257
 msgid "Pins"
 msgstr ""
 
-#: src/map_page.py:225 src/map_page.py:385
+#: src/map_page.py:261 src/map_page.py:426
 msgid "Pin"
 msgstr ""
 
-#: src/map_page.py:238
+#: src/map_page.py:274
 #, python-format
 msgid "%d point"
 msgid_plural "%d points"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:316
+#: src/map_page.py:357
 msgid "Pin removed"
 msgstr ""
 
-#: src/map_page.py:321
+#: src/map_page.py:362
 msgid "GPS Tracks (GPX)"
 msgstr ""
 
-#: src/map_page.py:324
+#: src/map_page.py:365
 msgid "Import a GPS Track"
 msgstr ""
 
-#: src/map_page.py:341
+#: src/map_page.py:382
 msgid "This is not a GPS track (GPX)"
 msgstr ""
 
-#: src/map_page.py:345
+#: src/map_page.py:386
 msgid "GPS"
 msgstr ""
 
-#: src/map_page.py:348
+#: src/map_page.py:389
 msgid "The track could not be copied"
 msgstr ""
 
-#: src/map_page.py:355
+#: src/map_page.py:396
 #, python-format
 msgid "Track imported: %d point"
 msgid_plural "Track imported: %d points"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:374
+#: src/map_page.py:415
 #, python-format
 msgid "%d media located and written"
 msgid_plural "%d media located and written"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:385
+#: src/map_page.py:426
 msgid "New Pin"
 msgstr ""
 
-#: src/map_page.py:413
+#: src/map_page.py:454
 msgid "Locate the Media"
 msgstr ""
 
-#: src/map_page.py:415
+#: src/map_page.py:456
 msgid "Locate"
 msgstr ""
 
-#: src/map_page.py:423
+#: src/map_page.py:464
 msgid "Camera Time Zone"
 msgstr ""
 
-#: src/map_page.py:424
+#: src/map_page.py:465
 msgid "The time its clock was set to"
 msgstr ""
 
-#: src/map_page.py:429
+#: src/map_page.py:470
 msgid "Camera Clock Ahead By (Minutes)"
 msgstr ""
 
-#: src/map_page.py:430
+#: src/map_page.py:471
 msgid "Negative if it was late"
 msgstr ""
 
-#: src/map_page.py:432
+#: src/map_page.py:473
 msgid "Also Media Already Located"
 msgstr ""
 
-#: src/map_page.py:433
+#: src/map_page.py:474
 msgid "By their own GPS, or before"
 msgstr ""
 
-#: src/map_page.py:435
+#: src/map_page.py:476
 msgid ""
 "Each photo, video and sound is placed where the phone was when it was "
 "recorded (within ten minutes), and its position is written into its file "
 "(XMP), for Lightroom, darktable and the agencies."
 msgstr ""
 
-#: src/map_page.py:463
+#: src/map_page.py:504
 #, python-format
 msgid "%d media will be located"
 msgid_plural "%d media will be located"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:465
+#: src/map_page.py:506
 msgid "Nothing was recorded while the tracks were: check the time zone."
+msgstr ""
+
+#: src/map_page.py:527
+#, python-format
+msgid "Map of %s"
 msgstr ""
 
 #: src/media.py:52
@@ -3489,10 +3502,6 @@ msgid ""
 "shows only your photos, pins and tracks."
 msgstr ""
 
-#: src/preferences.py:839 src/window.py:66
-msgid "Map"
-msgstr ""
-
 #: src/preferences.py:843
 msgid "What a Password Does Not Do"
 msgstr ""
@@ -3808,11 +3817,11 @@ msgstr ""
 msgid "Agenda"
 msgstr ""
 
-#: src/search_dialog.py:29 src/window.py:68
+#: src/search_dialog.py:29 src/window.py:67
 msgid "Budget"
 msgstr ""
 
-#: src/search_dialog.py:30 src/window.py:67
+#: src/search_dialog.py:30 src/window.py:66
 msgid "Media"
 msgstr ""
 
@@ -3861,7 +3870,7 @@ msgstr ""
 
 #: src/shortcuts-dialog.ui:27
 msgctxt "shortcut window"
-msgid "Dashboard, Map, Media, Budget, Notes, People, Files, Cloud, Export"
+msgid "Dashboard, Media, Budget, Notes, People, Files, Cloud, Export"
 msgstr ""
 
 #: src/shortcuts-dialog.ui:33
@@ -4157,11 +4166,11 @@ msgstr ""
 msgid "Dashboard"
 msgstr ""
 
-#: src/window.py:73
+#: src/window.py:72
 msgid "Export"
 msgstr ""
 
-#: src/window.py:207
+#: src/window.py:206
 #, python-format
 msgid "“%s” was deleted on another computer"
 msgstr ""

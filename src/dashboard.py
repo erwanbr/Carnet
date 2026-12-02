@@ -15,6 +15,7 @@ from gettext import ngettext
 
 from gi.repository import Adw, GLib, Gtk
 
+from .map_page import MapPage
 from .calendar_view import MonthCalendar
 from .covers import CoverArt
 from .datepicker import DateRow
@@ -55,6 +56,10 @@ class DashboardPage(Gtk.ScrolledWindow):
                        width_request=320)
         side.append(self.info)
         side.append(calendar_card)
+        # Located media, pins and GPS tracks (the whole map: a button).
+        self.map = MapPage(window, compact=True, css_classes=['card'],
+                           overflow=Gtk.Overflow.HIDDEN)
+        side.append(self.map)
 
         self.day_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                                  spacing=12, css_classes=['card',
