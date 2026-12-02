@@ -1,0 +1,167 @@
+# application.py
+#
+# Copyright 2026 Erwan Briand
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""The GTK application: windows, actions and startup logic."""
+
+from __future__ import annotations
+
+import sys
+from datetime import date
+from gettext import gettext as _
+
+import gi
+
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+
+from .db import Database, Project, default_db_path  # noqa: E402
+from .manager_window import ProjectManagerWindow  # noqa: E402
+from .window import CarnetWindow  # noqa: E402
+
+APP_ID = 'io.github.erwanbr.Carnet'
+
+
+class CarnetApplication(Adw.Application):
+    """The main application singleton class."""
+
+    def __init__(self):
+        super().__init__(application_id=APP_ID,
+                         flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+                         resource_base_path='/io/github/erwanbr/Carnet')
+        self.db: Database | None = None
+        self.settings: Gio.Settings | None = None
+        self.add_main_option('project', ord('p'), GLib.OptionFlags.NONE,
+                             GLib.OptionArg.INT,
+                             _('Open the project with this id'), _('ID'))
+        self.create_action('quit', lambda *args: self.quit(), ['<control>q'])
+        self.create_action('about', self.on_about_action)
+        self.create_action('shortcuts', self.on_shortcuts_action,
+                           ['<control>question'])
+        self.create_action('projects', lambda *args: self.show_manager(),
+                           ['<alt>Home'])
+        self.create_action(
+            'new-project',
+            lambda *args: self.show_manager().on_new_project(),
+            ['<control>n'])
+        self.set_accels_for_action('win.focus-search', ['<control>f'])
+
+    def do_startup(self):
+        Adw.Application.do_startup(self)
+        self.db = Database(default_db_path())
+        # Without the compiled schema (e.g. run from the source tree)
+        # Gio.Settings would abort, so settings are simply left unset.
+        source = Gio.SettingsSchemaSource.get_default()
+        if source is not None and source.lookup(APP_ID, True) is not None:
+            self.settings = Gio.Settings.new(APP_ID)
+
+    def do_shutdown(self):
+        if self.db is not None:
+            self.db.close()
+        Adw.Application.do_shutdown(self)
+
+    def do_command_line(self, command_line):
+        options = command_line.get_options_dict()
+        value = options.lookup_value('project', GLib.VariantType.new('i'))
+        self.start(value.get_int32() if value is not None else None)
+        return 0
+
+    def start(self, project_id: int | None = None) -> None:
+        """Open the requested project or, failing that, today's one.
+
+        With no request, the project in progress is opened directly when
+        there is exactly one. With several (or none) the project manager
+        shows them, those in progress first.
+        """
+        project = None
+        if project_id is not None:
+            project = self.db.get_project(project_id)
+            if project is None:
+                print(f'carnet: no project with id {project_id}',
+                      file=sys.stderr)
+        elif self.props.active_window is not None:
+            self.props.active_window.present()
+            return
+        else:
+            active = self.db.active_projects(date.today().isoformat())
+            if len(active) == 1:
+                project = active[0]
+
+        if project is not None:
+            self.open_project(project)
+        else:
+            self.show_manager()
+
+    def _replace_windows(self, new_window: Gtk.Window) -> None:
+        """Show `new_window`, then close the others (flushing their work)."""
+        old_windows = [w for w in self.get_windows() if w is not new_window]
+        new_window.present()
+        for window in old_windows:
+            window.close()
+
+    def open_project(self, project: Project) -> None:
+        window = CarnetWindow(application=self, project=project)
+        window.maximize()
+        self._replace_windows(window)
+
+    def show_manager(self) -> ProjectManagerWindow:
+        """Show the project manager (replacing any project window)."""
+        for window in self.get_windows():
+            if isinstance(window, ProjectManagerWindow):
+                window.refresh()
+                window.present()
+                return window
+        manager = ProjectManagerWindow(application=self)
+        self._replace_windows(manager)
+        return manager
+
+    def on_shortcuts_action(self, *args) -> None:
+        builder = Gtk.Builder.new_from_resource(
+            '/io/github/erwanbr/Carnet/shortcuts-dialog.ui')
+        builder.get_object('shortcuts_dialog').present(
+            self.props.active_window)
+
+    def on_about_action(self, *args) -> None:
+        about = Adw.AboutDialog(
+            application_name='Carnet',
+            application_icon=APP_ID,
+            developer_name='Erwan Briand',
+            version='0.1.0',
+            # Translators: Replace "translator-credits" with your
+            # name/username, and optionally an email or URL.
+            translator_credits=_('translator-credits'),
+            developers=['Erwan Briand'],
+            copyright='© 2026 Erwan Briand')
+        about.present(self.props.active_window)
+
+    def create_action(self, name, callback, shortcuts=None) -> None:
+        """Add an application action.
+
+        Args:
+            name: the name of the action
+            callback: the function to be called when the action is
+              activated
+            shortcuts: an optional list of accelerators
+        """
+        action = Gio.SimpleAction.new(name, None)
+        action.connect('activate', callback)
+        self.add_action(action)
+        if shortcuts:
+            self.set_accels_for_action(f'app.{name}', shortcuts)

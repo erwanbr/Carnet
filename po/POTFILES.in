@@ -3,6 +3,13 @@
 data/io.github.erwanbr.Carnet.desktop.in
 data/io.github.erwanbr.Carnet.metainfo.xml.in
 data/io.github.erwanbr.Carnet.gschema.xml
-src/main.py
+src/application.py
+src/cli.py
+src/datepicker.py
+src/manager_window.py
+src/places.py
+src/project_dialog.py
+src/search.py
+src/shortcuts-dialog.ui
 src/window.py
 src/window.ui

@@ -28,7 +28,19 @@ configure_file(
 
 carnet_sources = [
   '__init__.py',
+  'application.py',
+  'backup.py',
+  'cli.py',
+  'covers.py',
+  'datepicker.py',
+  'db.py',
   'main.py',
+  'manager_window.py',
+  'places.py',
+  'project_dialog.py',
+  'search.py',
+  'textutils.py',
+  'tokenentry.py',
   'window.py',
 ]
 

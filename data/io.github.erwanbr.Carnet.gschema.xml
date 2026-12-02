@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist gettext-domain="carnet">
-	<schema id="io.github.erwanbr.Carnet" path="/io/github/erwanbr/Carnet/">
-	</schema>
+  <schema id="io.github.erwanbr.Carnet" path="/io/github/erwanbr/Carnet/">
+    <key name="tile-size" type="i">
+      <range min="160" max="400"/>
+      <default>240</default>
+      <summary>Tile size</summary>
+      <description>Width in pixels of the project tiles in the project manager.</description>
+    </key>
+    <key name="list-view" type="b">
+      <default>false</default>
+      <summary>List view</summary>
+      <description>Whether the project manager shows a list instead of tiles.</description>
+    </key>
+  </schema>
 </schemalist>

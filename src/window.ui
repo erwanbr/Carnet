@@ -4,12 +4,22 @@
   <requires lib="Adw" version="1.0"/>
   <template class="CarnetWindow" parent="AdwApplicationWindow">
     <property name="title" translatable="yes">Carnet</property>
-    <property name="default-width">800</property>
-    <property name="default-height">600</property>
+    <property name="default-width">1100</property>
+    <property name="default-height">700</property>
     <property name="content">
       <object class="AdwToolbarView">
         <child type="top">
           <object class="AdwHeaderBar">
+            <property name="title-widget">
+              <object class="AdwWindowTitle" id="window_title"/>
+            </property>
+            <child type="start">
+              <object class="GtkButton">
+                <property name="icon-name">go-previous-symbolic</property>
+                <property name="tooltip-text" translatable="yes">All Projects</property>
+                <property name="action-name">app.projects</property>
+              </object>
+            </child>
             <child type="end">
               <object class="GtkMenuButton">
                 <property name="primary">True</property>
@@ -21,21 +31,48 @@
           </object>
         </child>
         <property name="content">
-          <object class="GtkLabel" id="label">
-            <property name="label" translatable="yes">Hello, World!</property>
-            <style>
-              <class name="title-1"/>
-            </style>
+          <object class="AdwStatusPage">
+            <property name="icon-name">camera-photo-symbolic</property>
+            <property name="title" translatable="yes">No Media Yet</property>
+            <property name="description" translatable="yes">Insert a memory card to import the photos and videos of the day.</property>
           </object>
         </property>
+        <child type="bottom">
+          <object class="GtkBox">
+            <property name="spacing">12</property>
+            <style>
+              <class name="toolbar"/>
+            </style>
+            <child>
+              <object class="AdwAvatar" id="project_avatar">
+                <property name="size">32</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkLabel" id="project_name">
+                <property name="ellipsize">end</property>
+                <property name="max-width-chars">28</property>
+                <style>
+                  <class name="heading"/>
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkEntry" id="summary_entry">
+                <property name="hexpand">True</property>
+                <property name="placeholder-text" translatable="yes">What is this project about?</property>
+              </object>
+            </child>
+          </object>
+        </child>
       </object>
     </property>
   </template>
   <menu id="primary_menu">
     <section>
       <item>
-        <attribute name="label" translatable="yes">_Preferences</attribute>
-        <attribute name="action">app.preferences</attribute>
+        <attribute name="label" translatable="yes">_All Projects</attribute>
+        <attribute name="action">app.projects</attribute>
       </item>
       <item>
         <attribute name="label" translatable="yes">_Keyboard Shortcuts</attribute>
