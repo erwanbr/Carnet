@@ -4,5 +4,6 @@
     <file>style.css</file>
     <file preprocess="xml-stripblanks">window.ui</file>
     <file preprocess="xml-stripblanks">shortcuts-dialog.ui</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/carnet-wallet-symbolic.svg</file>
   </gresource>
 </gresources>

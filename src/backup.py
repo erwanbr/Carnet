@@ -6,27 +6,35 @@
 
 """Export and import of Carnet data as a self-describing zip archive.
 
-The archive holds `carnet.json` and the cover images under `covers/`.
-Every project and person carries a stable `uuid`, so importing the same
-archive again, or one made on another machine, updates projects instead of
-duplicating them: the most recently modified version wins.
+The archive holds `carnet.json`, the cover images under `covers/` and the
+files stored in projects under `files/`. Every project and person carries
+a stable `uuid`, so importing the same archive again, or one made on
+another machine, updates projects instead of duplicating them: the most
+recently modified version wins, with everything inside it (agenda, budget,
+notes, folders and files).
 """
 
 from __future__ import annotations
 
 import json
+import shutil
 import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from .db import DEFAULT_NAMING_TEMPLATE, Database, Project
+from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, TASK,
+                 AgendaItem, Database, Folder, Note, Project, StoredFile,
+                 Transaction)
+from .richtext import MARKDOWN, PLAIN
 
 FORMAT = 'carnet-backup'
-VERSION = 2
+VERSION = 3
 DATA_FILE = 'carnet.json'
 COVERS_DIR = 'covers'
+FILES_DIR = 'files'
+CONTENT_KEYS = ('agenda', 'transactions', 'notes', 'folders', 'files')
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp')
 MAX_COVER_BYTES = 20 * 1024 * 1024
 
@@ -71,6 +79,8 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
             cover = f'{COVERS_DIR}/{source.name}'
             files.append((source, cover))
 
+        content, stored = _project_content(db, project)
+        files.extend(stored)
         exported.append({
             'uuid': project.uuid,
             'title': project.title,
@@ -85,6 +95,7 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
             'tags': project.tags,
             'people': [{'person_uuid': link['person_uuid'],
                         'role': link['role']} for link in links],
+            **content,
         })
 
     everything = project_ids is None
@@ -104,6 +115,51 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
         'media': [],  # filled in once Carnet tracks media files
     }
     return data, files
+
+
+def _project_content(db: Database, project: Project,
+                     ) -> tuple[dict, list[tuple[Path, str]]]:
+    """The agenda, budget, notes, folders and files of a project."""
+    folder_uuids = {f.id: f.uuid for f in db.folders(project.id)}
+    content = {
+        'agenda': [{
+            'uuid': item.uuid, 'kind': item.kind, 'title': item.title,
+            'day': item.day, 'start_time': item.start_time,
+            'end_time': item.end_time, 'location': item.location,
+            'details': item.details, 'done': item.done,
+        } for item in db.agenda(project.id)],
+        'transactions': [{
+            'uuid': line.uuid, 'kind': line.kind, 'day': line.day,
+            'category': line.category, 'label': line.label,
+            'amount': line.amount, 'currency': line.currency,
+            'notes': line.notes,
+        } for line in db.transactions(project.id)],
+        'notes': [{
+            'uuid': note.uuid, 'day': note.day, 'title': note.title,
+            'body': note.body, 'body_format': note.body_format,
+            'created_at': note.created_at, 'updated_at': note.updated_at,
+        } for note in db.notes(project.id)],
+        'folders': [{
+            'uuid': folder.uuid, 'name': folder.name,
+            'parent': folder_uuids.get(folder.parent_id),
+        } for folder in db.folders(project.id)],
+        'files': [],
+    }
+    stored = []
+    for item in db.files(project.id):
+        path = db.stored_path(item)
+        if path is None or not path.is_file():
+            continue
+        name = f'{FILES_DIR}/{item.uuid}/{path.name}'
+        stored.append((path, name))
+        content['files'].append({
+            'uuid': item.uuid, 'name': item.name,
+            'original_name': item.original_name, 'mime': item.mime,
+            'size': item.size, 'added_at': item.added_at,
+            'folder': folder_uuids.get(item.folder_id),
+            'tags': item.tags, 'archive_name': name,
+        })
+    return content, stored
 
 
 def export_backup(db: Database, dest: str | Path,
@@ -133,6 +189,22 @@ def _clean_date(value: object) -> str | None:
 
 def _text(value: object) -> str:
     return value if isinstance(value, str) else ''
+
+
+def _time(value: object) -> str | None:
+    """A 'HH:MM' time, or None."""
+    if (isinstance(value, str) and len(value) == 5 and value[2] == ':'
+            and value[:2].isdigit() and value[3:].isdigit()
+            and int(value[:2]) < 24 and int(value[3:]) < 60):
+        return value
+    return None
+
+
+def _entries(entry: dict, key: str) -> list[dict]:
+    value = entry.get(key)
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
 
 
 def _names(value: object) -> list[str]:
@@ -240,9 +312,114 @@ def _import_project(db: Database, archive: zipfile.ZipFile, entry: dict,
                           _text(link.get('role'))))
 
     db.save_project(project, touch=False, person_links=links)
+    if any(key in entry for key in CONTENT_KEYS):
+        # Older backups have no content: what is here is then kept.
+        removed = db.clear_project_content(project.id)
+        _import_content(db, archive, project, entry)
+        db.remove_stored(removed)
     if existing:
         if existing.cover_path != project.cover_path:
             db.remove_cover(existing.cover_path)
         result.updated += 1
     else:
         result.created += 1
+
+
+def _import_content(db: Database, archive: zipfile.ZipFile,
+                    project: Project, entry: dict) -> None:
+    """Restore what a backup holds inside a project (already emptied)."""
+    pid = project.id
+    seen: set[str] = set()
+
+    def uuid(item: dict, table: str) -> str:
+        """The record's uuid, or '' (a new one) if missing or taken."""
+        value = _text(item.get('uuid'))
+        if not value or value in seen or db.uuid_in_use(table, value):
+            return ''
+        seen.add(value)
+        return value
+
+    for item in _entries(entry, 'agenda'):
+        if not _text(item.get('title')).strip():
+            continue
+        db.save_agenda_item(AgendaItem(
+            None, pid, TASK if item.get('kind') == TASK else EVENT,
+            _text(item['title']), _clean_date(item.get('day')),
+            _time(item.get('start_time')), _time(item.get('end_time')),
+            _text(item.get('location')), _text(item.get('details')),
+            item.get('done') is True, uuid(item, 'agenda')),
+            touch=False)
+
+    for item in _entries(entry, 'transactions'):
+        amount = item.get('amount')
+        currency = _text(item.get('currency')).upper()
+        if (not isinstance(amount, int) or isinstance(amount, bool)
+                or amount < 0 or len(currency) != 3):
+            continue
+        db.save_transaction(Transaction(
+            None, pid, INCOME if item.get('kind') == INCOME else EXPENSE,
+            _clean_date(item.get('day')),
+            _text(item.get('category')) or 'other',
+            _text(item.get('label')), amount, currency,
+            _text(item.get('notes')), uuid(item, 'transactions')),
+            touch=False)
+
+    for item in _entries(entry, 'notes'):
+        db.save_note(Note(
+            None, pid, _clean_date(item.get('day')),
+            _text(item.get('title')), _text(item.get('body')),
+            _text(item.get('created_at')), _text(item.get('updated_at')),
+            uuid(item, 'notes'),
+            MARKDOWN if item.get('body_format') == MARKDOWN else PLAIN),
+            touch=False)
+
+    folders = _import_folders(db, pid, _entries(entry, 'folders'))
+
+    for item in _entries(entry, 'files'):
+        name = _text(item.get('name')).strip()
+        source = _text(item.get('archive_name'))
+        try:
+            info = archive.getinfo(source)
+        except KeyError:
+            continue
+        if not name:
+            continue
+        # Only the extension of the archived name is used: never its path.
+        stored_name = db.new_stored_name(
+            project.uuid, _text(item.get('original_name')) or name)
+        target = db.stored_path(stored_name)
+        with archive.open(info) as reader, open(target, 'wb') as writer:
+            shutil.copyfileobj(reader, writer)
+        db.save_file(StoredFile(
+            None, pid, folders.get(_text(item.get('folder'))), name,
+            stored_name, _text(item.get('original_name')),
+            _text(item.get('mime')), info.file_size,
+            _text(item.get('added_at')), uuid(item, 'files'),
+            _names(item.get('tags'))), touch=False)
+
+
+def _import_folders(db: Database, project_id: int,
+                    entries: list[dict]) -> dict[str, int]:
+    """Create the folders, parents first; returns uuid -> new id."""
+    created: dict[str, int] = {}
+    pending = [item for item in entries
+               if _text(item.get('uuid')) and _text(item.get('name'))]
+    while pending:
+        remaining = []
+        for item in pending:
+            parent = item.get('parent')
+            if parent and parent not in created:
+                remaining.append(item)
+                continue
+            key = _text(item['uuid'])
+            if key in created:
+                continue
+            folder = db.save_folder(Folder(
+                None, project_id, created.get(parent) if parent else None,
+                _text(item['name']),
+                '' if db.uuid_in_use('folders', key) else key), touch=False)
+            created[key] = folder.id
+        if len(remaining) == len(pending):
+            break   # parents missing or in a cycle: those are dropped
+        pending = remaining
+    return created

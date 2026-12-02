@@ -4,14 +4,21 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""SQLite storage for Carnet: projects, places, tags and people."""
+"""SQLite storage for Carnet.
+
+Projects, with their places, tags and people, and what is recorded inside
+a project: its agenda (events and tasks), budget, notes and files.
+Changing anything inside a project refreshes the project's `updated_at`,
+which is what backups compare when they are merged.
+"""
 
 from __future__ import annotations
 
 import os
+import shutil
 import sqlite3
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import date, datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -28,6 +35,11 @@ UPCOMING = 'upcoming'
 FINISHED = 'finished'
 UNDATED = 'undated'
 STATUSES = (IN_PROGRESS, UPCOMING, FINISHED, UNDATED)
+
+EVENT = 'event'
+TASK = 'task'
+EXPENSE = 'expense'
+INCOME = 'income'
 
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
@@ -102,6 +114,85 @@ MIGRATIONS = [
     ALTER TABLE people ADD COLUMN uuid TEXT;
     UPDATE people SET uuid = lower(hex(randomblob(16)));
     CREATE UNIQUE INDEX people_uuid ON people (uuid);
+    """,
+    # Inside a project: agenda, budget, notes and files.
+    """
+    CREATE TABLE agenda (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        day TEXT,
+        start_time TEXT,
+        end_time TEXT,
+        location TEXT NOT NULL DEFAULT '',
+        details TEXT NOT NULL DEFAULT '',
+        done INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX agenda_project ON agenda (project_id, day);
+
+    CREATE TABLE transactions (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        day TEXT,
+        category TEXT NOT NULL,
+        label TEXT NOT NULL DEFAULT '',
+        amount INTEGER NOT NULL,
+        currency TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX transactions_project ON transactions (project_id, day);
+
+    CREATE TABLE notes (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        day TEXT,
+        title TEXT NOT NULL DEFAULT '',
+        body TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX notes_project ON notes (project_id, day);
+
+    CREATE TABLE folders (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        parent_id INTEGER REFERENCES folders(id) ON DELETE CASCADE,
+        name TEXT NOT NULL
+    );
+    CREATE INDEX folders_project ON folders (project_id);
+
+    CREATE TABLE files (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        folder_id INTEGER REFERENCES folders(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        original_name TEXT NOT NULL DEFAULT '',
+        stored_name TEXT NOT NULL,
+        mime TEXT NOT NULL DEFAULT '',
+        size INTEGER NOT NULL DEFAULT 0,
+        added_at TEXT NOT NULL
+    );
+    CREATE INDEX files_project ON files (project_id, folder_id);
+    CREATE TABLE file_tags (
+        file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+        name TEXT NOT NULL COLLATE NOCASE,
+        PRIMARY KEY (file_id, name)
+    );
+    """,    # Rich text notes: 'markdown' bodies; older ones stay plain 'text'.
+    """
+    ALTER TABLE notes ADD COLUMN body_format TEXT NOT NULL DEFAULT 'text';
     """,
 ]
 
@@ -178,6 +269,115 @@ class Project:
             return (1, start, identifier)
         end = date.fromisoformat(self.end_date or self.start_date)
         return (2, -end.toordinal(), -identifier)
+
+
+@dataclass
+class AgendaItem:
+    """An event (on a day, maybe at a time) or a task (maybe due a day)."""
+
+    id: int | None
+    project_id: int
+    kind: str                       # EVENT or TASK
+    title: str
+    day: str | None = None          # ISO date
+    start_time: str | None = None   # HH:MM; None for the whole day
+    end_time: str | None = None
+    location: str = ''
+    details: str = ''
+    done: bool = False              # tasks only
+    uuid: str = ''
+
+    def sort_key(self) -> tuple:
+        """By day (undated last), whole day first, then by time."""
+        return (self.day is None, self.day or '', self.start_time or '',
+                self.title.casefold())
+
+
+@dataclass
+class Transaction:
+    """An expense or an income, in minor units (cents) of its currency."""
+
+    id: int | None
+    project_id: int
+    kind: str                       # EXPENSE or INCOME
+    day: str | None
+    category: str
+    label: str
+    amount: int                     # always positive; `kind` gives the sign
+    currency: str = 'EUR'
+    notes: str = ''
+    uuid: str = ''
+
+    @property
+    def signed_amount(self) -> int:
+        return self.amount if self.kind == INCOME else -self.amount
+
+
+@dataclass
+class Note:
+    """A note of the reporter, attached to a day of the reportage."""
+
+    id: int | None
+    project_id: int
+    day: str | None
+    title: str = ''
+    body: str = ''
+    created_at: str = ''
+    updated_at: str = ''
+    uuid: str = ''
+    body_format: str = 'text'       # 'markdown' or 'text' (see richtext)
+
+
+@dataclass
+class Folder:
+    """A folder of the project's files (None parent: at the top)."""
+
+    id: int | None
+    project_id: int
+    parent_id: int | None
+    name: str
+    uuid: str = ''
+
+
+@dataclass
+class StoredFile:
+    """A document kept by Carnet, copied into its data folder.
+
+    `stored_name` is relative to `Database.files_dir`, so the data folder
+    can move (for instance between a Flatpak and a native install).
+    """
+
+    id: int | None
+    project_id: int
+    folder_id: int | None
+    name: str
+    stored_name: str
+    original_name: str = ''
+    mime: str = ''
+    size: int = 0
+    added_at: str = ''
+    uuid: str = ''
+    tags: list[str] = field(default_factory=list)
+
+
+def safe_filename(name: str) -> str:
+    """The last part of a file name, usable on any common file system."""
+    name = name.replace('\\', '/').rpartition('/')[2].strip()
+    name = ''.join('_' if ch in '<>:"|?*' or ord(ch) < 32 else ch
+                   for ch in name).strip(' .')
+    if len(name.encode()) > 200:
+        stem, dot, extension = name.rpartition('.')
+        if not dot or len(extension) > 10:
+            stem, extension = name, ''
+        while len(f'{stem}.{extension}'.encode()) > 200:
+            stem = stem[:-1]
+        name = f'{stem}.{extension}' if extension else stem
+    return name or 'file'
+
+
+def _columns(cls: type) -> list[str]:
+    """The table columns of a record class (all but `id` and `tags`)."""
+    return [f.name for f in fields(cls) if f.name not in ('id', 'tags')]
 
 
 class Database:
@@ -335,9 +535,18 @@ class Database:
         return [self._load(row) for row in rows.fetchall()]
 
     def delete_project(self, project_id: int) -> None:
+        """Delete a project, with everything recorded and stored inside."""
+        project = self.get_project(project_id)
         with self.conn:
             self.conn.execute(
                 'DELETE FROM projects WHERE id = ?', (project_id,))
+        if project is not None:
+            self._remove_project_files(project.uuid)
+
+    def _touch(self, project_id: int) -> None:
+        """Mark a project as modified now; the caller commits."""
+        self.conn.execute('UPDATE projects SET updated_at = ? WHERE id = ?',
+                          (now_iso(), project_id))
 
     # -- tags and places --------------------------------------------------
 
@@ -414,3 +623,280 @@ class Database:
             'FROM project_people l JOIN people p ON p.id = l.person_id '
             'WHERE l.project_id = ? ORDER BY l.person_id',
             (project_id,)).fetchall()
+
+    # -- records inside a project -----------------------------------------
+
+    def _save_record(self, table: str, record, touch: bool) -> None:
+        """Insert (id is None) or update a record of a project.
+
+        The caller holds the transaction. Table names are internal
+        constants, never user input.
+        """
+        if not record.uuid:
+            record.uuid = uuid4().hex
+        columns = _columns(type(record))
+        values = [getattr(record, name) for name in columns]
+        if record.id is None:
+            cursor = self.conn.execute(
+                f'INSERT INTO {table} ({", ".join(columns)}) '
+                f'VALUES ({", ".join("?" * len(columns))})', values)
+            record.id = cursor.lastrowid
+        else:
+            assignments = ', '.join(f'{name} = ?' for name in columns)
+            self.conn.execute(
+                f'UPDATE {table} SET {assignments} WHERE id = ?',
+                values + [record.id])
+        if touch:
+            self._touch(record.project_id)
+
+    def uuid_in_use(self, table: str, uuid: str) -> bool:
+        """Whether a record of `table` already has this uuid."""
+        return self.conn.execute(
+            f'SELECT 1 FROM {table} WHERE uuid = ?', (uuid,)).fetchone() \
+            is not None
+
+    def _delete_record(self, table: str, record_id: int) -> None:
+        with self.conn:
+            row = self.conn.execute(
+                f'SELECT project_id FROM {table} WHERE id = ?',
+                (record_id,)).fetchone()
+            if row is not None:
+                self.conn.execute(
+                    f'DELETE FROM {table} WHERE id = ?', (record_id,))
+                self._touch(row['project_id'])
+
+    def _records(self, cls: type, table: str, project_id: int,
+                 order: str) -> list:
+        rows = self.conn.execute(
+            f'SELECT * FROM {table} WHERE project_id = ? ORDER BY {order}',
+            (project_id,))
+        names = ['id', *_columns(cls)]
+        return [cls(**{name: row[name] for name in names}) for row in rows]
+
+    # -- agenda: events and tasks -----------------------------------------
+
+    def save_agenda_item(self, item: AgendaItem,
+                         touch: bool = True) -> AgendaItem:
+        item.title = item.title.strip()
+        item.done = bool(item.done)
+        with self.conn:
+            self._save_record('agenda', item, touch)
+        return item
+
+    def delete_agenda_item(self, item_id: int) -> None:
+        self._delete_record('agenda', item_id)
+
+    def agenda(self, project_id: int) -> list[AgendaItem]:
+        """Every event and task of a project, in `AgendaItem.sort_key` order.
+        """
+        items = self._records(AgendaItem, 'agenda', project_id, 'id')
+        for item in items:
+            item.done = bool(item.done)
+        return sorted(items, key=AgendaItem.sort_key)
+
+    # -- budget -----------------------------------------------------------
+
+    def save_transaction(self, transaction: Transaction,
+                         touch: bool = True) -> Transaction:
+        if transaction.amount < 0:
+            raise ValueError('amounts are positive; the kind gives the sign')
+        transaction.label = transaction.label.strip()
+        transaction.currency = transaction.currency.strip().upper()
+        with self.conn:
+            self._save_record('transactions', transaction, touch)
+        return transaction
+
+    def delete_transaction(self, transaction_id: int) -> None:
+        self._delete_record('transactions', transaction_id)
+
+    def transactions(self, project_id: int) -> list[Transaction]:
+        """The project's budget lines, most recent day first."""
+        return self._records(Transaction, 'transactions', project_id,
+                             'day IS NULL, day DESC, id DESC')
+
+    def currencies(self, project_id: int) -> list[str]:
+        """Currencies of the project, most recently used first."""
+        rows = self.conn.execute(
+            'SELECT currency FROM transactions WHERE project_id = ? '
+            'GROUP BY currency ORDER BY max(id) DESC', (project_id,))
+        return [row['currency'] for row in rows]
+
+    # -- notes ------------------------------------------------------------
+
+    def save_note(self, note: Note, touch: bool = True) -> Note:
+        """Save a note; its `updated_at` is refreshed when `touch` is set."""
+        if touch or not note.updated_at:
+            note.updated_at = now_iso()
+        if not note.created_at:
+            note.created_at = note.updated_at
+        with self.conn:
+            self._save_record('notes', note, touch)
+        return note
+
+    def delete_note(self, note_id: int) -> None:
+        self._delete_record('notes', note_id)
+
+    def notes(self, project_id: int) -> list[Note]:
+        """The project's notes by day (undated last), oldest first."""
+        return self._records(Note, 'notes', project_id,
+                             'day IS NULL, day, created_at, id')
+
+    # -- files and folders ------------------------------------------------
+
+    @property
+    def files_dir(self) -> Path | None:
+        """Folder holding the stored files (None for in-memory databases)."""
+        return None if self.path is None else self.path.parent / 'files'
+
+    def new_stored_name(self, project_uuid: str, filename: str) -> str:
+        """A fresh place, relative to `files_dir`, for a file to store.
+
+        Each file gets its own folder, so it keeps a readable name (shown
+        by the applications that open it): '<project>/<uuid>/<name>'.
+        Only the last part of `filename` is used, never its path.
+        """
+        if self.files_dir is None:
+            raise OSError('this database has no file storage')
+        folder = f'{project_uuid}/{uuid4().hex}'
+        (self.files_dir / folder).mkdir(parents=True, exist_ok=True)
+        return f'{folder}/{safe_filename(filename)}'
+
+    def stored_path(self, stored: StoredFile | str) -> Path | None:
+        """Where a stored file is on disk; None if the name is unsafe."""
+        name = stored.stored_name if isinstance(stored, StoredFile) else stored
+        if self.files_dir is None or not name:
+            return None
+        root = self.files_dir.resolve()
+        path = (root / name).resolve()
+        return path if path.is_relative_to(root) and path != root else None
+
+    def remove_stored(self, names: Iterable[str]) -> None:
+        """Delete stored files by name (see `clear_project_content`)."""
+        for name in names:
+            path = self.stored_path(name)
+            if path is None:
+                continue
+            try:
+                path.unlink(missing_ok=True)
+                if path.parent != self.files_dir.resolve():
+                    path.parent.rmdir()   # the file's own folder
+            except OSError:
+                pass
+
+    def _remove_project_files(self, project_uuid: str) -> None:
+        folder = self.stored_path(project_uuid) if project_uuid else None
+        if folder is not None and folder.is_dir():
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def save_folder(self, folder: Folder, touch: bool = True) -> Folder:
+        folder.name = folder.name.strip()
+        with self.conn:
+            self._save_record('folders', folder, touch)
+        return folder
+
+    def folders(self, project_id: int) -> list[Folder]:
+        return self._records(Folder, 'folders', project_id,
+                             'name COLLATE NOCASE, id')
+
+    def folder_descendants(self, folder_id: int) -> list[int]:
+        """The folder's id and those of every folder inside it."""
+        rows = self.conn.execute(
+            'WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL '
+            'SELECT f.id FROM folders f JOIN tree ON f.parent_id = tree.id) '
+            'SELECT id FROM tree', (folder_id,))
+        return [row['id'] for row in rows]
+
+    def delete_folder(self, folder_id: int) -> None:
+        """Delete a folder, its sub-folders and the files they hold."""
+        ids = self.folder_descendants(folder_id)
+        marks = ', '.join('?' * len(ids))
+        stored = [row['stored_name'] for row in self.conn.execute(
+            f'SELECT stored_name FROM files WHERE folder_id IN ({marks})',
+            ids)]
+        self._delete_record('folders', folder_id)
+        self.remove_stored(stored)
+
+    def save_file(self, stored: StoredFile, touch: bool = True) -> StoredFile:
+        """Save a file's record (name, folder, tags).
+
+        A new name also renames the stored copy, when that is possible.
+        """
+        stored.name = stored.name.strip()
+        if stored.id is not None:
+            self._rename_stored(stored)
+        if not stored.added_at:
+            stored.added_at = now_iso()
+        with self.conn:
+            self._save_record('files', stored, touch)
+            self.conn.execute('DELETE FROM file_tags WHERE file_id = ?',
+                              (stored.id,))
+            stored.tags = unique_names(stored.tags)
+            self.conn.executemany(
+                'INSERT INTO file_tags (file_id, name) VALUES (?, ?)',
+                [(stored.id, tag) for tag in stored.tags])
+        return stored
+
+    def _rename_stored(self, stored: StoredFile) -> None:
+        current = self.stored_path(stored)
+        if current is None or not current.is_file():
+            return
+        wanted = safe_filename(stored.name)
+        if current.name == wanted:
+            return
+        target = current.with_name(wanted)
+        name = f'{stored.stored_name.rpartition("/")[0]}/{wanted}'
+        if target.exists() or self.stored_path(name) != target:
+            return
+        try:
+            current.rename(target)
+        except OSError:
+            return
+        stored.stored_name = name
+
+    def delete_file(self, file_id: int) -> None:
+        """Forget a file and delete its stored copy."""
+        row = self.conn.execute('SELECT stored_name FROM files WHERE id = ?',
+                                (file_id,)).fetchone()
+        self._delete_record('files', file_id)
+        if row is not None:
+            self.remove_stored([row['stored_name']])
+
+    def files(self, project_id: int) -> list[StoredFile]:
+        """Every file of the project, in every folder, by name."""
+        stored = self._records(StoredFile, 'files', project_id,
+                               'name COLLATE NOCASE, id')
+        tags: dict[int, list[str]] = {}
+        for row in self.conn.execute(
+                'SELECT t.file_id, t.name FROM file_tags t '
+                'JOIN files f ON f.id = t.file_id WHERE f.project_id = ? '
+                'ORDER BY t.name COLLATE NOCASE', (project_id,)):
+            tags.setdefault(row['file_id'], []).append(row['name'])
+        for item in stored:
+            item.tags = tags.get(item.id, [])
+        return stored
+
+    def file_tag_names(self, project_id: int) -> list[str]:
+        """Tags already given to the project's files, for autocompletion."""
+        rows = self.conn.execute(
+            'SELECT DISTINCT t.name FROM file_tags t '
+            'JOIN files f ON f.id = t.file_id WHERE f.project_id = ? '
+            'ORDER BY t.name COLLATE NOCASE', (project_id,))
+        return [row['name'] for row in rows]
+
+    def clear_project_content(self, project_id: int) -> list[str]:
+        """Remove the agenda, budget, notes and files of a project.
+
+        Used when a backup replaces them. Returns the stored names of the
+        files that were removed from the database; the caller deletes them
+        once the new content is in place.
+        """
+        stored = [row['stored_name'] for row in self.conn.execute(
+            'SELECT stored_name FROM files WHERE project_id = ?',
+            (project_id,))]
+        with self.conn:
+            for table in ('agenda', 'transactions', 'notes', 'files',
+                          'folders'):
+                self.conn.execute(
+                    f'DELETE FROM {table} WHERE project_id = ?',
+                    (project_id,))
+        return stored

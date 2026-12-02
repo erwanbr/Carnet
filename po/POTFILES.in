@@ -1,17 +1,25 @@
 # List of source files containing translatable strings.
 # Please keep this file sorted alphabetically.
 data/io.github.erwanbr.Carnet.desktop.in
-data/io.github.erwanbr.Carnet.metainfo.xml.in
 data/io.github.erwanbr.Carnet.gschema.xml
+data/io.github.erwanbr.Carnet.metainfo.xml.in
 src/application.py
+src/budget.py
+src/budget_page.py
+src/calendar_view.py
 src/cli.py
+src/dashboard.py
 src/datepicker.py
 src/dates.py
+src/files_page.py
 src/manager_window.py
+src/notes_page.py
 src/places.py
 src/project_dialog.py
+src/richeditor.py
 src/search.py
 src/searchfield.py
 src/shortcuts-dialog.ui
+src/widgets.py
 src/window.py
 src/window.ui

@@ -13,6 +13,8 @@ from gettext import gettext as _
 
 from gi.repository import Adw, GLib, GObject, Gtk
 
+from .dates import format_date
+
 
 class DateRow(Adw.ActionRow):
     """A row with a button that opens a calendar popover.
@@ -66,7 +68,7 @@ class DateRow(Adw.ActionRow):
         self.emit('changed')
 
     def _refresh_label(self) -> None:
-        label = self._value.strftime('%x') if self._value else _('Not set')
+        label = format_date(self._value) if self._value else _('Not set')
         self.button.set_label(label)
 
     def _on_day_selected(self, calendar: Gtk.Calendar) -> None:

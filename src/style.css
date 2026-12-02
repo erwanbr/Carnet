@@ -92,3 +92,140 @@ row.project-row .compact button.tag-button {
   padding: 0 4px;
   font-size: 0.8em;
 }
+
+/* Project window, Dashboard: the day being shown, highlighted when it is
+ * today. */
+.day-panel {
+  padding: 18px;
+}
+
+.day-panel.today {
+  background-color: alpha(@accent_bg_color, 0.1);
+  box-shadow: inset 0 0 0 2px alpha(@accent_bg_color, 0.5);
+}
+
+.day-overline {
+  color: @accent_color;
+  font-weight: 800;
+  font-size: 0.8em;
+  text-transform: uppercase;
+}
+
+.event-time {
+  font-weight: 700;
+  color: @accent_color;
+}
+
+row.task-done .title {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+/* The month calendar: reportage days tinted, busy days dotted. */
+.month-calendar button.calendar-day {
+  min-height: 36px;
+  min-width: 0;
+  padding: 2px 0;
+  border-radius: 8px;
+  background: none;
+  font-weight: normal;
+}
+
+.month-calendar button.calendar-day:hover {
+  background-color: alpha(currentColor, 0.08);
+}
+
+.month-calendar button.calendar-day.other-month {
+  color: alpha(currentColor, 0.35);
+}
+
+.month-calendar button.calendar-day.in-period {
+  background-color: alpha(@accent_bg_color, 0.2);
+  border-radius: 0;
+}
+
+.month-calendar button.calendar-day.in-period.period-start {
+  border-top-left-radius: 8px;
+  border-bottom-left-radius: 8px;
+}
+
+.month-calendar button.calendar-day.in-period.period-end {
+  border-top-right-radius: 8px;
+  border-bottom-right-radius: 8px;
+}
+
+.month-calendar button.calendar-day.today label {
+  font-weight: 800;
+  color: @accent_color;
+}
+
+.month-calendar button.calendar-day.selected,
+.month-calendar button.calendar-day.selected:hover {
+  background-color: @accent_bg_color;
+  border-radius: 8px;
+}
+
+.month-calendar button.calendar-day.selected label {
+  color: @accent_fg_color;
+}
+
+.month-calendar .day-dot {
+  min-width: 4px;
+  min-height: 4px;
+  margin-top: 1px;
+  border-radius: 2px;
+}
+
+.month-calendar button.calendar-day.busy .day-dot {
+  background-color: @accent_color;
+}
+
+.month-calendar button.calendar-day.selected.busy .day-dot {
+  background-color: @accent_fg_color;
+}
+
+/* Budget */
+.budget-totals,
+.budget-categories {
+  padding: 18px;
+}
+
+/* Notes: a quiet editor with a large title. */
+entry.note-title {
+  font-size: 1.6em;
+  font-weight: 800;
+  min-height: 48px;
+}
+
+textview.note-body,
+textview.note-body > text {
+  background-color: transparent;
+  font-size: 1.05em;
+}
+
+.notes-day {
+  margin: 14px 10px 4px 10px;
+  color: @accent_color;
+}
+
+/* Rich text toolbar of the notes. */
+.format-bar button {
+  min-width: 32px;
+}
+
+.format-bar .heading-sample {
+  font-weight: 900;
+  font-size: 1.1em;
+}
+
+.format-bar .quote-sample {
+  font-weight: 900;
+  font-size: 1.3em;
+}
+
+.format-bar .highlight-sample {
+  padding: 0 4px;
+  border-radius: 3px;
+  font-weight: 800;
+  background-color: alpha(#f6d32d, 0.6);
+}

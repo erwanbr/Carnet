@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-02 04:24+0100\n"
+"POT-Creation-Date: 2026-12-02 13:25+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -18,13 +18,29 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
 #: data/io.github.erwanbr.Carnet.desktop.in:2
-#: data/io.github.erwanbr.Carnet.metainfo.xml.in:7 src/manager_window.py:83
+#: data/io.github.erwanbr.Carnet.metainfo.xml.in:7 src/manager_window.py:77
 #: src/window.ui:6
 msgid "Carnet"
 msgstr ""
 
 #: data/io.github.erwanbr.Carnet.desktop.in:8
 msgid "GTK;"
+msgstr ""
+
+#: data/io.github.erwanbr.Carnet.gschema.xml:7
+msgid "Tile size"
+msgstr ""
+
+#: data/io.github.erwanbr.Carnet.gschema.xml:8
+msgid "Width in pixels of the project tiles in the project manager."
+msgstr ""
+
+#: data/io.github.erwanbr.Carnet.gschema.xml:12
+msgid "List view"
+msgstr ""
+
+#: data/io.github.erwanbr.Carnet.gschema.xml:13
+msgid "Whether the project manager shows a list instead of tiles."
 msgstr ""
 
 #: data/io.github.erwanbr.Carnet.metainfo.xml.in:8
@@ -46,22 +62,6 @@ msgstr ""
 msgid "The project manager"
 msgstr ""
 
-#: data/io.github.erwanbr.Carnet.gschema.xml:7
-msgid "Tile size"
-msgstr ""
-
-#: data/io.github.erwanbr.Carnet.gschema.xml:8
-msgid "Width in pixels of the project tiles in the project manager."
-msgstr ""
-
-#: data/io.github.erwanbr.Carnet.gschema.xml:12
-msgid "List view"
-msgstr ""
-
-#: data/io.github.erwanbr.Carnet.gschema.xml:13
-msgid "Whether the project manager shows a list instead of tiles."
-msgstr ""
-
 #: src/application.py:53
 msgid "Open the project with this id"
 msgstr ""
@@ -74,6 +74,204 @@ msgstr ""
 #. name/username, and optionally an email or URL.
 #: src/application.py:149
 msgid "translator-credits"
+msgstr ""
+
+#: src/budget.py:34
+msgid "Transport"
+msgstr ""
+
+#: src/budget.py:35
+msgid "Food"
+msgstr ""
+
+#: src/budget.py:36
+msgid "Lodging"
+msgstr ""
+
+#: src/budget.py:37
+msgid "Rental"
+msgstr ""
+
+#: src/budget.py:38
+msgid "Equipment"
+msgstr ""
+
+#: src/budget.py:39
+msgid "Shopping & Supplies"
+msgstr ""
+
+#: src/budget.py:40
+msgid "Fixer & Translation"
+msgstr ""
+
+#: src/budget.py:41
+msgid "Phone & Internet"
+msgstr ""
+
+#: src/budget.py:42
+msgid "Fees & Visas"
+msgstr ""
+
+#: src/budget.py:43 src/budget.py:50
+msgid "Other"
+msgstr ""
+
+#: src/budget.py:46
+msgid "Sale"
+msgstr ""
+
+#: src/budget.py:47
+msgid "Commission"
+msgstr ""
+
+#: src/budget.py:48
+msgid "Crowdfunding"
+msgstr ""
+
+#: src/budget.py:49
+msgid "Grant"
+msgstr ""
+
+#. Translators: an amount of money; {amount} is the number and
+#. {currency} the symbol or code, e.g. '12.50 €' or '€12.50'.
+#: src/budget.py:128
+#, python-brace-format
+msgid "{amount} {currency}"
+msgstr ""
+
+#: src/budget.py:172
+msgid "Date"
+msgstr ""
+
+#: src/budget.py:172 src/files_page.py:474
+msgid "Type"
+msgstr ""
+
+#: src/budget.py:172 src/budget_page.py:274
+msgid "Category"
+msgstr ""
+
+#: src/budget.py:172
+msgid "Label"
+msgstr ""
+
+#: src/budget.py:173 src/budget_page.py:270
+msgid "Amount"
+msgstr ""
+
+#: src/budget.py:173
+msgid "Currency"
+msgstr ""
+
+#: src/budget.py:173 src/budget_page.py:277 src/window.py:54
+msgid "Notes"
+msgstr ""
+
+#: src/budget.py:175 src/budget_page.py:50 src/budget_page.py:141
+#: src/budget_page.py:267
+msgid "Income"
+msgstr ""
+
+#: src/budget.py:175 src/budget_page.py:266
+msgid "Expense"
+msgstr ""
+
+#: src/budget_page.py:39
+msgid "No Expenses Yet"
+msgstr ""
+
+#: src/budget_page.py:40
+msgid ""
+"Record what the reportage costs and earns: transport, food, lodging, sales…"
+msgstr ""
+
+#: src/budget_page.py:49
+msgid "All"
+msgstr ""
+
+#: src/budget_page.py:49 src/budget_page.py:138
+msgid "Expenses"
+msgstr ""
+
+#: src/budget_page.py:58
+msgid "Export as CSV…"
+msgstr ""
+
+#: src/budget_page.py:59
+msgid "For a spreadsheet or your accountant"
+msgstr ""
+
+#: src/budget_page.py:73
+msgid "All Lines"
+msgstr ""
+
+#: src/budget_page.py:94
+msgid "Add Expense"
+msgstr ""
+
+#: src/budget_page.py:94
+msgid "Add Income"
+msgstr ""
+
+#: src/budget_page.py:145
+msgid "Balance"
+msgstr ""
+
+#: src/budget_page.py:156
+msgid "Spending by Category"
+msgstr ""
+
+#: src/budget_page.py:201 src/notes_page.py:195 src/widgets.py:99
+#: src/widgets.py:118
+msgid "No Date"
+msgstr ""
+
+#: src/budget_page.py:229
+msgid "Line deleted"
+msgstr ""
+
+#: src/budget_page.py:233
+msgid "Export the Budget"
+msgstr ""
+
+#: src/budget_page.py:247
+msgid "The budget could not be exported"
+msgstr ""
+
+#: src/budget_page.py:249
+msgid "Budget exported"
+msgstr ""
+
+#: src/budget_page.py:262
+msgid "Edit Line"
+msgstr ""
+
+#: src/budget_page.py:262
+msgid "New Line"
+msgstr ""
+
+#: src/budget_page.py:272
+msgid "Currency (ISO code)"
+msgstr ""
+
+#: src/budget_page.py:275
+msgid "Description"
+msgstr ""
+
+#: src/budget_page.py:276 src/dashboard.py:378 src/dashboard.py:410
+msgid "Day"
+msgstr ""
+
+#: src/calendar_view.py:53
+msgid "Previous Month"
+msgstr ""
+
+#: src/calendar_view.py:57
+msgid "Next Month"
+msgstr ""
+
+#: src/calendar_view.py:61 src/dashboard.py:219 src/datepicker.py:36
+msgid "Today"
 msgstr ""
 
 #: src/cli.py:63
@@ -151,15 +349,123 @@ msgstr ""
 msgid "replace projects even if the archive is older"
 msgstr ""
 
-#: src/datepicker.py:34
-msgid "Today"
+#: src/dashboard.py:34
+msgid "All day"
 msgstr ""
 
-#: src/datepicker.py:36
+#: src/dashboard.py:131
+msgid "No dates yet"
+msgstr ""
+
+#: src/dashboard.py:153
+msgid "What is this project about?"
+msgstr ""
+
+#: src/dashboard.py:159 src/window.py:56 src/window.py:59
+msgid "People"
+msgstr ""
+
+#: src/dashboard.py:166
+msgid "Edit Project…"
+msgstr ""
+
+#: src/dashboard.py:224 src/notes_page.py:235
+#, python-format
+msgid "Day %d of the reportage"
+msgstr ""
+
+#: src/dashboard.py:235 src/dashboard.py:367
+msgid "New Event"
+msgstr ""
+
+#: src/dashboard.py:241 src/dashboard.py:367
+msgid "New Task"
+msgstr ""
+
+#: src/dashboard.py:255
+msgid "Nothing planned for this day."
+msgstr ""
+
+#: src/dashboard.py:267
+msgid "To Do"
+msgstr ""
+
+#: src/dashboard.py:272
+#, python-format
+msgid "%d task done"
+msgid_plural "%d tasks done"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/dashboard.py:282
+msgid "Coming Up"
+msgstr ""
+
+#: src/dashboard.py:300
+msgid "Done"
+msgstr ""
+
+#: src/dashboard.py:317
+msgid "Overdue"
+msgstr ""
+
+#: src/dashboard.py:350
+msgid "Event deleted"
+msgstr ""
+
+#: src/dashboard.py:351
+msgid "Task deleted"
+msgstr ""
+
+#: src/dashboard.py:365
+msgid "Edit Event"
+msgstr ""
+
+#: src/dashboard.py:365
+msgid "Edit Task"
+msgstr ""
+
+#: src/dashboard.py:372
+msgid "Event"
+msgstr ""
+
+#: src/dashboard.py:373
+msgid "Task"
+msgstr ""
+
+#: src/dashboard.py:377 src/notes_page.py:99 src/project_dialog.py:61
+msgid "Title"
+msgstr ""
+
+#: src/dashboard.py:379
+msgid "Start time (e.g. 9:30)"
+msgstr ""
+
+#: src/dashboard.py:380
+msgid "End time"
+msgstr ""
+
+#: src/dashboard.py:381
+msgid "Place"
+msgstr ""
+
+#: src/dashboard.py:382
+msgid "Details"
+msgstr ""
+
+#: src/dashboard.py:410
+msgid "Due"
+msgstr ""
+
+#: src/dashboard.py:439
+msgid "An event needs a day"
+msgstr ""
+
+#: src/datepicker.py:38
 msgid "Clear"
 msgstr ""
 
-#: src/datepicker.py:48 src/datepicker.py:69
+#: src/datepicker.py:50 src/datepicker.py:71
 msgid "Not set"
 msgstr ""
 
@@ -173,156 +479,387 @@ msgstr ""
 msgid "%-d %b"
 msgstr ""
 
-#: src/manager_window.py:114 src/manager_window.py:256
-#: src/manager_window.py:266
+#. Translators: strftime format of a day heading; %A is the weekday,
+#. %-d the day without a leading zero, %B the month name.
+#: src/dates.py:60
+msgid "%A %-d %B"
+msgstr ""
+
+#. Translators: strftime format of a month and its year.
+#: src/dates.py:66
+msgid "%B %Y"
+msgstr ""
+
+#. Translators: first day of the week in calendars: 0 for Monday,
+#. 6 for Sunday. Do not translate the words, only the number.
+#: src/dates.py:107
+msgid "calendar:week_start:0"
+msgstr ""
+
+#: src/files_page.py:74
+msgid "Search Files and Tags"
+msgstr ""
+
+#: src/files_page.py:77 src/files_page.py:280
+msgid "New Folder"
+msgstr ""
+
+#: src/files_page.py:80
+msgid "Add Files…"
+msgstr ""
+
+#: src/files_page.py:92 src/files_page.py:200
+msgid "No Files Yet"
+msgstr ""
+
+#: src/files_page.py:93 src/files_page.py:202
+msgid "Contracts, accreditations, tickets, maps… Drop files here or add them."
+msgstr ""
+
+#: src/files_page.py:144 src/files_page.py:148 src/window.py:60
+msgid "Files"
+msgstr ""
+
+#: src/files_page.py:196 src/manager_window.py:187
+msgid "No Results"
+msgstr ""
+
+#: src/files_page.py:198
+msgid "No file name or tag matches the search."
+msgstr ""
+
+#: src/files_page.py:205
+msgid "Empty Folder"
+msgstr ""
+
+#: src/files_page.py:206
+msgid "Drop files here or add them."
+msgstr ""
+
+#: src/files_page.py:219
+msgid "More"
+msgstr ""
+
+#: src/files_page.py:231
+#, python-format
+msgid "%d item"
+msgid_plural "%d items"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/files_page.py:236
+msgid "Rename…"
+msgstr ""
+
+#: src/files_page.py:237 src/files_page.py:272 src/files_page.py:310
+#: src/files_page.py:433 src/manager_window.py:520 src/notes_page.py:310
+#: src/widgets.py:203
+msgid "Delete"
+msgstr ""
+
+#: src/files_page.py:255 src/files_page.py:269
+msgid "Open"
+msgstr ""
+
+#: src/files_page.py:270
+msgid "Rename, Tags and Folder…"
+msgstr ""
+
+#: src/files_page.py:271
+msgid "Save a Copy…"
+msgstr ""
+
+#: src/files_page.py:280 src/project_dialog.py:93
+msgid "Create"
+msgstr ""
+
+#: src/files_page.py:293
+msgid "Rename Folder"
+msgstr ""
+
+#: src/files_page.py:293
+msgid "Rename"
+msgstr ""
+
+#: src/files_page.py:299
+#, python-format
+msgid "The folder and the %d file it holds will be deleted for good."
+msgid_plural "The folder and the %d files it holds will be deleted for good."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/files_page.py:303
+msgid "The empty folder will be deleted."
+msgstr ""
+
+#: src/files_page.py:308
+msgid "Folder deleted"
+msgstr ""
+
+#: src/files_page.py:309 src/files_page.py:431 src/manager_window.py:514
+#: src/notes_page.py:309
+#, python-format
+msgid "Delete “%s”?"
+msgstr ""
+
+#: src/files_page.py:315
+msgid "Add Files"
+msgstr ""
+
+#: src/files_page.py:339
+msgid "Only files can be added, not folders"
+msgstr ""
+
+#: src/files_page.py:351 src/files_page.py:371
+#, python-format
+msgid "“%s” could not be copied"
+msgstr ""
+
+#: src/files_page.py:361
+#, python-format
+msgid "Copying %d file…"
+msgid_plural "Copying %d files…"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/files_page.py:382 src/files_page.py:418
+msgid "This file is missing"
+msgstr ""
+
+#: src/files_page.py:393
+msgid "No application can open this file"
+msgstr ""
+
+#: src/files_page.py:405
+msgid "Save a Copy"
+msgstr ""
+
+#: src/files_page.py:422
+msgid "Copy saved"
+msgstr ""
+
+#: src/files_page.py:423
+msgid "The copy could not be saved"
+msgstr ""
+
+#: src/files_page.py:430
+msgid "File deleted"
+msgstr ""
+
+#: src/files_page.py:432
+msgid "Carnet’s copy of the file will be deleted for good."
+msgstr ""
+
+#: src/files_page.py:451
+msgid "File"
+msgstr ""
+
+#: src/files_page.py:454
+msgid "Name"
+msgstr ""
+
+#: src/files_page.py:455 src/project_dialog.py:68
+msgid "Tags (comma separated)"
+msgstr ""
+
+#: src/files_page.py:461
+msgid "Folder"
+msgstr ""
+
+#: src/files_page.py:473
+msgid "Original name"
+msgstr ""
+
+#: src/files_page.py:475
+msgid "Size"
+msgstr ""
+
+#: src/manager_window.py:108 src/manager_window.py:250
+#: src/manager_window.py:260
 msgid "New Reportage"
 msgstr ""
 
-#: src/manager_window.py:120
+#: src/manager_window.py:114
 msgid "Export a Backup…"
 msgstr ""
 
-#: src/manager_window.py:123
+#: src/manager_window.py:117
 msgid "Import a Backup…"
 msgstr ""
 
-#: src/manager_window.py:126 src/window.ui:78
+#: src/manager_window.py:120 src/window.ui:75
 msgid "_Keyboard Shortcuts"
 msgstr ""
 
-#: src/manager_window.py:127 src/window.ui:82
+#: src/manager_window.py:121 src/window.ui:79
 msgid "_About Carnet"
 msgstr ""
 
-#: src/manager_window.py:130 src/window.ui:27
+#: src/manager_window.py:124 src/window.ui:39
 msgid "Main Menu"
 msgstr ""
 
-#: src/manager_window.py:133
+#: src/manager_window.py:127
 msgid "Grid View"
 msgstr ""
 
-#: src/manager_window.py:135
+#: src/manager_window.py:129
 msgid "List View"
 msgstr ""
 
-#: src/manager_window.py:150
+#: src/manager_window.py:144
 msgid "Tile Size"
 msgstr ""
 
-#: src/manager_window.py:160
+#: src/manager_window.py:154
 msgid "Search projects, tags, places, years…"
 msgstr ""
 
-#: src/manager_window.py:161
+#: src/manager_window.py:155
 msgid ""
 "Tip: #tag searches tags only, @place places only. Click a term to remove it."
 msgstr ""
 
-#: src/manager_window.py:170
+#: src/manager_window.py:164
 msgid ""
 "Carnet — A fieldwork management app for photojournalists and videographers "
 "on the go!"
 msgstr ""
 
-#: src/manager_window.py:193
-msgid "No Results"
-msgstr ""
-
-#: src/manager_window.py:194
+#: src/manager_window.py:188
 msgid "No project matches this search."
 msgstr ""
 
-#: src/manager_window.py:267
+#: src/manager_window.py:261
 msgid "Start a new project"
 msgstr ""
 
-#: src/manager_window.py:388
+#: src/manager_window.py:386
 msgid "Search for this tag"
 msgstr ""
 
-#: src/manager_window.py:404
+#: src/manager_window.py:402
 msgid "Search for this place"
 msgstr ""
 
-#: src/manager_window.py:419
+#: src/manager_window.py:417
 msgid "_Edit…"
 msgstr ""
 
-#: src/manager_window.py:420
+#: src/manager_window.py:418
 msgid "E_xport…"
 msgstr ""
 
-#: src/manager_window.py:423
+#: src/manager_window.py:421
 msgid "_Delete…"
 msgstr ""
 
-#: src/manager_window.py:427
+#: src/manager_window.py:425
 msgid "Project Options"
 msgstr ""
 
-#: src/manager_window.py:516
-#, python-format
-msgid "Delete “%s”?"
-msgstr ""
-
-#: src/manager_window.py:517
+#: src/manager_window.py:515
 msgid ""
-"The project, its notes and its metadata will be removed from Carnet. Photos "
-"and videos already saved on your disk are not touched."
+"The project and everything recorded in it (agenda, budget, notes and files) "
+"will be removed from Carnet. Photos and videos already saved on your disk "
+"are not touched."
 msgstr ""
 
-#: src/manager_window.py:520 src/project_dialog.py:90
+#: src/manager_window.py:519 src/project_dialog.py:90 src/widgets.py:135
+#: src/widgets.py:151 src/widgets.py:188
 msgid "Cancel"
 msgstr ""
 
-#: src/manager_window.py:521
-msgid "Delete"
-msgstr ""
-
-#: src/manager_window.py:535
+#: src/manager_window.py:534
 msgid "Project deleted"
 msgstr ""
 
-#: src/manager_window.py:553
+#: src/manager_window.py:552
 msgid "Export a Backup"
 msgstr ""
 
-#: src/manager_window.py:565
+#: src/manager_window.py:564
 msgid "Backup failed: this location is not supported"
 msgstr ""
 
-#: src/manager_window.py:570
+#: src/manager_window.py:569
 #, python-format
 msgid "Backup failed: %s"
 msgstr ""
 
-#: src/manager_window.py:572
+#: src/manager_window.py:571
 msgid "Backup saved"
 msgstr ""
 
-#: src/manager_window.py:575
+#: src/manager_window.py:574
 msgid "Carnet backups"
 msgstr ""
 
-#: src/manager_window.py:578
+#: src/manager_window.py:577
 msgid "Import a Backup"
 msgstr ""
 
-#: src/manager_window.py:589
+#: src/manager_window.py:588
 msgid "Import failed: this location is not supported"
 msgstr ""
 
-#: src/manager_window.py:595
+#: src/manager_window.py:594
 #, python-format
 msgid "Import failed: %s"
 msgstr ""
 
-#: src/manager_window.py:600
+#: src/manager_window.py:599
 #, python-format
 msgid "Imported: %(created)d new, %(updated)d updated, %(skipped)d unchanged"
 msgstr ""
 
+#: src/notes_page.py:31
+msgid "Untitled Note"
+msgstr ""
+
+#: src/notes_page.py:52 src/notes_page.py:67
+msgid "New Note"
+msgstr ""
+
+#: src/notes_page.py:57
+msgid "No Notes Yet"
+msgstr ""
+
+#: src/notes_page.py:58
+msgid "Write down what you see and hear, day by day."
+msgstr ""
+
+#: src/notes_page.py:63
+msgid "Search Notes"
+msgstr ""
+
+#: src/notes_page.py:85
+msgid "Day of the Note"
+msgstr ""
+
+#: src/notes_page.py:91
+msgid "Delete Note"
+msgstr ""
+
+#: src/notes_page.py:201
+#, python-format
+msgid "Day %(number)d · %(date)s"
+msgstr ""
+
+#: src/notes_page.py:243
+#, python-format
+msgid "Edited %(date)s, %(time)s"
+msgstr ""
+
+#: src/notes_page.py:310
+msgid "The note will be deleted for good."
+msgstr ""
+
+#: src/notes_page.py:320
+msgid "Note deleted"
+msgstr ""
+
+#. Continents and large areas
 #: src/places.py:36
 msgid "Africa"
 msgstr "Afrique"
@@ -367,6 +904,7 @@ msgstr "Amérique latine"
 msgid "Arctic"
 msgstr "Arctique"
 
+#. UN M49 sub-regions
 #: src/places.py:40
 msgid "Northern Africa"
 msgstr "Afrique du Nord"
@@ -439,6 +977,7 @@ msgstr "Polynésie"
 msgid "Australia and New Zealand"
 msgstr "Australie et Nouvelle-Zélande"
 
+#. Regions used in reporting
 #: src/places.py:47
 msgid "Middle East"
 msgstr "Moyen-Orient"
@@ -519,10 +1058,6 @@ msgstr ""
 msgid "Remove"
 msgstr ""
 
-#: src/project_dialog.py:61
-msgid "Title"
-msgstr ""
-
 #: src/project_dialog.py:62
 msgid "Field work start"
 msgstr ""
@@ -535,16 +1070,8 @@ msgstr ""
 msgid "Places (comma separated)"
 msgstr ""
 
-#: src/project_dialog.py:68
-msgid "Tags (comma separated)"
-msgstr ""
-
-#: src/project_dialog.py:93
+#: src/project_dialog.py:93 src/widgets.py:191
 msgid "Save"
-msgstr ""
-
-#: src/project_dialog.py:93
-msgid "Create"
 msgstr ""
 
 #: src/project_dialog.py:126
@@ -565,6 +1092,50 @@ msgstr ""
 
 #: src/project_dialog.py:171
 msgid "End is before start"
+msgstr ""
+
+#: src/richeditor.py:596
+msgid "Heading (type “# ”)"
+msgstr ""
+
+#: src/richeditor.py:597
+msgid "Quote (type “> ”)"
+msgstr ""
+
+#: src/richeditor.py:598
+msgid "Bold (Ctrl+B)"
+msgstr ""
+
+#: src/richeditor.py:600
+msgid "Italic (Ctrl+I)"
+msgstr ""
+
+#: src/richeditor.py:602
+msgid "Underline (Ctrl+U)"
+msgstr ""
+
+#: src/richeditor.py:604
+msgid "Strikethrough (Ctrl+Shift+X)"
+msgstr ""
+
+#: src/richeditor.py:605
+msgid "Highlight (Ctrl+Shift+H)"
+msgstr ""
+
+#: src/richeditor.py:607
+msgid "Bulleted List (type “- ”)"
+msgstr ""
+
+#: src/richeditor.py:609
+msgid "Numbered List (type “1. ”)"
+msgstr ""
+
+#: src/richeditor.py:611
+msgid "Check List (type “[] ”)"
+msgstr ""
+
+#: src/richeditor.py:633
+msgid "Clear Styles (Ctrl+\\)"
 msgstr ""
 
 #: src/search.py:28
@@ -608,30 +1179,53 @@ msgstr ""
 
 #: src/shortcuts-dialog.ui:27
 msgctxt "shortcut window"
-msgid "Show Shortcuts"
+msgid "Dashboard, Media, Budget, Notes, People, Files"
 msgstr ""
 
 #: src/shortcuts-dialog.ui:33
 msgctxt "shortcut window"
+msgid "Show Shortcuts"
+msgstr ""
+
+#: src/shortcuts-dialog.ui:39
+msgctxt "shortcut window"
 msgid "Quit"
 msgstr ""
 
-#: src/window.ui:19
+#: src/widgets.py:191
+msgid "Add"
+msgstr ""
+
+#: src/window.py:46
+msgid "Dashboard"
+msgstr ""
+
+#: src/window.py:49 src/window.py:52
+msgid "Media"
+msgstr ""
+
+#: src/window.py:50
+msgid ""
+"Importing the photos and videos of the memory cards is coming in a next "
+"version."
+msgstr ""
+
+#: src/window.py:53
+msgid "Budget"
+msgstr ""
+
+#: src/window.py:57
+msgid "The people you interview will be listed here in a next version."
+msgstr ""
+
+#: src/window.ui:31
 msgid "All Projects"
 msgstr ""
 
-#: src/window.ui:36
-msgid "No Media Yet"
+#: src/window.ui:65
+msgid "_Edit Project…"
 msgstr ""
 
-#: src/window.ui:37
-msgid "Insert a memory card to import the photos and videos of the day."
-msgstr ""
-
-#: src/window.ui:63
-msgid "What is this project about?"
-msgstr ""
-
-#: src/window.ui:74
+#: src/window.ui:69
 msgid "_All Projects"
 msgstr ""

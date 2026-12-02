@@ -18,23 +18,17 @@ from gi.repository import Adw, Gio, GLib, Gtk, Pango
 from .backup import BackupError, export_backup, import_backup
 from .covers import CoverArt, set_avatar_cover
 from .dates import format_period, year_span
-from .db import FINISHED, IN_PROGRESS, UPCOMING, Project
+from .db import Project
 from .project_dialog import ProjectDialog
-from .search import Searchable, parse_query, status_label, term_for
+from .search import Searchable, parse_query, term_for
 from .searchfield import SearchField
+from .widgets import status_badge
 
 MIN_TILE = 160
 MAX_TILE = 400
 DEFAULT_TILE = MIN_TILE
 COVER_RATIO = 0.55            # cover height relative to the tile width
 TEXT_WIDTH_CHARS = 20         # keeps wrapped labels from widening tiles
-
-# Status -> (icon, style class). The style class gives the colour.
-STATUS_STYLES = {
-    IN_PROGRESS: ('media-record-symbolic', 'success'),
-    UPCOMING: ('x-office-calendar-symbolic', 'accent'),
-    FINISHED: ('object-select-symbolic', 'dim-label'),
-}
 
 
 class TileBox(Gtk.Widget):
@@ -292,7 +286,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         title_line.append(title)
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
                        valign=Gtk.Align.START, margin_top=4)
-        badge = self._status_badge(project.status(today))
+        badge = status_badge(project.status(today))
         if badge is not None:
             badge.set_halign(Gtk.Align.END)
             side.append(badge)
@@ -338,7 +332,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         title_line.append(Gtk.Label(
             label=project.title, xalign=0, ellipsize=Pango.EllipsizeMode.END,
             css_classes=['project-title']))
-        badge = self._status_badge(project.status(today))
+        badge = status_badge(project.status(today))
         if badge is not None:
             badge.set_valign(Gtk.Align.CENTER)
             title_line.append(badge)
@@ -382,18 +376,6 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
                          ellipsize=Pango.EllipsizeMode.END,
                          max_width_chars=TEXT_WIDTH_CHARS,
                          css_classes=css_classes)
-
-    @staticmethod
-    def _status_badge(status: str) -> Gtk.Box | None:
-        style = STATUS_STYLES.get(status)
-        if style is None:
-            return None
-        icon, css_class = style
-        box = Gtk.Box(spacing=6, css_classes=[css_class])
-        box.append(Gtk.Image(icon_name=icon))
-        box.append(Gtk.Label(label=status_label(status),
-                             css_classes=['caption-heading']))
-        return box
 
     def _tags_box(self, project: Project) -> Adw.WrapBox:
         box = Adw.WrapBox(child_spacing=4, line_spacing=2)
@@ -530,9 +512,10 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
             return
         dialog = Adw.AlertDialog(
             heading=_('Delete “%s”?') % project.title,
-            body=_('The project, its notes and its metadata will be '
-                   'removed from Carnet. Photos and videos already saved '
-                   'on your disk are not touched.'))
+            body=_('The project and everything recorded in it (agenda, '
+                   'budget, notes and files) will be removed from Carnet. '
+                   'Photos and videos already saved on your disk are not '
+                   'touched.'))
         dialog.add_response('cancel', _('Cancel'))
         dialog.add_response('delete', _('Delete'))
         dialog.set_response_appearance('delete',

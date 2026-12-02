@@ -51,3 +51,69 @@ def year_span(start_iso: str | None, end_iso: str | None) -> str:
     if len(years) == 1:
         return str(years[0])
     return f'{years[0]}–{years[-1]}'
+
+
+def format_day(day: date) -> str:
+    """'Tuesday 2 December', to head the agenda of a day."""
+    # Translators: strftime format of a day heading; %A is the weekday,
+    # %-d the day without a leading zero, %B the month name.
+    return day.strftime(_('%A %-d %B'))
+
+
+def format_month(day: date) -> str:
+    """'December 2026', at the top of the calendar."""
+    # Translators: strftime format of a month and its year.
+    return day.strftime(_('%B %Y')).capitalize()
+
+
+def day_number(day: str | date | None, start_iso: str | None) -> int | None:
+    """The day of the reportage (1 for the start), or None before it."""
+    first = _parse(start_iso)
+    if isinstance(day, str):
+        day = _parse(day)
+    if first is None or day is None or day < first:
+        return None
+    return (day - first).days + 1
+
+
+def parse_time(text: str) -> str | None:
+    """'9', '9h30', '9:30', '0930' or '21.05' -> 'HH:MM'; None if empty.
+
+    Raises ValueError when the text is not a time of day.
+    """
+    text = text.strip().lower().replace(' ', '')
+    if not text:
+        return None
+    for separator in ('h', ':', '.'):
+        if separator in text:
+            hours, _sep, minutes = text.partition(separator)
+            break
+    else:
+        hours, minutes = (text[:-2], text[-2:]) if len(text) > 2 else (
+            text, '')
+    if not hours.isdigit() or (minutes and not minutes.isdigit()):
+        raise ValueError(f'not a time: {text!r}')
+    hour, minute = int(hours), int(minutes or 0)
+    if hour > 23 or minute > 59 or len(minutes) == 1:
+        raise ValueError(f'not a time: {text!r}')
+    return f'{hour:02d}:{minute:02d}'
+
+
+def week_start() -> int:
+    """First day of the week for the calendar: 0 for Monday, 6 for Sunday.
+    """
+    # Translators: first day of the week in calendars: 0 for Monday,
+    # 6 for Sunday. Do not translate the words, only the number.
+    value = _('calendar:week_start:0').rpartition(':')[2]
+    return int(value) % 7 if value.isdigit() else 0
+
+
+def default_day(start_iso: str | None, end_iso: str | None,
+                today: date | None = None) -> date:
+    """The day to show first: today during the reportage (or when it has
+    no dates), otherwise its first day."""
+    today = today or date.today()
+    start, end = _parse(start_iso), _parse(end_iso)
+    if start is None or start <= today <= (end or today):
+        return today
+    return start

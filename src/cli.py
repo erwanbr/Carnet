@@ -54,13 +54,13 @@ def resolve_project(db: Database, reference: str) -> Project:
         project = db.get_project(int(reference))
         if project is not None:
             return project
-    else:
-        matches = [p for p in db.list_projects()
-                   if reference and p.uuid.startswith(reference.lower())]
-        if len(matches) == 1:
-            return matches[0]
-        if len(matches) > 1:
-            raise CliError(_('ambiguous project reference: %s') % reference)
+    # Not an id (or no project has it): a uuid prefix, digits only or not.
+    matches = [p for p in db.list_projects()
+               if reference and p.uuid.startswith(reference.lower())]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise CliError(_('ambiguous project reference: %s') % reference)
     raise CliError(_('no such project: %s') % reference)
 
 
