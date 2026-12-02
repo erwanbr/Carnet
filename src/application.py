@@ -38,6 +38,7 @@ from .preferences import PreferencesDialog  # noqa: E402
 from .backup_service import BackupService  # noqa: E402
 from .lock_window import LockGuard, LockWindow  # noqa: E402
 from .sync_service import SyncService  # noqa: E402
+from .widgets import remember_size  # noqa: E402
 from .window import CarnetWindow  # noqa: E402
 
 APP_ID = 'io.github.erwanbr.Carnet'
@@ -91,6 +92,9 @@ class CarnetApplication(Adw.Application):
     def do_shutdown(self):
         if self.db is not None:
             self.flush_windows()
+            for window in self.get_windows():
+                if hasattr(window, 'save_size'):
+                    window.save_size()
             if self.sync is not None:
                 self.sync.run_before_quitting()
             if self.backups is not None:
@@ -151,7 +155,8 @@ class CarnetApplication(Adw.Application):
 
     def open_project(self, project: Project) -> None:
         window = CarnetWindow(application=self, project=project)
-        window.maximize()
+        remember_size(window, self.db, 'project_window',
+                      maximized_first=True)
         self.guard.watch(window)
         self._replace_windows(window)
 
@@ -163,6 +168,7 @@ class CarnetApplication(Adw.Application):
                 window.present()
                 return window
         manager = ProjectManagerWindow(application=self)
+        remember_size(manager, self.db, 'manager_window')
         self.guard.watch(manager)
         self._replace_windows(manager)
         return manager

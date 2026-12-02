@@ -265,3 +265,72 @@ def template_preview(row: Gtk.Widget, kind: str,
     row.connect('changed', update)
     update()
     return update
+
+
+SCREEN_FRACTION = 0.8
+
+
+def remember_size(window: Gtk.Window, db, name: str,
+                  maximized_first: bool = False) -> None:
+    """Open a window as it was left on this computer.
+
+    The first time, it takes about 80 % of the screen (or is maximized,
+    with `maximized_first`). Its size and whether it is maximized are then
+    kept in this machine's settings: never synchronised, so a laptop and
+    a desktop each keep their own.
+    """
+    try:
+        width = int(db.get_setting(f'{name}_width', '0'))
+        height = int(db.get_setting(f'{name}_height', '0'))
+    except ValueError:
+        width = height = 0
+    maximized = db.get_setting(f'{name}_maximized',
+                               '1' if maximized_first else '0') == '1'
+    if width <= 0 or height <= 0:
+        width, height = _screen_share(window)
+        if not maximized:
+            # The first time, fit the screen it really opens on.
+            window.connect('realize', _fit_screen_when_shown)
+    window.set_default_size(width, height)
+    if maximized:
+        window.maximize()
+
+    def save(*_args) -> None:
+        if window.is_maximized():
+            db.set_setting(f'{name}_maximized', '1')
+        else:
+            current_width, current_height = window.get_default_size()
+            if current_width > 0 and current_height > 0:
+                db.set_setting(f'{name}_width', str(current_width))
+                db.set_setting(f'{name}_height', str(current_height))
+            db.set_setting(f'{name}_maximized', '0')
+
+    window.save_size = save
+    window.connect('close-request', lambda *_a: save() or False)
+
+
+def _share_of(monitor) -> tuple[int, int]:
+    area = monitor.get_geometry()
+    return (max(800, int(area.width * SCREEN_FRACTION)),
+            max(560, int(area.height * SCREEN_FRACTION)))
+
+
+def _screen_share(window: Gtk.Window) -> tuple[int, int]:
+    """About 80 % of the first monitor (1100 × 720 if unknown); the
+    window is fitted to its own screen once shown."""
+    display = window.get_display()
+    monitors = display.get_monitors() if display else None
+    if monitors is None or monitors.get_n_items() == 0:
+        return 1100, 720
+    return _share_of(monitors.get_item(0))
+
+
+def _fit_screen_when_shown(window: Gtk.Window) -> None:
+    surface = window.get_surface()
+
+    def entered(_surface, monitor) -> None:
+        surface.disconnect(handler)
+        if not window.is_maximized():
+            window.set_default_size(*_share_of(monitor))
+
+    handler = surface.connect('enter-monitor', entered)
