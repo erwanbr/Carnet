@@ -13,7 +13,8 @@
         "--filesystem=host",
         "--filesystem=xdg-run/gvfsd",
         "--talk-name=org.gtk.vfs.*",
-        "--talk-name=org.gnome.ScreenSaver"
+        "--talk-name=org.gnome.ScreenSaver",
+        "--talk-name=org.gnome.evolution.dataserver.*"
     ],
     "cleanup" : [
         "/include",
@@ -27,6 +28,36 @@
         "*.a"
     ],
     "modules" : [
+        {
+            "name" : "whisper.cpp",
+            "buildsystem" : "cmake-ninja",
+            "config-opts" : [
+                "-DCMAKE_BUILD_TYPE=Release",
+                "-DBUILD_SHARED_LIBS=OFF",
+                "-DWHISPER_BUILD_TESTS=OFF",
+                "-DWHISPER_BUILD_EXAMPLES=ON",
+                "-DWHISPER_BUILD_SERVER=OFF",
+                "-DWHISPER_SDL2=OFF",
+                "-DWHISPER_CURL=OFF"
+            ],
+            "sources" : [
+                {
+                    "type" : "git",
+                    "url" : "https://github.com/ggml-org/whisper.cpp.git",
+                    "tag" : "v1.9.6",
+                    "commit" : "96ec4d9823e9d0211944172da35f9f29134af990"
+                }
+            ],
+            "cleanup" : [
+                "/bin/whisper-bench",
+                "/bin/whisper-quantize",
+                "/bin/whisper-vad-speech-segments",
+                "/bin/vad-speech-segments",
+                "/bin/bench",
+                "/bin/quantize",
+                "/lib/cmake"
+            ]
+        },
         {
             "name" : "carnet",
             "builddir" : true,

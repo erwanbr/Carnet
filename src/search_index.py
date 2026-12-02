@@ -84,11 +84,13 @@ class SearchIndex:
             for stored in db.files(project.id):
                 rows.append(('file', stored.uuid, uuid, stored.name, ' '.join(
                     [stored.original_name, *stored.tags])))
+            said = {t.media_uuid: t.text for t in db.transcripts(project.id)}
             for item in db.media(project.id):
                 name = item.rel_path.rpartition('/')[2]
                 rows.append(('media', item.uuid, uuid, name, ' '.join(
                     [item.caption, item.place, item.camera, *item.tags,
-                     *[people.get(p, '') for p in item.people]])))
+                     *[people.get(p, '') for p in item.people],
+                     said.get(item.uuid, '')])))
         for row in db.list_people():
             rows.append(('person', row['uuid'], '', row['name'],
                          f'{row["role"]} {row["contact"]} {row["notes"]}'))

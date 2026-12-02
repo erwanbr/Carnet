@@ -32,6 +32,8 @@ src/search_dialog.py
 src/searchfield.py
 src/shortcuts-dialog.ui
 src/sync.py
+src/transcript_window.py
+src/transcription_service.py
 src/widgets.py
 src/window.py
 src/window.ui

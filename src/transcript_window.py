@@ -1,0 +1,318 @@
+# transcript_window.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""The transcript of an interview, beside its player.
+
+Clicking a sentence plays the recording from there; the sentence being
+heard is highlighted. A sentence can be quoted in the Notes (a note per
+recording, on the day it was made), the whole text copied. Without a
+transcript yet, the window offers to make one (see
+`transcription_service`).
+"""
+
+from __future__ import annotations
+
+from gettext import gettext as _
+from pathlib import Path
+
+from gi.repository import Adw, Gdk, Gtk, Pango
+
+from .db import VIDEO, Media, Note
+from .richtext import ITALIC, MARKDOWN, QUOTE, Block, to_markdown
+from .textutils import fold
+from .transcription import LANGUAGES, timestamp
+
+
+def language_name(code: str) -> str:
+    names = {'auto': _('Detect the Language'), 'fr': _('French'),
+             'en': _('English'), 'es': _('Spanish'), 'de': _('German'),
+             'it': _('Italian'), 'pt': _('Portuguese'), 'ar': _('Arabic'),
+             'uk': _('Ukrainian'), 'ru': _('Russian')}
+    return names.get(code, code)
+
+
+def quote_markdown(text: str, who: str, ms: int) -> str:
+    """A quotation for a note: the words, who said them, and when."""
+    words = ' '.join(text.split())
+    return to_markdown([
+        Block(QUOTE, [(f'« {words} »', frozenset())]),
+        Block(QUOTE, [(f'— {who}, {timestamp(ms)}',
+                       frozenset({ITALIC}))])])
+
+
+class TranscriptWindow(Adw.Window):
+    """One recording or video, and what is said in it."""
+
+    def __init__(self, page, media: Media, path: Path | None):
+        super().__init__(application=page.window.get_application(),
+                         transient_for=page.window, modal=False,
+                         default_width=640, default_height=720,
+                         title=Path(media.rel_path).name)
+        self.page = page
+        self.media = media
+        self.path = path
+        self.app = page.window.get_application()
+        self.service = self.app.transcriber
+        self._rows: list[tuple[Gtk.ListBoxRow, int, int, str]] = []
+        self._current = None
+        self._following = False
+        self.app.guard.watch(self)
+
+        header = Adw.HeaderBar()
+        self.copy_button = Gtk.Button(icon_name='edit-copy-symbolic',
+                                      tooltip_text=_('Copy the Transcript'))
+        self.copy_button.connect('clicked', lambda _b: self._copy_all())
+        header.pack_end(self.copy_button)
+        self.again_button = Gtk.Button(
+            icon_name='view-refresh-symbolic',
+            tooltip_text=_('Transcribe Again'))
+        self.again_button.connect('clicked', lambda _b: self._show_start())
+        header.pack_end(self.again_button)
+        self.search = Gtk.SearchEntry(placeholder_text=_('Search the '
+                                                         'Transcript'))
+        self.search.connect('search-changed', lambda _e: self._filter())
+        header.set_title_widget(self.search)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.stream = None
+        if path is not None and path.is_file():
+            self.stream = Gtk.MediaFile.new_for_filename(str(path))
+            if media.kind == VIDEO:
+                player = Gtk.Video(media_stream=self.stream,
+                                   height_request=240, autoplay=False)
+            else:
+                player = Gtk.MediaControls(media_stream=self.stream,
+                                           margin_start=12, margin_end=12,
+                                           margin_top=6, margin_bottom=6)
+            box.append(player)
+            self.stream.connect('notify::timestamp', self._on_time)
+        else:
+            box.append(Adw.Banner(
+                title=_('The recording is not on this computer'),
+                revealed=True))
+
+        self.stack = Gtk.Stack()
+        self.list = Gtk.ListBox(css_classes=['transcript'],
+                                selection_mode=Gtk.SelectionMode.SINGLE)
+        self.list.connect('row-activated', self._on_row)
+        self.list.set_placeholder(Gtk.Label(label=_('No sentence matches'),
+                                            css_classes=['dim-label'],
+                                            margin_top=24))
+        self.scroller = Gtk.ScrolledWindow(child=self.list, vexpand=True)
+        self.stack.add_named(self.scroller, 'text')
+        self.stack.add_named(self._start_page(), 'start')
+        self.stack.add_named(self._working_page(), 'working')
+        box.append(self.stack)
+        view = Adw.ToolbarView(content=box)
+        view.add_top_bar(header)
+        self.toasts = Adw.ToastOverlay(child=view)
+        self.set_content(self.toasts)
+
+        self._handlers = [
+            self.service.connect('progress', self._on_progress),
+            self.service.connect('finished', self._on_finished),
+        ]
+        self.connect('close-request', self._on_close)
+        key = Gtk.EventControllerKey()
+        key.connect('key-pressed', self._on_key)
+        self.add_controller(key)
+        self._show()
+
+    # -- states -----------------------------------------------------------
+
+    def _start_page(self) -> Gtk.Widget:
+        self.status = Adw.StatusPage(
+            icon_name='audio-input-microphone-symbolic',
+            title=_('No Transcript Yet'),
+            description=_('The interview is transcribed on this computer: '
+                          'nothing is sent anywhere. It takes a while, '
+                          'from a quarter to the whole length of the '
+                          'recording.'))
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                          halign=Gtk.Align.CENTER, width_request=320)
+        group = Adw.PreferencesGroup()
+        self.language_row = Adw.ComboRow(
+            title=_('Language'), model=Gtk.StringList.new(
+                [language_name(code) for code in LANGUAGES]))
+        self.language_row.set_selected(LANGUAGES.index(self.service.language))
+        group.add(self.language_row)
+        content.append(group)
+        self.start_button = Gtk.Button(
+            label=_('Transcribe'), halign=Gtk.Align.CENTER,
+            css_classes=['suggested-action', 'pill'])
+        self.start_button.connect('clicked', lambda _b: self._start())
+        content.append(self.start_button)
+        self.status.set_child(content)
+        return self.status
+
+    def _working_page(self) -> Gtk.Widget:
+        page = Adw.StatusPage(icon_name='audio-input-microphone-symbolic',
+                              title=_('Transcribing…'),
+                              description=_('You can close this window and '
+                                            'keep working: Carnet will '
+                                            'tell you when it is done.'))
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                          halign=Gtk.Align.CENTER, width_request=320)
+        self.bar = Gtk.ProgressBar(show_text=True)
+        content.append(self.bar)
+        stop = Gtk.Button(label=_('Stop'), halign=Gtk.Align.CENTER,
+                          css_classes=['pill'])
+        stop.connect('clicked',
+                     lambda _b: self.service.cancel(self.media.uuid))
+        content.append(stop)
+        page.set_child(content)
+        return page
+
+    def _show(self) -> None:
+        job = self.service.jobs.get(self.media.uuid)
+        said = self.app.db.transcript(self.media.uuid)
+        if job is not None:
+            self.bar.set_fraction(job.fraction)
+            self.bar.set_text(_('Waiting') if job.fraction == 0 else None)
+            self.stack.set_visible_child_name('working')
+        elif said is not None:
+            self._fill(said.parts())
+            self.stack.set_visible_child_name('text')
+        else:
+            self._show_start()
+        has_text = said is not None and job is None
+        self.copy_button.set_visible(has_text)
+        self.again_button.set_visible(has_text)
+        self.search.set_visible(has_text)
+
+    def _show_start(self) -> None:
+        missing = self.service.ready()
+        if self.path is None or not self.path.is_file():
+            missing = _('The recording is not on this computer: link it '
+                        'first (Media › Link Media…).')
+        self.start_button.set_sensitive(not missing)
+        if missing:
+            self.status.set_description(missing)
+        self.stack.set_visible_child_name('start')
+
+    def _start(self) -> None:
+        language = LANGUAGES[self.language_row.get_selected()]
+        self.service.start(self.media, self.path, language)
+        self._show()
+
+    def _on_progress(self, _service, uuid: str, fraction: float) -> None:
+        if uuid == self.media.uuid:
+            self.bar.set_fraction(fraction)
+            self.bar.set_text(None if fraction else _('Waiting'))
+            self.stack.set_visible_child_name('working')
+
+    def _on_finished(self, _service, uuid: str, error: str) -> None:
+        if uuid != self.media.uuid:
+            return
+        if error:
+            self.toasts.add_toast(Adw.Toast(title=error, timeout=0))
+        self._show()
+
+    # -- the text ---------------------------------------------------------
+
+    def _fill(self, parts: list[tuple[int, int, str]]) -> None:
+        self.list.remove_all()
+        self._rows = []
+        for start, end, text in parts:
+            row = Gtk.ListBoxRow()
+            line = Gtk.Box(spacing=12, margin_start=12, margin_end=6,
+                           margin_top=6, margin_bottom=6)
+            line.append(Gtk.Label(label=timestamp(start), yalign=0,
+                                  width_chars=7, xalign=1,
+                                  css_classes=['dim-label', 'numeric',
+                                               'caption']))
+            line.append(Gtk.Label(label=text, xalign=0, hexpand=True,
+                                  wrap=True, selectable=False,
+                                  wrap_mode=Pango.WrapMode.WORD_CHAR))
+            quote = Gtk.Button(icon_name='carnet-quote-symbolic',
+                               valign=Gtk.Align.START,
+                               tooltip_text=_('Quote in the Notes'),
+                               css_classes=['flat'])
+            quote.connect('clicked', lambda _b, s=start, t=text:
+                          self._quote(s, t))
+            line.append(quote)
+            row.set_child(line)
+            self.list.append(row)
+            self._rows.append((row, start, end, text))
+        self._filter()
+
+    def _filter(self) -> None:
+        words = fold(self.search.get_text()).split()
+        for row, _start, _end, text in self._rows:
+            folded = fold(text)
+            row.set_visible(all(word in folded for word in words))
+
+    def _on_row(self, _list, row: Gtk.ListBoxRow) -> None:
+        for candidate, start, _end, _text in self._rows:
+            if candidate is row and self.stream is not None:
+                self.stream.seek(start * 1000)
+                self.stream.play()
+                return
+
+    def _on_time(self, stream, _param) -> None:
+        ms = stream.get_timestamp() // 1000
+        for row, start, end, _text in self._rows:
+            if start <= ms < end:
+                if row is not self._current:
+                    self._current = row
+                    self.list.select_row(row)
+                return
+
+    def _on_key(self, _controller, keyval, _code, state) -> bool:
+        if keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        if keyval == Gdk.KEY_space and not self.search.has_focus() and \
+                self.stream is not None:
+            self.stream.set_playing(not self.stream.get_playing())
+            return True
+        return False
+
+    # -- quotes -----------------------------------------------------------
+
+    def _who(self) -> str:
+        names = self.page.people_names()
+        people = [names[p] for p in self.media.people if p in names]
+        return ', '.join(people) or Path(self.media.rel_path).name
+
+    def _quote(self, start: int, text: str) -> None:
+        """Add the sentence to the note of quotes of this recording."""
+        db = self.app.db
+        day = self.media.captured_at[:10] or None
+        title = _('Quotes — %s') % Path(self.media.rel_path).name
+        note = next((n for n in db.notes(self.media.project_id)
+                     if n.title == title and n.day == day), None)
+        quote = quote_markdown(text, self._who(), start)
+        if note is None:
+            note = Note(None, self.media.project_id, day, title, quote,
+                        body_format=MARKDOWN)
+        elif note.body_format == MARKDOWN:
+            note.body = f'{note.body.rstrip()}\n\n{quote}'
+        else:
+            note.body = f'{note.body.rstrip()}\n\n{text.strip()}'
+        db.save_note(note)
+        window = self.page.window
+        if window.project.id == self.media.project_id:
+            window.notes.refresh()
+        self.toasts.add_toast(Adw.Toast(title=_('Quoted in the Notes')))
+
+    def _copy_all(self) -> None:
+        lines = [f'[{timestamp(start)}] {text}'
+                 for _row, start, _end, text in self._rows]
+        self.get_clipboard().set('\n'.join(lines))
+        self.toasts.add_toast(Adw.Toast(title=_('Transcript copied')))
+
+    def _on_close(self, _window) -> bool:
+        for handler in self._handlers:
+            self.service.disconnect(handler)
+        if self.stream is not None:
+            self.stream.pause()
+        return False
+
+
+def open_transcript(page, item) -> None:
+    """Show the transcript window of a media item of the Media tab."""
+    TranscriptWindow(page, item.media, item.path).present()

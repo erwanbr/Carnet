@@ -15,11 +15,15 @@ from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from .backup import last_auto_backup
 from .budget import DEFAULT_CURRENCY, is_currency
 from .budget_page import currency_row
+from . import gnome_calendar
+from .gnome_calendar import EVENTS, TASKS, CalendarError
+from . import transcription
+from .transcript_window import language_name
 from .dates import format_date
 from .db import AUDIO, PHOTO, VIDEO
 from .media import TemplateError, check_template, template_default
@@ -32,6 +36,8 @@ from .xmp import ADOBE, BOTH, DARKTABLE
 from .opening import kind_title as open_kind_title
 from .widgets import mark_invalid, template_preview
 
+CARNET_CALENDAR = 'Carnet'
+CARNET_COLOR = '#c64600'
 SYNCTHING_ADDRESS = ('127.0.0.1', 8384)
 SYNCTHING_URL = 'http://127.0.0.1:8384'
 SYNCTHING_DOWNLOAD = 'https://syncthing.net/downloads/'
@@ -90,6 +96,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 'started', lambda *_a: self._show_backup())),
             (app.backups, app.backups.connect(
                 'finished', lambda *_a: self._show_backup())),
+            (app.calendar, app.calendar.connect(
+                'finished', lambda *_a: self._show_calendar())),
         ]
         self.connect('closed', self._on_closed)
         self._show_status()
@@ -97,6 +105,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._detect_syncthing()
 
     def _on_closed(self, _dialog) -> None:
+        if self._download_cancel is not None:
+            self._download_cancel.set()
         for service, handler in self._handlers:
             service.disconnect(handler)
         self._save_name()
@@ -215,7 +225,314 @@ class PreferencesDialog(Adw.PreferencesDialog):
         author.add(style_row)
         page.add(author)
         page.add(self._open_with_group())
+        page.add(self._calendar_group())
+        page.add(self._transcription_group())
         return page
+
+    # -- transcription ----------------------------------------------------
+
+    def _transcription_group(self) -> Adw.PreferencesGroup:
+        """whisper.cpp's model and the usual language of interviews."""
+        service = self.app.transcriber
+        group = Adw.PreferencesGroup(
+            title=_('Transcription'),
+            description=_('Interviews are transcribed on this computer by '
+                          'whisper.cpp; nothing is sent anywhere. The model '
+                          'is downloaded once, from Hugging Face.'))
+        found = transcription.program()
+        group.add(Adw.ActionRow(
+            title='whisper.cpp', css_classes=['property'],
+            subtitle=found or _('Not installed: install the package '
+                                'whisper.cpp-tools')))
+        self._models = list(transcription.MODELS)
+        self.model_row = Adw.ComboRow(
+            title=_('Model'),
+            subtitle=_('Larger models are more accurate, and slower'),
+            model=Gtk.StringList.new([
+                f'{m.title} ({GLib.format_size(m.size)})'
+                for m in self._models]))
+        names = [m.name for m in self._models]
+        if service.model_name in names:
+            self.model_row.set_selected(names.index(service.model_name))
+        self.model_row.connect('notify::selected', self._on_model)
+        group.add(self.model_row)
+        self.download_row = Adw.ActionRow(title=_('Model File'))
+        self.download_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
+                                            width_request=120,
+                                            visible=False)
+        self.download_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.download_button.connect('clicked', self._on_download)
+        self.download_row.add_suffix(self.download_bar)
+        self.download_row.add_suffix(self.download_button)
+        group.add(self.download_row)
+        languages = transcription.LANGUAGES
+        language_row = Adw.ComboRow(
+            title=_('Language of the Interviews'),
+            model=Gtk.StringList.new([language_name(c) for c in languages]))
+        language_row.set_selected(languages.index(service.language))
+        language_row.connect('notify::selected', lambda r, _p: (
+            self.db.set_setting('transcription_language',
+                                languages[r.get_selected()])))
+        group.add(language_row)
+        self._download_cancel = None
+        self._show_model()
+        return group
+
+    def _chosen_model(self) -> transcription.Model:
+        return self._models[self.model_row.get_selected()]
+
+    def _on_model(self, row: Adw.ComboRow, _param) -> None:
+        self.db.set_setting('whisper_model', self._chosen_model().name)
+        self._show_model()
+
+    def _show_model(self) -> None:
+        model = self._chosen_model()
+        path = transcription.model_path(self.app.transcriber.data_dir,
+                                        model.name)
+        downloading = self._download_cancel is not None
+        self.download_bar.set_visible(downloading)
+        self.model_row.set_sensitive(not downloading)
+        if downloading:
+            self.download_row.set_subtitle(_('Downloading…'))
+            self.download_button.set_label(_('Stop'))
+        elif path is not None:
+            self.download_row.set_subtitle(str(path))
+            self.download_button.set_label(_('Remove'))
+        else:
+            self.download_row.set_subtitle(_('Not downloaded'))
+            self.download_button.set_label(
+                _('Download (%s)') % GLib.format_size(model.size))
+
+    def _on_download(self, _button) -> None:
+        if self._download_cancel is not None:
+            self._download_cancel.set()
+            return
+        model = self._chosen_model()
+        data_dir = self.app.transcriber.data_dir
+        path = transcription.model_path(data_dir, model.name)
+        if path is not None:
+            path.unlink(missing_ok=True)
+            self._show_model()
+            return
+        cancel = threading.Event()
+        self._download_cancel = cancel
+        self._show_model()
+
+        def progress(done: int, total: int) -> None:
+            GLib.idle_add(self.download_bar.set_fraction,
+                          min(1.0, done / total) if total else 0.0)
+
+        def work() -> None:
+            error = ''
+            try:
+                transcription.download_model(data_dir, model, progress,
+                                             cancel)
+            except transcription.Cancelled:
+                pass
+            except transcription.TranscriptionError as failure:
+                error = str(failure)
+            GLib.idle_add(self._downloaded, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _downloaded(self, error: str) -> bool:
+        self._download_cancel = None
+        self._show_model()
+        if error:
+            self.add_toast(Adw.Toast(title=error, timeout=0))
+        return GLib.SOURCE_REMOVE
+
+    # -- GNOME's calendar -------------------------------------------------
+
+    def _calendar_group(self) -> Adw.PreferencesGroup:
+        """Where the agenda is copied (see `calendar_service`)."""
+        group = Adw.PreferencesGroup(
+            title=_('GNOME Calendar'),
+            description=_(
+                'Carnet copies the events and tasks of every project into '
+                'a calendar of this computer or of an online account '
+                '(Google, Nextcloud, Microsoft…, set up in GNOME’s '
+                'settings), to see them in GNOME Calendar and on the '
+                'phone. Carnet stays the reference: changes made in the '
+                'calendar are replaced by its own.'))
+        self._calendar_rows = {}
+        self._calendar_handlers = []
+        for kind, title in ((EVENTS, _('Events')), (TASKS, _('Tasks'))):
+            row = Adw.ComboRow(title=title, use_markup=False,
+                               sensitive=False,
+                               model=Gtk.StringList.new([_('Loading…')]))
+            group.add(row)
+            self._calendar_rows[kind] = row
+        self.own_row = Adw.ButtonRow(visible=False,
+                                     start_icon_name='list-add-symbolic')
+        self.own_row.connect('activated', lambda _r: self._own_calendar())
+        group.add(self.own_row)
+        self.calendar_name = Adw.EntryRow(title=_('Calendar Name'),
+                                          show_apply_button=True,
+                                          visible=False)
+        self.calendar_name.connect('apply',
+                                   lambda _r: self._apply_appearance())
+        group.add(self.calendar_name)
+        self.calendar_color = Gtk.ColorDialogButton(
+            valign=Gtk.Align.CENTER,
+            dialog=Gtk.ColorDialog(with_alpha=False))
+        self._color_handler = self.calendar_color.connect(
+            'notify::rgba', lambda *_a: self._apply_appearance())
+        self.color_row = Adw.ActionRow(title=_('Calendar Colour'),
+                                       visible=False)
+        self.color_row.add_suffix(self.calendar_color)
+        group.add(self.color_row)
+        self.calendar_status = Adw.ActionRow(
+            title=_('Last Copy'), css_classes=['property'],
+            subtitle=_('Never'), visible=False)
+        group.add(self.calendar_status)
+        self.online_note = Gtk.Label(
+            label=_('GNOME cannot create a calendar in an online account. '
+                    'To have the agenda on Google (or another service), '
+                    'create a calendar named “Carnet” there, on the web: '
+                    'it appears here after a moment and Carnet offers to '
+                    'use it.'),
+            wrap=True, xalign=0, margin_top=12,
+            css_classes=['dim-label', 'caption'])
+        group.add(self.online_note)
+        if not gnome_calendar.available():
+            group.set_description(_(
+                'To copy the agenda into GNOME’s calendars (those of the '
+                'online accounts included), install Evolution Data '
+                'Server’s introspection data: the packages '
+                'gir1.2-ecal-2.0, gir1.2-edataserver-1.2 and '
+                'gir1.2-ical-3.0.'))
+            for row in self._calendar_rows.values():
+                row.set_model(Gtk.StringList.new([_('Unavailable')]))
+            self.online_note.set_visible(False)
+            return group
+        self._load_calendars()
+        return group
+
+    def _load_calendars(self) -> None:
+        def work() -> None:
+            found, error = {}, ''
+            try:
+                for kind in (EVENTS, TASKS):
+                    found[kind] = gnome_calendar.calendars(kind)
+            except CalendarError as failure:
+                error = str(failure)
+            GLib.idle_add(self._calendars_found, found, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _calendars_found(self, found: dict, error: str) -> bool:
+        service = self.app.calendar
+        for row, handler in self._calendar_handlers:
+            row.disconnect(handler)
+        self._calendar_handlers = []
+        self._found_calendars = found
+        for kind, row in self._calendar_rows.items():
+            choices = [('', _('Do Not Copy'))]
+            for calendar in found.get(kind, []):
+                label = (f'{calendar.name} — {calendar.account}'
+                         if calendar.account else
+                         _('%s — This Computer') % calendar.name)
+                choices.append((calendar.uid, label))
+            current = service.target(kind)
+            ids = [uid for uid, _label in choices]
+            if current and current not in ids:
+                choices.append((current, _('A Calendar That Is Gone')))
+                ids.append(current)
+            row.set_model(Gtk.StringList.new(
+                [label for _uid, label in choices]))
+            row.set_selected(ids.index(current) if current in ids else 0)
+            row.set_sensitive(not error)
+            self._calendar_handlers.append((row, row.connect(
+                'notify::selected', lambda r, _p, k=kind, i=ids: (
+                    service.set_target(k, i[r.get_selected()]),
+                    self._show_appearance()))))
+        if error:
+            self.calendar_status.set_title(_('Error'))
+            self.calendar_status.set_subtitle(error)
+            self.calendar_status.set_visible(True)
+        else:
+            self._show_calendar()
+        self._show_appearance()
+        return GLib.SOURCE_REMOVE
+
+    def _show_appearance(self) -> None:
+        """The name and colour of the chosen calendar, and whether Carnet
+        offers a calendar of its own."""
+        service = self.app.calendar
+        uid = service.target(EVENTS)
+        shown = gnome_calendar.appearance(uid, EVENTS) if uid else None
+        self.calendar_name.set_visible(shown is not None)
+        self.color_row.set_visible(shown is not None)
+        if shown is not None:
+            self.calendar_name.set_text(shown[0])
+            color = Gdk.RGBA()
+            if shown[1] and color.parse(shown[1]):
+                with self.calendar_color.handler_block(self._color_handler):
+                    self.calendar_color.set_rgba(color)
+        named = gnome_calendar.find(CARNET_CALENDAR, EVENTS)
+        if (named is not None and named.uid == uid) or \
+                (named is None and shown is not None):
+            self.own_row.set_visible(False)     # one is chosen already
+            return
+        self.own_row.set_visible(True)
+        self.own_row.set_title(
+            _('Use the Calendar “%(name)s” of %(account)s')
+            % {'name': named.name, 'account': named.account
+               or _('This Computer')} if named is not None
+            else _('Create a “Carnet” Calendar on This Computer'))
+
+    def _own_calendar(self) -> None:
+        """Use the calendar named Carnet, or create one here."""
+        service = self.app.calendar
+        try:
+            named = {kind: gnome_calendar.find(CARNET_CALENDAR, kind)
+                     for kind in (EVENTS, TASKS)}
+            if named[EVENTS] is None:
+                made = gnome_calendar.create(CARNET_CALENDAR,
+                                             CARNET_COLOR)
+                uids = made
+            else:
+                uids = {kind: found.uid if found else service.target(kind)
+                        for kind, found in named.items()}
+        except CalendarError as error:
+            self.add_toast(Adw.Toast(title=str(error), timeout=0))
+            return
+        for kind, uid in uids.items():
+            service.set_target(kind, uid)
+        self._load_calendars()
+
+    def _apply_appearance(self) -> None:
+        service = self.app.calendar
+        rgba = self.calendar_color.get_rgba()
+        color = '#{:02x}{:02x}{:02x}'.format(
+            *(round(c * 255) for c in (rgba.red, rgba.green, rgba.blue)))
+        name = self.calendar_name.get_text().strip()
+        try:
+            for kind in (EVENTS, TASKS):
+                uid = service.target(kind)
+                if uid:
+                    gnome_calendar.set_appearance(uid, kind, name, color)
+        except CalendarError as error:
+            self.add_toast(Adw.Toast(title=str(error), timeout=0))
+            return
+        self._load_calendars()
+
+    def _show_calendar(self) -> None:
+        service = self.app.calendar
+        self.calendar_status.set_visible(
+            bool(service.last_error or service.last_report))
+        if service.last_error:
+            self.calendar_status.set_title(_('Error'))
+            self.calendar_status.set_subtitle(service.last_error)
+            return
+        created = sum(r.created for r in service.last_report.values())
+        modified = sum(r.modified for r in service.last_report.values())
+        removed = sum(r.removed for r in service.last_report.values())
+        self.calendar_status.set_title(_('Last Copy'))
+        self.calendar_status.set_subtitle(
+            _('%(new)d added, %(changed)d changed, %(gone)d removed')
+            % {'new': created, 'changed': modified, 'gone': removed})
 
     def _open_with_group(self) -> Adw.PreferencesGroup:
         """One application per kind of media (Media › Open)."""

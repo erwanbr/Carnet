@@ -29,7 +29,8 @@ from pathlib import Path
 
 from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
                  MEDIA_KINDS, TASK, AgendaItem, Database, Folder, Media,
-                 Note, Pin, Project, StoredFile, Transaction)
+                 Note, Pin, Project, StoredFile, Transaction,
+                 Transcript, transcript_uuid)
 from .media import source_key
 from .richtext import MARKDOWN, PLAIN
 
@@ -39,7 +40,7 @@ DATA_FILE = 'carnet.json'
 COVERS_DIR = 'covers'
 FILES_DIR = 'files'
 CONTENT_KEYS = ('agenda', 'transactions', 'notes', 'folders', 'files',
-                'media', 'pins')
+                'media', 'pins', 'transcripts')
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp')
 MAX_COVER_BYTES = 20 * 1024 * 1024
 
@@ -161,6 +162,11 @@ def _project_content(db: Database, project: Project,
         'pins': [{'uuid': pin.uuid, 'latitude': pin.latitude,
                   'longitude': pin.longitude, 'title': pin.title,
                   'notes': pin.notes} for pin in db.pins(project.id)],
+        'transcripts': [{
+            'media_uuid': said.media_uuid, 'language': said.language,
+            'model': said.model, 'segments': said.parts(),
+            'updated_at': said.updated_at,
+        } for said in db.transcripts(project.id)],
     }
     stored = []
     for item in db.files(project.id):
@@ -441,6 +447,20 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
             db.save_pin(Pin(None, pid, lat, lon, _text(item.get('title')),
                             _text(item.get('notes')), uuid(item, 'pins')),
                         touch=False)
+
+    for item in _entries(entry, 'transcripts'):
+        media_uuid = _text(item.get('media_uuid'))
+        if not media_uuid:
+            continue
+        said = Transcript(None, pid, media_uuid, _text(item.get('language')),
+                          _text(item.get('model')),
+                          uuid=transcript_uuid(media_uuid),
+                          updated_at=_text(item.get('updated_at')))
+        segments = item.get('segments')
+        said.segments = json.dumps(segments if isinstance(segments, list)
+                                   else [])
+        said.set_parts(said.parts())
+        db.save_transcript(said, touch=False)
 
     for item in _entries(entry, 'files'):
         name = _text(item.get('name')).strip()

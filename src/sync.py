@@ -45,6 +45,7 @@ from .backup import _clean_date, _names, _text, _time
 from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS, TASK,
                  AgendaItem,
                  Database, Folder, Media, Note, Pin, Project, StoredFile,
+                 Transcript, transcript_uuid,
                  Transaction, now_iso, observe_time, safe_filename)
 from .richtext import MARKDOWN, PLAIN
 
@@ -65,6 +66,7 @@ RECORDS = {
     'file': (StoredFile, 'files'),
     'media': (Media, 'media'),
     'pin': (Pin, 'pins'),
+    'transcript': (Transcript, 'transcripts'),
 }
 # Fields that belong to this machine only, never sent.
 LOCAL_FIELDS = {'id', 'project_id', 'stored_name', 'parent_id', 'folder_id'}
@@ -246,6 +248,7 @@ def build_state(db: Database) -> tuple[dict, list, list]:
             'file': db.files(project.id),
             'media': db.media(project.id),
             'pin': db.pins(project.id),
+            'transcript': db.transcripts(project.id),
         }
         for kind, records in lists.items():
             for record in records:
@@ -414,7 +417,7 @@ class _Merger:
         records = records if isinstance(records, dict) else {}
         self._folders(_dicts(records.get('folder')))
         for kind in ('agenda', 'transaction', 'note', 'file', 'media',
-                     'pin'):
+                     'pin', 'transcript'):
             for data in _dicts(records.get(kind)):
                 try:
                     self._record(kind, data)
@@ -598,7 +601,8 @@ class _Merger:
         save = {'agenda': self.db.save_agenda_item,
                 'transaction': self.db.save_transaction,
                 'note': self.db.save_note, 'folder': self.db.save_folder,
-                'file': self.db.save_file, 'pin': self.db.save_pin}.get(kind)
+                'file': self.db.save_file, 'pin': self.db.save_pin,
+                'transcript': self.db.save_transcript}.get(kind)
         if kind == 'media':
             self.db.save_media(record, touch=False)
         else:
@@ -668,6 +672,17 @@ class _Merger:
                 return None
             return Pin(record_id, pid, lat, lon, _text(data.get('title')),
                        _text(data.get('notes')), uuid, updated)
+        if kind == 'transcript':
+            media_uuid = _text(data.get('media_uuid'))
+            if uuid != transcript_uuid(media_uuid):
+                return None
+            said = Transcript(record_id, pid, media_uuid,
+                              _text(data.get('language')),
+                              _text(data.get('model')), uuid=uuid,
+                              updated_at=updated)
+            said.segments = _text(data.get('segments'))
+            said.set_parts(said.parts())        # only well formed parts
+            return said
         return self._build_media(data, pid, record_id, updated)
 
     def _build_file(self, data: dict, project: Project, local,
@@ -792,7 +807,8 @@ class _Merger:
                       'note': self.db.delete_note,
                       'folder': self.db.delete_folder,
                       'file': self.db.delete_file,
-                      'pin': self.db.delete_pin}.get(kind)
+                      'pin': self.db.delete_pin,
+                      'transcript': self.db.delete_transcript}.get(kind)
             if kind == 'media':
                 self.db.forget_media([local.id], when)
             else:

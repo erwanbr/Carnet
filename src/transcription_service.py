@@ -1,0 +1,167 @@
+# transcription_service.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Transcribes interviews one after the other while Carnet is open.
+
+Windows ask for a media to be transcribed and follow the `progress` and
+`finished` signals; closing a window does not stop the work. Suspend is
+blocked meanwhile, and a notification tells when a transcript is ready.
+"""
+
+from __future__ import annotations
+
+import queue
+import sys
+import threading
+from dataclasses import dataclass, field
+from gettext import gettext as _
+from pathlib import Path
+
+from gi.repository import Gio, GLib, GObject, Gtk
+
+from .db import Media, Transcript
+from .transcription import (DEFAULT_MODEL, LANGUAGES, Cancelled,
+                            TranscriptionError, model_path, program,
+                            transcribe)
+
+
+@dataclass
+class Job:
+    """A media waiting for, or being, transcribed."""
+
+    media: Media
+    path: Path
+    language: str
+    model: Path | None
+    model_name: str
+    fraction: float = 0.0
+    cancel: threading.Event = field(default_factory=threading.Event)
+
+
+class TranscriptionService(GObject.Object):
+    """The worker thread never touches the database (SQLite connections
+    belong to their thread): all it needs is in the job.
+
+    Signals: `progress` (media uuid, fraction), `finished` (media uuid,
+    error text: '' when the transcript was saved)."""
+
+    __gtype_name__ = 'CarnetTranscriptionService'
+    __gsignals__ = {
+        'progress': (GObject.SignalFlags.RUN_LAST, None, (str, float)),
+        'finished': (GObject.SignalFlags.RUN_LAST, None, (str, str)),
+    }
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.jobs: dict[str, Job] = {}
+        self._queue: queue.Queue[Job] = queue.Queue()
+        self._worker: threading.Thread | None = None
+        self._cookie = 0
+
+    @property
+    def data_dir(self) -> Path:
+        path = self.app.db.path
+        return path.parent if path is not None else Path.home()
+
+    @property
+    def model_name(self) -> str:
+        return self.app.db.get_setting('whisper_model', DEFAULT_MODEL)
+
+    @property
+    def language(self) -> str:
+        value = self.app.db.get_setting('transcription_language', 'auto')
+        return value if value in LANGUAGES else 'auto'
+
+    def model(self) -> Path | None:
+        return model_path(self.data_dir, self.model_name)
+
+    def ready(self) -> str:
+        """'' when transcribing is possible, else what is missing."""
+        if program() is None:
+            return _('whisper.cpp is not installed (package '
+                     'whisper.cpp-tools).')
+        if self.model() is None:
+            return _('Download a transcription model in Preferences › '
+                     'Transcription.')
+        return ''
+
+    def start(self, media: Media, path: Path,
+              language: str | None = None) -> None:
+        """Transcribe a media (after those already waiting)."""
+        if media.uuid in self.jobs:
+            return
+        job = Job(media, path, language or self.language, self.model(),
+                  self.model_name)
+        self.jobs[media.uuid] = job
+        self._queue.put(job)
+        if not self._cookie:
+            window = self.app.props.active_window
+            self._cookie = self.app.inhibit(
+                window, Gtk.ApplicationInhibitFlags.SUSPEND,
+                _('Transcribing interviews'))
+        if self._worker is None:      # one worker, waiting for jobs
+            self._worker = threading.Thread(target=self._work, daemon=True)
+            self._worker.start()
+        self.emit('progress', media.uuid, 0.0)
+
+    def cancel(self, media_uuid: str) -> None:
+        job = self.jobs.get(media_uuid)
+        if job is not None:
+            job.cancel.set()
+
+    def _work(self) -> None:
+        while True:
+            job = self._queue.get()
+            if job.cancel.is_set():
+                GLib.idle_add(self._done, job, None, _('Stopped'))
+                continue
+            result, error = None, ''
+            try:
+                if job.model is None:
+                    raise TranscriptionError('no transcription model')
+                result = transcribe(
+                    job.path, job.model, job.language,
+                    lambda f, j=job: GLib.idle_add(self._progress, j, f),
+                    job.cancel, self.data_dir)
+            except Cancelled:
+                error = _('Stopped')
+            except TranscriptionError as failure:
+                error = str(failure)
+            except Exception as failure:   # noqa: BLE001 - keep Carnet up
+                error = f'{type(failure).__name__}: {failure}'
+                print(f'carnet: transcription failed: {error}',
+                      file=sys.stderr)
+            GLib.idle_add(self._done, job, result, error)
+
+    def _progress(self, job: Job, fraction: float) -> bool:
+        job.fraction = fraction
+        self.emit('progress', job.media.uuid, fraction)
+        return GLib.SOURCE_REMOVE
+
+    def _done(self, job: Job, result, error: str) -> bool:
+        media = job.media
+        self.jobs.pop(media.uuid, None)
+        if result is not None:
+            language, parts = result
+            said = self.app.db.transcript(media.uuid) or Transcript(
+                None, media.project_id, media.uuid)
+            said.language = language
+            said.model = job.model_name
+            said.set_parts(parts)
+            self.app.db.save_transcript(said)
+            self._notify(media)
+        if not self.jobs and self._cookie:
+            self.app.uninhibit(self._cookie)
+            self._cookie = 0
+        self.emit('finished', media.uuid, error)
+        return GLib.SOURCE_REMOVE
+
+    def _notify(self, media: Media) -> None:
+        notification = Gio.Notification.new(_('Transcript Ready'))
+        notification.set_body(Path(media.rel_path).name)
+        notification.set_icon(Gio.ThemedIcon.new('audio-x-generic-symbolic'))
+        self.app.send_notification(f'transcript-{media.uuid}', notification)

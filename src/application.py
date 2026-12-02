@@ -36,9 +36,11 @@ from .db import Database, Project, default_db_path  # noqa: E402
 from .manager_window import ProjectManagerWindow  # noqa: E402
 from .preferences import PreferencesDialog  # noqa: E402
 from .backup_service import BackupService  # noqa: E402
+from .calendar_service import CalendarService  # noqa: E402
 from .lock_window import LockGuard, LockWindow  # noqa: E402
 from .search_dialog import SearchDialog  # noqa: E402
 from .sync_service import SyncService  # noqa: E402
+from .transcription_service import TranscriptionService  # noqa: E402
 from .widgets import remember_size  # noqa: E402
 from .window import CarnetWindow  # noqa: E402
 
@@ -55,6 +57,8 @@ class CarnetApplication(Adw.Application):
         self.db: Database | None = None
         self.sync: SyncService | None = None
         self.backups: BackupService | None = None
+        self.calendar: CalendarService | None = None
+        self.transcriber: TranscriptionService | None = None
         self.settings: Gio.Settings | None = None
         self.add_main_option('project', ord('p'), GLib.OptionFlags.NONE,
                              GLib.OptionArg.INT,
@@ -86,6 +90,9 @@ class CarnetApplication(Adw.Application):
         self.sync.start()
         self.backups = BackupService(self)
         self.backups.start()
+        self.calendar = CalendarService(self)
+        self.calendar.start()
+        self.transcriber = TranscriptionService(self)
         self.guard = LockGuard(self)
         # Without the compiled schema (e.g. run from the source tree)
         # Gio.Settings would abort, so settings are simply left unset.
@@ -103,6 +110,8 @@ class CarnetApplication(Adw.Application):
                 self.sync.run_before_quitting()
             if self.backups is not None:
                 self.backups.run_before_quitting()
+            if self.calendar is not None:
+                self.calendar.run_before_quitting()
             self.db.close()
         Adw.Application.do_shutdown(self)
 

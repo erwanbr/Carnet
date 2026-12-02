@@ -36,6 +36,7 @@ from .places import world_places
 from .textutils import fold, unique_names
 from .thumbnails import make_thumbnail, thumbnail_file
 from .tokenentry import TokenEntryRow
+from .transcript_window import open_transcript
 from .widgets import clear_box, confirm
 from .lighttable import LightTable, label_name, table_items
 from .xmp import BOTH, fields_for, write as write_xmp, writes_inside
@@ -251,6 +252,13 @@ class MediaPage(Gtk.Stack):
         grid_box.append(self.no_match)
 
         self.panel = MediaPanel(self)
+        transcriber = getattr(window.get_application(), 'transcriber', None)
+        if transcriber is not None:   # "Transcribing…", then the text
+            handlers = [transcriber.connect(
+                signal, lambda _s, uuid, *_a: self.panel.refresh_media(uuid))
+                for signal in ('finished', 'progress')]
+            window.connect('destroy', lambda _w: [
+                transcriber.disconnect(h) for h in handlers])
         self.details = Adw.OverlaySplitView(
             content=grid_box, sidebar=self.panel, show_sidebar=False,
             sidebar_position=Gtk.PackType.END, min_sidebar_width=300,
@@ -898,6 +906,7 @@ class MediaPanel(Gtk.ScrolledWindow):
         self._loading = False
         self._save_source = 0
         self._watch: tuple[MediaItem, int] | None = None
+        self._shown_transcript: tuple | None = None
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                            margin_top=12, margin_bottom=18,
                            margin_start=12, margin_end=12)
@@ -906,6 +915,14 @@ class MediaPanel(Gtk.ScrolledWindow):
     def refresh(self) -> None:
         if self._items:
             self.show(self._items)
+
+    def refresh_media(self, uuid: str) -> None:
+        """Show a media again if it is the one shown (its transcript)."""
+        if len(self._items) == 1 and self._items[0].media.uuid == uuid:
+            if self._shown_transcript != self._transcript_state(uuid):
+                self.flush()
+                self._loading = True
+                self.show(self._items)
 
     def refresh_if_showing(self, items: list[MediaItem]) -> None:
         """Items changed elsewhere (the light table): show them again."""
@@ -974,6 +991,8 @@ class MediaPanel(Gtk.ScrolledWindow):
         buttons.append(folder_button)
         buttons.append(write)
         self.box.append(buttons)
+        if media.kind in (AUDIO, VIDEO):
+            self._add_transcript_button(item)
 
         self._build_fields(single=True)
         self.caption.set_text(media.caption)
@@ -1008,6 +1027,33 @@ class MediaPanel(Gtk.ScrolledWindow):
             info.add(row)
         self.box.append(info)
         self._add_forget_button()
+
+    def _transcript_state(self, uuid: str) -> tuple:
+        said = self.page.db.transcript(uuid)
+        app = self.page.window.get_application()
+        return (said.updated_at if said else '',
+                uuid in app.transcriber.jobs)
+
+    def _add_transcript_button(self, item: MediaItem) -> None:
+        """Transcript of an interview: read it, or have it made."""
+        self._shown_transcript = self._transcript_state(item.media.uuid)
+        said = self.page.db.transcript(item.media.uuid)
+        working = self._shown_transcript[1]
+        if said is not None:
+            words = said.text
+            label = _('Transcript')
+            subtitle = words[:140] + ('…' if len(words) > 140 else '')
+        else:
+            label = _('Transcribe…')
+            subtitle = (_('Transcribing…') if working else
+                        _('What is said, sentence by sentence, made on this '
+                          'computer'))
+        row = Adw.ButtonRow(title=label, start_icon_name='carnet-quote-'
+                            'symbolic', end_icon_name='go-next-symbolic')
+        row.connect('activated', lambda _r: open_transcript(self.page, item))
+        group = Adw.PreferencesGroup(description=subtitle)
+        group.add(row)
+        self.box.append(group)
 
     # -- several media ----------------------------------------------------
 

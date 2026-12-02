@@ -14,6 +14,7 @@ which is what backups compare when they are merged.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -54,7 +55,7 @@ REJECTED = -1                       # the rating of a rejected media
 # Table -> kind of record, as remembered in `deletions`.
 KINDS = {'agenda': 'agenda', 'transactions': 'transaction', 'notes': 'note',
          'folders': 'folder', 'files': 'file', 'media': 'media',
-         'pins': 'pin'}
+         'pins': 'pin', 'transcripts': 'transcript'}
 
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
@@ -334,6 +335,21 @@ MIGRATIONS = [
     );
     CREATE INDEX pins_project ON pins (project_id);
     """,
+    # Transcripts of interviews (sounds and videos).
+    """
+    CREATE TABLE transcripts (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        media_uuid TEXT NOT NULL,
+        language TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL DEFAULT '',
+        segments TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX transcripts_project ON transcripts (project_id);
+    """,
 ]
 
 
@@ -571,6 +587,54 @@ class Pin:
     notes: str = ''
     uuid: str = ''
     updated_at: str = ''
+
+
+@dataclass
+class Transcript:
+    """What is said in a sound or video, in timed segments.
+
+    Its uuid comes from the media's (`transcript_uuid`), so that two
+    computers transcribing the same interview write the same record.
+    `segments` is JSON: [[start ms, end ms, text], …].
+    """
+
+    id: int | None
+    project_id: int
+    media_uuid: str
+    language: str = ''
+    model: str = ''
+    segments: str = '[]'
+    uuid: str = ''
+    updated_at: str = ''
+
+    def parts(self) -> list[tuple[int, int, str]]:
+        """The segments, those that are not well formed left out."""
+        try:
+            data = json.loads(self.segments)
+        except ValueError:
+            return []
+        found = []
+        for part in data if isinstance(data, list) else []:
+            if isinstance(part, list) and len(part) == 3 and \
+                    all(isinstance(n, int) for n in part[:2]) and \
+                    isinstance(part[2], str):
+                found.append((part[0], part[1], part[2]))
+        return found
+
+    def set_parts(self, parts: Iterable[tuple[int, int, str]]) -> None:
+        self.segments = json.dumps([[int(a), int(b), str(t)]
+                                    for a, b, t in parts],
+                                   ensure_ascii=False)
+
+    @property
+    def text(self) -> str:
+        return ' '.join(text.strip() for _a, _b, text in self.parts())
+
+
+def transcript_uuid(media_uuid: str) -> str:
+    """The uuid of the transcript of a media (the same everywhere)."""
+    return hashlib.blake2b(f'transcript:{media_uuid}'.encode(),
+                           digest_size=16).hexdigest()
 
 
 def safe_filename(name: str) -> str:
@@ -1366,7 +1430,7 @@ class Database:
             (project_id,))]
         with self.conn:
             tables = ['agenda', 'transactions', 'notes', 'files', 'folders',
-                      'pins']
+                      'pins', 'transcripts']
             if with_media:
                 tables.append('media')
             for table in tables:
@@ -1471,6 +1535,14 @@ class Database:
                     f'WHERE m.id IN ({marks})', ids).fetchall():
                 self._bury('media', row['uuid'], row['project_uuid'],
                            deleted_at)
+                for said in self.conn.execute(
+                        'SELECT uuid FROM transcripts WHERE media_uuid = ?',
+                        (row['uuid'],)).fetchall():
+                    self._bury('transcript', said['uuid'],
+                               row['project_uuid'], deleted_at)
+                self.conn.execute(
+                    'DELETE FROM transcripts WHERE media_uuid = ?',
+                    (row['uuid'],))
             projects = [row['project_id'] for row in self.conn.execute(
                 f'SELECT DISTINCT project_id FROM media WHERE id IN ({marks})',
                 ids)]
@@ -1563,3 +1635,31 @@ class Database:
 
     def pins(self, project_id: int) -> list[Pin]:
         return self._records(Pin, 'pins', project_id, 'title, id')
+
+    # -- transcripts ------------------------------------------------------
+
+    def save_transcript(self, transcript: Transcript,
+                        touch: bool = True) -> Transcript:
+        transcript.uuid = transcript.uuid or transcript_uuid(
+            transcript.media_uuid)
+        with self.conn:
+            self._save_record('transcripts', transcript, touch)
+        return transcript
+
+    def delete_transcript(self, transcript_id: int,
+                          deleted_at: str | None = None) -> None:
+        self._delete_record('transcripts', transcript_id, deleted_at)
+
+    def transcript(self, media_uuid: str) -> Transcript | None:
+        """The transcript of a media, if it has one."""
+        return self.record_by_uuid(Transcript, 'transcripts',
+                                   transcript_uuid(media_uuid))
+
+    def transcripts(self, project_id: int) -> list[Transcript]:
+        return self._records(Transcript, 'transcripts', project_id, 'id')
+
+    def transcribed(self, project_id: int) -> set[str]:
+        """The uuids of the media of a project that have a transcript."""
+        return {row['media_uuid'] for row in self.conn.execute(
+            'SELECT media_uuid FROM transcripts WHERE project_id = ?',
+            (project_id,))}

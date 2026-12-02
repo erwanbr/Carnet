@@ -1,0 +1,259 @@
+# transcription.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Interviews transcribed on this computer, with whisper.cpp.
+
+Nothing leaves the computer: the sound (of a recording or of a video) is
+converted to 16 kHz mono WAV (ffmpeg, or GStreamer), then read by
+whisper.cpp's command line program with a model downloaded once into
+Carnet's data folder. The result is a list of timed segments (see
+`db.Transcript`). This module does not import GTK.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+MODEL_URL = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{}'
+PROGRAMS = ('whisper-cli', 'whisper.cpp', 'whisper-cpp', 'whisper.cpp-cli')
+GGML_MAGIC = b'lmgg'            # 0x67676d6c, little endian
+USER_AGENT = 'Carnet'
+LANGUAGES = ('auto', 'fr', 'en', 'es', 'de', 'it', 'pt', 'ar', 'uk', 'ru')
+
+
+@dataclass(frozen=True)
+class Model:
+    """A whisper.cpp model one can download."""
+
+    name: str           # file name
+    title: str
+    size: int           # bytes, about
+
+
+MODELS = (
+    Model('ggml-base.bin', 'Base', 148_000_000),
+    Model('ggml-small.bin', 'Small', 488_000_000),
+    Model('ggml-large-v3-turbo-q5_0.bin', 'Large v3 Turbo',
+          574_000_000),
+)
+DEFAULT_MODEL = 'ggml-small.bin'
+
+
+class TranscriptionError(Exception):
+    """The program, the model or the sound is missing or failed."""
+
+
+class Cancelled(TranscriptionError):
+    """Stopped by the user."""
+
+
+def program() -> str | None:
+    """The path of whisper.cpp's program (`CARNET_WHISPER` overrides)."""
+    override = os.environ.get('CARNET_WHISPER')
+    if override:
+        return override if os.access(override, os.X_OK) else None
+    for name in PROGRAMS:
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def models_dir(data_dir: Path) -> Path:
+    return data_dir / 'models'
+
+
+def model_path(data_dir: Path, name: str = DEFAULT_MODEL) -> Path | None:
+    """The model file, if it is there and looks like one."""
+    path = models_dir(data_dir) / Path(name).name
+    try:
+        with open(path, 'rb') as handle:
+            return path if handle.read(4) == GGML_MAGIC else None
+    except OSError:
+        return None
+
+
+def installed_models(data_dir: Path) -> list[Model]:
+    return [m for m in MODELS if model_path(data_dir, m.name) is not None]
+
+
+def download_model(data_dir: Path, model: Model,
+                   progress: Callable[[int, int], None] = lambda _d, _t: 0,
+                   cancel: threading.Event | None = None) -> Path:
+    """Download a model (into a part file, renamed when complete).
+
+    Only the model's name is sent, to huggingface.co where whisper.cpp's
+    models are published. Raises TranscriptionError or Cancelled.
+    """
+    folder = models_dir(data_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / model.name
+    partial = folder / f'.{model.name}.part'
+    request = urllib.request.Request(MODEL_URL.format(model.name),
+                                     headers={'User-Agent': USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response, \
+                open(partial, 'wb') as out:
+            total = int(response.headers.get('Content-Length') or 0)
+            done = 0
+            while chunk := response.read(1024 * 1024):
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled('download stopped')
+                out.write(chunk)
+                done += len(chunk)
+                progress(done, total or model.size)
+        if total and done != total:
+            raise TranscriptionError('the download is incomplete')
+        with open(partial, 'rb') as handle:
+            if handle.read(4) != GGML_MAGIC:
+                raise TranscriptionError('this is not a whisper.cpp model')
+        os.replace(partial, target)
+    except OSError as error:
+        partial.unlink(missing_ok=True)
+        raise TranscriptionError(str(error)) from error
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    return target
+
+
+def _run(command: list[str], cancel: threading.Event | None,
+         line: Callable[[str], None] = lambda _l: None) -> None:
+    """Run a program, stopped if `cancel` is set; raise on failure."""
+    try:
+        process = subprocess.Popen(command, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.PIPE, text=True,
+                                   errors='replace')
+    except OSError as error:
+        raise TranscriptionError(f'{command[0]}: {error}') from error
+    stopper = None
+    if cancel is not None:
+        def watch() -> None:
+            while process.poll() is None:
+                if cancel.wait(0.3):
+                    process.kill()
+                    return
+        stopper = threading.Thread(target=watch, daemon=True)
+        stopper.start()
+    tail = []
+    for text in process.stderr:
+        line(text)
+        tail = (tail + [text.strip()])[-5:]
+    process.wait()
+    if cancel is not None and cancel.is_set():
+        raise Cancelled('transcription stopped')
+    if process.returncode != 0:
+        detail = next((t for t in reversed(tail) if t), '')
+        raise TranscriptionError(f'{Path(command[0]).name} failed: {detail}')
+
+
+def extract_audio(source: Path, target: Path,
+                  cancel: threading.Event | None = None) -> None:
+    """The sound of a recording or video as 16 kHz mono 16-bit WAV."""
+    ffmpeg = shutil.which('ffmpeg')
+    if ffmpeg:
+        command = [ffmpeg, '-nostdin', '-v', 'error', '-y', '-i',
+                   str(source), '-vn', '-ar', '16000', '-ac', '1',
+                   '-c:a', 'pcm_s16le', str(target)]
+    else:
+        gst = shutil.which('gst-launch-1.0')
+        if not gst:
+            raise TranscriptionError(
+                'neither ffmpeg nor GStreamer can read the sound')
+        command = [gst, '-q', 'filesrc', f'location={source}', '!',
+                   'decodebin', '!', 'audioconvert', '!', 'audioresample',
+                   '!', 'audio/x-raw,rate=16000,channels=1,format=S16LE',
+                   '!', 'wavenc', '!', 'filesink', f'location={target}']
+    _run(command, cancel)
+    if not target.is_file() or target.stat().st_size <= 44:
+        raise TranscriptionError('this file has no sound')
+
+
+_PROGRESS = re.compile(r'progress\s*=\s*(\d+)\s*%')
+_NOISE = re.compile(r'^\s*[\[(*♪][^\])]*[\])*♪]?\s*$')
+
+
+def parse_output(data: dict) -> tuple[str, list[tuple[int, int, str]]]:
+    """(language, segments) from whisper.cpp's JSON output (-oj)."""
+    language = ''
+    result = data.get('result')
+    if isinstance(result, dict):
+        language = str(result.get('language') or '')
+    parts = []
+    for item in data.get('transcription') or []:
+        if not isinstance(item, dict):
+            continue
+        offsets = item.get('offsets') or {}
+        text = str(item.get('text') or '').strip()
+        try:
+            start, end = int(offsets['from']), int(offsets['to'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not text or _NOISE.match(text):
+            continue        # silence: [Music], (applause), ♪…
+        parts.append((start, max(start, end), text))
+    return language, parts
+
+
+def transcribe(source: Path, model: Path, language: str = 'auto',
+               progress: Callable[[float], None] = lambda _f: None,
+               cancel: threading.Event | None = None,
+               work_dir: Path | None = None,
+               ) -> tuple[str, list[tuple[int, int, str]]]:
+    """Transcribe a recording or video: (language, segments).
+
+    `progress` receives a fraction (the sound's conversion counts for
+    the first 5 %). Raises TranscriptionError or Cancelled.
+    """
+    whisper = program()
+    if whisper is None:
+        raise TranscriptionError('whisper.cpp is not installed')
+    if language not in LANGUAGES:
+        language = 'auto'
+    with tempfile.TemporaryDirectory(dir=work_dir,
+                                     prefix='.transcribe-') as folder:
+        sound = Path(folder) / 'sound.wav'
+        extract_audio(source, sound, cancel)
+        progress(0.05)
+        base = Path(folder) / 'out'
+        threads = max(1, min(8, (os.cpu_count() or 2) - 1))
+
+        def line(text: str) -> None:
+            match = _PROGRESS.search(text)
+            if match:
+                progress(0.05 + 0.95 * min(100, int(match.group(1))) / 100)
+
+        _run([whisper, '-m', str(model), '-f', str(sound), '-l', language,
+              '-t', str(threads), '-pp', '-oj', '-of', str(base)],
+             cancel, line)
+        try:
+            data = json.loads(base.with_suffix('.json').read_text(
+                encoding='utf-8', errors='replace'))
+        except (OSError, ValueError) as error:
+            raise TranscriptionError(
+                f'whisper.cpp gave no result: {error}') from error
+    found, parts = parse_output(data)
+    progress(1.0)
+    return found or ('' if language == 'auto' else language), parts
+
+
+def timestamp(ms: int) -> str:
+    """'1:02:03' or '2:03'."""
+    seconds = max(0, ms) // 1000
+    hours, rest = divmod(seconds, 3600)
+    minutes, seconds = divmod(rest, 60)
+    return (f'{hours}:{minutes:02d}:{seconds:02d}' if hours
+            else f'{minutes}:{seconds:02d}')

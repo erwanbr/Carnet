@@ -232,6 +232,8 @@ def put_away(app, project, files: list[tuple[Path, str]]) -> None:
             thumb.unlink(missing_ok=True)
     db.delete_project(project.id, remember=False)
     db.remove_cover(project.cover_path)
+    if app.calendar is not None:
+        app.calendar.changed()      # its agenda leaves GNOME's calendar
     for path, _name in files:
         try:
             path.unlink(missing_ok=True)

@@ -197,6 +197,9 @@ class DashboardPage(Gtk.ScrolledWindow):
             date.fromisoformat(item.day) for item in self._items
             if item.day and not (item.kind == TASK and item.done)})
         self._show_day()
+        app = self.window.get_application()
+        if getattr(app, 'calendar', None) is not None:
+            app.calendar.changed()      # copied to GNOME's calendar
 
     def _show_day(self) -> None:
         day = self.calendar.selected

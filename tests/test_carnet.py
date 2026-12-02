@@ -1096,4 +1096,95 @@ sync.synchronize(hide_a, hide_shared); sync.synchronize(hide_b, hide_shared); sy
 ok(hide_a.find_project_by_uuid(hp_.uuid) is None and hide_b.find_project_by_uuid(hp_.uuid) is not None, 'the other computer keeps it, synchronisation does not bring it back here')
 hide_a.set_hidden(hp_.uuid, False)
 ok(hp_.uuid not in hide_a.hidden_projects(), 'brought back: no longer hidden')
+# the agenda as iCalendar entries for GNOME's calendars
+from carnet import calendar_export as cx
+from carnet.db import AgendaItem, EVENT, TASK
+cal_db = Database(tmp / 'cal' / 'carnet.db')
+cal_p = cal_db.save_project(Project(None, 'Kyiv, hiver'))
+ev = cal_db.save_agenda_item(AgendaItem(None, cal_p.id, EVENT, 'Interview; maire', '2026-12-03', '23:30', '01:00', 'Mairie, Kyiv', 'Ligne 1\nLigne 2'))
+allday = cal_db.save_agenda_item(AgendaItem(None, cal_p.id, EVENT, 'Route', '2026-12-04'))
+undated = cal_db.save_agenda_item(AgendaItem(None, cal_p.id, EVENT, 'Un jour', None))
+task = cal_db.save_agenda_item(AgendaItem(None, cal_p.id, TASK, 'Accréditation', '2026-12-01', done=True))
+found = cx.entries(cal_db)
+ok(set(found) == {f'carnet-{ev.uuid}', f'carnet-{allday.uuid}', f'carnet-{task.uuid}'}, 'calendar: events with a day and tasks are copied')
+ev_text = found[f'carnet-{ev.uuid}'].component()
+ok('DTSTART:20261203T233000' in ev_text and 'DTEND:20261204T010000' in ev_text and 'SUMMARY:Interview\; maire · Kyiv\\, hiver' in ev_text, 'calendar: floating times, past midnight, escaped text')
+ok('DESCRIPTION:Ligne 1\\nLigne 2\\n\\nCarnet — Kyiv\\, hiver' in ev_text.replace('\r\n ', '') and 'X-CARNET-HASH:' in ev_text and 'CATEGORIES:Carnet' in ev_text, 'calendar: details, project, category and hash')
+ad = found[f'carnet-{allday.uuid}'].component()
+ok('DTSTART;VALUE=DATE:20261204' in ad and 'DTEND;VALUE=DATE:20261205' in ad, 'calendar: whole day event')
+td = found[f'carnet-{task.uuid}'].component()
+ok(td.startswith('BEGIN:VTODO') and 'DUE;VALUE=DATE:20261201' in td and 'STATUS:COMPLETED' in td and found[f'carnet-{task.uuid}'].kind == TASK, 'calendar: task with due day, done')
+ok(all(len(line.encode()) <= 75 for line in cx.fold('DESCRIPTION:' + 'é' * 100).split('\r\n')), 'calendar: lines folded at 75 octets without cutting a character')
+before = found[f'carnet-{ev.uuid}'].digest
+cal_db.save_agenda_item(ev)
+ok(cx.entries(cal_db)[f'carnet-{ev.uuid}'].digest == before, 'calendar: saving again changes nothing to copy')
+present = {f'carnet-{ev.uuid}': before, f'carnet-{allday.uuid}': 'old', 'carnet-gone': 'x', 'other-uid': 'y'}
+plan_ = cx.plan(found, present)
+ok([e.uid for e in plan_.create] == [f'carnet-{task.uuid}'] and [e.uid for e in plan_.modify] == [f'carnet-{allday.uuid}'] and plan_.remove == ['carnet-gone'], 'calendar: create, modify, remove only Carnet entries')
+ok(not cx.plan(found, {u: e.digest for u, e in found.items()}), 'calendar: nothing to do when in step')
+ok(cx.fingerprint(found) != cx.fingerprint({}), 'calendar: fingerprint')
+# transcription: whisper.cpp's output, the pipeline, sync and backup
+import os, subprocess as _sp, wave
+from carnet import transcription as tr
+from carnet.db import Media as _Media, Transcript, transcript_uuid
+lang_, parts_ = tr.parse_output({'result': {'language': 'fr'}, 'transcription': [
+    {'offsets': {'from': 0, 'to': 2500}, 'text': ' Bonjour, merci de me recevoir.'},
+    {'offsets': {'from': 2500, 'to': 4000}, 'text': ' [Musique]'},
+    {'offsets': {'from': 4000, 'to': 5000}, 'text': ' (applaudissements)'},
+    {'offsets': {'from': 5000, 'to': 9000}, 'text': " C'est la première fois."},
+    {'offsets': {}, 'text': 'broken'}]})
+ok(lang_ == 'fr' and parts_ == [(0, 2500, 'Bonjour, merci de me recevoir.'), (5000, 9000, "C'est la première fois.")], 'transcription: segments read, silence markers dropped')
+ok(tr.timestamp(3_723_000) == '1:02:03' and tr.timestamp(65_000) == '1:05', 'transcription: timestamps')
+wdir = Path(tempfile.mkdtemp())
+fake = wdir / 'fake-whisper'
+fake.write_text('#!/usr/bin/env python3\nimport json, sys, wave\nargs = sys.argv\nwav = wave.open(args[args.index("-f") + 1])\nassert wav.getframerate() == 16000 and wav.getnchannels() == 1\nprint("whisper_print_progress_callback: progress =  50%", file=sys.stderr)\nout = args[args.index("-of") + 1] + ".json"\njson.dump({"result": {"language": args[args.index("-l") + 1].replace("auto", "en")}, "transcription": [{"offsets": {"from": 0, "to": 1000}, "text": " Hello."}]}, open(out, "w"))\n')
+fake.chmod(0o755)
+sound = wdir / 'interview.wav'
+with wave.open(str(sound), 'wb') as w_:
+    w_.setnchannels(2); w_.setsampwidth(2); w_.setframerate(48000); w_.writeframes(b'\0\0' * 2 * 48000)
+model_dir = wdir / 'data'
+(model_dir / 'models').mkdir(parents=True)
+(model_dir / 'models' / 'ggml-small.bin').write_bytes(b'lmgg' + b'\0' * 10)
+(model_dir / 'models' / 'ggml-base.bin').write_bytes(b'nope')
+ok(tr.model_path(model_dir) is not None and tr.model_path(model_dir, 'ggml-base.bin') is None and [m.name for m in tr.installed_models(model_dir)] == ['ggml-small.bin'], 'transcription: models recognised by their signature')
+os.environ['CARNET_WHISPER'] = str(fake)
+seen = []
+got = tr.transcribe(sound, tr.model_path(model_dir), 'fr', seen.append, work_dir=wdir)
+ok(got == ('fr', [(0, 1000, 'Hello.')]) and seen[-1] == 1.0 and any(0.5 < f < 0.6 for f in seen), 'transcription: sound converted to 16 kHz mono, progress, result')
+ok(not list(wdir.glob('.transcribe-*')), 'transcription: the converted sound is removed')
+import threading as _th
+stop_ = _th.Event(); stop_.set()
+try:
+    tr.transcribe(sound, tr.model_path(model_dir), cancel=stop_, work_dir=wdir); ok(False, 'cancel')
+except tr.Cancelled:
+    ok(True, 'transcription: can be stopped')
+try:
+    tr.transcribe(wdir / 'missing.wav', tr.model_path(model_dir), work_dir=wdir); ok(False, 'missing')
+except tr.TranscriptionError:
+    ok(True, 'transcription: a missing file is an error')
+del os.environ['CARNET_WHISPER']
+
+ts_a = Database(tmp / 'ts_a' / 'carnet.db'); ts_b = Database(tmp / 'ts_b' / 'carnet.db')
+tp = ts_a.save_project(Project(None, 'Interviews'))
+tm = _Media(None, tp.id, 'audio', 'Sons/ZOOM0001.WAV', 'ZOOM0001.WAV', 10, 'k', '', '2026-12-02T10:00:00')
+ts_a.save_media(tm)
+said = Transcript(None, tp.id, tm.uuid, 'fr'); said.set_parts(parts_)
+ts_a.save_transcript(said)
+ok(said.uuid == transcript_uuid(tm.uuid) != tm.uuid and ts_a.transcript(tm.uuid).parts() == parts_ and ts_a.transcribed(tp.id) == {tm.uuid}, 'transcripts saved, found by media')
+ok(said.text == "Bonjour, merci de me recevoir. C'est la première fois.", 'transcript text')
+from carnet.search_index import SearchIndex
+ok([h.uuid for h in SearchIndex(ts_a).search('premiere fois')] == [tm.uuid], 'transcripts found by the global search (the media)')
+ts_shared = Path(tempfile.mkdtemp())
+sync.synchronize(ts_a, ts_shared); sync.synchronize(ts_b, ts_shared)
+got_b = ts_b.transcript(tm.uuid)
+ok(got_b is not None and got_b.parts() == parts_ and got_b.language == 'fr', 'transcripts synchronised')
+zip_ts = tmp / 'ts.zip'; backup.export_backup(ts_a, zip_ts)
+ts_c = Database(tmp / 'ts_c' / 'carnet.db'); backup.import_backup(ts_c, zip_ts)
+ok(ts_c.transcript(tm.uuid) is not None and ts_c.transcript(tm.uuid).parts() == parts_, 'transcripts in backups')
+ts_a.forget_media([ts_a.media(tp.id)[0].id])
+ok(ts_a.transcript(tm.uuid) is None and ts_a.deleted_at(said.uuid), 'removing a media removes its transcript')
+sync.synchronize(ts_a, ts_shared); sync.synchronize(ts_b, ts_shared)
+ok(ts_b.transcript(tm.uuid) is None and ts_b.media(ts_b.list_projects()[0].id) == [], 'and on the other computer too')
+bad = Transcript(None, tp.id, 'x', segments='[[0, 10, "ok"], ["a", 2, "no"], 5]')
+ok(bad.parts() == [(0, 10, 'ok')] and Transcript(None, 1, 'y', segments='{').parts() == [], 'malformed segments ignored')
 print('ALL OK')
