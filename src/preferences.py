@@ -98,6 +98,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 'finished', lambda *_a: self._show_backup())),
             (app.calendar, app.calendar.connect(
                 'finished', lambda *_a: self._show_calendar())),
+            (app.transcriber, app.transcriber.connect(
+                'download', lambda *_a: self._show_models())),
         ]
         self.connect('closed', self._on_closed)
         self._show_status()
@@ -105,9 +107,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._detect_syncthing()
 
     def _on_closed(self, _dialog) -> None:
-        for cancel in (self._download_cancel, self._translation_cancel):
-            if cancel is not None:
-                cancel.set()
         for service, handler in self._handlers:
             service.disconnect(handler)
         self._save_name()
@@ -276,7 +275,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self.db.set_setting('transcription_language',
                                 languages[r.get_selected()])))
         group.add(language_row)
-        self._download_cancel = None
         self._show_model()
         return group
 
@@ -318,65 +316,15 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.translation_row.add_suffix(self.translation_bar)
         self.translation_row.add_suffix(self.translation_button)
         group.add(self.translation_row)
-        self._translation_cancel = None
         self._show_translation_model()
         return group
 
     def _show_translation_model(self) -> None:
-        model = translation.MODELS[0]
-        path = translation.find_model(self.app.transcriber.data_dir,
-                                      model.name)
-        busy = self._translation_cancel is not None
-        self.translation_bar.set_visible(busy)
-        if busy:
-            self.translation_row.set_subtitle(_('Downloading…'))
-            self.translation_button.set_label(_('Stop'))
-        elif path is not None:
-            self.translation_row.set_subtitle(str(path))
-            self.translation_button.set_label(_('Remove'))
-        else:
-            self.translation_row.set_subtitle(_('Not downloaded'))
-            self.translation_button.set_label(
-                _('Download (%s)') % GLib.format_size(model.size))
+        self._show_download(translation.MODELS[0], self.translation_row,
+                            self.translation_bar, self.translation_button)
 
     def _on_translation_download(self, _button) -> None:
-        if self._translation_cancel is not None:
-            self._translation_cancel.set()
-            return
-        model = translation.MODELS[0]
-        data_dir = self.app.transcriber.data_dir
-        path = translation.find_model(data_dir, model.name)
-        if path is not None:
-            path.unlink(missing_ok=True)
-            self._show_translation_model()
-            return
-        cancel = threading.Event()
-        self._translation_cancel = cancel
-        self._show_translation_model()
-
-        def progress(done: int, total: int) -> None:
-            GLib.idle_add(self.translation_bar.set_fraction,
-                          min(1.0, done / total) if total else 0.0)
-
-        def work() -> None:
-            error = ''
-            try:
-                transcription.download_model(data_dir, model, progress,
-                                             cancel)
-            except transcription.Cancelled:
-                pass
-            except transcription.TranscriptionError as failure:
-                error = str(failure)
-            GLib.idle_add(self._translation_downloaded, error)
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def _translation_downloaded(self, error: str) -> bool:
-        self._translation_cancel = None
-        self._show_translation_model()
-        if error:
-            self.add_toast(Adw.Toast(title=error, timeout=0))
-        return GLib.SOURCE_REMOVE
+        self._toggle_download(translation.MODELS[0])
 
     def _chosen_model(self) -> transcription.Model:
         return self._models[self.model_row.get_selected()]
@@ -387,60 +335,51 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
     def _show_model(self) -> None:
         model = self._chosen_model()
-        path = transcription.model_path(self.app.transcriber.data_dir,
-                                        model.name)
-        downloading = self._download_cancel is not None
-        self.download_bar.set_visible(downloading)
-        self.model_row.set_sensitive(not downloading)
-        if downloading:
-            self.download_row.set_subtitle(_('Downloading…'))
-            self.download_button.set_label(_('Stop'))
-        elif path is not None:
-            self.download_row.set_subtitle(str(path))
-            self.download_button.set_label(_('Remove'))
-        else:
-            self.download_row.set_subtitle(_('Not downloaded'))
-            self.download_button.set_label(
-                _('Download (%s)') % GLib.format_size(model.size))
+        self._show_download(model, self.download_row, self.download_bar,
+                            self.download_button)
+        self.model_row.set_sensitive(
+            model.name not in self.app.transcriber.downloads)
 
-    def _on_download(self, _button) -> None:
-        if self._download_cancel is not None:
-            self._download_cancel.set()
+    def _show_download(self, model, row: Adw.ActionRow,
+                       bar: Gtk.ProgressBar, button: Gtk.Button) -> None:
+        """A model's row: downloaded, downloading or to download."""
+        service = self.app.transcriber
+        path = transcription.model_path(service.data_dir, model.name,
+                                        model.magic)
+        state = service.downloads.get(model.name)
+        bar.set_visible(state is not None)
+        if state is not None:
+            bar.set_fraction(state[0])
+            row.set_subtitle(_('Downloading… it goes on when this window '
+                               'is closed'))
+            button.set_label(_('Stop'))
+        elif path is not None:
+            row.set_subtitle(str(path))
+            button.set_label(_('Remove'))
+        else:
+            row.set_subtitle(_('Not downloaded'))
+            button.set_label(_('Download (%s)')
+                             % GLib.format_size(model.size))
+
+    def _toggle_download(self, model) -> None:
+        service = self.app.transcriber
+        if model.name in service.downloads:
+            service.stop_download(model.name)
             return
-        model = self._chosen_model()
-        data_dir = self.app.transcriber.data_dir
-        path = transcription.model_path(data_dir, model.name)
+        path = transcription.model_path(service.data_dir, model.name,
+                                        model.magic)
         if path is not None:
             path.unlink(missing_ok=True)
-            self._show_model()
-            return
-        cancel = threading.Event()
-        self._download_cancel = cancel
+        else:
+            service.download(model)
+        self._show_models()
+
+    def _show_models(self) -> None:
         self._show_model()
+        self._show_translation_model()
 
-        def progress(done: int, total: int) -> None:
-            GLib.idle_add(self.download_bar.set_fraction,
-                          min(1.0, done / total) if total else 0.0)
-
-        def work() -> None:
-            error = ''
-            try:
-                transcription.download_model(data_dir, model, progress,
-                                             cancel)
-            except transcription.Cancelled:
-                pass
-            except transcription.TranscriptionError as failure:
-                error = str(failure)
-            GLib.idle_add(self._downloaded, error)
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def _downloaded(self, error: str) -> bool:
-        self._download_cancel = None
-        self._show_model()
-        if error:
-            self.add_toast(Adw.Toast(title=error, timeout=0))
-        return GLib.SOURCE_REMOVE
+    def _on_download(self, _button) -> None:
+        self._toggle_download(self._chosen_model())
 
     # -- GNOME's calendar -------------------------------------------------
 

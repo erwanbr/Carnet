@@ -13,6 +13,8 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
+from .activity import ActivityButton
+from .export_page import ExportPage
 from .border import BorderDialog
 from .budget_page import BudgetPage
 from .dashboard import DashboardPage
@@ -37,12 +39,16 @@ class CarnetWindow(Adw.ApplicationWindow):
 
     narrow = Gtk.Template.Child()
     stack = Gtk.Template.Child()
+    header_bar = Gtk.Template.Child()
     toast_overlay = Gtk.Template.Child()
 
     def __init__(self, project: Project, **kwargs):
         super().__init__(**kwargs)
         self.project = project
         self.set_title(project.title)
+        app = self.get_application()
+        if getattr(app, 'activity', None) is not None:
+            self.header_bar.pack_end(ActivityButton(app.activity))
 
         self.dashboard = DashboardPage(self)
         self.budget = BudgetPage(self)
@@ -51,6 +57,7 @@ class CarnetWindow(Adw.ApplicationWindow):
         self.media = MediaPage(self)
         self.people = PeoplePage(self)
         self.map = MapPage(self)
+        self.export = ExportPage(self)
         pages = (
             (self.dashboard, 'dashboard', _('Dashboard'),
              'view-grid-symbolic'),
@@ -60,6 +67,7 @@ class CarnetWindow(Adw.ApplicationWindow):
             (self.notes, 'notes', _('Notes'), 'document-edit-symbolic'),
             (self.people, 'people', _('People'), 'system-users-symbolic'),
             (self.files, 'files', _('Files'), 'folder-symbolic'),
+            (self.export, 'export', _('Export'), 'document-send-symbolic'),
         )
         shortcuts = Gtk.ShortcutController(
             scope=Gtk.ShortcutScope.MANAGED)

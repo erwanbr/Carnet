@@ -35,6 +35,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 from .db import Database, Project, default_db_path  # noqa: E402
 from .manager_window import ProjectManagerWindow  # noqa: E402
 from .preferences import PreferencesDialog  # noqa: E402
+from .activity import ActivityCenter  # noqa: E402
 from .backup_service import BackupService  # noqa: E402
 from .calendar_service import CalendarService  # noqa: E402
 from .lock_window import LockGuard, LockWindow  # noqa: E402
@@ -59,6 +60,7 @@ class CarnetApplication(Adw.Application):
         self.backups: BackupService | None = None
         self.calendar: CalendarService | None = None
         self.transcriber: TranscriptionService | None = None
+        self.activity = ActivityCenter()
         self.settings: Gio.Settings | None = None
         self.add_main_option('project', ord('p'), GLib.OptionFlags.NONE,
                              GLib.OptionArg.INT,

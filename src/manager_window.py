@@ -15,6 +15,7 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
+from .activity import ActivityButton
 from .backup import BackupError, export_backup, import_backup
 from .border import choose_vault
 from .covers import CoverArt, set_avatar_cover
@@ -131,6 +132,9 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         header.pack_end(Gtk.Button(
             icon_name='system-search-symbolic', action_name='app.search',
             tooltip_text=_('Search Everywhere (Ctrl+Shift+F)')))
+        app = self.get_application()
+        if getattr(app, 'activity', None) is not None:
+            header.pack_end(ActivityButton(app.activity))
 
         grid_button = Gtk.ToggleButton(icon_name='view-grid-symbolic',
                                        tooltip_text=_('Grid View'))

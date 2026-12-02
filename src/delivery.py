@@ -1,0 +1,299 @@
+# delivery.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Delivering the chosen photos, as developed in a RAW editor.
+
+The light table chooses RAW files (stars, colour labels); darktable,
+Lightroom, RapidRaw… develop them and export JPEGs into a folder. To
+find which JPEG comes from which RAW, Carnet reads in each JPEG:
+
+- the name of its RAW, written by the editor (darktable:
+  xmpMM:DerivedFrom, Lightroom: crs:RawFileName, others:
+  xmpMM:PreservedFileName), or else the start of its own file name
+  (DSC_0042.jpg, DSC_0042-2.jpg, DSC_0042_01.jpg…);
+- the time the photo was taken (EXIF, kept by every editor) and the
+  camera, which tell apart two cards that both had a DSC_0042.
+
+A RAW can have several JPEGs (virtual copies, crops): all are kept, the
+most recent first. The delivery copies them, numbered in the order they
+were taken, with their caption, place, people, credit and position
+written in, and a CSV of the captions for the editor. This module does
+not import GTK.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+import shutil
+import tempfile
+import zipfile
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .db import PHOTO, REJECTED, Media
+from .exif import read_metadata
+
+EXPORTED = {'.jpg', '.jpeg'}
+XMP_HEADER = b'http://ns.adobe.com/xap/1.0/\x00'
+_SOURCE_NAMES = re.compile(
+    r'(?:xmpMM:DerivedFrom|crs:RawFileName|xmpMM:PreservedFileName)'
+    r'\s*(?:=\s*"([^"]+)"|>([^<]+)<)')
+_COPY_SUFFIX = re.compile(r'^[\s_\-.(]*(?:v|copy|copie)?[\s_\-.]*\d*\)?'
+                          r'(?:[\s_\-.].*)?$', re.IGNORECASE)
+_XMP_DATES = re.compile(
+    r'(?:exif:DateTimeOriginal|photoshop:DateCreated|xmp:CreateDate)'
+    r'\s*(?:=\s*"([^"]+)"|>([^<]+)<)')
+HEADER_BYTES = 512 * 1024
+
+
+@dataclass
+class Exported:
+    """What a developed JPEG says about where it comes from."""
+
+    path: Path
+    sources: list[str] = field(default_factory=list)   # RAW file names
+    captured_at: str = ''
+    camera: str = ''
+    mtime: float = 0.0
+
+
+@dataclass
+class Selection:
+    """Which photos are delivered: at least `stars`, or one of the
+    `labels` (both empty: every photo but the rejected ones)."""
+
+    stars: int = 0
+    labels: tuple[str, ...] = ()
+
+    def wants(self, media: Media) -> bool:
+        if media.kind != PHOTO or media.rating == REJECTED:
+            return False
+        if not self.stars and not self.labels:
+            return True
+        return (bool(self.stars) and media.rating >= self.stars) or \
+            media.label in self.labels
+
+
+def _xmp_packet(data: bytes) -> str:
+    """The XMP packet of a JPEG's header, '' if none."""
+    at = data.find(XMP_HEADER)
+    if at < 0:
+        return ''
+    end = data.find(b'<?xpacket end', at)
+    end = end if end > 0 else min(len(data), at + 65536)
+    return data[at + len(XMP_HEADER):end].decode('utf-8', 'replace')
+
+
+def read_exported(path: Path) -> Exported:
+    """The RAW names, time and camera a developed JPEG carries."""
+    found = Exported(path)
+    try:
+        with open(path, 'rb') as handle:
+            data = handle.read(HEADER_BYTES)
+        found.mtime = path.stat().st_mtime
+    except OSError:
+        return found
+    packet = _xmp_packet(data)
+    for match in _SOURCE_NAMES.finditer(packet):
+        name = (match.group(1) or match.group(2) or '').strip()
+        name = name.replace('\\', '/').rpartition('/')[2]
+        if name and name not in found.sources:
+            found.sources.append(name)
+    info = read_metadata(path)
+    found.captured_at = info['captured_at'] or _xmp_date(packet)
+    found.camera = info['camera']
+    return found
+
+
+def _xmp_date(packet: str) -> str:
+    """The date the photo was taken, from XMP ('2026-11-16T10:56:49',
+    the time zone left out: cameras keep local time)."""
+    for match in _XMP_DATES.finditer(packet):
+        text = (match.group(1) or match.group(2) or '').strip()
+        text = text.replace(':', '-', 2) if text[4:5] == ':' else text
+        text = text.replace(' ', 'T')
+        if len(text) >= 19 and text[10] == 'T':
+            return text[:19]
+    return ''
+
+
+def _stem(name: str) -> str:
+    return name.rpartition('.')[0].casefold() if '.' in name \
+        else name.casefold()
+
+
+def _named_after(jpeg_stem: str, raw_stem: str) -> bool:
+    """DSC_0042, DSC_0042-2, DSC_0042_01, DSC_0042 (copie 2)… but not
+    DSC_00420."""
+    if not jpeg_stem.startswith(raw_stem):
+        return False
+    rest = jpeg_stem[len(raw_stem):]
+    return not rest or (not rest[0].isalnum()
+                        and bool(_COPY_SUFFIX.match(rest)))
+
+
+def _same_camera(a: str, b: str) -> bool:
+    if not a or not b:
+        return True
+    a, b = a.casefold(), b.casefold()
+    return a in b or b in a
+
+
+def score(raw: Media, exported: Exported) -> int:
+    """How surely a JPEG comes from a RAW (0: it does not)."""
+    raw_name = Path(raw.original_name or raw.rel_path).name
+    raw_stem = _stem(raw_name)
+    named = any(_stem(source) == raw_stem for source in exported.sources)
+    by_name = named or _named_after(_stem(exported.path.name), raw_stem)
+    same_time = bool(exported.captured_at) and \
+        exported.captured_at[:19] == raw.captured_at[:19]
+    if exported.captured_at and raw.captured_at and not same_time:
+        return 0                # another photo with the same name
+    if not _same_camera(exported.camera, raw.camera):
+        return 0
+    points = (4 if named else 2 if by_name else 0) + (2 if same_time else 0)
+    return points if by_name or (same_time and exported.camera) else 0
+
+
+def find_developed(raws: Iterable[Media], folder: Path,
+                   progress: Callable[[int], None] = lambda _n: None,
+                   ) -> dict[str, list[Path]]:
+    """Media uuid → its developed JPEGs (most recent first) under
+    `folder` and its subfolders."""
+    raws = list(raws)
+    by_stem: dict[str, list[Media]] = {}
+    by_time: dict[str, list[Media]] = {}
+    for raw in raws:
+        name = Path(raw.original_name or raw.rel_path).name
+        by_stem.setdefault(_stem(name), []).append(raw)
+        if raw.captured_at:
+            by_time.setdefault(raw.captured_at[:19], []).append(raw)
+    found: dict[str, list[Exported]] = {}
+    count = 0
+    for path in sorted(folder.rglob('*')):
+        if path.suffix.lower() not in EXPORTED or not path.is_file() or \
+                any(part.startswith('.') for part in
+                    path.relative_to(folder).parts):
+            continue
+        count += 1
+        progress(count)
+        exported = read_exported(path)
+        stem = _stem(path.name)
+        candidates = {id(r): r for r in by_time.get(
+            exported.captured_at[:19], [])}
+        for source in exported.sources:
+            for raw in by_stem.get(_stem(source), []):
+                candidates[id(raw)] = raw
+        for raw_stem, group in by_stem.items():
+            if stem.startswith(raw_stem):
+                for raw in group:
+                    candidates[id(raw)] = raw
+        scored = sorted(((score(raw, exported), raw)
+                         for raw in candidates.values()),
+                        key=lambda pair: -pair[0])
+        if not scored or scored[0][0] == 0:
+            continue
+        if len(scored) > 1 and scored[1][0] == scored[0][0]:
+            continue            # two RAWs fit as well: say nothing
+        found.setdefault(scored[0][1].uuid, []).append(exported)
+    return {uuid: [e.path for e in sorted(items, key=lambda e: -e.mtime)]
+            for uuid, items in found.items()}
+
+
+@dataclass
+class Delivered:
+    """A photo as delivered."""
+
+    media: Media
+    source: Path
+    name: str
+
+
+def delivery_names(items: list[tuple[Media, Path]], prefix: str = '',
+                   ) -> list[Delivered]:
+    """Numbered names in the order the photos were taken:
+    '<prefix>01_DSC_0042.jpg' (several JPEGs of a RAW: 01a, 01b…)."""
+    order = sorted(items, key=lambda pair: (pair[0].captured_at,
+                                            pair[0].rel_path))
+    numbers: dict[str, int] = {}
+    for media, _path in order:
+        numbers.setdefault(media.uuid, len(numbers) + 1)
+    width = max(2, len(str(len(numbers))))
+    seen: dict[str, int] = {}
+    named = []
+    for media, path in order:
+        copies = sum(1 for m, _p in order if m.uuid == media.uuid)
+        index = seen.get(media.uuid, 0)
+        seen[media.uuid] = index + 1
+        letter = chr(ord('a') + index) if copies > 1 and index < 26 else ''
+        number = f'{numbers[media.uuid]:0{width}d}{letter}'
+        named.append(Delivered(media, path,
+                               f'{prefix}{number}_{path.stem}.jpg'))
+    return named
+
+
+CSV_COLUMNS = ('file', 'caption', 'date', 'place', 'people', 'credit',
+               'latitude', 'longitude', 'original')
+
+
+def captions_csv(delivered: list[Delivered], people: dict[int, str],
+                 credit: str, headers: dict[str, str] | None = None) -> str:
+    """The captions, for the editor's desk."""
+    headers = headers or {}
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow([headers.get(c, c) for c in CSV_COLUMNS])
+    for item in delivered:
+        media = item.media
+        writer.writerow([
+            item.name, media.caption, media.captured_at.replace('T', ' '),
+            media.place,
+            ', '.join(people[p] for p in media.people if p in people),
+            credit,
+            '' if media.latitude is None else f'{media.latitude:.6f}',
+            '' if media.longitude is None else f'{media.longitude:.6f}',
+            Path(media.original_name or media.rel_path).name])
+    return out.getvalue()
+
+
+def deliver(delivered: list[Delivered], target: Path, csv_text: str,
+            write: Callable[[Delivered, Path], None],
+            as_zip: bool = False,
+            progress: Callable[[int], None] = lambda _n: None) -> Path:
+    """Copy the photos into the folder `target` (or a zip of that name),
+    `write(item, copy)` putting the metadata in each copy. Returns what
+    was made. The developed JPEGs are never modified."""
+    if as_zip:
+        # Built aside, so that nothing of the user's is ever removed.
+        work = Path(tempfile.mkdtemp(dir=target.parent, prefix='.carnet-'))
+        folder = work / target.stem
+    else:
+        folder = target
+    folder.mkdir(parents=True, exist_ok=True)
+    made = []
+    for done, item in enumerate(delivered, start=1):
+        copy = folder / item.name
+        shutil.copyfile(item.source, copy)
+        write(item, copy)
+        made.append(copy)
+        progress(done)
+    captions = folder / 'captions.csv'
+    captions.write_text(csv_text, encoding='utf-8')
+    if not as_zip:
+        return folder
+    archive = target.with_suffix('.zip')
+    partial = work / archive.name
+    try:
+        with zipfile.ZipFile(partial, 'w', zipfile.ZIP_STORED) as out:
+            for path in [*made, captions]:
+                out.write(path, f'{folder.name}/{path.name}')
+        shutil.move(partial, archive)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return archive

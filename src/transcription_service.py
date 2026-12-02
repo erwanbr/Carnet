@@ -25,8 +25,8 @@ from gi.repository import Gio, GLib, GObject, Gtk
 from . import translation
 from .db import Media, Transcript
 from .transcription import (DEFAULT_MODEL, LANGUAGES, Cancelled,
-                            TranscriptionError, model_path, program,
-                            transcribe)
+                            TranscriptionError, download_model, model_path,
+                            program, transcribe)
 
 
 @dataclass
@@ -43,6 +43,7 @@ class Job:
     source: str = ''
     fraction: float = 0.0
     cancel: threading.Event = field(default_factory=threading.Event)
+    task: object = None             # activity.Task
 
     @property
     def translating(self) -> bool:
@@ -60,6 +61,8 @@ class TranscriptionService(GObject.Object):
     __gsignals__ = {
         'progress': (GObject.SignalFlags.RUN_LAST, None, (str, float)),
         'finished': (GObject.SignalFlags.RUN_LAST, None, (str, str)),
+        # a model download moved on, ended (error text) or stopped
+        'download': (GObject.SignalFlags.RUN_LAST, None, (str,)),
     }
 
     def __init__(self, app):
@@ -69,6 +72,9 @@ class TranscriptionService(GObject.Object):
         self._queue: queue.Queue[Job] = queue.Queue()
         self._worker: threading.Thread | None = None
         self._cookie = 0
+        # model file name -> (fraction, stop event)
+        self.downloads: dict[str, tuple[float, threading.Event]] = {}
+        self.download_error = ''
 
     @property
     def data_dir(self) -> Path:
@@ -147,6 +153,12 @@ class TranscriptionService(GObject.Object):
 
     def _queue_job(self, job: Job) -> None:
         media = job.media
+        name = Path(media.rel_path).name
+        job.task = self.app.activity.add(
+            (_('Translating %s') if job.translating
+             else _('Transcribing %s')) % name,
+            lambda uuid=media.uuid: self.cancel(uuid))
+        job.task.update(0.0, _('Waiting'))
         self.jobs[media.uuid] = job
         self._queue.put(job)
         if not self._cookie:
@@ -195,12 +207,14 @@ class TranscriptionService(GObject.Object):
 
     def _progress(self, job: Job, fraction: float) -> bool:
         job.fraction = fraction
+        job.task.update(fraction, '')
         self.emit('progress', job.media.uuid, fraction)
         return GLib.SOURCE_REMOVE
 
     def _done(self, job: Job, result, error: str) -> bool:
         media = job.media
         self.jobs.pop(media.uuid, None)
+        job.task.finish()
         if result is not None and job.translating:
             said = self.app.db.transcript(media.uuid)
             if said is not None and len(said.parts()) == len(result):
@@ -227,3 +241,56 @@ class TranscriptionService(GObject.Object):
         notification.set_body(Path(media.rel_path).name)
         notification.set_icon(Gio.ThemedIcon.new('audio-x-generic-symbolic'))
         self.app.send_notification(f'transcript-{media.uuid}', notification)
+
+    # -- model downloads --------------------------------------------------
+
+    def download(self, model) -> None:
+        """Download a model (transcription.Model) in the background."""
+        if model.name in self.downloads:
+            return
+        stop = threading.Event()
+        self.downloads[model.name] = (0.0, stop)
+        task = self.app.activity.add(_('Downloading %s') % model.title,
+                                     stop.set)
+        task.update(0.0, GLib.format_size(model.size))
+        data_dir = self.data_dir
+
+        def moved(done: int, total: int) -> None:
+            GLib.idle_add(self._downloading, model.name, task,
+                          done / total if total else 0.0)
+
+        def work() -> None:
+            error = ''
+            try:
+                download_model(data_dir, model, moved, stop)
+            except Cancelled:
+                error = _('Stopped')
+            except TranscriptionError as failure:
+                error = str(failure)
+            GLib.idle_add(self._downloaded, model, task, error)
+
+        threading.Thread(target=work, daemon=True).start()
+        self.emit('download', model.name)
+
+    def _downloading(self, name: str, task, fraction: float) -> bool:
+        if name in self.downloads:
+            self.downloads[name] = (fraction, self.downloads[name][1])
+            task.update(fraction)
+            self.emit('download', name)
+        return GLib.SOURCE_REMOVE
+
+    def _downloaded(self, model, task, error: str) -> bool:
+        self.downloads.pop(model.name, None)
+        task.finish()
+        notification = Gio.Notification.new(
+            _('Model Downloaded') if not error
+            else _('The Download Stopped'))
+        notification.set_body(f'{model.title}{": " + error if error else ""}')
+        self.app.send_notification(f'model-{model.name}', notification)
+        self.download_error = error
+        self.emit('download', model.name)
+        return GLib.SOURCE_REMOVE
+
+    def stop_download(self, name: str) -> None:
+        if name in self.downloads:
+            self.downloads[name][1].set()

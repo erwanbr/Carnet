@@ -28,6 +28,7 @@ configure_file(
 
 carnet_sources = [
   '__init__.py',
+  'activity.py',
   'application.py',
   'backup.py',
   'backup_service.py',
@@ -43,7 +44,9 @@ carnet_sources = [
   'datepicker.py',
   'dates.py',
   'db.py',
+  'delivery.py',
   'exif.py',
+  'export_page.py',
   'files_page.py',
   'files_store.py',
   'geo.py',
@@ -62,6 +65,7 @@ carnet_sources = [
   'notes_page.py',
   'opening.py',
   'people_page.py',
+  'pitch.py',
   'places.py',
   'preferences.py',
   'project_dialog.py',

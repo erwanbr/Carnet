@@ -3,6 +3,7 @@
 data/io.github.erwanbr.Carnet.desktop.in
 data/io.github.erwanbr.Carnet.gschema.xml
 data/io.github.erwanbr.Carnet.metainfo.xml.in
+src/activity.py
 src/application.py
 src/border.py
 src/budget.py
@@ -12,6 +13,7 @@ src/cli.py
 src/dashboard.py
 src/datepicker.py
 src/dates.py
+src/export_page.py
 src/files_page.py
 src/import_dialog.py
 src/lighttable.py

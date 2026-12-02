@@ -1227,4 +1227,56 @@ sync.synchronize(ts_t, ts_sh); sync.synchronize(ts_t2, ts_sh)
 ok(ts_t2.transcript(tmm.uuid).translated() == ('fr', ['Bonjour.', 'Merci !']), 'translations synchronised')
 zt = tmp / 'tst.zip'; backup.export_backup(ts_t, zt); ts_t3 = Database(tmp / 'ts_t3' / 'carnet.db'); backup.import_backup(ts_t3, zt)
 ok(ts_t3.transcript(tmm.uuid).translated() == ('fr', ['Bonjour.', 'Merci !']), 'translations in backups')
+# delivery: developed JPEGs found back, numbered, captioned
+from carnet import delivery as dv
+from carnet.db import REJECTED
+import gi; gi.require_version('GdkPixbuf', '2.0')
+from gi.repository import GdkPixbuf
+dev = Path(tempfile.mkdtemp())
+def jpeg(path, xmp=''):
+    pb = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 64, 48); pb.fill(0x806040ff)
+    ok_, data = pb.save_to_bufferv('jpeg', [], [])
+    data = bytes(data)
+    if xmp:
+        packet = dv.XMP_HEADER + ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description ' + xmp + '/></rdf:RDF></x:xmpmeta><?xpacket end="w"?>').encode()
+        data = data[:2] + b'\xff\xe1' + (len(packet) + 2).to_bytes(2, 'big') + packet + data[2:]
+    path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(data)
+raw_a = _Media(None, 1, 'photo', 'P/DSC_0042.NEF', 'DSC_0042.NEF', 1, 'a', '', '2026-11-16T10:56:49', camera='Nikon Z 6', rating=5, uuid='ra')
+raw_b = _Media(None, 1, 'photo', 'P/DSC_0043.NEF', 'DSC_0043.NEF', 1, 'b', '', '2026-11-16T11:00:00', camera='Nikon Z 6', rating=2, label='red', uuid='rb')
+raw_c = _Media(None, 1, 'photo', 'Q/DSC_0042.NEF', 'DSC_0042.NEF', 1, 'c', '', '2026-11-20T08:00:00', camera='Nikon Z 6', rating=REJECTED, uuid='rc')
+jpeg(dev / 'dt' / 'DSC_0042.jpg', 'xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:DateCreated="2026-11-16T10:56:49+01:00"')
+jpeg(dev / 'dt' / 'DSC_0042_01.jpg', 'xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:DateCreated="2026-11-16T10:56:49"')
+jpeg(dev / 'lr' / 'Reportage-007.jpg', 'xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:RawFileName="DSC_0043.NEF"')
+jpeg(dev / 'dt' / 'DSC_00420.jpg'); jpeg(dev / '.hidden' / 'DSC_0043.jpg'); jpeg(dev / 'other.jpg')
+ex_ = dv.read_exported(dev / 'lr' / 'Reportage-007.jpg')
+ok(ex_.sources == ['DSC_0043.NEF'] and dv.read_exported(dev / 'dt' / 'DSC_0042.jpg').captured_at == '2026-11-16T10:56:49', 'delivery: RAW name and date read in the exported JPEG')
+ok(dv._named_after('dsc_0042-2', 'dsc_0042') and dv._named_after('dsc_0042 (copie 2)', 'dsc_0042') and not dv._named_after('dsc_00420', 'dsc_0042'), 'delivery: copies named after their RAW, not longer numbers')
+found_ = dv.find_developed([raw_a, raw_b, raw_c], dev)
+ok(sorted(found_) == ['ra', 'rb'] and sorted(p.name for p in found_['ra']) == ['DSC_0042.jpg', 'DSC_0042_01.jpg'] and [p.name for p in found_['rb']] == ['Reportage-007.jpg'], 'delivery: by name and date (two cards with a DSC_0042 told apart), by the name the editor wrote, hidden folders skipped')
+sel = dv.Selection(3)
+ok(sel.wants(raw_a) and not sel.wants(raw_b) and dv.Selection(3, ('red',)).wants(raw_b) and not dv.Selection().wants(raw_c), 'delivery: chosen by stars or label, never the rejected')
+items_ = dv.delivery_names([(raw_b, found_['rb'][0])] + [(raw_a, p) for p in sorted(found_['ra'])])
+ok([i.name for i in items_] == ['01a_DSC_0042.jpg', '01b_DSC_0042_01.jpg', '02_Reportage-007.jpg'], 'delivery: numbered in shooting order, versions lettered')
+raw_a.caption = 'Un orpailleur, "puits" n°12'
+csv_ = dv.captions_csv(items_, {}, '© E. B.', {'file': 'Fichier'})
+ok(csv_.splitlines()[0].startswith('Fichier,caption') and '"Un orpailleur, ""puits"" n°12"' in csv_ and 'DSC_0042.NEF' in csv_, 'delivery: CSV of captions')
+written_ = []
+out_dir = Path(tempfile.mkdtemp())
+made_ = dv.deliver(items_, out_dir / 'Sahel.zip', csv_, lambda i, c: written_.append(c.name), as_zip=True)
+with zipfile.ZipFile(made_) as z_:
+    ok(made_.name == 'Sahel.zip' and sorted(z_.namelist()) == ['Sahel/01a_DSC_0042.jpg', 'Sahel/01b_DSC_0042_01.jpg', 'Sahel/02_Reportage-007.jpg', 'Sahel/captions.csv'] and len(written_) == 3, 'delivery: zip with the photos and captions, metadata written in each copy')
+ok(sorted(p.name for p in out_dir.iterdir()) == ['Sahel.zip'], 'delivery: nothing left beside the zip')
+(out_dir / 'Mine').mkdir(); (out_dir / 'Mine' / 'keep.txt').write_text('x')
+dv.deliver(items_, out_dir / 'Mine', csv_, lambda i, c: None)
+ok((out_dir / 'Mine' / 'keep.txt').exists() and (out_dir / 'Mine' / '02_Reportage-007.jpg').exists(), 'delivery: into a folder, the files already there are kept')
+ok((dev / 'dt' / 'DSC_0042.jpg').read_bytes()[:2] == b'\xff\xd8', 'delivery: the exported files are untouched')
+
+# PDF to offer the reportage
+from carnet import pitch as pt
+from carnet.richtext import load as _load
+qn = Note(None, 1, '2026-12-02', 'Quotes', '> « On descend le matin. »\n> _— Issa, 0:42_\n\ntext\n> Sans source', body_format='markdown')
+ok([(q.text, q.source) for q in pt.quotes_from_notes([qn], lambda n: _load(n.body, n.body_format))] == [('On descend le matin.', 'Issa, 0:42'), ('Sans source', '')], 'pitch: quotes and who said them, from the notes')
+pdf_ = out_dir / 'pitch.pdf'
+pages_ = pt.write_pitch(pdf_, pt.Pitch('Sahel', '16 nov. 2026', 'Résumé ' * 300, None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', 'Légende'), pt.Photo(dev / 'lr' / 'Reportage-007.jpg'), pt.Photo(dev / 'missing.jpg')], [pt.Quote('Q', 'S')], 'E. B.', 'contact'))
+ok(pages_ == 4 and pdf_.read_bytes()[:5] == b'%PDF-' and b'/DCTDecode' in pdf_.read_bytes(), 'pitch: cover, photos (two lengthwise on a page, unreadable ones left out), quotes, contact; photos kept as JPEG')
 print('ALL OK')
