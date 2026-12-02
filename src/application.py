@@ -133,8 +133,8 @@ class CarnetApplication(Adw.Application):
             if project is None:
                 print(f'carnet: no project with id {project_id}',
                       file=sys.stderr)
-        elif self.props.active_window is not None:
-            self.props.active_window.present()
+        elif self._main_window() is not None:
+            self._main_window().present()
             return
         else:
             active = self.db.active_projects(date.today().isoformat())
@@ -145,6 +145,13 @@ class CarnetApplication(Adw.Application):
             self.open_project(project)
         else:
             self.show_manager()
+
+    def _main_window(self) -> Gtk.Window | None:
+        """A window of Carnet already open (the lock window is not one)."""
+        for window in self.get_windows():
+            if not isinstance(window, LockWindow):
+                return window
+        return None
 
     def _replace_windows(self, new_window: Gtk.Window) -> None:
         """Show `new_window`, then close the others (flushing their work)."""
