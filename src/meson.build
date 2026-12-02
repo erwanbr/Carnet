@@ -79,6 +79,7 @@ carnet_sources = [
   'transcript_window.py',
   'transcription.py',
   'transcription_service.py',
+  'translation.py',
   'vault.py',
   'widgets.py',
   'window.py',

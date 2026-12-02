@@ -165,6 +165,7 @@ def _project_content(db: Database, project: Project,
         'transcripts': [{
             'media_uuid': said.media_uuid, 'language': said.language,
             'model': said.model, 'segments': said.parts(),
+            'translation': said.translated(),
             'updated_at': said.updated_at,
         } for said in db.transcripts(project.id)],
     }
@@ -460,6 +461,14 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
         said.segments = json.dumps(segments if isinstance(segments, list)
                                    else [])
         said.set_parts(said.parts())
+        translation = item.get('translation')
+        if isinstance(translation, list) and len(translation) == 2 and \
+                isinstance(translation[0], str) and \
+                isinstance(translation[1], list):
+            said.set_translation(translation[0],
+                                 [_text(t) for t in translation[1]])
+            if said.translated() is None:
+                said.translation = ''
         db.save_transcript(said, touch=False)
 
     for item in _entries(entry, 'files'):

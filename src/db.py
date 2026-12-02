@@ -350,6 +350,10 @@ MIGRATIONS = [
     );
     CREATE INDEX transcripts_project ON transcripts (project_id);
     """,
+    # Transcripts translated into the reporter's language.
+    """
+    ALTER TABLE transcripts ADD COLUMN translation TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 
@@ -606,6 +610,8 @@ class Transcript:
     segments: str = '[]'
     uuid: str = ''
     updated_at: str = ''
+    # JSON {"language": "fr", "texts": [one per segment]}, or ''
+    translation: str = ''
 
     def parts(self) -> list[tuple[int, int, str]]:
         """The segments, those that are not well formed left out."""
@@ -629,6 +635,28 @@ class Transcript:
     @property
     def text(self) -> str:
         return ' '.join(text.strip() for _a, _b, text in self.parts())
+
+    def translated(self) -> tuple[str, list[str]] | None:
+        """(language, one text per segment), if it was translated and
+        still matches the segments."""
+        try:
+            data = json.loads(self.translation) if self.translation else {}
+        except ValueError:
+            return None
+        if not isinstance(data, dict):
+            return None
+        texts = data.get('texts')
+        language = data.get('language')
+        if not isinstance(language, str) or not isinstance(texts, list) \
+                or len(texts) != len(self.parts()) \
+                or not all(isinstance(t, str) for t in texts):
+            return None
+        return language, texts
+
+    def set_translation(self, language: str, texts: list[str]) -> None:
+        self.translation = json.dumps(
+            {'language': language, 'texts': list(texts)},
+            ensure_ascii=False) if texts else ''
 
 
 def transcript_uuid(media_uuid: str) -> str:

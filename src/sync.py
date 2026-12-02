@@ -682,6 +682,9 @@ class _Merger:
                               updated_at=updated)
             said.segments = _text(data.get('segments'))
             said.set_parts(said.parts())        # only well formed parts
+            said.translation = _text(data.get('translation'))
+            if said.translated() is None:
+                said.translation = ''
             return said
         return self._build_media(data, pid, record_id, updated)
 

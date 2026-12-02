@@ -41,6 +41,8 @@ class Model:
     name: str           # file name
     title: str
     size: int           # bytes, about
+    url: str = ''       # where to download it (MODEL_URL by default)
+    magic: bytes = GGML_MAGIC
 
 
 MODELS = (
@@ -76,12 +78,13 @@ def models_dir(data_dir: Path) -> Path:
     return data_dir / 'models'
 
 
-def model_path(data_dir: Path, name: str = DEFAULT_MODEL) -> Path | None:
+def model_path(data_dir: Path, name: str = DEFAULT_MODEL,
+               magic: bytes = GGML_MAGIC) -> Path | None:
     """The model file, if it is there and looks like one."""
     path = models_dir(data_dir) / Path(name).name
     try:
         with open(path, 'rb') as handle:
-            return path if handle.read(4) == GGML_MAGIC else None
+            return path if handle.read(4) == magic else None
     except OSError:
         return None
 
@@ -95,14 +98,15 @@ def download_model(data_dir: Path, model: Model,
                    cancel: threading.Event | None = None) -> Path:
     """Download a model (into a part file, renamed when complete).
 
-    Only the model's name is sent, to huggingface.co where whisper.cpp's
-    models are published. Raises TranscriptionError or Cancelled.
+    Only the model's name is sent, to huggingface.co where the models
+    are published. Raises TranscriptionError or Cancelled.
     """
     folder = models_dir(data_dir)
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / model.name
     partial = folder / f'.{model.name}.part'
-    request = urllib.request.Request(MODEL_URL.format(model.name),
+    request = urllib.request.Request(model.url or
+                                     MODEL_URL.format(model.name),
                                      headers={'User-Agent': USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=30) as response, \
@@ -118,8 +122,8 @@ def download_model(data_dir: Path, model: Model,
         if total and done != total:
             raise TranscriptionError('the download is incomplete')
         with open(partial, 'rb') as handle:
-            if handle.read(4) != GGML_MAGIC:
-                raise TranscriptionError('this is not a whisper.cpp model')
+            if handle.read(4) != model.magic:
+                raise TranscriptionError('this is not the expected model')
         os.replace(partial, target)
     except OSError as error:
         partial.unlink(missing_ok=True)
@@ -131,14 +135,20 @@ def download_model(data_dir: Path, model: Model,
 
 
 def _run(command: list[str], cancel: threading.Event | None,
-         line: Callable[[str], None] = lambda _l: None) -> None:
-    """Run a program, stopped if `cancel` is set; raise on failure."""
+         line: Callable[[str], None] = lambda _l: None,
+         output: Path | None = None) -> None:
+    """Run a program, stopped if `cancel` is set; raise on failure.
+    Its standard output goes to `output` (or nowhere)."""
+    sink = open(output, 'wb') if output is not None else subprocess.DEVNULL
     try:
-        process = subprocess.Popen(command, stdout=subprocess.DEVNULL,
+        process = subprocess.Popen(command, stdout=sink,
                                    stderr=subprocess.PIPE, text=True,
                                    errors='replace')
     except OSError as error:
         raise TranscriptionError(f'{command[0]}: {error}') from error
+    finally:
+        if output is not None:
+            sink.close()
     stopper = None
     if cancel is not None:
         def watch() -> None:

@@ -30,17 +30,25 @@ def language_name(code: str) -> str:
     names = {'auto': _('Detect the Language'), 'fr': _('French'),
              'en': _('English'), 'es': _('Spanish'), 'de': _('German'),
              'it': _('Italian'), 'pt': _('Portuguese'), 'ar': _('Arabic'),
-             'uk': _('Ukrainian'), 'ru': _('Russian')}
+             'uk': _('Ukrainian'), 'ru': _('Russian'), 'nl': _('Dutch'),
+             'pl': _('Polish'), 'tr': _('Turkish'), 'fa': _('Persian'),
+             'he': _('Hebrew'), 'zh': _('Chinese'), 'ja': _('Japanese'),
+             'ko': _('Korean'), 'hi': _('Hindi'), 'sw': _('Swahili'),
+             'ca': _('Catalan'), 'el': _('Greek'), 'ro': _('Romanian')}
     return names.get(code, code)
 
 
-def quote_markdown(text: str, who: str, ms: int) -> str:
+def quote_markdown(text: str, who: str, ms: int,
+                   translated_from: str = '') -> str:
     """A quotation for a note: the words, who said them, and when."""
     words = ' '.join(text.split())
+    source = f'{who}, {timestamp(ms)}'
+    if translated_from:
+        source += ' ' + _('(translated from %s)') % language_name(
+            translated_from)
     return to_markdown([
         Block(QUOTE, [(f'« {words} »', frozenset())]),
-        Block(QUOTE, [(f'— {who}, {timestamp(ms)}',
-                       frozenset({ITALIC}))])])
+        Block(QUOTE, [(f'— {source}', frozenset({ITALIC}))])])
 
 
 class TranscriptWindow(Adw.Window):
@@ -49,7 +57,7 @@ class TranscriptWindow(Adw.Window):
     def __init__(self, page, media: Media, path: Path | None):
         super().__init__(application=page.window.get_application(),
                          transient_for=page.window, modal=False,
-                         default_width=640, default_height=720,
+                         default_width=720, default_height=720,
                          title=Path(media.rel_path).name)
         self.page = page
         self.media = media
@@ -59,6 +67,7 @@ class TranscriptWindow(Adw.Window):
         self._rows: list[tuple[Gtk.ListBoxRow, int, int, str]] = []
         self._current = None
         self._following = False
+        self._shown_from = ''       # language translated from, if so
         self.app.guard.watch(self)
 
         header = Adw.HeaderBar()
@@ -71,6 +80,17 @@ class TranscriptWindow(Adw.Window):
             tooltip_text=_('Transcribe Again'))
         self.again_button.connect('clicked', lambda _b: self._show_start())
         header.pack_end(self.again_button)
+        # Original version / translated into the reader's language.
+        self.reader = self.service.reader_language
+        self.versions = Adw.ToggleGroup(css_classes=['round'],
+                                        visible=False)
+        self.versions.add(Adw.Toggle(name='original', label=_('Original')))
+        self.versions.add(Adw.Toggle(
+            name='translated', label=language_name(self.reader)))
+        self.versions.set_active_name('original')
+        self.versions.connect('notify::active-name',
+                              lambda *_a: self._show())
+        header.pack_start(self.versions)
         self.search = Gtk.SearchEntry(placeholder_text=_('Search the '
                                                          'Transcript'))
         self.search.connect('search-changed', lambda _e: self._filter())
@@ -105,6 +125,7 @@ class TranscriptWindow(Adw.Window):
         self.stack.add_named(self.scroller, 'text')
         self.stack.add_named(self._start_page(), 'start')
         self.stack.add_named(self._working_page(), 'working')
+        self.stack.add_named(self._translate_page(), 'translate')
         box.append(self.stack)
         view = Adw.ToolbarView(content=box)
         view.add_top_bar(header)
@@ -148,12 +169,29 @@ class TranscriptWindow(Adw.Window):
         self.status.set_child(content)
         return self.status
 
+    def _translate_page(self) -> Gtk.Widget:
+        self.translate_status = Adw.StatusPage(
+            icon_name='preferences-desktop-locale-symbolic',
+            title=_('Not Translated Yet'))
+        self.translate_button = Gtk.Button(
+            label=_('Translate'), halign=Gtk.Align.CENTER,
+            css_classes=['suggested-action', 'pill'])
+        self.translate_button.connect('clicked', lambda _b: self._translate())
+        self.translate_status.set_child(self.translate_button)
+        return self.translate_status
+
+    def _translate(self) -> None:
+        said = self.app.db.transcript(self.media.uuid)
+        if said is not None:
+            self.service.translate(self.media, said)
+        self._show()
+
     def _working_page(self) -> Gtk.Widget:
-        page = Adw.StatusPage(icon_name='audio-input-microphone-symbolic',
-                              title=_('Transcribing…'),
-                              description=_('You can close this window and '
-                                            'keep working: Carnet will '
-                                            'tell you when it is done.'))
+        self.working = page = Adw.StatusPage(
+            icon_name='audio-input-microphone-symbolic',
+            title=_('Transcribing…'),
+            description=_('You can close this window and keep working: '
+                          'Carnet will tell you when it is done.'))
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
                           halign=Gtk.Align.CENTER, width_request=320)
         self.bar = Gtk.ProgressBar(show_text=True)
@@ -169,16 +207,39 @@ class TranscriptWindow(Adw.Window):
     def _show(self) -> None:
         job = self.service.jobs.get(self.media.uuid)
         said = self.app.db.transcript(self.media.uuid)
+        foreign = said is not None and bool(said.language) and \
+            said.language != self.reader
+        self.versions.set_visible(foreign and job is None)
+        translated = foreign and \
+            self.versions.get_active_name() == 'translated'
+        has_text = said is not None and job is None
         if job is not None:
+            self.working.set_title(_('Translating…') if job.translating
+                                   else _('Transcribing…'))
             self.bar.set_fraction(job.fraction)
             self.bar.set_text(_('Waiting') if job.fraction == 0 else None)
             self.stack.set_visible_child_name('working')
+        elif said is not None and translated:
+            version = said.translated()
+            if version is not None and version[0] == self.reader:
+                self._shown_from = said.language
+                self._fill([(a, b, text) for (a, b, _o), text
+                            in zip(said.parts(), version[1])])
+                self.stack.set_visible_child_name('text')
+            else:
+                missing = self.service.translation_ready()
+                self.translate_status.set_description(missing or _(
+                    'The transcript is translated on this computer: '
+                    'nothing is sent anywhere.'))
+                self.translate_button.set_sensitive(not missing)
+                self.stack.set_visible_child_name('translate')
+                has_text = False
         elif said is not None:
+            self._shown_from = ''
             self._fill(said.parts())
             self.stack.set_visible_child_name('text')
         else:
             self._show_start()
-        has_text = said is not None and job is None
         self.copy_button.set_visible(has_text)
         self.again_button.set_visible(has_text)
         self.search.set_visible(has_text)
@@ -285,7 +346,8 @@ class TranscriptWindow(Adw.Window):
         title = _('Quotes — %s') % Path(self.media.rel_path).name
         note = next((n for n in db.notes(self.media.project_id)
                      if n.title == title and n.day == day), None)
-        quote = quote_markdown(text, self._who(), start)
+        quote = quote_markdown(text, self._who(), start,
+                               self._shown_from)
         if note is None:
             note = Note(None, self.media.project_id, day, title, quote,
                         body_format=MARKDOWN)

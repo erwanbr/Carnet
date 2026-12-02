@@ -47,7 +47,9 @@ class Entry:
     def component(self) -> str:
         """The iCalendar component, its hash included."""
         lines = self.text.split('\r\n')
-        lines.insert(-1, f'{HASH_PROPERTY}:{self.digest}')
+        at = (lines.index('BEGIN:VALARM') if 'BEGIN:VALARM' in lines
+              else len(lines) - 1)
+        lines.insert(at, f'{HASH_PROPERTY}:{self.digest}')
         return '\r\n'.join(lines)
 
 
@@ -103,9 +105,12 @@ def _description(item: AgendaItem, project_title: str) -> str:
     return f'{details}\n\n{footer}' if details else footer
 
 
-def entry(item: AgendaItem, project_title: str) -> Entry | None:
+def entry(item: AgendaItem, project_title: str,
+          reminder: int | None = None) -> Entry | None:
     """The calendar entry of an agenda item; None for an event without
-    a day (a calendar cannot show it)."""
+    a day (a calendar cannot show it). With `reminder` (minutes), events
+    ring that long before they start; those of a whole day, at 18:00 the
+    day before."""
     day = _day(item.day)
     title = item.title or '…'
     lines = [f'UID:{PREFIX}{item.uuid}',
@@ -139,7 +144,13 @@ def entry(item: AgendaItem, project_title: str) -> Entry | None:
                 end += timedelta(days=1)
             lines += [f'DTSTART:{start:%Y%m%dT%H%M%S}',
                       f'DTEND:{end:%Y%m%dT%H%M%S}']
-    digest = hashlib.blake2b('\n'.join(lines).encode(),
+    alarm = []
+    if reminder is not None and item.kind != TASK:
+        before = 6 * 60 if _time(day, item.start_time) is None else reminder
+        alarm = ['BEGIN:VALARM', 'ACTION:DISPLAY',
+                 f'DESCRIPTION:{escape(title)}',
+                 f'TRIGGER:-PT{max(0, before)}M', 'END:VALARM']
+    digest = hashlib.blake2b('\n'.join(lines + alarm).encode(),
                              digest_size=12).hexdigest()
     # The stamps change with every save: they stay out of the digest.
     lines.insert(1, f'DTSTAMP:{_stamp(item.updated_at)}')
@@ -147,17 +158,26 @@ def entry(item: AgendaItem, project_title: str) -> Entry | None:
     if item.kind == TASK and item.done:
         lines.append(f'COMPLETED:{_stamp(item.updated_at)}')
     text = '\r\n'.join([f'BEGIN:{name}', *(fold(line) for line in lines),
-                        f'END:{name}'])
+                        *(fold(line) for line in alarm), f'END:{name}'])
     kind = TASK if item.kind == TASK else EVENT
     return Entry(f'{PREFIX}{item.uuid}', kind, text, digest)
+
+
+def reminder_setting(db: Database) -> int | None:
+    """Minutes before events that the calendar reminds (None: never)."""
+    try:
+        return int(db.get_setting('calendar_reminder'))
+    except ValueError:
+        return None
 
 
 def entries(db: Database) -> dict[str, Entry]:
     """Every entry Carnet's agenda gives, by UID."""
     found = {}
+    reminder = reminder_setting(db)
     for project in db.list_projects():
         for item in db.agenda(project.id):
-            made = entry(item, project.title)
+            made = entry(item, project.title, reminder)
             if made is not None:
                 found[made.uid] = made
     return found

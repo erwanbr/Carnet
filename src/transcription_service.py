@@ -22,6 +22,7 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib, GObject, Gtk
 
+from . import translation
 from .db import Media, Transcript
 from .transcription import (DEFAULT_MODEL, LANGUAGES, Cancelled,
                             TranscriptionError, model_path, program,
@@ -30,15 +31,22 @@ from .transcription import (DEFAULT_MODEL, LANGUAGES, Cancelled,
 
 @dataclass
 class Job:
-    """A media waiting for, or being, transcribed."""
+    """A media waiting for, or being, transcribed (or its transcript
+    translated: then `language` is the target, `texts` the sentences)."""
 
     media: Media
-    path: Path
+    path: Path | None
     language: str
     model: Path | None
     model_name: str
+    texts: list[str] | None = None
+    source: str = ''
     fraction: float = 0.0
     cancel: threading.Event = field(default_factory=threading.Event)
+
+    @property
+    def translating(self) -> bool:
+        return self.texts is not None
 
 
 class TranscriptionService(GObject.Object):
@@ -89,6 +97,45 @@ class TranscriptionService(GObject.Object):
                      'Transcription.')
         return ''
 
+    # -- translation ------------------------------------------------------
+
+    @property
+    def translation_model_name(self) -> str:
+        return self.app.db.get_setting('translation_model',
+                                       translation.DEFAULT_MODEL)
+
+    def translation_model(self) -> Path | None:
+        return translation.find_model(self.data_dir,
+                                      self.translation_model_name)
+
+    @property
+    def reader_language(self) -> str:
+        """The language transcripts are translated into."""
+        return (self.app.db.get_setting('translation_target')
+                or translation.user_language())
+
+    def translation_ready(self) -> str:
+        """'' when translating is possible, else what is missing."""
+        if translation.program() is None:
+            return _('llama.cpp is not installed (package '
+                     'llama.cpp-tools).')
+        if self.translation_model() is None:
+            return _('Download a translation model in Preferences › '
+                     'Transcription.')
+        return ''
+
+    def translate(self, media: Media, said: Transcript) -> None:
+        """Translate a transcript into the reader's language."""
+        if media.uuid in self.jobs:
+            return
+        job = Job(media, None, self.reader_language,
+                  self.translation_model(), self.translation_model_name,
+                  texts=[text for _a, _b, text in said.parts()],
+                  source=said.language)
+        self._queue_job(job)
+
+    # -- jobs -------------------------------------------------------------
+
     def start(self, media: Media, path: Path,
               language: str | None = None) -> None:
         """Transcribe a media (after those already waiting)."""
@@ -96,6 +143,10 @@ class TranscriptionService(GObject.Object):
             return
         job = Job(media, path, language or self.language, self.model(),
                   self.model_name)
+        self._queue_job(job)
+
+    def _queue_job(self, job: Job) -> None:
+        media = job.media
         self.jobs[media.uuid] = job
         self._queue.put(job)
         if not self._cookie:
@@ -120,13 +171,18 @@ class TranscriptionService(GObject.Object):
                 GLib.idle_add(self._done, job, None, _('Stopped'))
                 continue
             result, error = None, ''
+            progress = (lambda f, j=job:
+                        GLib.idle_add(self._progress, j, f))
             try:
                 if job.model is None:
-                    raise TranscriptionError('no transcription model')
-                result = transcribe(
-                    job.path, job.model, job.language,
-                    lambda f, j=job: GLib.idle_add(self._progress, j, f),
-                    job.cancel, self.data_dir)
+                    raise TranscriptionError('no model')
+                if job.translating:
+                    result = translation.translate(
+                        job.texts, job.source, job.language, job.model,
+                        progress, job.cancel, self.data_dir)
+                else:
+                    result = transcribe(job.path, job.model, job.language,
+                                        progress, job.cancel, self.data_dir)
             except Cancelled:
                 error = _('Stopped')
             except TranscriptionError as failure:
@@ -145,13 +201,19 @@ class TranscriptionService(GObject.Object):
     def _done(self, job: Job, result, error: str) -> bool:
         media = job.media
         self.jobs.pop(media.uuid, None)
-        if result is not None:
+        if result is not None and job.translating:
+            said = self.app.db.transcript(media.uuid)
+            if said is not None and len(said.parts()) == len(result):
+                said.set_translation(job.language, result)
+                self.app.db.save_transcript(said)
+        elif result is not None:
             language, parts = result
             said = self.app.db.transcript(media.uuid) or Transcript(
                 None, media.project_id, media.uuid)
             said.language = language
             said.model = job.model_name
             said.set_parts(parts)
+            said.translation = ''       # of the previous transcript
             self.app.db.save_transcript(said)
             self._notify(media)
         if not self.jobs and self._cookie:

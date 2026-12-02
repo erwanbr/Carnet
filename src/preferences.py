@@ -22,7 +22,7 @@ from .budget import DEFAULT_CURRENCY, is_currency
 from .budget_page import currency_row
 from . import gnome_calendar
 from .gnome_calendar import EVENTS, TASKS, CalendarError
-from . import transcription
+from . import transcription, translation
 from .transcript_window import language_name
 from .dates import format_date
 from .db import AUDIO, PHOTO, VIDEO
@@ -105,8 +105,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._detect_syncthing()
 
     def _on_closed(self, _dialog) -> None:
-        if self._download_cancel is not None:
-            self._download_cancel.set()
+        for cancel in (self._download_cancel, self._translation_cancel):
+            if cancel is not None:
+                cancel.set()
         for service, handler in self._handlers:
             service.disconnect(handler)
         self._save_name()
@@ -227,6 +228,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(self._open_with_group())
         page.add(self._calendar_group())
         page.add(self._transcription_group())
+        page.add(self._translation_group())
         return page
 
     # -- transcription ----------------------------------------------------
@@ -277,6 +279,104 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._download_cancel = None
         self._show_model()
         return group
+
+    def _translation_group(self) -> Adw.PreferencesGroup:
+        """llama.cpp's model and the language transcripts go into."""
+        service = self.app.transcriber
+        group = Adw.PreferencesGroup(
+            title=_('Translation of Transcripts'),
+            description=_('A transcript in another language can be read '
+                          'translated, beside the original. llama.cpp '
+                          'translates it on this computer; its model is '
+                          'downloaded once, from Hugging Face.'))
+        found = translation.program()
+        group.add(Adw.ActionRow(
+            title='llama.cpp', css_classes=['property'],
+            subtitle=found or _('Not installed: install the package '
+                                'llama.cpp-tools')))
+        codes = sorted(translation.NAMES,
+                       key=lambda c: language_name(c).casefold())
+        target = Adw.ComboRow(
+            title=_('Translate Into'),
+            model=Gtk.StringList.new([language_name(c) for c in codes]))
+        current = service.reader_language
+        if current in codes:
+            target.set_selected(codes.index(current))
+        target.connect('notify::selected', lambda r, _p: (
+            self.db.set_setting('translation_target',
+                                codes[r.get_selected()])))
+        group.add(target)
+        model = translation.MODELS[0]
+        self.translation_row = Adw.ActionRow(
+            title=_('Model: %s') % model.title)
+        self.translation_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
+                                               width_request=120,
+                                               visible=False)
+        self.translation_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.translation_button.connect('clicked',
+                                        self._on_translation_download)
+        self.translation_row.add_suffix(self.translation_bar)
+        self.translation_row.add_suffix(self.translation_button)
+        group.add(self.translation_row)
+        self._translation_cancel = None
+        self._show_translation_model()
+        return group
+
+    def _show_translation_model(self) -> None:
+        model = translation.MODELS[0]
+        path = translation.find_model(self.app.transcriber.data_dir,
+                                      model.name)
+        busy = self._translation_cancel is not None
+        self.translation_bar.set_visible(busy)
+        if busy:
+            self.translation_row.set_subtitle(_('Downloading…'))
+            self.translation_button.set_label(_('Stop'))
+        elif path is not None:
+            self.translation_row.set_subtitle(str(path))
+            self.translation_button.set_label(_('Remove'))
+        else:
+            self.translation_row.set_subtitle(_('Not downloaded'))
+            self.translation_button.set_label(
+                _('Download (%s)') % GLib.format_size(model.size))
+
+    def _on_translation_download(self, _button) -> None:
+        if self._translation_cancel is not None:
+            self._translation_cancel.set()
+            return
+        model = translation.MODELS[0]
+        data_dir = self.app.transcriber.data_dir
+        path = translation.find_model(data_dir, model.name)
+        if path is not None:
+            path.unlink(missing_ok=True)
+            self._show_translation_model()
+            return
+        cancel = threading.Event()
+        self._translation_cancel = cancel
+        self._show_translation_model()
+
+        def progress(done: int, total: int) -> None:
+            GLib.idle_add(self.translation_bar.set_fraction,
+                          min(1.0, done / total) if total else 0.0)
+
+        def work() -> None:
+            error = ''
+            try:
+                transcription.download_model(data_dir, model, progress,
+                                             cancel)
+            except transcription.Cancelled:
+                pass
+            except transcription.TranscriptionError as failure:
+                error = str(failure)
+            GLib.idle_add(self._translation_downloaded, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _translation_downloaded(self, error: str) -> bool:
+        self._translation_cancel = None
+        self._show_translation_model()
+        if error:
+            self.add_toast(Adw.Toast(title=error, timeout=0))
+        return GLib.SOURCE_REMOVE
 
     def _chosen_model(self) -> transcription.Model:
         return self._models[self.model_row.get_selected()]
@@ -363,6 +463,26 @@ class PreferencesDialog(Adw.PreferencesDialog):
                                model=Gtk.StringList.new([_('Loading…')]))
             group.add(row)
             self._calendar_rows[kind] = row
+        reminders = [('', _('No Reminder')), ('0', _('When It Starts')),
+                     ('15', _('15 Minutes Before')),
+                     ('30', _('30 Minutes Before')),
+                     ('60', _('1 Hour Before')), ('120', _('2 Hours Before')),
+                     ('1440', _('1 Day Before'))]
+        values = [value for value, _label in reminders]
+        reminder_row = Adw.ComboRow(
+            title=_('Reminder'),
+            subtitle=_('Before events; those of a whole day: at 18:00 the '
+                       'day before'),
+            model=Gtk.StringList.new([label for _v, label in reminders]))
+        current = self.db.get_setting('calendar_reminder')
+        reminder_row.set_selected(values.index(current)
+                                  if current in values else 0)
+        reminder_row.connect('notify::selected', lambda r, _p: (
+            self.db.set_setting('calendar_reminder',
+                                values[r.get_selected()]),
+            self.app.calendar.changed()))
+        group.add(reminder_row)
+        self._reminder_row = reminder_row
         self.own_row = Adw.ButtonRow(visible=False,
                                      start_icon_name='list-add-symbolic')
         self.own_row.connect('activated', lambda _r: self._own_calendar())
@@ -404,6 +524,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 'gir1.2-ical-3.0.'))
             for row in self._calendar_rows.values():
                 row.set_model(Gtk.StringList.new([_('Unavailable')]))
+            self._reminder_row.set_sensitive(False)
             self.online_note.set_visible(False)
             return group
         self._load_calendars()
