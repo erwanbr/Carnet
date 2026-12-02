@@ -11,6 +11,7 @@ from __future__ import annotations
 from gi.repository import Adw, GLib, Gtk
 
 from .covers import set_avatar_cover
+from .dates import format_period
 from .db import Project
 
 SAVE_DELAY_MS = 600   # wait for a pause in typing before saving
@@ -33,7 +34,8 @@ class CarnetWindow(Adw.ApplicationWindow):
         self._save_source = 0
 
         self.window_title.set_title(project.title)
-        self.window_title.set_subtitle(project.period)
+        self.window_title.set_subtitle(
+            format_period(project.start_date, project.end_date))
         self.project_name.set_label(project.title)
         set_avatar_cover(self.project_avatar, project.cover_path)
 

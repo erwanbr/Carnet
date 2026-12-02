@@ -9,7 +9,6 @@
 
 /* Project title in list rows, as large as on the tiles. */
 row.project-row label.title {
-  font-size: 1.3em;
   font-weight: 800;
 }
 
@@ -83,4 +82,16 @@ button.search-chip .chip-close {
 
 button.search-chip:hover .chip-close {
   opacity: 1;
+}
+
+/* List view: compact rows, with small places and tags on the right. */
+row.project-row label.title {
+  font-size: 1.1em;
+}
+
+row.project-row .compact button.place-button,
+row.project-row .compact button.tag-button {
+  min-height: 0;
+  padding: 0 4px;
+  font-size: 0.8em;
 }

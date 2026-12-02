@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import dataclasses
+import sys
 from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
@@ -135,7 +136,9 @@ class ProjectDialog(Adw.Dialog):
             return  # cancelled
         try:
             stored = import_cover(self._db, file.get_path())
-        except (GLib.Error, OSError, TypeError):
+        except (GLib.Error, OSError, TypeError) as error:
+            print(f'carnet: cannot import the cover: {error}',
+                  file=sys.stderr)
             self.toasts.add_toast(
                 Adw.Toast(title=_('This image could not be loaded')))
             return

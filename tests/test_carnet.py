@@ -185,6 +185,38 @@ ok(not S('2025'), 'year before the start does not match')
 paris = d.get_project(b.id)
 ok(S('2026', paris) and not S('2027', paris), 'year range of a finished project')
 ok(search.parse_query('#') == [] and search.parse_query('') == [], 'empty tokens ignored')
+
+# dates shown in the interface (C locale: English month names)
+from carnet import dates
+ok(dates.format_period('2026-11-20', None) == '20 Nov 2026' and dates.format_period(None, None) == '', 'single date, undated')
+ok(dates.format_period('2026-01-10', '2026-01-20') == '10 Jan → 20 Jan 2026', 'period within a year: year once')
+ok(dates.format_period('2025-12-28', '2026-01-03') == '28 Dec 2025 → 3 Jan 2026', 'period across years: both years')
+ok(dates.format_period('2026-05-01', '2026-05-01') == '1 May 2026' and dates.format_period('junk', None) == '', 'same day once, bad date ignored')
+ok(dates.year_span('2026-11-20', None) == '2026' and dates.year_span('2025-12-28', '2026-01-03') == '2025–2026' and dates.year_span(None, None) == '', 'year span')
+
+# EXIF orientation
+import struct
+from carnet import exif
+def tiff_block(order, value):
+    f = '<' if order == b'II' else '>'
+    return order + struct.pack(f + 'HI', 42, 8) + struct.pack(f + 'H', 1) + struct.pack(f + 'HHIHH', 0x0112, 3, 1, value, 0) + struct.pack(f + 'I', 0)
+def jpeg_with(app1):
+    jfif = b'\xff\xe0' + struct.pack('>H', 16) + b'JFIF\x00' + bytes(9)
+    seg = b'\xff\xe1' + struct.pack('>H', len(app1) + 2) + app1
+    return b'\xff\xd8' + jfif + seg + b'\xff\xda\x00\x02' + bytes(50) + b'\xff\xd9'
+tmpd = Path(tempfile.mkdtemp())
+cases = {'mm6.jpg': jpeg_with(b'Exif\x00\x00' + tiff_block(b'MM', 6)),
+         'ii8.jpg': jpeg_with(b'Exif\x00\x00' + tiff_block(b'II', 8)),
+         'raw3.tif': tiff_block(b'II', 3),
+         'none.jpg': jpeg_with(b'XMP stuff'),
+         'bad.jpg': jpeg_with(b'Exif\x00\x00MM\x00*\x00\x00\xff\xff'),
+         'junk.jpg': jpeg_with(b'Exif\x00\x00' + tiff_block(b'MM', 42)),
+         'text.txt': b'hello'}
+for name, data in cases.items():
+    (tmpd / name).write_bytes(data)
+got = {name: exif.orientation(tmpd / name) for name in cases}
+ok(got == {'mm6.jpg': 6, 'ii8.jpg': 8, 'raw3.tif': 3, 'none.jpg': 1, 'bad.jpg': 1, 'junk.jpg': 1, 'text.txt': 1}, 'EXIF orientation: JPEG both byte orders, TIFF, missing/corrupt -> 1')
+ok(exif.orientation(tmpd / 'missing.jpg') == 1, 'EXIF orientation of a missing file is 1')
 ok(S('@gaza') and S('@"Gaza"') and not S('@guerre') and not S('@"gaz"') and not S('#gaza'), 'place tokens: @x partial, @"x y" exact')
 ok(search.split_terms('gaza #gu') == ([], 'gaza #gu') and search.split_terms('gaza #gu ') == (['gaza', '#gu'], ''), 'terms finished by a space')
 ok(search.split_terms('#"human ') == ([], '#"human ') and search.split_terms('#"human', final=True) == (['#"human"'], ''), 'open quotes wait, Enter closes them')

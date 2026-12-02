@@ -6,6 +6,7 @@ data/io.github.erwanbr.Carnet.gschema.xml
 src/application.py
 src/cli.py
 src/datepicker.py
+src/dates.py
 src/manager_window.py
 src/places.py
 src/project_dialog.py

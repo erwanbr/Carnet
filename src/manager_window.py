@@ -17,6 +17,7 @@ from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 from .backup import BackupError, export_backup, import_backup
 from .covers import CoverArt, set_avatar_cover
+from .dates import format_period, year_span
 from .db import FINISHED, IN_PROGRESS, UPCOMING, Project
 from .project_dialog import ProjectDialog
 from .search import Searchable, parse_query, status_label, term_for
@@ -133,6 +134,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         self.list_button = Gtk.ToggleButton(
             icon_name='view-list-symbolic', tooltip_text=_('List View'),
             group=grid_button)
+        grid_button.set_active(not self._list_mode)
         self.list_button.set_active(self._list_mode)
         self.list_button.connect('toggled', self._on_view_toggled)
         switcher = Gtk.Box(css_classes=['linked'], valign=Gtk.Align.CENTER)
@@ -283,26 +285,38 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
                        margin_top=12, margin_bottom=12,
                        margin_start=14, margin_end=14)
-        # Title, with the status on the right of its first line.
+        # Title, with the status and the year on the right.
         title_line = Gtk.Box(spacing=8)
         title = self._label(project.title, ['title-3'])
         title.set_hexpand(True)
         title_line.append(title)
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                       valign=Gtk.Align.START, margin_top=4)
         badge = self._status_badge(project.status(today))
         if badge is not None:
-            badge.set_valign(Gtk.Align.START)
-            badge.set_margin_top(4)   # level with the title's first line
-            title_line.append(badge)
+            badge.set_halign(Gtk.Align.END)
+            side.append(badge)
+        years = year_span(project.start_date, project.end_date)
+        if years:
+            side.append(Gtk.Label(
+                label=years, xalign=1, halign=Gtk.Align.END,
+                css_classes=['caption', 'dim-label', 'numeric'],
+                tooltip_text=format_period(project.start_date,
+                                           project.end_date)))
+        if side.get_first_child() is not None:
+            title_line.append(side)
         body.append(title_line)
-        if project.period:
-            body.append(self._label(project.period, ['dim-label']))
-        if project.places:
-            body.append(self._places_box(project))
         if project.summary.strip():
             body.append(self._label(project.summary.strip(),
                                     ['caption', 'dim-label'], lines=2))
+        if project.places:
+            places = self._places_box(project)
+            places.set_margin_top(8)
+            body.append(places)
         if project.tags:
-            body.append(self._tags_box(project))
+            tags = self._tags_box(project)
+            tags.set_margin_top(4 if project.places else 8)
+            body.append(tags)
         content.append(body)
 
         card = TileBox(content, css_classes=['card', 'activatable'],
@@ -311,14 +325,16 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         return card
 
     def _make_row(self, project: Project, today: date) -> Adw.ActionRow:
-        subtitle = '\n'.join(
-            t for t in (project.period, project.summary.strip()) if t)
+        period = format_period(project.start_date, project.end_date)
+        subtitle = ' · '.join(
+            t for t in (period, project.summary.strip()) if t)
         row = Adw.ActionRow(title=project.title, subtitle=subtitle,
-                            use_markup=False, subtitle_lines=2,
-                            activatable=True, css_classes=['project-row'])
+                            use_markup=False, title_lines=1,
+                            subtitle_lines=1, activatable=True,
+                            css_classes=['project-row'])
         row.set_name(f'project-{project.id}')
 
-        avatar = Adw.Avatar(size=48)
+        avatar = Adw.Avatar(size=36)
         set_avatar_cover(avatar, project.cover_path)
         row.add_prefix(avatar)
 
@@ -326,14 +342,19 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         if badge is not None:
             badge.set_valign(Gtk.Align.CENTER)
             row.add_suffix(badge)
-        if project.places:
-            places = self._places_box(project)
-            places.set_valign(Gtk.Align.CENTER)
-            row.add_suffix(places)
-        if project.tags:
-            tags = self._tags_box(project)
-            tags.set_valign(Gtk.Align.CENTER)
-            row.add_suffix(tags)
+        # Places above tags, small and right-aligned, to keep rows short.
+        if project.places or project.tags:
+            labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                             valign=Gtk.Align.CENTER, css_classes=['compact'])
+            if project.places:
+                places = self._places_box(project)
+                places.set_halign(Gtk.Align.END)
+                labels.append(places)
+            if project.tags:
+                tags = self._tags_box(project)
+                tags.set_halign(Gtk.Align.END)
+                labels.append(tags)
+            row.add_suffix(labels)
         row.add_suffix(self._options_button(
             project, css_classes=['flat'], valign=Gtk.Align.CENTER))
         return row
@@ -362,7 +383,8 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         box = Adw.WrapBox(child_spacing=4, line_spacing=2)
         for tag in project.tags:
             button = Gtk.Button(
-                label=f'#{tag}', css_classes=['flat', 'caption', 'accent'],
+                label=f'#{tag}',
+                css_classes=['flat', 'caption', 'accent', 'tag-button'],
                 tooltip_text=_('Search for this tag'))
             button.connect('clicked', self._on_term_clicked,
                            term_for('tag', tag))
