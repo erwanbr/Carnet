@@ -47,9 +47,9 @@ class TokenEntryRow(Adw.EntryRow):
             propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect('key-pressed', self._on_key_pressed)
         self.add_controller(keys)
-        focus = Gtk.EventControllerFocus()
-        focus.connect('leave', self._on_focus_leave)
-        self.add_controller(focus)
+        self._focus = Gtk.EventControllerFocus()
+        self._focus.connect('leave', self._on_focus_leave)
+        self.add_controller(self._focus)
 
     def do_dispose(self):
         """Detach the popover, which has this row as its parent."""
@@ -83,6 +83,12 @@ class TokenEntryRow(Adw.EntryRow):
 
     def _on_changed(self, _row) -> None:
         if self._updating:
+            return
+        # Only suggest while the user types: text set by the program (as
+        # when a dialog is filled before it is shown) must not pop up a
+        # list, which cannot even be shown outside a window.
+        if not self._focus.props.contains_focus or self.get_root() is None:
+            self._popover.popdown()
             return
         token = self._current_token()
         matches = self._matches(token) if token else []

@@ -6,3 +6,81 @@
 .cover-art image {
   color: alpha(@accent_color, 0.6);
 }
+
+/* Project title in list rows, as large as on the tiles. */
+row.project-row label.title {
+  font-size: 1.3em;
+  font-weight: 800;
+}
+
+/* Places on tiles and rows: quiet until hovered, like the tags. */
+button.place-button {
+  padding: 2px 6px;
+  min-height: 0;
+  font-size: 0.9em;
+  color: alpha(currentColor, 0.7);
+}
+
+/* The search field in the footer of the project manager. */
+.search-field {
+  min-height: 36px;
+  padding: 0 4px 0 10px;
+  border-radius: 9999px;
+  background-color: alpha(currentColor, 0.1);
+  transition: outline-color 150ms;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+}
+
+.search-field:focus-within {
+  outline-color: alpha(@accent_color, 0.5);
+}
+
+.search-field > image {
+  color: alpha(currentColor, 0.6);
+}
+
+.search-field button.search-clear {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+}
+
+/* One chip per search term: each one reacts to the pointer on its own,
+ * and turns red on hover because a click removes it. */
+button.search-chip {
+  min-height: 24px;
+  padding: 0 6px 0 10px;
+  border-radius: 9999px;
+  background-color: alpha(currentColor, 0.12);
+  font-weight: 600;
+  transition: background-color 150ms, color 150ms;
+}
+
+button.search-chip.tag {
+  background-color: alpha(@accent_bg_color, 0.2);
+  color: @accent_color;
+}
+
+button.search-chip.place {
+  background-color: alpha(@success_bg_color, 0.2);
+  color: @success_color;
+}
+
+button.search-chip:hover {
+  background-color: alpha(@destructive_bg_color, 0.25);
+  color: @destructive_color;
+}
+
+button.search-chip:active {
+  background-color: alpha(@destructive_bg_color, 0.4);
+}
+
+button.search-chip .chip-close {
+  opacity: 0.5;
+  transition: opacity 150ms;
+}
+
+button.search-chip:hover .chip-close {
+  opacity: 1;
+}

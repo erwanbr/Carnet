@@ -19,11 +19,12 @@ from .backup import BackupError, export_backup, import_backup
 from .covers import CoverArt, set_avatar_cover
 from .db import FINISHED, IN_PROGRESS, UPCOMING, Project
 from .project_dialog import ProjectDialog
-from .search import Searchable, parse_query, status_label
+from .search import Searchable, parse_query, status_label, term_for
+from .searchfield import SearchField
 
 MIN_TILE = 160
 MAX_TILE = 400
-DEFAULT_TILE = 240
+DEFAULT_TILE = MIN_TILE
 COVER_RATIO = 0.55            # cover height relative to the tile width
 TEXT_WIDTH_CHARS = 20         # keeps wrapped labels from widening tiles
 
@@ -33,6 +34,42 @@ STATUS_STYLES = {
     UPCOMING: ('x-office-calendar-symbolic', 'accent'),
     FINISHED: ('object-select-symbolic', 'dim-label'),
 }
+
+
+class TileBox(Gtk.Widget):
+    """A tile whose width comes from the tile size, not from its text.
+
+    It reports its content's minimum width as its natural one, so long
+    titles, places or tags wrap inside the tile instead of widening every
+    tile of the (homogeneous) grid.
+    """
+
+    __gtype_name__ = 'CarnetTileBox'
+
+    def __init__(self, child: Gtk.Widget, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._child = child
+        child.set_parent(self)
+
+    def do_dispose(self) -> None:
+        if self._child.get_parent() is self:
+            self._child.unparent()
+        super().do_dispose()
+
+    def do_get_request_mode(self) -> Gtk.SizeRequestMode:
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def do_measure(self, orientation: Gtk.Orientation,
+                   for_size: int) -> tuple[int, int, int, int]:
+        minimum, natural, _base, _nat_base = self._child.measure(
+            orientation, for_size)
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            natural = minimum
+        return minimum, natural, -1, -1
+
+    def do_size_allocate(self, width: int, height: int,
+                         baseline: int) -> None:
+        self._child.allocate(width, height, baseline, None)
 
 
 # -- the window -----------------------------------------------------------
@@ -59,6 +96,8 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         toolbar.add_top_bar(self._build_header())
         self.toast_overlay = Adw.ToastOverlay(child=self._build_content())
         toolbar.set_content(self.toast_overlay)
+        toolbar.add_bottom_bar(self._build_footer())
+        toolbar.set_bottom_bar_style(Adw.ToolbarStyle.RAISED)
         self.set_content(toolbar)
         self.refresh()
 
@@ -81,16 +120,6 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         header.pack_start(Gtk.Button(
             icon_name='document-open-symbolic', action_name='win.import',
             tooltip_text=_('Import a Backup…')))
-
-        self.search_entry = Gtk.SearchEntry(
-            placeholder_text=_('Search projects, tags, places, years…'),
-            tooltip_text=_('Tip: #tag searches tags only'))
-        self.search_entry.connect('search-changed', self._on_search_changed)
-        self.search_entry.connect('stop-search',
-                                  lambda entry: entry.set_text(''))
-        header.set_title_widget(Adw.Clamp(
-            maximum_size=360, tightening_threshold=300,
-            child=self.search_entry))
 
         menu = Gio.Menu()
         menu.append(_('_Keyboard Shortcuts'), 'app.shortcuts')
@@ -122,6 +151,25 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         self.size_scale.connect('value-changed', self._on_size_changed)
         header.pack_end(self.size_scale)
         return header
+
+    def _build_footer(self) -> Gtk.Box:
+        """Full-width search field, then the application tagline."""
+        self.search = SearchField(
+            placeholder_text=_('Search projects, tags, places, years…'),
+            tooltip_text=_('Tip: #tag searches tags only, @place places '
+                           'only. Click a term to remove it.'))
+        self.search.connect('changed', self._on_search_changed)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                         margin_top=10, margin_bottom=8,
+                         margin_start=12, margin_end=12)
+        footer.append(self.search)
+        footer.append(Gtk.Label(
+            label=_('Carnet — A fieldwork management app for '
+                    'photojournalists and videographers on the go!'),
+            css_classes=['caption', 'dim-label'], wrap=True,
+            justify=Gtk.Justification.CENTER))
+        return footer
 
     def _build_content(self) -> Gtk.Stack:
         self.flow = Gtk.FlowBox(
@@ -166,7 +214,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         self._add_action('export-all', None, lambda *args: self._export(None))
         self._add_action('import', None, lambda *args: self._import())
         self._add_action('focus-search', None,
-                         lambda *args: self.search_entry.grab_focus())
+                         lambda *args: self.search.focus_text())
         self._add_action('edit-project', 'i', self._on_edit)
         self._add_action('export-project', 'i', self._on_export_project)
         self._add_action('delete-project', 'i', self._on_delete)
@@ -199,14 +247,14 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         self._update_page()
 
     def _make_new_tile(self) -> Gtk.FlowBoxChild:
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                       css_classes=['card', 'activatable'])
-        card.append(Gtk.Image(icon_name='list-add-symbolic', pixel_size=48,
-                              vexpand=True, valign=Gtk.Align.END,
-                              margin_top=24))
-        card.append(Gtk.Label(label=_('New Reportage'),
-                              css_classes=['title-4'], vexpand=True,
-                              valign=Gtk.Align.START, margin_bottom=24))
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        content.append(Gtk.Image(icon_name='list-add-symbolic',
+                                 pixel_size=48, vexpand=True,
+                                 valign=Gtk.Align.END, margin_top=24))
+        content.append(Gtk.Label(label=_('New Reportage'),
+                                 css_classes=['title-4'], vexpand=True,
+                                 valign=Gtk.Align.START, margin_bottom=24))
+        card = TileBox(content, css_classes=['card', 'activatable'])
         self._tiles.append((card, None))
         tile = Gtk.FlowBoxChild(child=card)
         tile.set_name('new')
@@ -221,10 +269,8 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         row.set_name('new')
         return row
 
-    def _make_card(self, project: Project, today: date) -> Gtk.Box:
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                       css_classes=['card', 'activatable'],
-                       overflow=Gtk.Overflow.HIDDEN)
+    def _make_card(self, project: Project, today: date) -> TileBox:
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
 
         cover = CoverArt()
         cover.set_cover(project.cover_path)
@@ -232,36 +278,44 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         overlay.add_overlay(self._options_button(
             project, css_classes=['osd', 'circular'], halign=Gtk.Align.END,
             valign=Gtk.Align.START, margin_top=8, margin_end=8))
-        card.append(overlay)
+        content.append(overlay)
 
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
                        margin_top=12, margin_bottom=12,
                        margin_start=14, margin_end=14)
+        # Title, with the status on the right of its first line.
+        title_line = Gtk.Box(spacing=8)
+        title = self._label(project.title, ['title-3'])
+        title.set_hexpand(True)
+        title_line.append(title)
         badge = self._status_badge(project.status(today))
         if badge is not None:
-            body.append(badge)
-        body.append(self._label(project.title, ['heading']))
-        for text in (project.period, ', '.join(project.places)):
-            if text:
-                body.append(self._label(text, ['dim-label']))
+            badge.set_valign(Gtk.Align.START)
+            badge.set_margin_top(4)   # level with the title's first line
+            title_line.append(badge)
+        body.append(title_line)
+        if project.period:
+            body.append(self._label(project.period, ['dim-label']))
+        if project.places:
+            body.append(self._places_box(project))
         if project.summary.strip():
             body.append(self._label(project.summary.strip(),
                                     ['caption', 'dim-label'], lines=2))
         if project.tags:
             body.append(self._tags_box(project))
-        card.append(body)
+        content.append(body)
 
+        card = TileBox(content, css_classes=['card', 'activatable'],
+                       overflow=Gtk.Overflow.HIDDEN)
         self._tiles.append((card, cover))
         return card
 
     def _make_row(self, project: Project, today: date) -> Adw.ActionRow:
-        place = ', '.join(project.places)
-        details = ' · '.join(t for t in (project.period, place) if t)
         subtitle = '\n'.join(
-            t for t in (details, project.summary.strip()) if t)
+            t for t in (project.period, project.summary.strip()) if t)
         row = Adw.ActionRow(title=project.title, subtitle=subtitle,
                             use_markup=False, subtitle_lines=2,
-                            activatable=True)
+                            activatable=True, css_classes=['project-row'])
         row.set_name(f'project-{project.id}')
 
         avatar = Adw.Avatar(size=48)
@@ -272,6 +326,10 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         if badge is not None:
             badge.set_valign(Gtk.Align.CENTER)
             row.add_suffix(badge)
+        if project.places:
+            places = self._places_box(project)
+            places.set_valign(Gtk.Align.CENTER)
+            row.add_suffix(places)
         if project.tags:
             tags = self._tags_box(project)
             tags.set_valign(Gtk.Align.CENTER)
@@ -282,7 +340,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
 
     @staticmethod
     def _label(text: str, css_classes: list[str],
-               lines: int = -1) -> Gtk.Label:
+               lines: int = 3) -> Gtk.Label:
         return Gtk.Label(label=text, xalign=0, wrap=True, lines=lines,
                          ellipsize=Pango.EllipsizeMode.END,
                          max_width_chars=TEXT_WIDTH_CHARS,
@@ -294,8 +352,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         if style is None:
             return None
         icon, css_class = style
-        box = Gtk.Box(spacing=6, halign=Gtk.Align.START,
-                      css_classes=[css_class])
+        box = Gtk.Box(spacing=6, css_classes=[css_class])
         box.append(Gtk.Image(icon_name=icon))
         box.append(Gtk.Label(label=status_label(status),
                              css_classes=['caption-heading']))
@@ -307,7 +364,24 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
             button = Gtk.Button(
                 label=f'#{tag}', css_classes=['flat', 'caption', 'accent'],
                 tooltip_text=_('Search for this tag'))
-            button.connect('clicked', self._on_tag_clicked, tag)
+            button.connect('clicked', self._on_term_clicked,
+                           term_for('tag', tag))
+            box.append(button)
+        return box
+
+    def _places_box(self, project: Project) -> Adw.WrapBox:
+        box = Adw.WrapBox(child_spacing=2, line_spacing=2)
+        for place in project.places:
+            content = Gtk.Box(spacing=4)
+            content.append(Gtk.Image(icon_name='mark-location-symbolic',
+                                     pixel_size=12))
+            content.append(Gtk.Label(label=place, ellipsize=(
+                Pango.EllipsizeMode.END), max_width_chars=TEXT_WIDTH_CHARS))
+            button = Gtk.Button(
+                child=content, css_classes=['flat', 'place-button'],
+                tooltip_text=_('Search for this place'))
+            button.connect('clicked', self._on_term_clicked,
+                           term_for('place', place))
             box.append(button)
         return box
 
@@ -351,16 +425,15 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
             self.stack.set_visible_child_name(
                 'list' if self._list_mode else 'grid')
 
-    def _on_search_changed(self, entry: Gtk.SearchEntry) -> None:
-        self._tokens = parse_query(entry.get_text())
+    def _on_search_changed(self, field: SearchField) -> None:
+        self._tokens = parse_query(field.query)
         self.flow.invalidate_filter()
         self.listbox.invalidate_filter()
         self._update_page()
 
-    def _on_tag_clicked(self, _button, tag: str) -> None:
-        query = f'#"{tag}"' if ' ' in tag else f'#{tag}'
-        self.search_entry.set_text(query)
-        self.search_entry.set_position(-1)
+    def _on_term_clicked(self, _button, term: str) -> None:
+        """Add a tag or place to the search (clicking its chip removes it)."""
+        self.search.add_term(term)
 
     def _on_view_toggled(self, button: Gtk.ToggleButton) -> None:
         self._list_mode = button.get_active()

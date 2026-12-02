@@ -39,6 +39,7 @@ carnet_sources = [
   'places.py',
   'project_dialog.py',
   'search.py',
+  'searchfield.py',
   'textutils.py',
   'tokenentry.py',
   'window.py',

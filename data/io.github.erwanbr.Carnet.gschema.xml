@@ -3,7 +3,7 @@
   <schema id="io.github.erwanbr.Carnet" path="/io/github/erwanbr/Carnet/">
     <key name="tile-size" type="i">
       <range min="160" max="400"/>
-      <default>240</default>
+      <default>160</default>
       <summary>Tile size</summary>
       <description>Width in pixels of the project tiles in the project manager.</description>
     </key>
