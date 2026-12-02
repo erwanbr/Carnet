@@ -1,0 +1,1031 @@
+# media_page.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""The Media tab: imported photos, videos and sounds, day by day.
+
+A media whose file is not found on this computer is shown as unavailable:
+it was most probably imported on another machine, or moved (to a NAS…).
+"Link Media…" finds the files again and remembers where they are on this
+machine only; the project itself is not modified.
+"""
+
+from __future__ import annotations
+
+import queue
+import threading
+from datetime import date, datetime
+from gettext import gettext as _
+from gettext import ngettext
+from pathlib import Path
+
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
+
+from .calendar_view import MonthCalendar
+from .dates import day_number, format_date, format_day
+from .db import AUDIO, PHOTO, VIDEO, Media
+from .import_dialog import ImportDialog, ProgressDialog
+from .importer import removable_sources
+from .media import (Cancelled, categories_for, category_label,
+                    duration_text, find_media, looks_like_card)
+from .places import world_places
+from .textutils import fold, unique_names
+from .thumbnails import make_thumbnail, thumbnail_file
+from .tokenentry import TokenEntryRow
+from .widgets import clear_box, confirm
+
+KIND_ICONS = {PHOTO: 'camera-photo-symbolic', VIDEO: 'camera-video-symbolic',
+              AUDIO: 'audio-x-generic-symbolic'}
+SAVE_DELAY_MS = 500
+
+
+def _split(text: str) -> list[str]:
+    return [part.strip() for part in text.split(',') if part.strip()]
+
+
+class MediaItem(GObject.Object):
+    """A media in the grid, with its thumbnail once loaded."""
+
+    __gtype_name__ = 'CarnetMediaItem'
+
+    texture = GObject.Property(type=Gdk.Texture)
+    available = GObject.Property(type=bool, default=True)
+
+    def __init__(self, media: Media, path: Path | None):
+        super().__init__()
+        self.media = media
+        self.path = path
+        self.requested = False
+
+
+class ThumbnailLoader:
+    """Loads (and makes, if needed) thumbnails in a worker thread.
+
+    The most recently requested thumbnails come first: those the person
+    is looking at.
+    """
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self._queue: queue.LifoQueue = queue.LifoQueue()
+        threading.Thread(target=self._work, daemon=True).start()
+
+    def request(self, item: MediaItem) -> None:
+        if not item.requested:
+            item.requested = True
+            self._queue.put(item)
+
+    def _work(self) -> None:
+        while True:
+            item = self._queue.get()
+            media = item.media
+            path = thumbnail_file(self.folder, media.uuid)
+            if path is None and item.path is not None and \
+                    item.path.is_file():
+                path = make_thumbnail(item.path, media.kind, self.folder,
+                                      media.uuid)
+            if path is None:
+                continue
+            try:
+                texture = Gdk.Texture.new_from_filename(str(path))
+            except GLib.Error:
+                continue
+            GLib.idle_add(self._set, item, texture)
+
+    @staticmethod
+    def _set(item: MediaItem, texture: Gdk.Texture) -> bool:
+        item.texture = texture
+        return GLib.SOURCE_REMOVE
+
+
+class MediaPage(Gtk.Stack):
+    """Days on the left, the grid of media, the selected media on the right.
+    """
+
+    def __init__(self, window, **kwargs):
+        super().__init__(**kwargs)
+        self.window = window
+        self._day: str | None = None
+        self._person: int | None = None
+        self._items: list[MediaItem] = []
+        self._people: dict[int, str] = {}
+        self._card: Path | None = None
+        self.loader = ThumbnailLoader(window.thumbnails_dir)
+
+        # Empty project.
+        empty_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                            spacing=12, halign=Gtk.Align.CENTER)
+        import_button = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='media-flash-symbolic',
+                                    label=_('Import Media…')),
+            css_classes=['suggested-action', 'pill'])
+        import_button.connect('clicked', lambda _btn: self.import_media())
+        empty_box.append(import_button)
+        self.empty = Adw.StatusPage(
+            icon_name='camera-photo-symbolic', title=_('No Media Yet'),
+            description=_('Insert a memory card to import the photos, videos '
+                          'and sounds of the reportage. Every file is '
+                          'checked after its copy, and nothing is ever '
+                          'written on the card.'),
+            child=empty_box)
+        self.empty_banner = Adw.Banner(button_label=_('Import'))
+        self.empty_banner.connect('button-clicked',
+                                  lambda _b: self.import_media(self._card))
+        empty_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        empty_page.append(self.empty_banner)
+        empty_page.append(self.empty)
+        self.add_named(empty_page, 'empty')
+
+        # Banners: a card was inserted; media are missing.
+        self.card_banner = Adw.Banner(button_label=_('Import'))
+        self.card_banner.connect('button-clicked',
+                                 lambda _b: self.import_media(self._card))
+        self.missing_banner = Adw.Banner(button_label=_('Link Media…'))
+        self.missing_banner.connect('button-clicked',
+                                    lambda _b: self.link_media())
+
+        # Sidebar: calendar and days.
+        self.calendar = MonthCalendar(margin_top=12, margin_bottom=12,
+                                      margin_start=12, margin_end=12)
+        self.calendar.connect('day-selected', self._on_calendar_day)
+        self.days = Gtk.ListBox(css_classes=['navigation-sidebar'])
+        self.days.connect('row-selected', self._on_day_row)
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        sidebar.append(self.calendar)
+        sidebar.append(Gtk.Separator())
+        sidebar.append(Gtk.ScrolledWindow(
+            child=self.days, vexpand=True,
+            hscrollbar_policy=Gtk.PolicyType.NEVER))
+
+        # Filters.
+        self.search = Gtk.SearchEntry(
+            hexpand=True, placeholder_text=_('Search names, captions, tags, '
+                                             'places, people…'))
+        self.search.connect('search-changed', lambda _e: self._refilter())
+        self.kind_filter = Gtk.DropDown.new_from_strings(
+            [_('All Media'), _('Photos'), _('Videos'), _('Sounds')])
+        self.kind_filter.connect('notify::selected',
+                                 lambda *_a: self._refilter())
+        self.camera_filter = Gtk.DropDown.new_from_strings(
+            [_('All Cameras')])
+        self.camera_filter.connect('notify::selected',
+                                   lambda *_a: self._refilter())
+        self.person_filter = Gtk.DropDown.new_from_strings([_('Everyone')])
+        self.person_filter.connect('notify::selected',
+                                   lambda *_a: self._on_person_filter())
+        import_small = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='media-flash-symbolic',
+                                    label=_('Import…')),
+            css_classes=['suggested-action'])
+        import_small.connect('clicked', lambda _btn: self.import_media())
+        menu = Gio.Menu()
+        menu.append(_('Media Folder on This Computer…'), 'media.root')
+        menu.append(_('Link Media…'), 'media.link')
+        more = Gtk.MenuButton(icon_name='view-more-symbolic', menu_model=menu,
+                              tooltip_text=_('More'))
+        group = Gio.SimpleActionGroup()
+        for name, callback in (('root', self.choose_root),
+                               ('link', self.link_media)):
+            action = Gio.SimpleAction(name=name)
+            action.connect('activate', lambda *_a, cb=callback: cb())
+            group.add_action(action)
+        self.insert_action_group('media', group)
+
+        filters = Gtk.Box(spacing=6, margin_top=12, margin_bottom=6,
+                          margin_start=12, margin_end=12)
+        for widget in (self.search, self.kind_filter, self.camera_filter,
+                       self.person_filter, import_small, more):
+            filters.append(widget)
+        self.title = Gtk.Label(xalign=0, css_classes=['title-3'],
+                               hexpand=True, ellipsize=Pango.EllipsizeMode.END)
+        self.count = Gtk.Label(css_classes=['dim-label', 'numeric'])
+        title_bar = Gtk.Box(spacing=12, margin_start=18, margin_end=18,
+                            margin_bottom=6)
+        title_bar.append(self.title)
+        title_bar.append(self.count)
+
+        # Grid.
+        self.store = Gio.ListStore(item_type=MediaItem)
+        self.filter = Gtk.CustomFilter.new(self._matches)
+        filtered = Gtk.FilterListModel(model=self.store, filter=self.filter)
+        filtered.connect('items-changed', lambda *_a: self._update_count())
+        self.selection = Gtk.MultiSelection(model=filtered)
+        self.selection.connect('selection-changed',
+                               lambda *_a: self._on_selection())
+        factory = Gtk.SignalListItemFactory()
+        factory.connect('setup', self._setup_cell)
+        factory.connect('bind', self._bind_cell)
+        factory.connect('unbind', self._unbind_cell)
+        self.grid = Gtk.GridView(model=self.selection, factory=factory,
+                                 max_columns=24, min_columns=2,
+                                 enable_rubberband=True,
+                                 css_classes=['media-grid'])
+        self.grid.connect('activate', self._on_activate)
+        self.no_match = Adw.StatusPage(
+            icon_name='edit-find-symbolic', title=_('No Media Here'),
+            description=_('Nothing matches this day and these filters.'),
+            vexpand=True, visible=False)
+        grid_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        grid_box.append(filters)
+        grid_box.append(title_bar)
+        self.grid_scroll = Gtk.ScrolledWindow(
+            child=self.grid, vexpand=True,
+            hscrollbar_policy=Gtk.PolicyType.NEVER)
+        grid_box.append(self.grid_scroll)
+        grid_box.append(self.no_match)
+
+        self.panel = MediaPanel(self)
+        self.details = Adw.OverlaySplitView(
+            content=grid_box, sidebar=self.panel, show_sidebar=False,
+            sidebar_position=Gtk.PackType.END, min_sidebar_width=300,
+            max_sidebar_width=380)
+        split = Adw.OverlaySplitView(content=self.details, sidebar=sidebar,
+                                     min_sidebar_width=260,
+                                     max_sidebar_width=300)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        page.append(self.card_banner)
+        page.append(self.missing_banner)
+        page.append(split)
+        self.add_named(page, 'media')
+
+        monitor = Gio.VolumeMonitor.get()
+        self._monitor = monitor
+        monitor.connect('mount-added',
+                        lambda *_a: self._check_cards(inserted=True))
+        monitor.connect('mount-removed', lambda *_a: self._check_cards())
+        self.refresh()
+        self._check_cards()
+
+    @property
+    def db(self):
+        return self.window.db
+
+    @property
+    def project(self):
+        return self.window.project
+
+    # -- loading ----------------------------------------------------------
+
+    def refresh(self) -> None:
+        """Reload the media from the database."""
+        project = self.project
+        media = self.db.media(project.id)
+        root = self.db.media_root(project.uuid)
+        paths = self.db.media_paths(media)
+        self._people = {row['id']: row['name']
+                        for row in self.db.project_people(project.id)}
+        self._items = [MediaItem(m, self.db.locate(m, root, paths))
+                       for m in media]
+        self.store.splice(0, self.store.get_n_items(), self._items)
+        self.set_visible_child_name('media' if media else 'empty')
+        self._fill_days()
+        self._fill_filters()
+        self._refilter()
+        self._check_available()
+
+    def _check_available(self) -> None:
+        """Look for the files in a thread: a NAS can be slow."""
+        items = list(self._items)
+
+        def work() -> None:
+            missing = [item for item in items
+                       if item.path is None or not item.path.exists()]
+            GLib.idle_add(self._show_missing, missing, items)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_missing(self, missing: list[MediaItem],
+                      checked: list[MediaItem]) -> bool:
+        absent = set(map(id, missing))
+        for item in checked:
+            item.available = id(item) not in absent
+        if missing:
+            self.missing_banner.set_title(ngettext(
+                '%d media is not on this computer (imported elsewhere, or '
+                'moved)',
+                '%d media are not on this computer (imported elsewhere, or '
+                'moved)', len(missing)) % len(missing))
+        self.missing_banner.set_revealed(bool(missing))
+        self.panel.refresh()
+        return GLib.SOURCE_REMOVE
+
+    def _fill_days(self) -> None:
+        self.days.remove_all()
+        counts: dict[str, int] = {}
+        for item in self._items:
+            counts[item.media.day] = counts.get(item.media.day, 0) + 1
+        self.days.append(self._day_row(None, _('All Media'),
+                                       len(self._items)))
+        project = self.project
+        for day in sorted(counts):
+            if not day:
+                label = _('No Date')
+            else:
+                when = date.fromisoformat(day)
+                label = format_date(when, with_year=when.year
+                                    != date.today().year)
+                number = day_number(day, project.start_date)
+                if number is not None and (not project.end_date
+                                           or day <= project.end_date):
+                    label = _('Day %(number)d · %(date)s') % {
+                        'number': number, 'date': label}
+            self.days.append(self._day_row(day, label, counts[day]))
+        self.calendar.set_period(
+            date.fromisoformat(project.start_date)
+            if project.start_date else None,
+            date.fromisoformat(project.end_date)
+            if project.end_date else None)
+        self.calendar.set_busy({date.fromisoformat(d) for d in counts if d})
+        if self._day not in counts:
+            self._day = None
+        self._select_day_row()
+
+    @staticmethod
+    def _day_row(day: str | None, label: str, count: int) -> Gtk.ListBoxRow:
+        box = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6,
+                      margin_start=6, margin_end=6)
+        box.append(Gtk.Label(label=label, xalign=0, hexpand=True,
+                             ellipsize=Pango.EllipsizeMode.END))
+        box.append(Gtk.Label(label=str(count),
+                             css_classes=['dim-label', 'numeric']))
+        row = Gtk.ListBoxRow(child=box)
+        row.day = day
+        return row
+
+    def _select_day_row(self) -> None:
+        index = 0
+        while (row := self.days.get_row_at_index(index)) is not None:
+            if row.day == self._day:
+                self.days.select_row(row)
+                return
+            index += 1
+
+    def _fill_filters(self) -> None:
+        cameras = unique_names(item.media.camera for item in self._items
+                               if item.media.camera)
+        self._cameras = sorted(cameras, key=fold)
+        self.camera_filter.set_model(Gtk.StringList.new(
+            [_('All Cameras'), *self._cameras]))
+        self.camera_filter.set_visible(len(self._cameras) > 1)
+        self._person_ids = sorted(self._people,
+                                  key=lambda pid: fold(self._people[pid]))
+        self.person_filter.set_model(Gtk.StringList.new(
+            [_('Everyone'), *[self._people[p] for p in self._person_ids]]))
+        self.person_filter.set_visible(bool(self._person_ids))
+        if self._person in self._person_ids:
+            self.person_filter.set_selected(
+                1 + self._person_ids.index(self._person))
+        else:
+            self._person = None
+
+    # -- days and filters -------------------------------------------------
+
+    def _on_day_row(self, _list, row: Gtk.ListBoxRow | None) -> None:
+        if row is None:
+            return
+        self._day = row.day
+        if row.day:
+            self.calendar.select(date.fromisoformat(row.day), emit=False)
+        self._refilter()
+
+    def _on_calendar_day(self, calendar: MonthCalendar) -> None:
+        self._day = calendar.selected.isoformat()
+        self._select_day_row()
+        if self.days.get_selected_row() is not None and \
+                self.days.get_selected_row().day != self._day:
+            self.days.unselect_all()
+        self._refilter()
+
+    def _on_person_filter(self) -> None:
+        index = self.person_filter.get_selected()
+        self._person = (self._person_ids[index - 1]
+                        if 0 < index <= len(self._person_ids) else None)
+        self._refilter()
+
+    def show_person(self, person_id: int) -> None:
+        """Show the media where a person appears (from the People tab)."""
+        self._day = None
+        self._select_day_row()
+        self.search.set_text('')
+        self.kind_filter.set_selected(0)
+        self.camera_filter.set_selected(0)
+        if person_id in self._person_ids:
+            self.person_filter.set_selected(
+                1 + self._person_ids.index(person_id))
+
+    def _matches(self, item: MediaItem) -> bool:
+        media = item.media
+        if self._day is not None and media.day != self._day:
+            return False
+        kind = (None, PHOTO, VIDEO, AUDIO)[self.kind_filter.get_selected()]
+        if kind and media.kind != kind:
+            return False
+        camera = self.camera_filter.get_selected()
+        if 0 < camera <= len(self._cameras) and \
+                fold(media.camera) != fold(self._cameras[camera - 1]):
+            return False
+        if self._person is not None and self._person not in media.people:
+            return False
+        needle = fold(self.search.get_text().strip())
+        if needle:
+            haystack = fold(' '.join([
+                media.original_name, Path(media.rel_path).name,
+                media.caption, media.place, media.camera, media.lens,
+                category_label(media.category), *media.tags,
+                *[self._people.get(p, '') for p in media.people]]))
+            return all(word in haystack for word in needle.split())
+        return True
+
+    def _refilter(self) -> None:
+        self.filter.changed(Gtk.FilterChange.DIFFERENT)
+        if self._day:
+            when = date.fromisoformat(self._day)
+            title = format_day(when).capitalize()
+            number = day_number(self._day, self.project.start_date)
+            if number is not None:
+                title = _('Day %(number)d · %(date)s') % {'number': number,
+                                                          'date': title}
+        else:
+            title = _('All Media')
+        self.title.set_label(title)
+        self._update_count()
+
+    def _update_count(self) -> None:
+        shown = self.selection.get_n_items()
+        self.count.set_label(ngettext('%d media', '%d media', shown)
+                             % shown)
+        self.no_match.set_visible(shown == 0 and bool(self._items))
+        self.grid_scroll.set_visible(shown > 0 or not self._items)
+
+    # -- grid -------------------------------------------------------------
+
+    def _setup_cell(self, _factory, list_item: Gtk.ListItem) -> None:
+        picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER,
+                              can_shrink=True)
+        icon = Gtk.Image(pixel_size=32, halign=Gtk.Align.CENTER,
+                         valign=Gtk.Align.CENTER, css_classes=['dim-label'])
+        badge_text = Gtk.Label(css_classes=['numeric'])
+        badge = Gtk.Box(halign=Gtk.Align.START, valign=Gtk.Align.END,
+                        margin_start=6, margin_bottom=6,
+                        css_classes=['media-badge'])
+        badge.append(badge_text)
+        # What it is, at a glance: photo, video or sound.
+        badge_icon = Gtk.Image(pixel_size=14, halign=Gtk.Align.END,
+                               valign=Gtk.Align.END, margin_end=6,
+                               margin_bottom=6, css_classes=['media-kind'])
+        missing = Gtk.Image(icon_name='image-missing-symbolic',
+                            halign=Gtk.Align.END, valign=Gtk.Align.START,
+                            margin_top=6, margin_end=6,
+                            css_classes=['media-missing'],
+                            tooltip_text=_('Not on this computer'))
+        overlay = Gtk.Overlay(child=picture, overflow=Gtk.Overflow.HIDDEN,
+                              width_request=168, height_request=120,
+                              css_classes=['media-thumb'])
+        for widget in (icon, badge, badge_icon, missing):
+            overlay.add_overlay(widget)
+        name = Gtk.Label(ellipsize=Pango.EllipsizeMode.MIDDLE,
+                         max_width_chars=18,
+                         css_classes=['caption', 'dim-label'])
+        cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+                       margin_top=4, margin_bottom=4, margin_start=4,
+                       margin_end=4)
+        cell.append(overlay)
+        cell.append(name)
+        cell.parts = (picture, icon, badge, badge_icon, badge_text, missing,
+                      name, overlay)
+        cell.handlers = []
+        list_item.set_child(cell)
+
+    def _bind_cell(self, _factory, list_item: Gtk.ListItem) -> None:
+        cell = list_item.get_child()
+        item: MediaItem = list_item.get_item()
+        media = item.media
+
+        def update(*_args) -> None:
+            (picture, icon, badge, badge_icon, badge_text, missing, name,
+             overlay) = cell.parts
+            picture.set_paintable(item.texture)
+            icon.set_from_icon_name(KIND_ICONS[media.kind])
+            icon.set_visible(item.texture is None)
+            text = []
+            if media.kind != PHOTO and media.duration:
+                text.append(duration_text(media.duration))
+            if media.rating:
+                text.append('★' * media.rating)
+            badge_icon.set_from_icon_name(KIND_ICONS[media.kind])
+            badge_icon.set_tooltip_text(kind_name(media.kind))
+            badge_text.set_label(' '.join(text))
+            badge.set_visible(bool(text))
+            missing.set_visible(not item.available)
+            if item.available:
+                overlay.remove_css_class('unavailable')
+            else:
+                overlay.add_css_class('unavailable')
+            name.set_label(Path(media.rel_path).name)
+            cell.set_tooltip_text(_tooltip(media))
+
+        cell.handlers = [item.connect('notify::texture', update),
+                         item.connect('notify::available', update)]
+        cell.item = item
+        update()
+        self.loader.request(item)
+
+    @staticmethod
+    def _unbind_cell(_factory, list_item: Gtk.ListItem) -> None:
+        cell = list_item.get_child()
+        item = getattr(cell, 'item', None)
+        for handler in cell.handlers:
+            item.disconnect(handler)
+        cell.handlers = []
+        cell.item = None
+
+    def selected_items(self) -> list[MediaItem]:
+        bitset = self.selection.get_selection()
+        model = self.selection.get_model()
+        return [model.get_item(bitset.get_nth(i))
+                for i in range(bitset.get_size())]
+
+    def _on_selection(self) -> None:
+        items = self.selected_items()
+        self.panel.show(items)
+        self.details.set_show_sidebar(bool(items))
+
+    def _on_activate(self, _grid, position: int) -> None:
+        item = self.selection.get_model().get_item(position)
+        self.open_item(item)
+
+    def open_item(self, item: MediaItem) -> None:
+        if item.path is None or not item.path.exists():
+            self.window.toast(_('This media is not on this computer'))
+            return
+        Gtk.FileLauncher.new(Gio.File.new_for_path(str(item.path))).launch(
+            self.window, None, None)
+
+    def show_in_folder(self, item: MediaItem) -> None:
+        if item.path is not None and item.path.exists():
+            Gtk.FileLauncher.new(Gio.File.new_for_path(
+                str(item.path))).open_containing_folder(self.window, None,
+                                                        None)
+
+    # -- import -----------------------------------------------------------
+
+    def _check_cards(self, inserted: bool = False) -> None:
+        """Offer to import a card (camera, sound recorder…) just inserted.
+
+        Nothing is imported without the person asking: a banner in this
+        tab and, from the other tabs, a notice with an Import button.
+        """
+        cards = [(name, path) for name, path in removable_sources()
+                 if looks_like_card(path)]
+        self._card = cards[0][1] if cards else None
+        for banner in (self.card_banner, self.empty_banner):
+            if cards:
+                banner.set_title(_('Memory card “%s” inserted') % cards[0][0])
+            banner.set_revealed(bool(cards))
+        if inserted and cards and \
+                self.window.stack.get_visible_child() is not self:
+            toast = Adw.Toast(
+                title=_('Memory card “%s” inserted') % cards[0][0],
+                button_label=_('Import…'), timeout=10)
+            card = cards[0][1]
+            toast.connect('button-clicked',
+                          lambda _toast: self._import_from_toast(card))
+            self.window.toast_overlay.add_toast(toast)
+
+    def _import_from_toast(self, card: Path) -> None:
+        self.window.stack.set_visible_child_name('media')
+        self.import_media(card)
+
+    def import_media(self, source: Path | None = None) -> None:
+        ImportDialog(self.window, self._start_import,
+                     source=source).present(self.window)
+
+    def _start_import(self, files, root, templates, counters, mount) -> None:
+        self.card_banner.set_revealed(False)
+        self.empty_banner.set_revealed(False)
+        ProgressDialog(self.window, files, root, templates, counters, mount,
+                       self._on_imported, self.refresh).present(self.window)
+
+    def _on_imported(self, media: Media) -> None:
+        self.db.save_media(media)
+        if self.get_visible_child_name() == 'empty':
+            self.set_visible_child_name('media')
+        root = self.db.media_root(self.project.uuid)
+        item = MediaItem(media, self.db.locate(media, root))
+        self._items.append(item)
+        self.store.append(item)
+
+    # -- where the files are ----------------------------------------------
+
+    def choose_root(self) -> None:
+        dialog = Gtk.FileDialog(
+            title=_('Media Folder of This Project on This Computer'))
+        root = self.db.media_root(self.project.uuid)
+        if root and Path(root).is_dir():
+            dialog.set_initial_folder(Gio.File.new_for_path(root))
+        dialog.select_folder(self.window, None, self._on_root_chosen)
+
+    def _on_root_chosen(self, dialog, result) -> None:
+        try:
+            folder = dialog.select_folder_finish(result)
+        except GLib.Error:
+            return
+        self.db.set_media_root(self.project.uuid, folder.get_path())
+        self.refresh()
+
+    def link_media(self) -> None:
+        dialog = Gtk.FileDialog(title=_('Where Are the Media Now?'))
+        dialog.select_folder(self.window, None, self._on_link_folder)
+
+    def _on_link_folder(self, dialog, result) -> None:
+        try:
+            folder = Path(dialog.select_folder_finish(result).get_path())
+        except GLib.Error:
+            return
+        missing = [item for item in self._items if not item.available]
+        if not missing:
+            missing = list(self._items)
+        self.window.toast(_('Looking for the media in %s…') % folder.name)
+
+        def work() -> None:
+            try:
+                in_place, found = find_media([i.media for i in missing],
+                                             folder)
+            except (Cancelled, OSError):
+                in_place, found = 0, {}
+            GLib.idle_add(self._linked, folder, in_place, found,
+                          len(missing))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _linked(self, folder: Path, in_place: int, found: dict[str, Path],
+                wanted: int) -> bool:
+        # Only this machine's settings change: never the project.
+        if in_place:
+            self.db.set_media_root(self.project.uuid, str(folder))
+        if found:
+            self.db.set_media_paths({uuid: str(path)
+                                     for uuid, path in found.items()})
+        linked = in_place + len(found)
+        still = wanted - linked
+        if linked:
+            message = ngettext('%d media found', '%d media found',
+                               linked) % linked
+            if still > 0:
+                message += ' · ' + ngettext('%d still missing',
+                                            '%d still missing',
+                                            still) % still
+        else:
+            message = _('No media of this project in this folder')
+        self.window.toast(message)
+        self.refresh()
+        return GLib.SOURCE_REMOVE
+
+    # -- editing ----------------------------------------------------------
+
+    def people_names(self) -> dict[int, str]:
+        return dict(self._people)
+
+    def person_ids(self, names: list[str]) -> list[int]:
+        """Ids of people by name; new names become people of the project.
+        """
+        by_name = {fold(name): pid for pid, name in self._people.items()}
+        ids = []
+        created = False
+        for name in unique_names(names):
+            pid = by_name.get(fold(name))
+            if pid is None:
+                pid = self.db.save_person(None, name)
+                self.db.add_to_project(self.project.id, pid)
+                self._people[pid] = name
+                by_name[fold(name)] = pid
+                created = True
+            ids.append(pid)
+        if created:
+            self.window.people_changed(from_media=True)
+        return ids
+
+    def save(self, items: list[MediaItem]) -> None:
+        self.db.save_media([item.media for item in items])
+        for item in items:
+            item.notify('available')   # redraw the cell
+        self._refilter()
+        self.window.people.refresh()   # how many media each person is in
+
+    def forget(self, items: list[MediaItem]) -> None:
+        def forget_now() -> None:
+            self.db.forget_media([item.media.id for item in items])
+            for item in items:
+                thumb = thumbnail_file(self.window.thumbnails_dir,
+                                       item.media.uuid)
+                if thumb is not None:
+                    thumb.unlink(missing_ok=True)
+            self.refresh()
+            self.window.toast(_('Media removed from the project'))
+        confirm(self.window,
+                ngettext('Remove %d Media From the Project?',
+                         'Remove %d Media From the Project?',
+                         len(items)) % len(items),
+                _('Their tags, captions and links to people are lost. The '
+                  'files themselves are not deleted.'),
+                _('Remove'), forget_now)
+
+
+def kind_name(kind: str) -> str:
+    return {PHOTO: _('Photo'), VIDEO: _('Video'), AUDIO: _('Sound')}[kind]
+
+
+def _tooltip(media: Media) -> str:
+    parts = [Path(media.rel_path).name]
+    if media.captured_at:
+        when = datetime.fromisoformat(media.captured_at)
+        parts.append(f'{format_date(when.date())} {when:%H:%M:%S}')
+    if media.caption:
+        parts.append(media.caption)
+    return '\n'.join(parts)
+
+
+class MediaPanel(Gtk.ScrolledWindow):
+    """The selected media: a preview, what is known, and what to add.
+
+    One media is saved as it is edited; several get an "Apply" button
+    that adds tags and people and sets the other fields that were filled.
+    """
+
+    def __init__(self, page: MediaPage):
+        super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                         css_classes=['media-panel'])
+        self.page = page
+        self._items: list[MediaItem] = []
+        self._loading = False
+        self._save_source = 0
+        self._watch: tuple[MediaItem, int] | None = None
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                           margin_top=12, margin_bottom=18,
+                           margin_start=12, margin_end=12)
+        self.set_child(self.box)
+
+    def refresh(self) -> None:
+        if self._items:
+            self.show(self._items)
+
+    def show(self, items: list[MediaItem]) -> None:
+        self.flush()
+        if self._watch is not None:
+            self._watch[0].disconnect(self._watch[1])
+            self._watch = None
+        self._items = items
+        clear_box(self.box)
+        if not items:
+            return
+        if len(items) == 1:
+            self._build_single(items[0])
+        else:
+            self._build_many(items)
+
+    # -- one media --------------------------------------------------------
+
+    def _build_single(self, item: MediaItem) -> None:
+        media = item.media
+        picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN,
+                              height_request=200, paintable=item.texture,
+                              css_classes=['media-preview'])
+        self._watch = (item, item.connect(
+            'notify::texture',
+            lambda *_a: picture.set_paintable(item.texture)))
+        self.box.append(picture)
+        self.box.append(Gtk.Label(label=Path(media.rel_path).name, xalign=0,
+                                  wrap=True, selectable=True,
+                                  wrap_mode=Pango.WrapMode.WORD_CHAR,
+                                  css_classes=['heading']))
+        if not item.available:
+            warning = Gtk.Label(
+                label=_('Not on this computer: imported on another one, or '
+                        'moved. Use “Link Media…” to find it again.'),
+                xalign=0, wrap=True, css_classes=['warning', 'caption'])
+            self.box.append(warning)
+        buttons = Gtk.Box(spacing=6)
+        open_button = Gtk.Button(label=_('Open'), sensitive=item.available)
+        open_button.connect('clicked', lambda _b: self.page.open_item(item))
+        folder_button = Gtk.Button(icon_name='folder-open-symbolic',
+                                   tooltip_text=_('Show in Folder'),
+                                   sensitive=item.available)
+        folder_button.connect('clicked',
+                              lambda _b: self.page.show_in_folder(item))
+        buttons.append(open_button)
+        buttons.append(folder_button)
+        self.box.append(buttons)
+
+        self._build_fields(single=True)
+        self.caption.set_text(media.caption)
+        self.place.set_text(media.place)
+        self.tags.set_text(', '.join(media.tags))
+        names = self.page.people_names()
+        self.people.set_text(', '.join(names[p] for p in media.people
+                                       if p in names))
+        keys = self._category_keys
+        self.category.set_selected(keys.index(media.category) + 1
+                                   if media.category in keys else 0)
+        self._set_stars(media.rating)
+        self._loading = False
+
+        info = Adw.PreferencesGroup(title=_('Details'))
+        for title, value in _details(media, item):
+            info.add(_property_row(title, value))
+        if media.latitude is not None:
+            row = _property_row(_('Position'),
+                                f'{media.latitude:.5f}, {media.longitude:.5f}')
+            map_button = Gtk.Button(icon_name='mark-location-symbolic',
+                                    valign=Gtk.Align.CENTER,
+                                    tooltip_text=_('Show on a Map'),
+                                    css_classes=['flat'])
+            map_button.connect('clicked', lambda _b: Gtk.UriLauncher.new(
+                'https://www.openstreetmap.org/?mlat='
+                f'{media.latitude}&mlon={media.longitude}&zoom=15').launch(
+                    self.page.window, None, None))
+            row.add_suffix(map_button)
+            info.add(row)
+        self.box.append(info)
+        self._add_forget_button()
+
+    # -- several media ----------------------------------------------------
+
+    def _build_many(self, items: list[MediaItem]) -> None:
+        self.box.append(Gtk.Label(
+            label=ngettext('%d Media Selected', '%d Media Selected',
+                           len(items)) % len(items),
+            xalign=0, css_classes=['title-3']))
+        self.box.append(Gtk.Label(
+            label=_('Tags and people are added to each media; the other '
+                    'fields replace theirs when filled.'),
+            xalign=0, wrap=True, css_classes=['dim-label', 'caption']))
+        self._build_fields(single=False)
+        self._set_stars(0)
+        self._loading = False
+        apply = Gtk.Button(label=ngettext('Apply to %d Media',
+                                          'Apply to %d Media',
+                                          len(items)) % len(items),
+                           css_classes=['suggested-action', 'pill'],
+                           halign=Gtk.Align.CENTER)
+        apply.connect('clicked', lambda _b: self._apply_many())
+        self.box.append(apply)
+        self._add_forget_button()
+
+    def _add_forget_button(self) -> None:
+        forget = Gtk.Button(label=_('Remove From the Project…'),
+                            halign=Gtk.Align.CENTER, margin_top=12,
+                            css_classes=['flat', 'destructive-action'])
+        forget.connect('clicked',
+                       lambda _b: self.page.forget(list(self._items)))
+        self.box.append(forget)
+
+    # -- fields -----------------------------------------------------------
+
+    def _build_fields(self, single: bool) -> None:
+        self._loading = True
+        page = self.page
+        db, project = page.db, page.project
+        group = Adw.PreferencesGroup()
+        self.caption = Adw.EntryRow(title=_('Caption'))
+        self.place = TokenEntryRow(_('Place'), unique_names([
+            *db.media_place_names(project.id), *project.places,
+            *db.place_names(), *world_places()]))
+        self.tags = TokenEntryRow(_('Tags (comma separated)') if single
+                                  else _('Add tags'),
+                                  db.media_tag_names(project.id))
+        self.people = TokenEntryRow(_('People (comma separated)') if single
+                                    else _('Add people'),
+                                    sorted(page.people_names().values(),
+                                           key=fold))
+        # The kinds of shots of photos, videos or sounds; for a selection
+        # mixing them, all of those.
+        self._category_keys = categories_for(
+            item.media.kind for item in self._items)
+        current = {item.media.category for item in self._items}
+        self._category_keys += [k for k in sorted(current)
+                                if k and k not in self._category_keys]
+        self.category = Adw.ComboRow(
+            title=_('Kind of Shot'), use_markup=False,
+            model=Gtk.StringList.new(
+                ['—' if single else _('Unchanged'),
+                 *[category_label(key) for key in self._category_keys]]))
+        stars = Adw.ActionRow(title=_('Rating'))
+        self.stars = []
+        star_box = Gtk.Box(valign=Gtk.Align.CENTER)
+        for number in range(1, 6):
+            button = Gtk.Button(icon_name='non-starred-symbolic',
+                                css_classes=['flat', 'circular'],
+                                tooltip_text=str(number))
+            button.connect('clicked', self._on_star, number)
+            star_box.append(button)
+            self.stars.append(button)
+        stars.add_suffix(star_box)
+        for row in (self.caption, self.place, self.tags, self.people,
+                    self.category, stars):
+            group.add(row)
+        self.box.append(group)
+        if single:
+            for row in (self.caption, self.place, self.tags, self.people):
+                row.connect('changed', self._on_changed)
+            self.category.connect('notify::selected', self._on_changed)
+
+    def _set_stars(self, rating: int) -> None:
+        self._rating = rating
+        for number, button in enumerate(self.stars, start=1):
+            button.set_icon_name('starred-symbolic' if number <= rating
+                                 else 'non-starred-symbolic')
+
+    def _on_star(self, _button, number: int) -> None:
+        self._set_stars(0 if number == self._rating else number)
+        if len(self._items) == 1:
+            self._on_changed()
+
+    def _on_changed(self, *_args) -> None:
+        if self._loading:
+            return
+        if self._save_source:
+            GLib.source_remove(self._save_source)
+        self._save_source = GLib.timeout_add(SAVE_DELAY_MS, self._save_single)
+
+    def _place_text(self) -> str:
+        return self.place.get_text().strip().strip(',').strip()
+
+    def _category(self) -> str | None:
+        index = self.category.get_selected()
+        return self._category_keys[index - 1] if index > 0 else None
+
+    def _save_single(self) -> bool:
+        self._save_source = 0
+        if len(self._items) != 1:
+            return GLib.SOURCE_REMOVE
+        item = self._items[0]
+        media = item.media
+        media.caption = self.caption.get_text().strip()
+        media.place = self._place_text()
+        media.tags = _split(self.tags.get_text())
+        media.people = self.page.person_ids(_split(self.people.get_text()))
+        media.category = self._category() or ''
+        media.rating = self._rating
+        self.page.save([item])
+        return GLib.SOURCE_REMOVE
+
+    def flush(self) -> None:
+        if self._save_source:
+            GLib.source_remove(self._save_source)
+            self._save_single()
+
+    def _apply_many(self) -> None:
+        tags = _split(self.tags.get_text())
+        people = self.page.person_ids(_split(self.people.get_text()))
+        caption = self.caption.get_text().strip()
+        place = self._place_text()
+        category = self._category()
+        for item in self._items:
+            media = item.media
+            media.tags = unique_names([*media.tags, *tags])
+            media.people = list(dict.fromkeys([*media.people, *people]))
+            if caption:
+                media.caption = caption
+            if place:
+                media.place = place
+            if category is not None:
+                media.category = category
+            if self._rating:
+                media.rating = self._rating
+        self.page.save(self._items)
+        self.page.window.toast(ngettext('%d media updated',
+                                        '%d media updated',
+                                        len(self._items))
+                               % len(self._items))
+        self.show(self._items)
+
+
+def _property_row(title: str, value: str) -> Adw.ActionRow:
+    row = Adw.ActionRow(use_markup=False, css_classes=['property'],
+                        subtitle_selectable=True)
+    row.set_title(title)
+    row.set_subtitle(value)
+    return row
+
+
+def _details(media: Media, item: MediaItem) -> list[tuple[str, str]]:
+    rows = []
+    if media.captured_at:
+        when = datetime.fromisoformat(media.captured_at)
+        rows.append((_('Taken'),
+                     f'{format_date(when.date())}, {when:%H:%M:%S}'))
+    camera = ' · '.join(p for p in (media.camera, media.lens) if p)
+    if camera:
+        rows.append((_('Camera'), camera))
+    size = []
+    if media.width and media.height:
+        size.append(f'{media.width} × {media.height}')
+    if media.duration:
+        size.append(duration_text(media.duration))
+    size.append(GLib.format_size(media.size))
+    rows.append((_('Size'), ' · '.join(size)))
+    if media.original_name != Path(media.rel_path).name:
+        rows.append((_('Original Name'), media.original_name))
+    rows.append((_('File'), str(item.path) if item.path
+                 else media.rel_path))
+    return rows

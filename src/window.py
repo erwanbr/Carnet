@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from gettext import gettext as _
+from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
@@ -16,7 +17,9 @@ from .budget_page import BudgetPage
 from .dashboard import DashboardPage
 from .db import Database, Project
 from .files_page import FilesPage
+from .media_page import MediaPage
 from .notes_page import NotesPage
+from .people_page import PeoplePage
 from .project_dialog import ProjectDialog
 
 
@@ -42,21 +45,15 @@ class CarnetWindow(Adw.ApplicationWindow):
         self.budget = BudgetPage(self)
         self.notes = NotesPage(self)
         self.files = FilesPage(self)
+        self.media = MediaPage(self)
+        self.people = PeoplePage(self)
         pages = (
             (self.dashboard, 'dashboard', _('Dashboard'),
              'view-grid-symbolic'),
-            (self._coming_later(
-                'camera-photo-symbolic', _('Media'),
-                _('Importing the photos and videos of the memory cards '
-                  'is coming in a next version.')),
-             'media', _('Media'), 'camera-photo-symbolic'),
+            (self.media, 'media', _('Media'), 'camera-photo-symbolic'),
             (self.budget, 'budget', _('Budget'), 'carnet-wallet-symbolic'),
             (self.notes, 'notes', _('Notes'), 'document-edit-symbolic'),
-            (self._coming_later(
-                'system-users-symbolic', _('People'),
-                _('The people you interview will be listed here in a '
-                  'next version.')),
-             'people', _('People'), 'system-users-symbolic'),
+            (self.people, 'people', _('People'), 'system-users-symbolic'),
             (self.files, 'files', _('Files'), 'folder-symbolic'),
         )
         shortcuts = Gtk.ShortcutController(
@@ -94,11 +91,23 @@ class CarnetWindow(Adw.ApplicationWindow):
     def db(self) -> Database:
         return self.get_application().db
 
-    @staticmethod
-    def _coming_later(icon: str, title: str,
-                      description: str) -> Adw.StatusPage:
-        return Adw.StatusPage(icon_name=icon, title=title,
-                              description=description)
+    @property
+    def thumbnails_dir(self) -> Path:
+        """Thumbnails of the media: they belong to this machine."""
+        if self.db.path is None:
+            return Path(GLib.get_user_cache_dir()) / 'carnet' / 'thumbnails'
+        return self.db.path.parent / 'thumbnails'
+
+    def people_changed(self, from_media: bool = False) -> None:
+        """People were added, edited or removed: update every tab."""
+        self.people.refresh()
+        self.dashboard.refresh()
+        if not from_media:
+            self.media.refresh()
+
+    def show_person(self, person_id: int) -> None:
+        self.stack.set_visible_child_name('media')
+        self.media.show_person(person_id)
 
     def _show_page(self, _widget, _args, name: str) -> bool:
         self.stack.set_visible_child_name(name)
@@ -122,9 +131,11 @@ class CarnetWindow(Adw.ApplicationWindow):
         self.set_title(project.title)
         self.dashboard.refresh()
         self.notes.refresh()
+        self.media.refresh()
 
     def _on_close_request(self, _window) -> bool:
         """Do not lose what was typed just before closing."""
         self.dashboard.flush()
         self.notes.flush()
+        self.media.panel.flush()
         return False

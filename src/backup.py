@@ -7,11 +7,14 @@
 """Export and import of Carnet data as a self-describing zip archive.
 
 The archive holds `carnet.json`, the cover images under `covers/` and the
-files stored in projects under `files/`. Every project and person carries
-a stable `uuid`, so importing the same archive again, or one made on
-another machine, updates projects instead of duplicating them: the most
-recently modified version wins, with everything inside it (agenda, budget,
-notes, folders and files).
+files stored in projects under `files/`. Media are described (metadata,
+tags, people) but their files are not included, nor where they are on
+this machine: each machine has its own media folder.
+
+Every project and person carries a stable `uuid`, so importing the same
+archive again, or one made on another machine, updates projects instead
+of duplicating them: the most recently modified version wins, with
+everything inside it (agenda, budget, notes, folders, files and media).
 """
 
 from __future__ import annotations
@@ -24,17 +27,19 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, TASK,
-                 AgendaItem, Database, Folder, Note, Project, StoredFile,
-                 Transaction)
+from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME,
+                 MEDIA_KINDS, TASK, AgendaItem, Database, Folder, Media,
+                 Note, Project, StoredFile, Transaction)
+from .media import source_key
 from .richtext import MARKDOWN, PLAIN
 
 FORMAT = 'carnet-backup'
-VERSION = 3
+VERSION = 4
 DATA_FILE = 'carnet.json'
 COVERS_DIR = 'covers'
 FILES_DIR = 'files'
-CONTENT_KEYS = ('agenda', 'transactions', 'notes', 'folders', 'files')
+CONTENT_KEYS = ('agenda', 'transactions', 'notes', 'folders', 'files',
+                'media')
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp')
 MAX_COVER_BYTES = 20 * 1024 * 1024
 
@@ -81,14 +86,18 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
 
         content, stored = _project_content(db, project)
         files.extend(stored)
+        for item in db.media(project.id):
+            used_people.update(item.people)
         exported.append({
             'uuid': project.uuid,
             'title': project.title,
             'start_date': project.start_date,
             'end_date': project.end_date,
             'summary': project.summary,
-            'root_dir': project.root_dir,
             'naming_template': project.naming_template,
+            'photo_template': project.photo_template,
+            'video_template': project.video_template,
+            'audio_template': project.audio_template,
             'cover': cover,
             'updated_at': project.updated_at,
             'places': project.places,
@@ -112,15 +121,16 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
                     'notes': row['notes']}
                    for row in people_by_id.values()
                    if everything or row['id'] in used_people],
-        'media': [],  # filled in once Carnet tracks media files
+        'media': [],  # media are inside their project, see 'projects'
     }
     return data, files
 
 
 def _project_content(db: Database, project: Project,
                      ) -> tuple[dict, list[tuple[Path, str]]]:
-    """The agenda, budget, notes, folders and files of a project."""
+    """The agenda, budget, notes, folders, files and media of a project."""
     folder_uuids = {f.id: f.uuid for f in db.folders(project.id)}
+    people_uuids = {row['id']: row['uuid'] for row in db.list_people()}
     content = {
         'agenda': [{
             'uuid': item.uuid, 'kind': item.kind, 'title': item.title,
@@ -144,6 +154,8 @@ def _project_content(db: Database, project: Project,
             'parent': folder_uuids.get(folder.parent_id),
         } for folder in db.folders(project.id)],
         'files': [],
+        'media': [_media_entry(item, people_uuids)
+                  for item in db.media(project.id)],
     }
     stored = []
     for item in db.files(project.id):
@@ -160,6 +172,17 @@ def _project_content(db: Database, project: Project,
             'tags': item.tags, 'archive_name': name,
         })
     return content, stored
+
+
+def _media_entry(item: Media, people_uuids: dict[int, str]) -> dict:
+    entry = {name: getattr(item, name) for name in (
+        'uuid', 'kind', 'rel_path', 'original_name', 'size', 'source_key',
+        'checksum', 'captured_at', 'imported_at', 'camera', 'lens', 'width',
+        'height', 'duration', 'latitude', 'longitude', 'caption', 'place',
+        'category', 'rating', 'tags')}
+    entry['people'] = [people_uuids[pid] for pid in item.people
+                       if pid in people_uuids]
+    return entry
 
 
 def export_backup(db: Database, dest: str | Path,
@@ -296,14 +319,17 @@ def _import_project(db: Database, archive: zipfile.ZipFile, entry: dict,
         start_date=_clean_date(entry.get('start_date')),
         end_date=_clean_date(entry.get('end_date')),
         summary=_text(entry.get('summary')),
-        root_dir=_text(entry.get('root_dir')),
+        root_dir=existing.root_dir if existing else '',
         naming_template=(_text(entry.get('naming_template'))
                          or DEFAULT_NAMING_TEMPLATE),
         cover_path=_extract_cover(db, archive, _text(entry.get('cover'))),
         uuid=uuid,
         updated_at=updated_at,
         places=_names(entry.get('places')),
-        tags=_names(entry.get('tags')))
+        tags=_names(entry.get('tags')),
+        photo_template=_text(entry.get('photo_template')),
+        video_template=_text(entry.get('video_template')),
+        audio_template=_text(entry.get('audio_template')))
 
     links = []
     for link in entry.get('people', []):
@@ -312,10 +338,17 @@ def _import_project(db: Database, archive: zipfile.ZipFile, entry: dict,
                           _text(link.get('role'))))
 
     db.save_project(project, touch=False, person_links=links)
+    # Backups before version 4 gave the media folder: use it if this
+    # machine has none for the project and the folder is here.
+    old_root = _text(entry.get('root_dir'))
+    if (old_root and not db.media_root(project.uuid)
+            and Path(old_root).is_dir()):
+        db.set_media_root(project.uuid, old_root)
     if any(key in entry for key in CONTENT_KEYS):
         # Older backups have no content: what is here is then kept.
-        removed = db.clear_project_content(project.id)
-        _import_content(db, archive, project, entry)
+        removed = db.clear_project_content(project.id,
+                                           with_media='media' in entry)
+        _import_content(db, archive, project, entry, people)
         db.remove_stored(removed)
     if existing:
         if existing.cover_path != project.cover_path:
@@ -326,7 +359,8 @@ def _import_project(db: Database, archive: zipfile.ZipFile, entry: dict,
 
 
 def _import_content(db: Database, archive: zipfile.ZipFile,
-                    project: Project, entry: dict) -> None:
+                    project: Project, entry: dict,
+                    people: dict[str, int]) -> None:
     """Restore what a backup holds inside a project (already emptied)."""
     pid = project.id
     seen: set[str] = set()
@@ -374,6 +408,7 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
             touch=False)
 
     folders = _import_folders(db, pid, _entries(entry, 'folders'))
+    _import_media(db, pid, _entries(entry, 'media'), people, uuid)
 
     for item in _entries(entry, 'files'):
         name = _text(item.get('name')).strip()
@@ -423,3 +458,48 @@ def _import_folders(db: Database, project_id: int,
             break   # parents missing or in a cycle: those are dropped
         pending = remaining
     return created
+
+
+def _number(value: object, kind: type, default=0):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return kind(value)
+
+
+def _import_media(db: Database, project_id: int, entries: list[dict],
+                  people: dict[str, int], uuid) -> None:
+    """Media records (their files stay where each machine keeps them)."""
+    items = []
+    for item in entries:
+        rel_path = _text(item.get('rel_path')).strip()
+        kind = item.get('kind')
+        if not rel_path or kind not in MEDIA_KINDS or rel_path.startswith(
+                '/') or '..' in rel_path.split('/'):
+            continue
+        latitude = item.get('latitude')
+        longitude = item.get('longitude')
+        position_ok = (_number(latitude, float, None) is not None
+                       and _number(longitude, float, None) is not None)
+        captured = _text(item.get('captured_at'))
+        try:
+            datetime.fromisoformat(captured)
+        except ValueError:
+            captured = ''
+        size = max(0, _number(item.get('size'), int))
+        name = _text(item.get('original_name')) or Path(rel_path).name
+        items.append(Media(
+            None, project_id, kind, rel_path, name, size,
+            _text(item.get('source_key')) or source_key(name, size),
+            _text(item.get('checksum')), captured,
+            _text(item.get('imported_at')), _text(item.get('camera')),
+            _text(item.get('lens')), max(0, _number(item.get('width'), int)),
+            max(0, _number(item.get('height'), int)),
+            max(0.0, _number(item.get('duration'), float, 0.0)),
+            float(latitude) if position_ok else None,
+            float(longitude) if position_ok else None,
+            _text(item.get('caption')), _text(item.get('place')),
+            _text(item.get('category')),
+            min(5, max(0, _number(item.get('rating'), int))),
+            uuid(item, 'media'), _names(item.get('tags')),
+            [people[p] for p in _names(item.get('people')) if p in people]))
+    db.save_media(items, touch=False)

@@ -178,7 +178,8 @@ class RecordDialog(Adw.Dialog):
 
     def __init__(self, title: str, editing: bool,
                  on_save: Callable[[object], None],
-                 on_delete: Callable[[], None] | None = None, **kwargs):
+                 on_delete: Callable[[], None] | None = None,
+                 delete_label: str | None = None, **kwargs):
         super().__init__(title=title, content_width=460, **kwargs)
         self._on_save = on_save
         self._on_delete = on_delete
@@ -200,7 +201,8 @@ class RecordDialog(Adw.Dialog):
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         outer.append(self.content)
         if editing and on_delete is not None:
-            delete = Gtk.Button(label=_('Delete'), halign=Gtk.Align.CENTER,
+            delete = Gtk.Button(label=delete_label or _('Delete'),
+                                halign=Gtk.Align.CENTER,
                                 margin_bottom=24,
                                 css_classes=['destructive-action', 'pill'])
             delete.connect('clicked', lambda _btn: self._delete())

@@ -41,6 +41,11 @@ TASK = 'task'
 EXPENSE = 'expense'
 INCOME = 'income'
 
+PHOTO = 'photo'
+VIDEO = 'video'
+AUDIO = 'audio'
+MEDIA_KINDS = (PHOTO, VIDEO, AUDIO)
+
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
 MIGRATIONS = [
@@ -194,6 +199,64 @@ MIGRATIONS = [
     """
     ALTER TABLE notes ADD COLUMN body_format TEXT NOT NULL DEFAULT 'text';
     """,
+    # Media (photos, videos, sounds) with their tags and people. Paths are
+    # relative to a media folder chosen on each machine: `media_roots`, and
+    # `media_paths` for media found elsewhere when they were re-linked,
+    # belong to this machine only (never exported nor synchronised).
+    # `media_roots` takes over from `projects.root_dir`, left unused.
+    """
+    CREATE TABLE media (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        rel_path TEXT NOT NULL,
+        original_name TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        source_key TEXT NOT NULL,
+        checksum TEXT NOT NULL DEFAULT '',
+        captured_at TEXT NOT NULL DEFAULT '',
+        imported_at TEXT NOT NULL DEFAULT '',
+        camera TEXT NOT NULL DEFAULT '',
+        lens TEXT NOT NULL DEFAULT '',
+        width INTEGER NOT NULL DEFAULT 0,
+        height INTEGER NOT NULL DEFAULT 0,
+        duration REAL NOT NULL DEFAULT 0,
+        latitude REAL,
+        longitude REAL,
+        caption TEXT NOT NULL DEFAULT '',
+        place TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT '',
+        rating INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX media_project ON media (project_id, captured_at);
+    CREATE INDEX media_source ON media (source_key);
+    CREATE TABLE media_tags (
+        media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+        name TEXT NOT NULL COLLATE NOCASE,
+        PRIMARY KEY (media_id, name)
+    );
+    CREATE TABLE media_people (
+        media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+        person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+        PRIMARY KEY (media_id, person_id)
+    );
+    CREATE TABLE media_roots (
+        project_uuid TEXT PRIMARY KEY,
+        path TEXT NOT NULL
+    );
+    CREATE TABLE media_paths (
+        media_uuid TEXT PRIMARY KEY,
+        path TEXT NOT NULL
+    );
+    INSERT INTO media_roots (project_uuid, path)
+        SELECT uuid, root_dir FROM projects
+        WHERE root_dir != '' AND uuid IS NOT NULL;
+    ALTER TABLE projects ADD COLUMN photo_template TEXT NOT NULL DEFAULT '';
+    ALTER TABLE projects ADD COLUMN video_template TEXT NOT NULL DEFAULT '';
+    ALTER TABLE projects ADD COLUMN audio_template TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 
@@ -232,6 +295,14 @@ class Project:
     updated_at: str = ''
     places: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
+    # Where imported media go, inside the machine's media folder ('' for
+    # the default, see `media.DEFAULT_TEMPLATES`).
+    photo_template: str = ''
+    video_template: str = ''
+    audio_template: str = ''
+
+    def template(self, kind: str) -> str:
+        return getattr(self, f'{kind}_template', '')
 
     @property
     def period(self) -> str:
@@ -375,9 +446,52 @@ def safe_filename(name: str) -> str:
     return name or 'file'
 
 
+@dataclass
+class Media:
+    """A photo, video or sound of a project.
+
+    The file is `rel_path` inside the media folder of the machine (see
+    `Database.media_root`): it may be missing on a machine that did not
+    import it. `source_key` identifies the file on the memory card, so
+    that it is not imported twice. `captured_at` is the local time the
+    camera recorded ('YYYY-MM-DDTHH:MM:SS').
+    """
+
+    id: int | None
+    project_id: int
+    kind: str
+    rel_path: str
+    original_name: str
+    size: int
+    source_key: str
+    checksum: str = ''
+    captured_at: str = ''
+    imported_at: str = ''
+    camera: str = ''
+    lens: str = ''
+    width: int = 0
+    height: int = 0
+    duration: float = 0.0
+    latitude: float | None = None
+    longitude: float | None = None
+    caption: str = ''
+    place: str = ''
+    category: str = ''
+    rating: int = 0
+    uuid: str = ''
+    tags: list[str] = field(default_factory=list)
+    people: list[int] = field(default_factory=list)   # person ids
+
+    @property
+    def day(self) -> str:
+        """The ISO day it was taken ('' if unknown)."""
+        return self.captured_at[:10]
+
+
 def _columns(cls: type) -> list[str]:
-    """The table columns of a record class (all but `id` and `tags`)."""
-    return [f.name for f in fields(cls) if f.name not in ('id', 'tags')]
+    """The table columns of a record class (all but `id` and links)."""
+    return [f.name for f in fields(cls)
+            if f.name not in ('id', 'tags', 'people')]
 
 
 class Database:
@@ -444,7 +558,10 @@ class Database:
             end_date=row['end_date'], summary=row['summary'],
             root_dir=row['root_dir'], naming_template=row['naming_template'],
             cover_path=row['cover_path'], uuid=row['uuid'] or '',
-            updated_at=row['updated_at'], places=places, tags=tags)
+            updated_at=row['updated_at'], places=places, tags=tags,
+            photo_template=row['photo_template'],
+            video_template=row['video_template'],
+            audio_template=row['audio_template'])
 
     def _link_names(self, project_id: int, names: Iterable[str],
                     table: str, link_table: str, link_column: str) -> None:
@@ -474,20 +591,26 @@ class Database:
             project.updated_at = now_iso()
         values = (project.title.strip(), project.start_date, project.end_date,
                   project.summary, project.root_dir, project.naming_template,
-                  project.cover_path, project.uuid, project.updated_at)
+                  project.cover_path, project.uuid, project.updated_at,
+                  project.photo_template, project.video_template,
+                  project.audio_template)
         with self.conn:
             if project.id is None:
                 cursor = self.conn.execute(
                     'INSERT INTO projects (title, start_date, end_date, '
                     'summary, root_dir, naming_template, cover_path, uuid, '
-                    'updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', values)
+                    'updated_at, photo_template, video_template, '
+                    'audio_template) '
+                    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', values)
                 project.id = cursor.lastrowid
             else:
                 self.conn.execute(
                     'UPDATE projects SET title = ?, start_date = ?, '
                     'end_date = ?, summary = ?, root_dir = ?, '
                     'naming_template = ?, cover_path = ?, uuid = ?, '
-                    'updated_at = ? WHERE id = ?', values + (project.id,))
+                    'updated_at = ?, photo_template = ?, '
+                    'video_template = ?, audio_template = ? '
+                    'WHERE id = ?', values + (project.id,))
             self._link_names(project.id, project.places, 'places',
                              'project_places', 'place_id')
             self._link_names(project.id, project.tags, 'tags',
@@ -607,6 +730,53 @@ class Database:
                 'INSERT OR REPLACE INTO project_people '
                 '(project_id, person_id, role) VALUES (?, ?, ?)',
                 (project_id, person_id, role))
+
+    def save_person(self, person_id: int | None, name: str, role: str = '',
+                    contact: str = '', notes: str = '') -> int:
+        """Create (None) or update a person; returns the person's id."""
+        with self.conn:
+            if person_id is None:
+                cursor = self.conn.execute(
+                    'INSERT INTO people (name, role, contact, notes, uuid) '
+                    'VALUES (?, ?, ?, ?, ?)',
+                    (name.strip(), role, contact, notes, uuid4().hex))
+                return cursor.lastrowid
+            self.conn.execute(
+                'UPDATE people SET name = ?, role = ?, contact = ?, '
+                'notes = ? WHERE id = ?',
+                (name.strip(), role, contact, notes, person_id))
+            for row in self.conn.execute(
+                    'SELECT project_id FROM project_people '
+                    'WHERE person_id = ?', (person_id,)).fetchall():
+                self._touch(row['project_id'])
+        return person_id
+
+    def add_to_project(self, project_id: int, person_id: int,
+                       role: str = '') -> None:
+        """Link a person to a project (keeping a role already set)."""
+        with self.conn:
+            self.conn.execute(
+                'INSERT OR IGNORE INTO project_people '
+                '(project_id, person_id, role) VALUES (?, ?, ?)',
+                (project_id, person_id, role))
+            self.conn.execute(
+                'UPDATE project_people SET role = ? '
+                'WHERE project_id = ? AND person_id = ?',
+                (role, project_id, person_id))
+            self._touch(project_id)
+
+    def remove_from_project(self, project_id: int, person_id: int) -> None:
+        """Unlink a person from a project and from its media."""
+        with self.conn:
+            self.conn.execute(
+                'DELETE FROM project_people '
+                'WHERE project_id = ? AND person_id = ?',
+                (project_id, person_id))
+            self.conn.execute(
+                'DELETE FROM media_people WHERE person_id = ? AND media_id '
+                'IN (SELECT id FROM media WHERE project_id = ?)',
+                (person_id, project_id))
+            self._touch(project_id)
 
     def project_people(self, project_id: int) -> list[sqlite3.Row]:
         return self.conn.execute(
@@ -883,8 +1053,11 @@ class Database:
             'ORDER BY t.name COLLATE NOCASE', (project_id,))
         return [row['name'] for row in rows]
 
-    def clear_project_content(self, project_id: int) -> list[str]:
+    def clear_project_content(self, project_id: int,
+                              with_media: bool = False) -> list[str]:
         """Remove the agenda, budget, notes and files of a project.
+
+        `with_media` removes its media records too (never their files).
 
         Used when a backup replaces them. Returns the stored names of the
         files that were removed from the database; the caller deletes them
@@ -894,9 +1067,153 @@ class Database:
             'SELECT stored_name FROM files WHERE project_id = ?',
             (project_id,))]
         with self.conn:
-            for table in ('agenda', 'transactions', 'notes', 'files',
-                          'folders'):
+            tables = ['agenda', 'transactions', 'notes', 'files', 'folders']
+            if with_media:
+                tables.append('media')
+            for table in tables:
                 self.conn.execute(
                     f'DELETE FROM {table} WHERE project_id = ?',
                     (project_id,))
         return stored
+
+    # -- media ------------------------------------------------------------
+
+    def media_root(self, project_uuid: str) -> str:
+        """The folder of this machine that holds the project's media."""
+        row = self.conn.execute(
+            'SELECT path FROM media_roots WHERE project_uuid = ?',
+            (project_uuid,)).fetchone()
+        return row['path'] if row else ''
+
+    def set_media_root(self, project_uuid: str, path: str) -> None:
+        """Choose this machine's media folder for a project.
+
+        This is a setting of the machine: it does not modify the project.
+        """
+        with self.conn:
+            self.conn.execute(
+                'INSERT OR REPLACE INTO media_roots (project_uuid, path) '
+                'VALUES (?, ?)', (project_uuid, str(path)))
+
+    def set_media_templates(self, project_id: int, photo: str, video: str,
+                            audio: str) -> None:
+        with self.conn:
+            self.conn.execute(
+                'UPDATE projects SET photo_template = ?, video_template = ?, '
+                'audio_template = ? WHERE id = ?',
+                (photo, video, audio, project_id))
+            self._touch(project_id)
+
+    def _save_media_links(self, item: Media) -> None:
+        self.conn.execute('DELETE FROM media_tags WHERE media_id = ?',
+                          (item.id,))
+        item.tags = unique_names(item.tags)
+        self.conn.executemany(
+            'INSERT INTO media_tags (media_id, name) VALUES (?, ?)',
+            [(item.id, tag) for tag in item.tags])
+        self.conn.execute('DELETE FROM media_people WHERE media_id = ?',
+                          (item.id,))
+        item.people = list(dict.fromkeys(item.people))
+        self.conn.executemany(
+            'INSERT OR IGNORE INTO media_people (media_id, person_id) '
+            'VALUES (?, ?)', [(item.id, pid) for pid in item.people])
+
+    def save_media(self, items: Media | Iterable[Media],
+                   touch: bool = True) -> None:
+        """Save one or several media (with tags and people) at once."""
+        items = [items] if isinstance(items, Media) else list(items)
+        with self.conn:
+            for item in items:
+                if not item.imported_at:
+                    item.imported_at = now_iso()
+                self._save_record('media', item, touch=False)
+                self._save_media_links(item)
+            if touch:
+                for project_id in {item.project_id for item in items}:
+                    self._touch(project_id)
+
+    def forget_media(self, media_ids: Iterable[int]) -> None:
+        """Remove media from Carnet. Their files are never touched."""
+        ids = list(media_ids)
+        if not ids:
+            return
+        marks = ', '.join('?' * len(ids))
+        with self.conn:
+            projects = [row['project_id'] for row in self.conn.execute(
+                f'SELECT DISTINCT project_id FROM media WHERE id IN ({marks})',
+                ids)]
+            self.conn.execute(f'DELETE FROM media WHERE id IN ({marks})', ids)
+            for project_id in projects:
+                self._touch(project_id)
+
+    def media(self, project_id: int) -> list[Media]:
+        """The project's media, in the order they were taken."""
+        items = self._records(Media, 'media', project_id,
+                              "captured_at = '', captured_at, rel_path")
+        by_id = {item.id: item for item in items}
+        for row in self.conn.execute(
+                'SELECT t.media_id, t.name FROM media_tags t '
+                'JOIN media m ON m.id = t.media_id WHERE m.project_id = ? '
+                'ORDER BY t.name COLLATE NOCASE', (project_id,)):
+            by_id[row['media_id']].tags.append(row['name'])
+        for row in self.conn.execute(
+                'SELECT l.media_id, l.person_id FROM media_people l '
+                'JOIN media m ON m.id = l.media_id WHERE m.project_id = ?',
+                (project_id,)):
+            by_id[row['media_id']].people.append(row['person_id'])
+        return items
+
+    def imported_sources(self) -> dict[str, int]:
+        """Source key -> project id of every media already imported."""
+        rows = self.conn.execute('SELECT source_key, project_id FROM media')
+        return {row['source_key']: row['project_id'] for row in rows}
+
+    def media_tag_names(self, project_id: int) -> list[str]:
+        rows = self.conn.execute(
+            'SELECT DISTINCT t.name FROM media_tags t '
+            'JOIN media m ON m.id = t.media_id WHERE m.project_id = ? '
+            'ORDER BY t.name COLLATE NOCASE', (project_id,))
+        return [row['name'] for row in rows]
+
+    def media_place_names(self, project_id: int) -> list[str]:
+        rows = self.conn.execute(
+            "SELECT DISTINCT place FROM media WHERE project_id = ? "
+            "AND place != '' ORDER BY place COLLATE NOCASE", (project_id,))
+        return [row['place'] for row in rows]
+
+    def person_media_counts(self, project_id: int) -> dict[int, int]:
+        rows = self.conn.execute(
+            'SELECT l.person_id, count(*) AS n FROM media_people l '
+            'JOIN media m ON m.id = l.media_id WHERE m.project_id = ? '
+            'GROUP BY l.person_id', (project_id,))
+        return {row['person_id']: row['n'] for row in rows}
+
+    def media_paths(self, items: Iterable[Media]) -> dict[str, str]:
+        """This machine's own paths of media found outside the media folder
+        (media uuid -> absolute path)."""
+        uuids = [item.uuid for item in items]
+        found: dict[str, str] = {}
+        for start in range(0, len(uuids), 500):
+            chunk = uuids[start:start + 500]
+            marks = ', '.join('?' * len(chunk))
+            for row in self.conn.execute(
+                    f'SELECT media_uuid, path FROM media_paths '
+                    f'WHERE media_uuid IN ({marks})', chunk):
+                found[row['media_uuid']] = row['path']
+        return found
+
+    def set_media_paths(self, paths: dict[str, str]) -> None:
+        """Remember where media are on this machine (see `media_paths`)."""
+        with self.conn:
+            self.conn.executemany(
+                'INSERT OR REPLACE INTO media_paths (media_uuid, path) '
+                'VALUES (?, ?)', list(paths.items()))
+
+    def locate(self, item: Media, root: str,
+               paths: dict[str, str] | None = None) -> Path | None:
+        """Where a media file should be on this machine (None: unknown)."""
+        if paths and item.uuid in paths:
+            return Path(paths[item.uuid])
+        if not root:
+            return None
+        return Path(root) / item.rel_path

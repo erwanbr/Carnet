@@ -12,8 +12,12 @@ src/dashboard.py
 src/datepicker.py
 src/dates.py
 src/files_page.py
+src/import_dialog.py
 src/manager_window.py
+src/media.py
+src/media_page.py
 src/notes_page.py
+src/people_page.py
 src/places.py
 src/preferences.py
 src/project_dialog.py

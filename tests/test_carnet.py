@@ -411,4 +411,267 @@ ok([n.body_format for n in f.notes(rep.id) if n.id == nb.id] == ['markdown'] and
 backup.export_backup(f, zip_p2)
 h = Database(tmp / 'rich' / 'carnet.db'); backup.import_backup(h, zip_p2)
 ok(sorted(n.body_format for n in h.notes(h.find_project_by_uuid(rep.uuid).id)) == ['markdown', 'text', 'text', 'text'], 'body format survives a backup')
+
+# phase 3: media ----------------------------------------------------------
+from datetime import datetime
+from carnet import media as med
+from carnet.db import Media
+ok([med.kind_of(n) for n in ('A.NEF', 'b.jpg', 'c.MOV', 'd.wav', 'e.xmp', 'f.CR3')] == ['photo', 'photo', 'video', 'audio', None, 'photo'], 'media kinds by extension')
+ok(med.source_key('DSC_0001.NEF', 12) == med.source_key('dsc_0001.nef', 12) != med.source_key('DSC_0001.NEF', 13), 'source key: name (any case) and size')
+vals = {'captured': datetime(2026, 12, 2, 14, 5, 9), 'name': 'DSC_0042', 'ext': '.NEF', 'camera': 'NIKON Z 6/II', 'reportage_day': 5, 'project': 'Sahel', 'counter': 7}
+ok(med.render('rush/{date}/{name}{ext}', vals) == 'rush/2026-12-02/DSC_0042.NEF', 'template: rush/date/file')
+ok(med.render('{date:%Y/%m}/{camera}_{counter}{ext}', vals) == '2026/12/NIKON Z 6-II_0007.NEF', 'date formats make folders, values never do')
+ok(med.render('J{reportage_day}/{time}_{name}{ext}', vals) == 'J05/14-05-09_DSC_0042.NEF', 'day of the reportage and time')
+ok(med.render('{project}/.{name}{ext}', {**vals, 'project': '..'}) == 'DSC_0042.NEF', 'values cannot climb out of the media folder or hide files')
+for bad in ('', '/abs/{name}', '../{name}', '{nope}{name}', '{name', 'photos/fixed.jpg', '{name}{ext!r}', '{counter:zz}'):
+    try:
+        med.check_template(bad); ok(False, f'bad template accepted: {bad!r}')
+    except med.TemplateError:
+        pass
+ok(True, 'bad templates refused')
+for kind in ('photo', 'video', 'audio'):
+    med.check_template(med.default_template(kind))
+ok(True, 'default templates are valid')
+mroot = Path(tempfile.mkdtemp())
+(mroot / 'a').mkdir(); (mroot / 'a' / 'x.jpg').write_bytes(b'1')
+ok(med.unique_path(mroot, 'a/x.jpg', set()) == 'a/x_2.jpg' and med.unique_path(mroot, 'a/y.jpg', {'a/y.jpg'}) == 'a/y_2.jpg' and med.unique_path(mroot, 'a/z', set()) == 'a/z', 'unique paths')
+
+# verified copies never write to the source
+card = Path(tempfile.mkdtemp()) / 'card'
+(card / 'DCIM' / '100NZ_6').mkdir(parents=True)
+(card / '.Trashes').mkdir()
+(card / '.Trashes' / 'old.jpg').write_bytes(b'x')
+src_photo = card / 'DCIM' / '100NZ_6' / 'DSC_0001.JPG'
+def jpeg_exif(date_text, model, gps=None):
+    """A tiny JPEG whose EXIF block holds a model, a date and a position."""
+    entries0 = [(0x010F, 2, b'NIKON CORPORATION\0'), (0x0110, 2, model + b'\0'), (0x8769, 4, None)]
+    if gps:
+        entries0.append((0x8825, 4, None))
+    # layout: header(8) IFD0, then exif IFD, gps IFD, then data
+    def ifd_size(n): return 2 + 12 * n + 4
+    off_ifd0 = 8
+    off_exif = off_ifd0 + ifd_size(len(entries0))
+    exif_entries = [(0x9003, 2, date_text + b'\0'), (0xA434, 2, b'NIKKOR Z 24-70mm f/4 S\0')]
+    off_gps = off_exif + ifd_size(len(exif_entries))
+    gps_entries = []
+    if gps:
+        lat, lon = gps
+        def rat(v):
+            d = int(v); m = int((v - d) * 60); sec = round(((v - d) * 60 - m) * 60 * 100)
+            return struct.pack('>6I', d, 1, m, 1, sec, 100)
+        gps_entries = [(1, 2, b'N\0'), (2, 5, rat(lat)), (3, 2, b'E\0'), (4, 5, rat(lon))]
+    data_at = off_gps + (ifd_size(len(gps_entries)) if gps else 0)
+    blob = b''
+    def build(entries, special):
+        nonlocal blob, data_at
+        out = struct.pack('>H', len(entries))
+        for tag, kind, value in entries:
+            if tag in special:
+                out += struct.pack('>HHII', tag, 4, 1, special[tag])
+                continue
+            count = len(value) if kind == 2 else (len(value) // 8 if kind == 5 else 1)
+            if len(value) <= 4:
+                out += struct.pack('>HHI', tag, kind, count) + value.ljust(4, b'\0')
+            else:
+                out += struct.pack('>HHII', tag, kind, count, data_at + len(blob))
+                blob += value
+        return out + b'\0\0\0\0'
+    tiff = b'MM\x00*' + struct.pack('>I', off_ifd0)
+    tiff += build(entries0, {0x8769: off_exif, 0x8825: off_gps})
+    tiff += build(exif_entries, {})
+    if gps:
+        tiff += build(gps_entries, {})
+    tiff += blob
+    app1 = b'Exif\0\0' + tiff
+    sof = b'\xff\xc0' + struct.pack('>HBHHB', 11, 8, 3000, 4500, 1) + b'\x01\x11\x00'
+    return b'\xff\xd8' + b'\xff\xe1' + struct.pack('>H', len(app1) + 2) + app1 + sof + b'\xff\xda\x00\x02' + bytes(500) + b'\xff\xd9'
+src_photo.write_bytes(jpeg_exif(b'2026:12:02 09:15:00', b'NIKON Z 6', (13.512, 2.112)))
+meta = exif.read_metadata(src_photo)
+ok(meta['captured_at'] == '2026-12-02T09:15:00' and meta['camera'] == 'NIKON Z 6' and meta['lens'] == 'NIKKOR Z 24-70mm f/4 S', 'EXIF date, camera and lens')
+ok((meta['width'], meta['height']) == (4500, 3000) and abs(meta['latitude'] - 13.512) < 1e-3 and abs(meta['longitude'] - 2.112) < 1e-3, 'EXIF size and GPS position')
+ok(exif.read_metadata(tmpd / 'text.txt')['captured_at'] == '' and exif.read_metadata(tmpd / 'bad.jpg')['camera'] == '', 'no or broken EXIF: empty values')
+# a TIFF based RAW holding a big and a small JPEG preview
+big_jpeg = b'\xff\xd8' + b'B' * 5000 + b'\xff\xd9'
+small_jpeg = b'\xff\xd8' + b's' * 100 + b'\xff\xd9'
+raw = bytearray(b'II*\x00' + struct.pack('<I', 8))
+ifd0 = struct.pack('<H', 2) + struct.pack('<HHII', 0x0201, 4, 1, 0) + struct.pack('<HHII', 0x014A, 4, 1, 0) + struct.pack('<I', 0)
+raw += ifd0
+sub_at = len(raw)
+raw += struct.pack('<H', 2) + struct.pack('<HHII', 0x0201, 4, 1, 0) + struct.pack('<HHII', 0x0202, 4, 1, len(big_jpeg)) + struct.pack('<I', 0)
+small_at = len(raw); raw += small_jpeg
+big_at = len(raw); raw += big_jpeg
+struct.pack_into('<I', raw, 8 + 2 + 8, small_at)            # IFD0 JPEG offset (no length: ignored)
+struct.pack_into('<I', raw, 8 + 2 + 12 + 8, sub_at)         # SubIFDs
+struct.pack_into('<I', raw, sub_at + 2 + 8, big_at)
+(card / 'DCIM' / '100NZ_6' / 'DSC_0002.NEF').write_bytes(bytes(raw))
+ok(exif.raw_preview(card / 'DCIM' / '100NZ_6' / 'DSC_0002.NEF') == big_jpeg and exif.raw_preview(src_photo) is None, 'largest JPEG preview of a RAW file')
+(card / 'DCIM' / '100NZ_6' / 'DSC_0003.MOV').write_bytes(b'\0' * 3000)
+(card / 'DCIM' / '100NZ_6' / 'DSC_0003.XMP').write_bytes(b'<x/>')
+before = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in card.rglob('*') if p.is_file()}
+found_files = med.scan(card)
+ok(sorted(f.name for f in found_files) == ['DSC_0001.JPG', 'DSC_0002.NEF', 'DSC_0003.MOV'], 'scan: media only, hidden folders skipped')
+ok([f.captured_at for f in found_files if f.name == 'DSC_0001.JPG'] == ['2026-12-02T09:15:00'], 'scan dates photos from EXIF')
+dest_root = Path(tempfile.mkdtemp()) / 'Sahel'
+target = dest_root / 'Photos' / 'x.jpg'
+seen = []
+sum1 = med.copy_verified(src_photo, target, seen.append)
+ok(target.read_bytes() == src_photo.read_bytes() and sum1 == med.checksum(src_photo) and sum(seen) == 2 * src_photo.stat().st_size, 'verified copy: same content, each byte read twice')
+ok(target.stat().st_mtime_ns == src_photo.stat().st_mtime_ns and not list(target.parent.glob('.*.part')), 'copy keeps the date, no leftover part file')
+try:
+    med.copy_verified(src_photo, target); ok(False, 'existing target')
+except FileExistsError:
+    ok(not list(target.parent.glob('.*.part')), 'never overwrites a file, cleans up')
+real_checksum = med.checksum
+med.checksum = lambda *a, **k: 'blake2b:bad'
+try:
+    med.copy_verified(src_photo, dest_root / 'bad.jpg'); ok(False, 'verify')
+except med.VerifyError:
+    ok(not (dest_root / 'bad.jpg').exists() and not list(dest_root.glob('.*.part')), 'a copy that differs is refused and removed')
+med.checksum = real_checksum
+try:
+    med.copy_verified(src_photo, dest_root / 'c.jpg', cancelled=lambda: True); ok(False, 'cancel')
+except med.Cancelled:
+    ok(not (dest_root / 'c.jpg').exists(), 'cancelled copy leaves nothing')
+after = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in card.rglob('*') if p.is_file()}
+ok(before == after, 'nothing on the card was modified')
+
+# media in the database
+mdb = Database(tmp / 'media' / 'carnet.db')
+mp = mdb.save_project(Project(None, 'Sahel', '2026-11-28', '2026-12-08'))
+amadou = mdb.save_person(None, 'Amadou')
+mdb.add_to_project(mp.id, amadou, 'orpailleur')
+m1 = Media(None, mp.id, 'photo', 'Photos/2026-12-02/DSC_0001.JPG', 'DSC_0001.JPG', 100, med.source_key('DSC_0001.JPG', 100), 'blake2b:aa', '2026-12-02T09:15:00', camera='NIKON Z 6', tags=['mine', 'Mine', 'or'], people=[amadou, amadou])
+m2 = Media(None, mp.id, 'video', 'Videos/2026-12-01/DSC_0003.MOV', 'DSC_0003.MOV', 3000, med.source_key('DSC_0003.MOV', 3000), 'blake2b:bb', '2026-12-01T18:00:00', duration=65.2)
+mdb.save_media([m1, m2])
+got = mdb.media(mp.id)
+ok([g.original_name for g in got] == ['DSC_0003.MOV', 'DSC_0001.JPG'] and got[1].tags == ['mine', 'or'] and got[1].people == [amadou], 'media by date, tags and people deduplicated')
+ok(got[1].day == '2026-12-02' and set(mdb.imported_sources()) == {m1.source_key, m2.source_key}, 'day and imported sources')
+ok(mdb.person_media_counts(mp.id) == {amadou: 1} and mdb.media_tag_names(mp.id) == ['mine', 'or'], 'counts and tag names')
+stamp = mdb.get_project(mp.id).updated_at
+mdb.set_media_root(mp.uuid, '/mnt/nas/Sahel')
+ok(mdb.media_root(mp.uuid) == '/mnt/nas/Sahel' and mdb.get_project(mp.id).updated_at == stamp, 'media folder: a setting of the machine, the project is untouched')
+mdb.set_media_paths({m2.uuid: '/elsewhere/DSC_0003.MOV'})
+paths = mdb.media_paths(got)
+ok(mdb.locate(got[1], '/mnt/nas/Sahel', paths) == Path('/mnt/nas/Sahel/Photos/2026-12-02/DSC_0001.JPG') and mdb.locate(got[0], '/mnt/nas/Sahel', paths) == Path('/elsewhere/DSC_0003.MOV') and mdb.locate(got[1], '') is None, 'where a media is on this machine')
+mdb.remove_from_project(mp.id, amadou)
+ok(mdb.media(mp.id)[1].people == [] and mdb.project_people(mp.id) == [], 'removing a person from a project unlinks its media')
+mdb.add_to_project(mp.id, amadou, 'orpailleur'); m1.people = [amadou]; mdb.save_media(m1)
+mdb.set_media_templates(mp.id, 'rush/{date}/{name}{ext}', '', '')
+ok(mdb.get_project(mp.id).photo_template == 'rush/{date}/{name}{ext}', 'naming templates saved with the project')
+
+# the media folder is never exported; media metadata are
+zip_m = tmp / 'media.zip'
+backup.export_backup(mdb, zip_m)
+zm = json.loads(zipfile.ZipFile(zip_m).read('carnet.json'))
+pm = zm['projects'][0]
+ok('root_dir' not in pm and '/mnt/nas' not in json.dumps(zm) and pm['photo_template'] == 'rush/{date}/{name}{ext}', 'no machine path in the backup')
+ok(len(pm['media']) == 2 and pm['media'][1]['people'] == [mdb.list_people()[0]['uuid']] and not any(n.endswith('.JPG') for n in zipfile.ZipFile(zip_m).namelist()), 'media described, their files not included')
+other = Database(tmp / 'media2' / 'carnet.db')
+backup.import_backup(other, zip_m)
+op = other.find_project_by_uuid(mp.uuid)
+om = other.media(op.id)
+ok([(o.uuid, o.rel_path, o.tags, o.duration) for o in om] == [(o.uuid, o.rel_path, o.tags, o.duration) for o in mdb.media(mp.id)] and other.media_root(op.uuid) == '', 'media restored on another machine, without a media folder')
+ok([other.list_people()[0]['name']] == ['Amadou'] and om[1].people == [other.list_people()[0]['id']] and op.photo_template == 'rush/{date}/{name}{ext}', 'people links and templates restored')
+backup.import_backup(other, zip_p2)   # a v3 archive of another project: media untouched
+ok(len(other.media(op.id)) == 2, 'older archives keep the media')
+hostile_m = archive('hostile_media.zip', {'format': 'carnet-backup', 'version': 4, 'projects': [{'uuid': 'hm', 'title': 'HM', 'updated_at': 'x', 'root_dir': '/etc',
+    'media': [{'kind': 'photo', 'rel_path': '../../etc/passwd'}, {'kind': 'photo', 'rel_path': '/etc/passwd'}, {'kind': 'exe', 'rel_path': 'a'},
+              {'kind': 'photo', 'rel_path': 'ok.jpg', 'size': 'big', 'rating': 99, 'latitude': 'x', 'longitude': 2, 'captured_at': 'never', 'people': ['ghost']}]}]})
+backup.import_backup(other, hostile_m)
+hm = other.media(other.find_project_by_uuid('hm').id)
+ok([(h.rel_path, h.size, h.rating, h.latitude, h.captured_at, h.people) for h in hm] == [('ok.jpg', 0, 5, None, '', [])] and other.media_root('hm') == '/etc', 'hostile media entries sanitised (an old root_dir only fills an empty media folder)')
+
+# migration of the old root_dir into this machine's media folder
+old4 = tmp / 'v4.db'
+con = sqlite3.connect(old4)
+for script in dbm.MIGRATIONS[:4]:
+    con.executescript(script)
+con.execute("INSERT INTO projects (title, naming_template, root_dir, uuid, updated_at) VALUES ('old', 'x', '/media/disk/old', 'olduuid', 'z')")
+con.execute('PRAGMA user_version = 4'); con.commit(); con.close()
+ok(Database(old4).media_root('olduuid') == '/media/disk/old', 'migration: the old root_dir becomes the media folder of this machine')
+
+# finding media again (another disk, a NAS)
+nas = Path(tempfile.mkdtemp())
+(nas / 'Photos' / '2026-12-02').mkdir(parents=True)
+(nas / 'Photos' / '2026-12-02' / 'DSC_0001.JPG').write_bytes(b'p' * 100)
+(nas / 'tri').mkdir()
+(nas / 'tri' / 'DSC_0003.MOV').write_bytes(b'v' * 3000)
+in_place, found = med.find_media(mdb.media(mp.id), nas)
+ok(in_place == 1 and found == {m2.uuid: nas / 'tri' / 'DSC_0003.MOV'}, 'media found in place, or by name and size elsewhere')
+(nas / 'tri2').mkdir()
+(nas / 'tri2' / 'DSC_0003.MOV').write_bytes(b'w' * 3000)
+m2.checksum = med.checksum(nas / 'tri2' / 'DSC_0003.MOV')
+in_place, found = med.find_media([m2], nas)
+ok(found == {m2.uuid: nas / 'tri2' / 'DSC_0003.MOV'}, 'same name and size twice: the checksum decides')
+
+# a whole import, as the interface runs it
+import gi
+gi.require_version('Gtk', '4.0')
+from gi.repository import GLib
+from carnet import importer, thumbnails
+job_root = Path(tempfile.mkdtemp()) / 'Sahel'
+thumbs = Path(tempfile.mkdtemp())
+saved, results, progress = [], [], []
+loop = GLib.MainLoop()
+templates = {'photo': 'Photos/{date}/{name}{ext}', 'video': 'rush/{date}/{name}{ext}', 'audio': 'Sons/{date}/{name}{ext}'}
+def finished(result):
+    results.append(result); loop.quit()
+job = importer.ImportJob(found_files, job_root, templates, mp, thumbs, {}, progress.append, saved.append, finished)
+job.start(); GLib.timeout_add_seconds(60, loop.quit); loop.run()
+res = results[0]
+ok(res.imported == 3 and not res.errors and not res.cancelled, f'import: every file copied and checked ({res})')
+ok(sorted(m.rel_path for m in saved) == sorted(['Photos/2026-12-02/DSC_0001.JPG', f'Photos/{found_files[1].day}/DSC_0002.NEF', f'rush/{found_files[2].day}/DSC_0003.MOV']), 'files placed by the templates')
+ok(all((job_root / m.rel_path).read_bytes() == f.path.read_bytes() and m.checksum == med.checksum(f.path) for m in saved for f in found_files if f.name == m.original_name), 'copies identical to the card')
+ok([m.camera for m in saved if m.original_name == 'DSC_0001.JPG'] == ['NIKON Z 6'] and progress[-1].done_files == 3 and progress[-1].fraction == 1.0, 'metadata kept, progress complete')
+ok(all(thumbnails.thumbnail_file(thumbs, m.uuid) is None for m in saved), 'undecodable files: no thumbnail, no crash')
+gi.require_version('Gdk', '4.0')
+from gi.repository import Gdk
+png = Path(tempfile.mkdtemp()) / 'real.png'
+Gdk.MemoryTexture.new(800, 600, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(bytes(range(256)) * (800 * 600 * 3 // 256)), 800 * 3).save_to_png(str(png))
+made = thumbnails.make_thumbnail(png, 'photo', thumbs, 'real')
+ok(made is not None and made == thumbnails.thumbnail_file(thumbs, 'real') and Gdk.Texture.new_from_filename(str(made)).get_width() == thumbnails.THUMB_SIDE, 'thumbnail of a real image, downscaled')
+ok(before == {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in card.rglob('*') if p.is_file()}, 'the card is untouched after an import')
+results.clear(); saved.clear()
+job = importer.ImportJob(found_files[:1], job_root, templates, mp, thumbs, {}, lambda p: None, saved.append, finished)
+job.start(); loop = GLib.MainLoop(); GLib.timeout_add_seconds(60, loop.quit); loop.run()
+ok(results[0].already_there == 1 and saved[0].rel_path == 'Photos/2026-12-02/DSC_0001.JPG' and not (job_root / 'Photos/2026-12-02/DSC_0001_2.JPG').exists(), 'a file already at its place is recognised, not copied twice')
+
+# dates come from the files, never from the day of the import
+os.environ['TZ'] = 'Europe/Paris'; time.tzset()
+rec = Path(tempfile.mkdtemp()) / 'H6'
+(rec / 'STEREO' / 'FOLDER01').mkdir(parents=True)
+def bwf(day, clock, recorder):
+    bext = bytearray(602)
+    bext[256:256 + len(recorder)] = recorder
+    bext[320:330] = day; bext[330:338] = clock
+    fmt = struct.pack('<HHIIHH', 1, 2, 48000, 192000, 4, 16)
+    body = b'WAVE' + b'fmt ' + struct.pack('<I', len(fmt)) + fmt + b'bext' + struct.pack('<I', len(bext)) + bytes(bext) + b'data' + struct.pack('<I', 8) + bytes(8)
+    return b'RIFF' + struct.pack('<I', len(body)) + body
+wav = rec / 'STEREO' / 'FOLDER01' / 'ZOOM0001.WAV'
+wav.write_bytes(bwf(b'2026-11-30', b'07:12:00', b'ZOOM H6'))
+plain = rec / 'STEREO' / 'FOLDER01' / 'ZOOM0002.WAV'
+plain.write_bytes(bwf(b'', b'', b''))
+yesterday = time.mktime((2026, 12, 1, 18, 30, 0, 0, 0, -1))
+os.utime(plain, (yesterday, yesterday))
+ok(med.wav_info(wav) == {'captured_at': '2026-11-30T07:12:00', 'camera': 'ZOOM H6'} and med.wav_info(plain)['captured_at'] == '' and med.wav_info(src_photo)['captured_at'] == '', 'recording time and recorder of a broadcast WAV')
+ok(med.looks_like_card(rec) and med.looks_like_card(card) and not med.looks_like_card(Path(tempfile.mkdtemp())), 'cards: cameras (DCIM) and sound recorders')
+end = datetime(2026, 11, 30, 7, 11, 0)
+ok(med.recording_time('2026-11-30T06:10:00+00:00', end, 60) == '2026-11-30T07:10:00', 'video date in UTC: shown in local time')
+ok(med.recording_time('2026-11-30T07:10:00+00:00', end, 60) == '2026-11-30T07:10:00', 'camera wrote its local time as UTC: the card date decides')
+ok(med.recording_time('2026-11-30T07:10:00', end, 60) == '2026-11-30T07:10:00' and med.recording_time('1904-01-01T00:00:00+00:00', end, 60) == '' and med.recording_time('junk', end, 0) == '', 'dates without zone, unset clocks, junk')
+ok(med.recording_time('2026-11-30T12:10:00+00:00', end, 60) == '2026-11-30T07:10:00', 'camera on New York time, computer on Paris time: the camera clock wins, like the photos')
+ok(med.recording_time('2026-11-30T05:40:00+00:00', datetime(2026, 11, 30, 11, 11, 0), 60) == '2026-11-30T11:10:00', 'half-hour time zones (India)')
+ok(med.recording_time('2026-11-30T06:10:00+00:00', datetime(1980, 1, 1), 60) == '2026-11-30T07:10:00', 'card date unusable: this computer time zone')
+clip = rec / 'CLIP0001.MOV'; clip.write_bytes(b'\0' * 100)
+os.utime(clip, (time.mktime((2026, 11, 30, 7, 11, 0, 0, 0, -1)),) * 2)
+infos = {'CLIP0001.MOV': {'duration': 60, 'width': 1920, 'height': 1080, 'recorded': '2026-11-30T06:10:00+00:00'}}
+got = {f.name: (f.captured_at, f.meta.get('camera', ''), f.meta.get('duration', 0)) for f in med.scan(rec, read_info=lambda p: infos.get(p.name, {'duration': 3.5}))}
+ok(got == {'ZOOM0001.WAV': ('2026-11-30T07:12:00', 'ZOOM H6', 3.5), 'ZOOM0002.WAV': ('2026-12-01T18:30:00', '', 3.5), 'CLIP0001.MOV': ('2026-11-30T07:10:00', '', 60)}, f'scan dates every file as recorded ({got})')
+ok(all(not v[0].startswith(date.today().isoformat()) for v in got.values()), 'never the day of the import')
+ok(med.categories_for(['photo'])[:4] == ['portrait', 'illustration', 'street', 'reportage'] and med.categories_for(['audio'])[:2] == ['recording', 'ambience'] and 'interview' in med.categories_for(['video']) and set(med.categories_for(['photo', 'audio'])) == set(med.KIND_CATEGORIES['photo']) | set(med.KIND_CATEGORIES['audio']), 'kinds of shots for each kind of media')
+ok(med.category_label('recording') == 'Field Recording' and med.category_label('unknown') == 'unknown', 'shot labels')
+results.clear(); saved.clear()
+job = importer.ImportJob(med.scan(rec, read_info=lambda p: infos.get(p.name, {'duration': 3.5})), job_root, templates, mp, thumbs, {}, lambda p: None, saved.append, finished)
+job.start(); loop = GLib.MainLoop(); GLib.timeout_add_seconds(60, loop.quit); loop.run()
+ok(sorted((m.rel_path, m.captured_at, m.camera) for m in saved) == [('Sons/2026-11-30/ZOOM0001.WAV', '2026-11-30T07:12:00', 'ZOOM H6'), ('Sons/2026-12-01/ZOOM0002.WAV', '2026-12-01T18:30:00', ''), ('rush/2026-11-30/CLIP0001.MOV', '2026-11-30T07:10:00', '')], 'imported the next day: folders and dates are those of the recordings')
 print('ALL OK')

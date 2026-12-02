@@ -8,19 +8,17 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
-from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk
+from gi.repository import Adw, Gdk, GLib, Gtk
 
-from . import exif
+from . import images
 from .db import Database
 
 # One icon for every project without a cover (a pen on paper). Changing
 # this single constant restyles the placeholder everywhere.
 PLACEHOLDER_ICON = 'document-edit-symbolic'
 MAX_SIDE = 960   # covers are stored downscaled: they are only thumbnails
-JPEG_QUALITY = '85'   # about 100-200 KB for a 960 px photo
 
 
 def import_cover(db: Database, source: str | Path) -> str:
@@ -31,89 +29,9 @@ def import_cover(db: Database, source: str | Path) -> str:
     if the file is not an image that can be read, and OSError if the
     copy cannot be written.
     """
-    source = str(source)
-    try:
-        pixbuf = _load_with_pixbuf(source)
-    except GLib.Error:
-        # GdkPixbuf decodes through glycin, which runs its decoders in a
-        # sandbox that may be unavailable (as under `flatpak build`).
-        # GTK reads JPEG, PNG and TIFF on its own.
-        pixbuf = _load_with_gtk(source)
-    return _save(db, pixbuf)
-
-
-def _load_with_pixbuf(source: str) -> GdkPixbuf.Pixbuf:
-    info = GdkPixbuf.Pixbuf.get_file_info(source)
-    if info is None or info[0] is None:
-        raise GLib.Error('unsupported image format')
-    _format, width, height = info
-    if max(width, height) > MAX_SIDE:
-        pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
-            source, MAX_SIDE, MAX_SIDE, True)
-    else:
-        pixbuf = GdkPixbuf.Pixbuf.new_from_file(source)
-    # Cameras store the rotation in the EXIF data rather than the pixels.
-    return pixbuf.apply_embedded_orientation() or pixbuf
-
-
-def _load_with_gtk(source: str) -> GdkPixbuf.Pixbuf:
-    texture = Gdk.Texture.new_from_filename(source)
-    has_alpha = re.search(r'A\d', texture.get_format().value_name) is not None
-    downloader = Gdk.TextureDownloader.new(texture)
-    downloader.set_format(Gdk.MemoryFormat.R8G8B8A8 if has_alpha
-                          else Gdk.MemoryFormat.R8G8B8)
-    data, stride = downloader.download_bytes()
-    pixbuf = GdkPixbuf.Pixbuf.new_from_bytes(
-        data, GdkPixbuf.Colorspace.RGB, has_alpha, 8,
-        texture.get_width(), texture.get_height(), stride)
-    width, height = pixbuf.get_width(), pixbuf.get_height()
-    if max(width, height) > MAX_SIDE:
-        ratio = MAX_SIDE / max(width, height)
-        pixbuf = pixbuf.scale_simple(
-            max(1, round(width * ratio)), max(1, round(height * ratio)),
-            GdkPixbuf.InterpType.BILINEAR)
-    return _orient(pixbuf, exif.orientation(source))
-
-
-def _orient(pixbuf: GdkPixbuf.Pixbuf, orientation: int) -> GdkPixbuf.Pixbuf:
-    """Apply an EXIF orientation, as GdkPixbuf does for its own loads."""
-    rotation = GdkPixbuf.PixbufRotation
-    if orientation in (5, 6, 7):
-        pixbuf = pixbuf.rotate_simple(rotation.CLOCKWISE)
-    elif orientation == 8:
-        pixbuf = pixbuf.rotate_simple(rotation.COUNTERCLOCKWISE)
-    elif orientation == 3:
-        pixbuf = pixbuf.rotate_simple(rotation.UPSIDEDOWN)
-    if orientation in (2, 5):
-        pixbuf = pixbuf.flip(True)
-    elif orientation in (4, 7):
-        pixbuf = pixbuf.flip(False)
-    return pixbuf
-
-
-def _save(db: Database, pixbuf: GdkPixbuf.Pixbuf) -> str:
-    """Write the cover as JPEG, or as PNG when it has transparency.
-
-    GdkPixbuf's JPEG encoder also goes through glycin; when it fails, the
-    cover is written as PNG by GTK instead (larger, but always works).
-    """
-    if not pixbuf.get_has_alpha():
-        target = db.new_cover_path('.jpg')
-        try:
-            pixbuf.savev(str(target), 'jpeg', ['quality'], [JPEG_QUALITY])
-            return str(target)
-        except GLib.Error:
-            target.unlink(missing_ok=True)
-    target = db.new_cover_path('.png')
-    texture = Gdk.MemoryTexture.new(
-        pixbuf.get_width(), pixbuf.get_height(),
-        Gdk.MemoryFormat.R8G8B8A8 if pixbuf.get_has_alpha()
-        else Gdk.MemoryFormat.R8G8B8,
-        pixbuf.read_pixel_bytes(), pixbuf.get_rowstride())
-    if not texture.save_to_png(str(target)):
-        target.unlink(missing_ok=True)
-        raise OSError(f'cannot write {target}')
-    return str(target)
+    pixbuf = images.load_scaled(str(source), MAX_SIDE)
+    target = db.new_cover_path('')
+    return str(images.save_image(pixbuf, target))
 
 
 def load_texture(path: str | Path | None) -> Gdk.Texture | None:
