@@ -111,7 +111,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
     def _build_header(self) -> Adw.HeaderBar:
         header = Adw.HeaderBar()
 
-        new_button = Gtk.Button(label=_('New Project'),
+        new_button = Gtk.Button(label=_('New Reportage'),
                                 css_classes=['suggested-action'])
         new_button.connect('clicked', lambda _btn: self.on_new_project())
         header.pack_start(new_button)
@@ -324,24 +324,36 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         self._tiles.append((card, cover))
         return card
 
-    def _make_row(self, project: Project, today: date) -> Adw.ActionRow:
-        period = format_period(project.start_date, project.end_date)
-        subtitle = ' · '.join(
-            t for t in (period, project.summary.strip()) if t)
-        row = Adw.ActionRow(title=project.title, subtitle=subtitle,
-                            use_markup=False, title_lines=1,
-                            subtitle_lines=1, activatable=True,
-                            css_classes=['project-row'])
-        row.set_name(f'project-{project.id}')
+    def _make_row(self, project: Project, today: date) -> Gtk.ListBoxRow:
+        """Avatar, title with its status, dates; places and tags right."""
+        content = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6,
+                          margin_start=12, margin_end=6)
 
-        avatar = Adw.Avatar(size=36)
+        avatar = Adw.Avatar(size=36, valign=Gtk.Align.CENTER)
         set_avatar_cover(avatar, project.cover_path)
-        row.add_prefix(avatar)
+        content.append(avatar)
 
+        # Title, then the status right after it on the same line.
+        title_line = Gtk.Box(spacing=10)
+        title_line.append(Gtk.Label(
+            label=project.title, xalign=0, ellipsize=Pango.EllipsizeMode.END,
+            css_classes=['project-title']))
         badge = self._status_badge(project.status(today))
         if badge is not None:
             badge.set_valign(Gtk.Align.CENTER)
-            row.add_suffix(badge)
+            title_line.append(badge)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                       hexpand=True, valign=Gtk.Align.CENTER)
+        text.append(title_line)
+        period = format_period(project.start_date, project.end_date)
+        subtitle = ' · '.join(
+            t for t in (period, project.summary.strip()) if t)
+        if subtitle:
+            text.append(Gtk.Label(
+                label=subtitle, xalign=0, ellipsize=Pango.EllipsizeMode.END,
+                css_classes=['caption', 'dim-label']))
+        content.append(text)
+
         # Places above tags, small and right-aligned, to keep rows short.
         if project.places or project.tags:
             labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
@@ -354,9 +366,13 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
                 tags = self._tags_box(project)
                 tags.set_halign(Gtk.Align.END)
                 labels.append(tags)
-            row.add_suffix(labels)
-        row.add_suffix(self._options_button(
+            content.append(labels)
+        content.append(self._options_button(
             project, css_classes=['flat'], valign=Gtk.Align.CENTER))
+
+        row = Gtk.ListBoxRow(child=content, activatable=True,
+                             css_classes=['project-row'])
+        row.set_name(f'project-{project.id}')
         return row
 
     @staticmethod

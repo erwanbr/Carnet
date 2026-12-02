@@ -223,4 +223,27 @@ ok(search.split_terms('#"human ') == ([], '#"human ') and search.split_terms('#"
 ok(search.split_terms('# @ x ') == (['x'], ''), 'empty terms dropped')
 ok(search.term_for('place', 'Middle "East"') == '@"Middle East"' and S(search.term_for('tag', 'Human rights')), 'exact term for a tag or place')
 ok(search.describe_term('@"Middle East"') == ('place', 'Middle East') and search.describe_term('#"a b"') == ('tag', '#a b') and search.describe_term('"x y"') == ('text', 'x y'), 'term labels')
+# French catalogue: world regions are translated
+import gettext, os, shutil, subprocess
+if shutil.which('msgfmt'):
+    po = Path(__file__).resolve().parent.parent / 'po' / 'fr.po'
+    localedir = Path(tempfile.mkdtemp())
+    (localedir / 'fr' / 'LC_MESSAGES').mkdir(parents=True)
+    subprocess.run(['msgfmt', '--check', '-o', str(localedir / 'fr' / 'LC_MESSAGES' / 'carnet.mo'), str(po)], check=True)
+    saved = os.environ.get('LANGUAGE'), gettext.textdomain()
+    os.environ['LANGUAGE'] = 'fr'
+    gettext.bindtextdomain('carnet', str(localedir))
+    gettext.textdomain('carnet')
+    places.world_places.cache_clear()
+    fr_places = places.world_places()
+    ok(all(n in fr_places for n in ('Moyen-Orient', 'Afrique de l’Ouest', 'Corne de l’Afrique', 'Sahel')) and 'Middle East' not in fr_places, 'world regions translated in French')
+    ok(not any(',' in n for n in fr_places), 'no comma in French place names either')
+    if saved[0] is None:
+        del os.environ['LANGUAGE']
+    else:
+        os.environ['LANGUAGE'] = saved[0]
+    gettext.textdomain(saved[1])
+    places.world_places.cache_clear()
+else:
+    print('SKIP French catalogue (msgfmt not installed)')
 print('ALL OK')

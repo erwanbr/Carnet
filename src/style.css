@@ -8,8 +8,9 @@
 }
 
 /* Project title in list rows, as large as on the tiles. */
-row.project-row label.title {
+row.project-row label.project-title {
   font-weight: 800;
+  font-size: 1.1em;
 }
 
 /* Places on tiles and rows: quiet until hovered, like the tags. */
@@ -85,10 +86,6 @@ button.search-chip:hover .chip-close {
 }
 
 /* List view: compact rows, with small places and tags on the right. */
-row.project-row label.title {
-  font-size: 1.1em;
-}
-
 row.project-row .compact button.place-button,
 row.project-row .compact button.tag-button {
   min-height: 0;

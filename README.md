@@ -1,6 +1,6 @@
 # Carnet
 
-A photojournalism fieldwork management app.
+A fieldwork management app for photojournalists and videographers on the go!
 
 ## Command line
 

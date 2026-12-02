@@ -30,6 +30,7 @@ def N_(message: str) -> str:  # noqa: N802
     return message
 
 
+# Translators: names of world regions, offered when typing a place.
 MACRO_REGIONS = (
     # Continents and large areas
     N_('Africa'), N_('Antarctica'), N_('Asia'), N_('Europe'),

@@ -1,0 +1,637 @@
+# French translation of Carnet.
+# Copyright 2026 Erwan Briand
+# This file is distributed under the same license as the carnet package
+# (GPL-3.0-or-later).
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: carnet\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-02 04:24+0100\n"
+"PO-Revision-Date: 2026-12-02 04:24+0100\n"
+"Last-Translator: Automatically generated\n"
+"Language-Team: none\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: data/io.github.erwanbr.Carnet.desktop.in:2
+#: data/io.github.erwanbr.Carnet.metainfo.xml.in:7 src/manager_window.py:83
+#: src/window.ui:6
+msgid "Carnet"
+msgstr ""
+
+#: data/io.github.erwanbr.Carnet.desktop.in:8
+msgid "GTK;"
+msgstr ""
+
+#: data/io.github.erwanbr.Carnet.metainfo.xml.in:8
+msgid "Photojournalism field notebook"
+msgstr ""
+
+#: data/io.github.erwanbr.Carnet.metainfo.xml.in:10
+msgid ""
+"Carnet helps photojournalists and video reporters organize their field work: "
+"manage reportages, import the day's photos and videos from a memory card, "
+"annotate them and save them to disk following their own naming convention."
+msgstr ""
+
+#: data/io.github.erwanbr.Carnet.metainfo.xml.in:14
+msgid "Erwan Briand"
+msgstr ""
+
+#: data/io.github.erwanbr.Carnet.metainfo.xml.in:38
+msgid "The project manager"
+msgstr ""
+
+#: data/io.github.erwanbr.Carnet.gschema.xml:7
+msgid "Tile size"
+msgstr ""
+
+#: data/io.github.erwanbr.Carnet.gschema.xml:8
+msgid "Width in pixels of the project tiles in the project manager."
+msgstr ""
+
+#: data/io.github.erwanbr.Carnet.gschema.xml:12
+msgid "List view"
+msgstr ""
+
+#: data/io.github.erwanbr.Carnet.gschema.xml:13
+msgid "Whether the project manager shows a list instead of tiles."
+msgstr ""
+
+#: src/application.py:53
+msgid "Open the project with this id"
+msgstr ""
+
+#: src/application.py:53
+msgid "ID"
+msgstr ""
+
+#. Translators: Replace "translator-credits" with your
+#. name/username, and optionally an email or URL.
+#: src/application.py:149
+msgid "translator-credits"
+msgstr ""
+
+#: src/cli.py:63
+#, python-format
+msgid "ambiguous project reference: %s"
+msgstr ""
+
+#: src/cli.py:64
+#, python-format
+msgid "no such project: %s"
+msgstr ""
+
+#: src/cli.py:97
+#, python-format
+msgid "%d project(s) exported"
+msgstr ""
+
+#: src/cli.py:105
+#, python-format
+msgid "created: %(created)d, updated: %(updated)d, unchanged: %(skipped)d"
+msgstr ""
+
+#: src/cli.py:114
+#, python-format
+msgid "database file (default: %s)"
+msgstr ""
+
+#: src/cli.py:118
+msgid ""
+"Carnet command line, for automation. Run without a command to start the "
+"graphical application."
+msgstr ""
+
+#: src/cli.py:123
+msgid "list the projects"
+msgstr ""
+
+#: src/cli.py:125
+msgid "only projects with this status"
+msgstr ""
+
+#: src/cli.py:127
+msgid "machine readable output"
+msgstr ""
+
+#: src/cli.py:131
+msgid "show one project as JSON"
+msgstr ""
+
+#: src/cli.py:132
+msgid "project id or uuid (prefix)"
+msgstr ""
+
+#: src/cli.py:136
+msgid "write a backup archive"
+msgstr ""
+
+#: src/cli.py:138
+msgid "archive to write (default: carnet-backup-DATE.zip)"
+msgstr ""
+
+#: src/cli.py:141
+msgid "export only this project (repeatable)"
+msgstr ""
+
+#: src/cli.py:145
+msgid "merge a backup archive"
+msgstr ""
+
+#: src/cli.py:146
+msgid "archive to import"
+msgstr ""
+
+#: src/cli.py:148
+msgid "replace projects even if the archive is older"
+msgstr ""
+
+#: src/datepicker.py:34
+msgid "Today"
+msgstr ""
+
+#: src/datepicker.py:36
+msgid "Clear"
+msgstr ""
+
+#: src/datepicker.py:48 src/datepicker.py:69
+msgid "Not set"
+msgstr ""
+
+#. Translators: strftime format of a day; %-d is the day without a
+#. leading zero, %b the abbreviated month name, %Y the year.
+#: src/dates.py:31
+msgid "%-d %b %Y"
+msgstr ""
+
+#: src/dates.py:31
+msgid "%-d %b"
+msgstr ""
+
+#: src/manager_window.py:114 src/manager_window.py:256
+#: src/manager_window.py:266
+msgid "New Reportage"
+msgstr ""
+
+#: src/manager_window.py:120
+msgid "Export a Backup…"
+msgstr ""
+
+#: src/manager_window.py:123
+msgid "Import a Backup…"
+msgstr ""
+
+#: src/manager_window.py:126 src/window.ui:78
+msgid "_Keyboard Shortcuts"
+msgstr ""
+
+#: src/manager_window.py:127 src/window.ui:82
+msgid "_About Carnet"
+msgstr ""
+
+#: src/manager_window.py:130 src/window.ui:27
+msgid "Main Menu"
+msgstr ""
+
+#: src/manager_window.py:133
+msgid "Grid View"
+msgstr ""
+
+#: src/manager_window.py:135
+msgid "List View"
+msgstr ""
+
+#: src/manager_window.py:150
+msgid "Tile Size"
+msgstr ""
+
+#: src/manager_window.py:160
+msgid "Search projects, tags, places, years…"
+msgstr ""
+
+#: src/manager_window.py:161
+msgid ""
+"Tip: #tag searches tags only, @place places only. Click a term to remove it."
+msgstr ""
+
+#: src/manager_window.py:170
+msgid ""
+"Carnet — A fieldwork management app for photojournalists and videographers "
+"on the go!"
+msgstr ""
+
+#: src/manager_window.py:193
+msgid "No Results"
+msgstr ""
+
+#: src/manager_window.py:194
+msgid "No project matches this search."
+msgstr ""
+
+#: src/manager_window.py:267
+msgid "Start a new project"
+msgstr ""
+
+#: src/manager_window.py:388
+msgid "Search for this tag"
+msgstr ""
+
+#: src/manager_window.py:404
+msgid "Search for this place"
+msgstr ""
+
+#: src/manager_window.py:419
+msgid "_Edit…"
+msgstr ""
+
+#: src/manager_window.py:420
+msgid "E_xport…"
+msgstr ""
+
+#: src/manager_window.py:423
+msgid "_Delete…"
+msgstr ""
+
+#: src/manager_window.py:427
+msgid "Project Options"
+msgstr ""
+
+#: src/manager_window.py:516
+#, python-format
+msgid "Delete “%s”?"
+msgstr ""
+
+#: src/manager_window.py:517
+msgid ""
+"The project, its notes and its metadata will be removed from Carnet. Photos "
+"and videos already saved on your disk are not touched."
+msgstr ""
+
+#: src/manager_window.py:520 src/project_dialog.py:90
+msgid "Cancel"
+msgstr ""
+
+#: src/manager_window.py:521
+msgid "Delete"
+msgstr ""
+
+#: src/manager_window.py:535
+msgid "Project deleted"
+msgstr ""
+
+#: src/manager_window.py:553
+msgid "Export a Backup"
+msgstr ""
+
+#: src/manager_window.py:565
+msgid "Backup failed: this location is not supported"
+msgstr ""
+
+#: src/manager_window.py:570
+#, python-format
+msgid "Backup failed: %s"
+msgstr ""
+
+#: src/manager_window.py:572
+msgid "Backup saved"
+msgstr ""
+
+#: src/manager_window.py:575
+msgid "Carnet backups"
+msgstr ""
+
+#: src/manager_window.py:578
+msgid "Import a Backup"
+msgstr ""
+
+#: src/manager_window.py:589
+msgid "Import failed: this location is not supported"
+msgstr ""
+
+#: src/manager_window.py:595
+#, python-format
+msgid "Import failed: %s"
+msgstr ""
+
+#: src/manager_window.py:600
+#, python-format
+msgid "Imported: %(created)d new, %(updated)d updated, %(skipped)d unchanged"
+msgstr ""
+
+#: src/places.py:36
+msgid "Africa"
+msgstr "Afrique"
+
+#: src/places.py:36
+msgid "Antarctica"
+msgstr "Antarctique"
+
+#: src/places.py:36
+msgid "Asia"
+msgstr "Asie"
+
+#: src/places.py:36
+msgid "Europe"
+msgstr "Europe"
+
+#: src/places.py:37
+msgid "North America"
+msgstr "Amérique du Nord"
+
+#: src/places.py:37
+msgid "Central America"
+msgstr "Amérique centrale"
+
+#: src/places.py:37
+msgid "South America"
+msgstr "Amérique du Sud"
+
+#: src/places.py:38
+msgid "Oceania"
+msgstr "Océanie"
+
+#: src/places.py:38
+msgid "Caribbean"
+msgstr "Caraïbes"
+
+#: src/places.py:38
+msgid "Latin America"
+msgstr "Amérique latine"
+
+#: src/places.py:38
+msgid "Arctic"
+msgstr "Arctique"
+
+#: src/places.py:40
+msgid "Northern Africa"
+msgstr "Afrique du Nord"
+
+#: src/places.py:40
+msgid "Western Africa"
+msgstr "Afrique de l’Ouest"
+
+#: src/places.py:40
+msgid "Middle Africa"
+msgstr "Afrique centrale"
+
+#: src/places.py:41
+msgid "Eastern Africa"
+msgstr "Afrique de l’Est"
+
+#: src/places.py:41
+msgid "Southern Africa"
+msgstr "Afrique australe"
+
+#: src/places.py:41
+msgid "Central Asia"
+msgstr "Asie centrale"
+
+#: src/places.py:42
+msgid "Eastern Asia"
+msgstr "Asie de l’Est"
+
+#: src/places.py:42
+msgid "South-eastern Asia"
+msgstr "Asie du Sud-Est"
+
+#: src/places.py:42
+msgid "Southern Asia"
+msgstr "Asie du Sud"
+
+#: src/places.py:43
+msgid "Western Asia"
+msgstr "Asie de l’Ouest"
+
+#: src/places.py:43
+msgid "Eastern Europe"
+msgstr "Europe de l’Est"
+
+#: src/places.py:43
+msgid "Northern Europe"
+msgstr "Europe du Nord"
+
+#: src/places.py:44
+msgid "Southern Europe"
+msgstr "Europe du Sud"
+
+#: src/places.py:44
+msgid "Western Europe"
+msgstr "Europe de l’Ouest"
+
+#: src/places.py:44
+msgid "Melanesia"
+msgstr "Mélanésie"
+
+#: src/places.py:45
+msgid "Micronesia"
+msgstr "Micronésie"
+
+#: src/places.py:45
+msgid "Polynesia"
+msgstr "Polynésie"
+
+#: src/places.py:45
+msgid "Australia and New Zealand"
+msgstr "Australie et Nouvelle-Zélande"
+
+#: src/places.py:47
+msgid "Middle East"
+msgstr "Moyen-Orient"
+
+#: src/places.py:47
+msgid "Maghreb"
+msgstr "Maghreb"
+
+#: src/places.py:47
+msgid "Sahel"
+msgstr "Sahel"
+
+#: src/places.py:47
+msgid "Sahara"
+msgstr "Sahara"
+
+#: src/places.py:48
+msgid "Horn of Africa"
+msgstr "Corne de l’Afrique"
+
+#: src/places.py:48
+msgid "Great Lakes Region"
+msgstr "Région des Grands Lacs"
+
+#: src/places.py:48
+msgid "Levant"
+msgstr "Levant"
+
+#: src/places.py:49
+msgid "Gulf States"
+msgstr "Pays du Golfe"
+
+#: src/places.py:49
+msgid "Caucasus"
+msgstr "Caucase"
+
+#: src/places.py:49
+msgid "Balkans"
+msgstr "Balkans"
+
+#: src/places.py:50
+msgid "Baltic States"
+msgstr "Pays baltes"
+
+#: src/places.py:50
+msgid "Scandinavia"
+msgstr "Scandinavie"
+
+#: src/places.py:50
+msgid "Central Europe"
+msgstr "Europe centrale"
+
+#: src/places.py:51
+msgid "Indian Subcontinent"
+msgstr "Sous-continent indien"
+
+#: src/places.py:51
+msgid "Indochina"
+msgstr "Indochine"
+
+#: src/places.py:51
+msgid "Amazon Basin"
+msgstr "Bassin amazonien"
+
+#: src/project_dialog.py:42
+msgid "Edit Project"
+msgstr ""
+
+#: src/project_dialog.py:42
+msgid "New Project"
+msgstr ""
+
+#: src/project_dialog.py:52
+msgid "Choose Cover Image…"
+msgstr ""
+
+#: src/project_dialog.py:54
+msgid "Remove"
+msgstr ""
+
+#: src/project_dialog.py:61
+msgid "Title"
+msgstr ""
+
+#: src/project_dialog.py:62
+msgid "Field work start"
+msgstr ""
+
+#: src/project_dialog.py:63
+msgid "Field work end"
+msgstr ""
+
+#: src/project_dialog.py:65
+msgid "Places (comma separated)"
+msgstr ""
+
+#: src/project_dialog.py:68
+msgid "Tags (comma separated)"
+msgstr ""
+
+#: src/project_dialog.py:93
+msgid "Save"
+msgstr ""
+
+#: src/project_dialog.py:93
+msgid "Create"
+msgstr ""
+
+#: src/project_dialog.py:126
+msgid "Images"
+msgstr ""
+
+#: src/project_dialog.py:128
+msgid "Cover Image"
+msgstr ""
+
+#: src/project_dialog.py:143
+msgid "This image could not be loaded"
+msgstr ""
+
+#: src/project_dialog.py:169
+msgid "Set a start date first"
+msgstr ""
+
+#: src/project_dialog.py:171
+msgid "End is before start"
+msgstr ""
+
+#: src/search.py:28
+msgid "In Progress"
+msgstr ""
+
+#: src/search.py:29
+msgid "Upcoming"
+msgstr ""
+
+#: src/search.py:30
+msgid "Finished"
+msgstr ""
+
+#: src/searchfield.py:57
+msgid "Clear the Search"
+msgstr ""
+
+#: src/searchfield.py:106
+msgid "Remove from the Search"
+msgstr ""
+
+#: src/shortcuts-dialog.ui:6
+msgid "Shortcuts"
+msgstr ""
+
+#: src/shortcuts-dialog.ui:9
+msgctxt "shortcut window"
+msgid "New Project"
+msgstr ""
+
+#: src/shortcuts-dialog.ui:15
+msgctxt "shortcut window"
+msgid "Search Projects"
+msgstr ""
+
+#: src/shortcuts-dialog.ui:21
+msgctxt "shortcut window"
+msgid "All Projects"
+msgstr ""
+
+#: src/shortcuts-dialog.ui:27
+msgctxt "shortcut window"
+msgid "Show Shortcuts"
+msgstr ""
+
+#: src/shortcuts-dialog.ui:33
+msgctxt "shortcut window"
+msgid "Quit"
+msgstr ""
+
+#: src/window.ui:19
+msgid "All Projects"
+msgstr ""
+
+#: src/window.ui:36
+msgid "No Media Yet"
+msgstr ""
+
+#: src/window.ui:37
+msgid "Insert a memory card to import the photos and videos of the day."
+msgstr ""
+
+#: src/window.ui:63
+msgid "What is this project about?"
+msgstr ""
+
+#: src/window.ui:74
+msgid "_All Projects"
+msgstr ""
