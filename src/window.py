@@ -133,9 +133,46 @@ class CarnetWindow(Adw.ApplicationWindow):
         self.notes.refresh()
         self.media.refresh()
 
-    def _on_close_request(self, _window) -> bool:
-        """Do not lose what was typed just before closing."""
+    def flush(self) -> None:
+        """Save what is waiting to be saved."""
         self.dashboard.flush()
         self.notes.flush()
         self.media.panel.flush()
+
+    def _on_close_request(self, _window) -> bool:
+        """Do not lose what was typed just before closing."""
+        self.flush()
         return False
+
+    def synced(self, report) -> None:
+        """Another machine changed this project: show its changes."""
+        uuid = self.project.uuid
+        if uuid in report.deleted_projects:
+            app = self.get_application()
+            app.show_manager().toast(
+                _('“%s” was deleted on another computer')
+                % self.project.title)
+            return
+        kinds = {kind for project, kind in report.changed
+                 if project == uuid}
+        people = ('', 'people') in report.changed
+        if not kinds and not people:
+            return
+        fresh = self.db.find_project_by_uuid(uuid)
+        if fresh is None:
+            return
+        self.project = fresh
+        self.set_title(fresh.title)
+        if kinds & {'project', 'agenda'} or people:
+            self.dashboard.refresh()
+        if 'transaction' in kinds:
+            self.budget.refresh()
+        if 'note' in kinds:
+            self.notes.flush()
+            self.notes.refresh()
+        if kinds & {'folder', 'file'}:
+            self.files.refresh()
+        if 'media' in kinds or 'project' in kinds or people:
+            self.media.refresh()
+        if people or 'project' in kinds or 'media' in kinds:
+            self.people.refresh()

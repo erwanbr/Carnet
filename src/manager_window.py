@@ -517,9 +517,10 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         dialog = Adw.AlertDialog(
             heading=_('Delete “%s”?') % project.title,
             body=_('The project and everything recorded in it (agenda, '
-                   'budget, notes and files) will be removed from Carnet. '
-                   'Photos and videos already saved on your disk are not '
-                   'touched.'))
+                   'budget, notes, files, media descriptions) will be '
+                   'removed from Carnet, also on the computers synchronised '
+                   'with this one. Photos and videos saved on your disks '
+                   'are not touched.'))
         dialog.add_response('cancel', _('Cancel'))
         dialog.add_response('delete', _('Delete'))
         dialog.set_response_appearance('delete',

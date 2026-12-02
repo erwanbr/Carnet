@@ -21,6 +21,7 @@ from pathlib import Path
 
 from .backup import BackupError, export_backup, import_backup
 from .db import STATUSES, Database, Project, default_db_path
+from .sync import SyncError, synchronize
 
 COMMANDS = ('list', 'show', 'export', 'import')
 
@@ -107,6 +108,22 @@ def cmd_import(db: Database, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_sync(db: Database, args: argparse.Namespace) -> int:
+    if args.folder:
+        db.set_setting('sync_folder', str(Path(args.folder).resolve()))
+    report = synchronize(db)
+    for error in report.errors:
+        print(f'carnet: warning: {error}', file=sys.stderr)
+    changed = len(report.projects_changed - {''})
+    print(_('projects changed: %(changed)d, deleted: %(deleted)d, '
+            'conflicts: %(conflicts)d, waiting files: %(waiting)d') % {
+        'changed': changed, 'deleted': len(report.deleted_projects),
+        'conflicts': report.conflicts, 'waiting': report.waiting})
+    for device in report.devices:
+        print(f'{device.name}\t{device.id[:8]}\t{device.written_at}')
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
@@ -147,6 +164,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument('--overwrite', action='store_true',
                      help=_('replace projects even if the archive is older'))
     sub.set_defaults(func=cmd_import)
+
+    sub = commands.add_parser(
+        'sync', parents=[common],
+        help=_('synchronise with the other machines through the shared '
+               'folder'))
+    sub.add_argument('--folder', metavar='DIR',
+                     help=_('use (and remember) this shared folder'))
+    sub.set_defaults(func=cmd_sync)
     return parser
 
 
@@ -160,7 +185,8 @@ def main(argv: list[str]) -> int:
         return 1
     try:
         return args.func(db, args)
-    except (CliError, BackupError, OSError, sqlite3.Error) as error:
+    except (CliError, BackupError, SyncError, OSError,
+            sqlite3.Error) as error:
         print(f'carnet: error: {error}', file=sys.stderr)
         return 1
     finally:

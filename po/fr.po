@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-02 14:30+0100\n"
+"POT-Creation-Date: 2026-12-02 14:48+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -62,17 +62,17 @@ msgstr ""
 msgid "The project manager"
 msgstr ""
 
-#: src/application.py:54
+#: src/application.py:56
 msgid "Open the project with this id"
 msgstr ""
 
-#: src/application.py:54
+#: src/application.py:56
 msgid "ID"
 msgstr ""
 
 #. Translators: Replace "translator-credits" with your
 #. name/username, and optionally an email or URL.
-#: src/application.py:156
+#: src/application.py:176
 msgid "translator-credits"
 msgstr ""
 
@@ -275,79 +275,94 @@ msgstr ""
 msgid "Today"
 msgstr ""
 
-#: src/cli.py:63
+#: src/cli.py:64
 #, python-format
 msgid "ambiguous project reference: %s"
 msgstr ""
 
-#: src/cli.py:64
+#: src/cli.py:65
 #, python-format
 msgid "no such project: %s"
 msgstr ""
 
-#: src/cli.py:97
+#: src/cli.py:98
 #, python-format
 msgid "%d project(s) exported"
 msgstr ""
 
-#: src/cli.py:105
+#: src/cli.py:106
 #, python-format
 msgid "created: %(created)d, updated: %(updated)d, unchanged: %(skipped)d"
 msgstr ""
 
-#: src/cli.py:114
+#: src/cli.py:118
+#, python-format
+msgid ""
+"projects changed: %(changed)d, deleted: %(deleted)d, conflicts: "
+"%(conflicts)d, waiting files: %(waiting)d"
+msgstr ""
+
+#: src/cli.py:131
 #, python-format
 msgid "database file (default: %s)"
 msgstr ""
 
-#: src/cli.py:118
+#: src/cli.py:135
 msgid ""
 "Carnet command line, for automation. Run without a command to start the "
 "graphical application."
 msgstr ""
 
-#: src/cli.py:123
+#: src/cli.py:140
 msgid "list the projects"
 msgstr ""
 
-#: src/cli.py:125
+#: src/cli.py:142
 msgid "only projects with this status"
 msgstr ""
 
-#: src/cli.py:127
+#: src/cli.py:144
 msgid "machine readable output"
 msgstr ""
 
-#: src/cli.py:131
+#: src/cli.py:148
 msgid "show one project as JSON"
 msgstr ""
 
-#: src/cli.py:132
+#: src/cli.py:149
 msgid "project id or uuid (prefix)"
 msgstr ""
 
-#: src/cli.py:136
+#: src/cli.py:153
 msgid "write a backup archive"
 msgstr ""
 
-#: src/cli.py:138
+#: src/cli.py:155
 msgid "archive to write (default: carnet-backup-DATE.zip)"
 msgstr ""
 
-#: src/cli.py:141
+#: src/cli.py:158
 msgid "export only this project (repeatable)"
 msgstr ""
 
-#: src/cli.py:145
+#: src/cli.py:162
 msgid "merge a backup archive"
 msgstr ""
 
-#: src/cli.py:146
+#: src/cli.py:163
 msgid "archive to import"
 msgstr ""
 
-#: src/cli.py:148
+#: src/cli.py:165
 msgid "replace projects even if the archive is older"
+msgstr ""
+
+#: src/cli.py:170
+msgid "synchronise with the other machines through the shared folder"
+msgstr ""
+
+#: src/cli.py:173
+msgid "use (and remember) this shared folder"
 msgstr ""
 
 #: src/dashboard.py:34
@@ -553,7 +568,7 @@ msgid "Rename…"
 msgstr ""
 
 #: src/files_page.py:237 src/files_page.py:272 src/files_page.py:310
-#: src/files_page.py:433 src/manager_window.py:524 src/notes_page.py:310
+#: src/files_page.py:433 src/manager_window.py:525 src/notes_page.py:310
 #: src/widgets.py:204
 msgid "Delete"
 msgstr ""
@@ -663,7 +678,7 @@ msgstr ""
 msgid "Tags (comma separated)"
 msgstr ""
 
-#: src/files_page.py:461
+#: src/files_page.py:461 src/preferences.py:136
 msgid "Folder"
 msgstr ""
 
@@ -707,7 +722,7 @@ msgstr ""
 msgid "Import Media"
 msgstr ""
 
-#: src/import_dialog.py:84 src/manager_window.py:523 src/project_dialog.py:90
+#: src/import_dialog.py:84 src/manager_window.py:524 src/project_dialog.py:90
 #: src/widgets.py:135 src/widgets.py:151 src/widgets.py:189
 msgid "Cancel"
 msgstr ""
@@ -824,7 +839,7 @@ msgstr ""
 msgid "outside the reportage"
 msgstr ""
 
-#: src/import_dialog.py:300
+#: src/import_dialog.py:300 src/preferences.py:269
 msgid "Not chosen yet"
 msgstr ""
 
@@ -1020,50 +1035,51 @@ msgstr ""
 
 #: src/manager_window.py:519
 msgid ""
-"The project and everything recorded in it (agenda, budget, notes and files) "
-"will be removed from Carnet. Photos and videos already saved on your disk "
-"are not touched."
+"The project and everything recorded in it (agenda, budget, notes, files, "
+"media descriptions) will be removed from Carnet, also on the computers "
+"synchronised with this one. Photos and videos saved on your disks are not "
+"touched."
 msgstr ""
 
-#: src/manager_window.py:538
+#: src/manager_window.py:539
 msgid "Project deleted"
 msgstr ""
 
-#: src/manager_window.py:556
+#: src/manager_window.py:557
 msgid "Export a Backup"
 msgstr ""
 
-#: src/manager_window.py:568
+#: src/manager_window.py:569
 msgid "Backup failed: this location is not supported"
 msgstr ""
 
-#: src/manager_window.py:573
+#: src/manager_window.py:574
 #, python-format
 msgid "Backup failed: %s"
 msgstr ""
 
-#: src/manager_window.py:575
+#: src/manager_window.py:576
 msgid "Backup saved"
 msgstr ""
 
-#: src/manager_window.py:578
+#: src/manager_window.py:579
 msgid "Carnet backups"
 msgstr ""
 
-#: src/manager_window.py:581
+#: src/manager_window.py:582
 msgid "Import a Backup"
 msgstr ""
 
-#: src/manager_window.py:592
+#: src/manager_window.py:593
 msgid "Import failed: this location is not supported"
 msgstr ""
 
-#: src/manager_window.py:598
+#: src/manager_window.py:599
 #, python-format
 msgid "Import failed: %s"
 msgstr ""
 
-#: src/manager_window.py:603
+#: src/manager_window.py:604
 #, python-format
 msgid "Imported: %(created)d new, %(updated)d updated, %(skipped)d unchanged"
 msgstr ""
@@ -1389,7 +1405,7 @@ msgstr ""
 msgid "Original Name"
 msgstr ""
 
-#: src/notes_page.py:31
+#: src/notes_page.py:31 src/sync.py:637
 msgid "Untitled Note"
 msgstr ""
 
@@ -1660,34 +1676,209 @@ msgstr "Indochine"
 msgid "Amazon Basin"
 msgstr "Bassin amazonien"
 
-#: src/preferences.py:35
+#: src/preferences.py:81
 msgid "General"
 msgstr ""
 
-#: src/preferences.py:38
+#: src/preferences.py:84
 msgid "Data"
 msgstr ""
 
-#: src/preferences.py:39
+#: src/preferences.py:85
 msgid ""
 "The database, the cover images and the files of the projects. Photos and "
 "videos stay in the folders you choose for each project."
 msgstr ""
 
-#: src/preferences.py:43
+#: src/preferences.py:89
 msgid "Data Folder"
 msgstr ""
 
-#: src/preferences.py:44
+#: src/preferences.py:90
 msgid "In memory only"
 msgstr ""
 
-#: src/preferences.py:49
+#: src/preferences.py:95
 msgid "Open the Folder"
 msgstr ""
 
-#: src/preferences.py:56
+#: src/preferences.py:103
 msgid "Space Used"
+msgstr ""
+
+#: src/preferences.py:115
+msgid "Synchronisation"
+msgstr ""
+
+#: src/preferences.py:119
+msgid ""
+"Work on the same reportages from several computers: a laptop in the field, a "
+"desktop back home. Carnet writes what changes into a shared folder that a "
+"tool such as Syncthing copies between them, and merges what the others "
+"wrote. Every computer can edit everything; when the same note is changed on "
+"two of them, both versions are kept."
+msgstr ""
+
+#: src/preferences.py:127
+msgid "This Computer"
+msgstr ""
+
+#: src/preferences.py:128
+msgid "Name Shown to the Others"
+msgstr ""
+
+#: src/preferences.py:135 src/preferences.py:243
+msgid "Shared Folder"
+msgstr ""
+
+#: src/preferences.py:145
+msgid "Synchronise Automatically"
+msgstr ""
+
+#: src/preferences.py:146
+msgid "When Carnet starts, every minute, and when it quits"
+msgstr ""
+
+#: src/preferences.py:151
+msgid "Last Synchronisation"
+msgstr ""
+
+#: src/preferences.py:155
+msgid "Synchronise Now"
+msgstr ""
+
+#: src/preferences.py:163
+msgid "Other Computers"
+msgstr ""
+
+#: src/preferences.py:168
+msgid "Setting Up Syncthing"
+msgstr ""
+
+#: src/preferences.py:169
+msgid ""
+"Syncthing copies a folder between your computers, directly, over the local "
+"network or the internet, without any account or cloud. Do this once on each "
+"computer."
+msgstr ""
+
+#: src/preferences.py:174
+msgid "Syncthing on This Computer"
+msgstr ""
+
+#: src/preferences.py:175
+msgid "Looking for it…"
+msgstr ""
+
+#: src/preferences.py:176
+msgid "Open Syncthing"
+msgstr ""
+
+#: src/preferences.py:181
+msgid "Get Syncthing"
+msgstr ""
+
+#: src/preferences.py:190
+msgid "Install Syncthing"
+msgstr ""
+
+#: src/preferences.py:191
+msgid ""
+"On each computer. On GNOME, the simplest is SyncThingy from Flathub, which "
+"keeps Syncthing running in the background. On Debian: sudo apt install "
+"syncthing, then start it with systemctl --user enable --now syncthing."
+msgstr ""
+
+#: src/preferences.py:195
+msgid "Introduce the computers to each other"
+msgstr ""
+
+#: src/preferences.py:196
+msgid ""
+"Open Syncthing (it opens in a web browser, at 127.0.0.1:8384). On one "
+"computer, Actions › Show ID gives its identity; on the other, Add Remote "
+"Device and paste it. Accept the request on the first one."
+msgstr ""
+
+#: src/preferences.py:200
+msgid "Share a folder"
+msgstr ""
+
+#: src/preferences.py:201
+msgid ""
+"Create an empty folder, for example “Carnet-Sync” in your home folder, then "
+"in Syncthing Add Folder with that path and, in its Sharing tab, tick the "
+"other computer. Accept it on the other computer, at the place you prefer."
+msgstr ""
+
+#: src/preferences.py:205
+msgid "Choose it in Carnet"
+msgstr ""
+
+#: src/preferences.py:206
+msgid ""
+"Above, on each computer, choose that folder and switch on automatic "
+"synchronisation. That is all."
+msgstr ""
+
+#: src/preferences.py:220
+msgid "Good to Know"
+msgstr ""
+
+#: src/preferences.py:222
+msgid ""
+"Never share Carnet’s own data folder: only the folder chosen above. Photos "
+"and videos are not copied by Carnet: their descriptions, tags and people "
+"are, and each computer links them to where it keeps them (Media › Link "
+"Media…), for instance a NAS. The computers do not need to be on at the same "
+"time: each one picks up what changed the next time it synchronises."
+msgstr ""
+
+#: src/preferences.py:230
+msgid "Syncthing Website"
+msgstr ""
+
+#: src/preferences.py:276
+msgid "Synchronising…"
+msgstr ""
+
+#: src/preferences.py:278
+#, python-format
+msgid "Failed: %s"
+msgstr ""
+
+#: src/preferences.py:283
+#, python-format
+msgid "%d conflict copies of notes made"
+msgstr ""
+
+#: src/preferences.py:286
+msgid "some files have not arrived yet"
+msgstr ""
+
+#: src/preferences.py:288
+msgid "Never"
+msgstr ""
+
+#: src/preferences.py:303
+msgid "None yet"
+msgstr ""
+
+#: src/preferences.py:304
+msgid "They appear once they synchronised with the shared folder"
+msgstr ""
+
+#: src/preferences.py:311
+#, python-format
+msgid "Last change sent: %s"
+msgstr ""
+
+#: src/preferences.py:330
+msgid "Running: its settings open in your web browser"
+msgstr ""
+
+#: src/preferences.py:331
+msgid "Not detected (not installed, or not running)"
 msgstr ""
 
 #: src/project_dialog.py:42
@@ -1802,6 +1993,25 @@ msgstr ""
 msgid "Remove from the Search"
 msgstr ""
 
+#: src/sync.py:120
+msgid "No shared folder chosen"
+msgstr ""
+
+#: src/sync.py:123
+#, python-format
+msgid "The shared folder is missing: %s"
+msgstr ""
+
+#: src/sync.py:128
+msgid ""
+"The shared folder must not hold Carnet’s own data folder, nor be inside it"
+msgstr ""
+
+#: src/sync.py:639
+#, python-format
+msgid "%(title)s (conflict, %(device)s)"
+msgstr ""
+
 #: src/shortcuts-dialog.ui:6
 msgid "Shortcuts"
 msgstr ""
@@ -1855,6 +2065,11 @@ msgstr ""
 
 #: src/window.py:54
 msgid "Budget"
+msgstr ""
+
+#: src/window.py:153
+#, python-format
+msgid "“%s” was deleted on another computer"
 msgstr ""
 
 #: src/window.ui:31

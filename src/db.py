@@ -15,11 +15,12 @@ which is what backups compare when they are merged.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass, field, fields
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -45,6 +46,10 @@ PHOTO = 'photo'
 VIDEO = 'video'
 AUDIO = 'audio'
 MEDIA_KINDS = (PHOTO, VIDEO, AUDIO)
+
+# Table -> kind of record, as remembered in `deletions`.
+KINDS = {'agenda': 'agenda', 'transactions': 'transaction', 'notes': 'note',
+         'folders': 'folder', 'files': 'file', 'media': 'media'}
 
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
@@ -257,6 +262,42 @@ MIGRATIONS = [
     ALTER TABLE projects ADD COLUMN video_template TEXT NOT NULL DEFAULT '';
     ALTER TABLE projects ADD COLUMN audio_template TEXT NOT NULL DEFAULT '';
     """,
+    # Synchronisation between machines: every record has its own time of
+    # change, deletions are remembered, and the project's own fields have
+    # theirs (`updated_at` also moves when anything inside changes).
+    # `local_settings` belongs to this machine (device id, sync folder…).
+    """
+    ALTER TABLE projects ADD COLUMN meta_updated_at TEXT NOT NULL DEFAULT '';
+    UPDATE projects SET meta_updated_at = updated_at;
+    ALTER TABLE agenda ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+    ALTER TABLE transactions ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+    ALTER TABLE folders ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+    ALTER TABLE files ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+    ALTER TABLE media ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+    ALTER TABLE people ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+    UPDATE agenda SET updated_at = (SELECT p.updated_at FROM projects p
+                                    WHERE p.id = agenda.project_id);
+    UPDATE transactions SET updated_at = (
+        SELECT p.updated_at FROM projects p
+        WHERE p.id = transactions.project_id);
+    UPDATE folders SET updated_at = (SELECT p.updated_at FROM projects p
+                                     WHERE p.id = folders.project_id);
+    UPDATE files SET updated_at = (SELECT p.updated_at FROM projects p
+                                   WHERE p.id = files.project_id);
+    UPDATE media SET updated_at = (SELECT p.updated_at FROM projects p
+                                   WHERE p.id = media.project_id);
+    UPDATE people SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
+    CREATE TABLE deletions (
+        uuid TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        project_uuid TEXT NOT NULL DEFAULT '',
+        deleted_at TEXT NOT NULL
+    );
+    CREATE TABLE local_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    """,
 ]
 
 
@@ -270,13 +311,47 @@ def default_db_path() -> Path:
     return base / 'carnet' / 'carnet.db'
 
 
+_clock_floor = ''
+
+
+def _iso(moment: datetime) -> str:
+    return moment.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+_STAMP_RE = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z')
+CLOCK_TOLERANCE = timedelta(days=1)
+
+
+def observe_time(stamp: str) -> None:
+    """Remember a time seen (from another machine): what is changed here
+    afterwards gets a later time, even if this computer's clock is late.
+
+    Malformed times, and times more than a day ahead (a clock gone mad),
+    are ignored: they would freeze every later change.
+    """
+    global _clock_floor
+    if not stamp or not _STAMP_RE.fullmatch(stamp) or \
+            stamp <= _clock_floor:
+        return
+    if stamp > _iso(datetime.now(timezone.utc) + CLOCK_TOLERANCE):
+        return
+    _clock_floor = stamp
+
+
 def now_iso() -> str:
     """Current UTC time (millisecond precision), as stored in `updated_at`.
 
     The fixed width makes plain string comparison order times correctly.
+    The time never goes back, nor before a time seen (`observe_time`):
+    a change made after another is always more recent.
     """
-    now = datetime.now(timezone.utc)
-    return now.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+    global _clock_floor
+    now = _iso(datetime.now(timezone.utc))
+    if now <= _clock_floor:
+        floor = datetime.fromisoformat(_clock_floor.replace('Z', '+00:00'))
+        now = _iso(floor + timedelta(milliseconds=1))
+    _clock_floor = now
+    return now
 
 
 @dataclass
@@ -292,7 +367,7 @@ class Project:
     naming_template: str = DEFAULT_NAMING_TEMPLATE
     cover_path: str = ''
     uuid: str = ''
-    updated_at: str = ''
+    updated_at: str = ''            # anything in the project changed
     places: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
     # Where imported media go, inside the machine's media folder ('' for
@@ -300,6 +375,7 @@ class Project:
     photo_template: str = ''
     video_template: str = ''
     audio_template: str = ''
+    meta_updated_at: str = ''       # the project's own fields changed
 
     def template(self, kind: str) -> str:
         return getattr(self, f'{kind}_template', '')
@@ -357,6 +433,7 @@ class AgendaItem:
     details: str = ''
     done: bool = False              # tasks only
     uuid: str = ''
+    updated_at: str = ''
 
     def sort_key(self) -> tuple:
         """By day (undated last), whole day first, then by time."""
@@ -378,6 +455,7 @@ class Transaction:
     currency: str = 'EUR'
     notes: str = ''
     uuid: str = ''
+    updated_at: str = ''
 
     @property
     def signed_amount(self) -> int:
@@ -408,6 +486,7 @@ class Folder:
     parent_id: int | None
     name: str
     uuid: str = ''
+    updated_at: str = ''
 
 
 @dataclass
@@ -429,6 +508,7 @@ class StoredFile:
     added_at: str = ''
     uuid: str = ''
     tags: list[str] = field(default_factory=list)
+    updated_at: str = ''
 
 
 def safe_filename(name: str) -> str:
@@ -481,6 +561,7 @@ class Media:
     uuid: str = ''
     tags: list[str] = field(default_factory=list)
     people: list[int] = field(default_factory=list)   # person ids
+    updated_at: str = ''
 
     @property
     def day(self) -> str:
@@ -505,6 +586,12 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute('PRAGMA foreign_keys = ON')
         self._migrate()
+        for table, column in (('projects', 'updated_at'),
+                              ('deletions', 'deleted_at'),
+                              ('people', 'updated_at')):
+            row = self.conn.execute(
+                f'SELECT max({column}) FROM {table}').fetchone()
+            observe_time(row[0] or '')
 
     def close(self) -> None:
         self.conn.close()
@@ -561,7 +648,8 @@ class Database:
             updated_at=row['updated_at'], places=places, tags=tags,
             photo_template=row['photo_template'],
             video_template=row['video_template'],
-            audio_template=row['audio_template'])
+            audio_template=row['audio_template'],
+            meta_updated_at=row['meta_updated_at'])
 
     def _link_names(self, project_id: int, names: Iterable[str],
                     table: str, link_table: str, link_column: str) -> None:
@@ -589,19 +677,21 @@ class Database:
             project.uuid = uuid4().hex
         if touch or not project.updated_at:
             project.updated_at = now_iso()
+        if touch or not project.meta_updated_at:
+            project.meta_updated_at = project.updated_at
         values = (project.title.strip(), project.start_date, project.end_date,
                   project.summary, project.root_dir, project.naming_template,
                   project.cover_path, project.uuid, project.updated_at,
                   project.photo_template, project.video_template,
-                  project.audio_template)
+                  project.audio_template, project.meta_updated_at)
         with self.conn:
             if project.id is None:
                 cursor = self.conn.execute(
                     'INSERT INTO projects (title, start_date, end_date, '
                     'summary, root_dir, naming_template, cover_path, uuid, '
                     'updated_at, photo_template, video_template, '
-                    'audio_template) '
-                    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', values)
+                    'audio_template, meta_updated_at) '
+                    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', values)
                 project.id = cursor.lastrowid
             else:
                 self.conn.execute(
@@ -609,8 +699,8 @@ class Database:
                     'end_date = ?, summary = ?, root_dir = ?, '
                     'naming_template = ?, cover_path = ?, uuid = ?, '
                     'updated_at = ?, photo_template = ?, '
-                    'video_template = ?, audio_template = ? '
-                    'WHERE id = ?', values + (project.id,))
+                    'video_template = ?, audio_template = ?, '
+                    'meta_updated_at = ? WHERE id = ?', values + (project.id,))
             self._link_names(project.id, project.places, 'places',
                              'project_places', 'place_id')
             self._link_names(project.id, project.tags, 'tags',
@@ -628,9 +718,9 @@ class Database:
 
     def set_summary(self, project_id: int, summary: str) -> None:
         with self.conn:
-            self.conn.execute(
-                'UPDATE projects SET summary = ?, updated_at = ? '
-                'WHERE id = ?', (summary, now_iso(), project_id))
+            self.conn.execute('UPDATE projects SET summary = ? WHERE id = ?',
+                              (summary, project_id))
+            self._touch(project_id, meta=True)
 
     def get_project(self, project_id: int) -> Project | None:
         row = self.conn.execute(
@@ -657,19 +747,65 @@ class Database:
             'ORDER BY start_date DESC, id DESC', (day, day))
         return [self._load(row) for row in rows.fetchall()]
 
-    def delete_project(self, project_id: int) -> None:
-        """Delete a project, with everything recorded and stored inside."""
+    def delete_project(self, project_id: int,
+                       deleted_at: str | None = None) -> None:
+        """Delete a project, with everything recorded and stored inside.
+
+        The deletion is remembered, for the other machines.
+        """
         project = self.get_project(project_id)
         with self.conn:
+            if project is not None:
+                self._bury('project', project.uuid, project.uuid,
+                           deleted_at)
             self.conn.execute(
                 'DELETE FROM projects WHERE id = ?', (project_id,))
         if project is not None:
             self._remove_project_files(project.uuid)
 
-    def _touch(self, project_id: int) -> None:
-        """Mark a project as modified now; the caller commits."""
+    def _touch(self, project_id: int, meta: bool = False) -> None:
+        """Mark a project as modified now (and its own fields if `meta`);
+        the caller commits."""
+        now = now_iso()
         self.conn.execute('UPDATE projects SET updated_at = ? WHERE id = ?',
-                          (now_iso(), project_id))
+                          (now, project_id))
+        if meta:
+            self.conn.execute(
+                'UPDATE projects SET meta_updated_at = ? WHERE id = ?',
+                (now, project_id))
+
+    # -- deletions and settings of this machine ---------------------------
+
+    def _bury(self, kind: str, uuid: str, project_uuid: str,
+              deleted_at: str | None = None) -> None:
+        """Remember that a record was deleted; the caller commits."""
+        self.conn.execute(
+            'INSERT OR REPLACE INTO deletions (uuid, kind, project_uuid, '
+            'deleted_at) VALUES (?, ?, ?, ?)',
+            (uuid, kind, project_uuid, deleted_at or now_iso()))
+
+    def deletions(self) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            'SELECT * FROM deletions ORDER BY deleted_at').fetchall()
+
+    def deleted_at(self, uuid: str) -> str:
+        row = self.conn.execute(
+            'SELECT deleted_at FROM deletions WHERE uuid = ?',
+            (uuid,)).fetchone()
+        return row['deleted_at'] if row else ''
+
+    def get_setting(self, key: str, default: str = '') -> str:
+        """A setting of this machine (never exported nor synchronised)."""
+        row = self.conn.execute(
+            'SELECT value FROM local_settings WHERE key = ?',
+            (key,)).fetchone()
+        return row['value'] if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self.conn:
+            self.conn.execute(
+                'INSERT OR REPLACE INTO local_settings (key, value) '
+                'VALUES (?, ?)', (key, value))
 
     # -- tags and places --------------------------------------------------
 
@@ -696,27 +832,31 @@ class Database:
                    notes: str = '') -> int:
         with self.conn:
             cursor = self.conn.execute(
-                'INSERT INTO people (name, role, contact, notes, uuid) '
-                'VALUES (?, ?, ?, ?, ?)',
-                (name.strip(), role, contact, notes, uuid4().hex))
+                'INSERT INTO people (name, role, contact, notes, uuid, '
+                'updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+                (name.strip(), role, contact, notes, uuid4().hex,
+                 now_iso()))
         return cursor.lastrowid
 
     def upsert_person(self, uuid: str, name: str, role: str = '',
-                      contact: str = '', notes: str = '') -> int:
+                      contact: str = '', notes: str = '',
+                      updated_at: str = '') -> int:
         """Create or update the person identified by `uuid`."""
+        updated_at = updated_at or now_iso()
         with self.conn:
             row = self.conn.execute(
                 'SELECT id FROM people WHERE uuid = ?', (uuid,)).fetchone()
             if row:
                 self.conn.execute(
                     'UPDATE people SET name = ?, role = ?, contact = ?, '
-                    'notes = ? WHERE id = ?',
-                    (name.strip(), role, contact, notes, row['id']))
+                    'notes = ?, updated_at = ? WHERE id = ?',
+                    (name.strip(), role, contact, notes, updated_at,
+                     row['id']))
                 return row['id']
             cursor = self.conn.execute(
-                'INSERT INTO people (name, role, contact, notes, uuid) '
-                'VALUES (?, ?, ?, ?, ?)',
-                (name.strip(), role, contact, notes, uuid))
+                'INSERT INTO people (name, role, contact, notes, uuid, '
+                'updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+                (name.strip(), role, contact, notes, uuid, updated_at))
         return cursor.lastrowid
 
     def list_people(self) -> list[sqlite3.Row]:
@@ -737,14 +877,15 @@ class Database:
         with self.conn:
             if person_id is None:
                 cursor = self.conn.execute(
-                    'INSERT INTO people (name, role, contact, notes, uuid) '
-                    'VALUES (?, ?, ?, ?, ?)',
-                    (name.strip(), role, contact, notes, uuid4().hex))
+                    'INSERT INTO people (name, role, contact, notes, uuid, '
+                    'updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+                    (name.strip(), role, contact, notes, uuid4().hex,
+                     now_iso()))
                 return cursor.lastrowid
             self.conn.execute(
                 'UPDATE people SET name = ?, role = ?, contact = ?, '
-                'notes = ? WHERE id = ?',
-                (name.strip(), role, contact, notes, person_id))
+                'notes = ?, updated_at = ? WHERE id = ?',
+                (name.strip(), role, contact, notes, now_iso(), person_id))
             for row in self.conn.execute(
                     'SELECT project_id FROM project_people '
                     'WHERE person_id = ?', (person_id,)).fetchall():
@@ -763,7 +904,7 @@ class Database:
                 'UPDATE project_people SET role = ? '
                 'WHERE project_id = ? AND person_id = ?',
                 (role, project_id, person_id))
-            self._touch(project_id)
+            self._touch(project_id, meta=True)
 
     def remove_from_project(self, project_id: int, person_id: int) -> None:
         """Unlink a person from a project and from its media."""
@@ -772,11 +913,17 @@ class Database:
                 'DELETE FROM project_people '
                 'WHERE project_id = ? AND person_id = ?',
                 (project_id, person_id))
+            media = ('SELECT media_id FROM media_people WHERE person_id = ? '
+                     'AND media_id IN (SELECT id FROM media '
+                     'WHERE project_id = ?)')
             self.conn.execute(
-                'DELETE FROM media_people WHERE person_id = ? AND media_id '
-                'IN (SELECT id FROM media WHERE project_id = ?)',
-                (person_id, project_id))
-            self._touch(project_id)
+                f'UPDATE media SET updated_at = ? WHERE id IN ({media})',
+                (now_iso(), person_id, project_id))
+            self.conn.execute(
+                f'DELETE FROM media_people WHERE person_id = ? '
+                f'AND media_id IN ({media})',
+                (person_id, person_id, project_id))
+            self._touch(project_id, meta=True)
 
     def project_people(self, project_id: int) -> list[sqlite3.Row]:
         return self.conn.execute(
@@ -796,14 +943,21 @@ class Database:
 
     # -- records inside a project -----------------------------------------
 
-    def _save_record(self, table: str, record, touch: bool) -> None:
+    def _save_record(self, table: str, record, touch: bool,
+                     stamp: bool | None = None) -> None:
         """Insert (id is None) or update a record of a project.
 
-        The caller holds the transaction. Table names are internal
-        constants, never user input.
+        `stamp` (by default `touch`) gives the record a new `updated_at`;
+        `touch` marks its project as modified. Records coming from a backup
+        or another machine keep their times. The caller holds the
+        transaction. Table names are internal constants, never user input.
         """
         if not record.uuid:
             record.uuid = uuid4().hex
+        if touch if stamp is None else stamp:
+            record.updated_at = now_iso()
+        elif not record.updated_at:
+            record.updated_at = now_iso()
         columns = _columns(type(record))
         values = [getattr(record, name) for name in columns]
         if record.id is None:
@@ -825,15 +979,42 @@ class Database:
             f'SELECT 1 FROM {table} WHERE uuid = ?', (uuid,)).fetchone() \
             is not None
 
-    def _delete_record(self, table: str, record_id: int) -> None:
+    def _delete_record(self, table: str, record_id: int,
+                       deleted_at: str | None = None) -> None:
+        """Delete a record, and remember it for the other machines."""
         with self.conn:
             row = self.conn.execute(
-                f'SELECT project_id FROM {table} WHERE id = ?',
-                (record_id,)).fetchone()
+                f'SELECT r.uuid, r.project_id, p.uuid AS project_uuid '
+                f'FROM {table} r JOIN projects p ON p.id = r.project_id '
+                f'WHERE r.id = ?', (record_id,)).fetchone()
             if row is not None:
+                self._bury(KINDS[table], row['uuid'], row['project_uuid'],
+                           deleted_at)
                 self.conn.execute(
                     f'DELETE FROM {table} WHERE id = ?', (record_id,))
                 self._touch(row['project_id'])
+
+    def record_by_uuid(self, cls: type, table: str, uuid: str):
+        """A record of a project from its uuid, or None."""
+        row = self.conn.execute(f'SELECT * FROM {table} WHERE uuid = ?',
+                                (uuid,)).fetchone()
+        if row is None:
+            return None
+        record = cls(**{name: row[name] for name in ['id', *_columns(cls)]})
+        if table == 'files':
+            record.tags = [r['name'] for r in self.conn.execute(
+                'SELECT name FROM file_tags WHERE file_id = ? '
+                'ORDER BY name COLLATE NOCASE', (record.id,))]
+        elif table == 'media':
+            record.tags = [r['name'] for r in self.conn.execute(
+                'SELECT name FROM media_tags WHERE media_id = ? '
+                'ORDER BY name COLLATE NOCASE', (record.id,))]
+            record.people = [r['person_id'] for r in self.conn.execute(
+                'SELECT person_id FROM media_people WHERE media_id = ?',
+                (record.id,))]
+        elif table == 'agenda':
+            record.done = bool(record.done)
+        return record
 
     def _records(self, cls: type, table: str, project_id: int,
                  order: str) -> list:
@@ -853,8 +1034,9 @@ class Database:
             self._save_record('agenda', item, touch)
         return item
 
-    def delete_agenda_item(self, item_id: int) -> None:
-        self._delete_record('agenda', item_id)
+    def delete_agenda_item(self, item_id: int,
+                           deleted_at: str | None = None) -> None:
+        self._delete_record('agenda', item_id, deleted_at)
 
     def agenda(self, project_id: int) -> list[AgendaItem]:
         """Every event and task of a project, in `AgendaItem.sort_key` order.
@@ -876,8 +1058,9 @@ class Database:
             self._save_record('transactions', transaction, touch)
         return transaction
 
-    def delete_transaction(self, transaction_id: int) -> None:
-        self._delete_record('transactions', transaction_id)
+    def delete_transaction(self, transaction_id: int,
+                           deleted_at: str | None = None) -> None:
+        self._delete_record('transactions', transaction_id, deleted_at)
 
     def transactions(self, project_id: int) -> list[Transaction]:
         """The project's budget lines, most recent day first."""
@@ -900,11 +1083,12 @@ class Database:
         if not note.created_at:
             note.created_at = note.updated_at
         with self.conn:
-            self._save_record('notes', note, touch)
+            self._save_record('notes', note, touch, stamp=False)
         return note
 
-    def delete_note(self, note_id: int) -> None:
-        self._delete_record('notes', note_id)
+    def delete_note(self, note_id: int,
+                    deleted_at: str | None = None) -> None:
+        self._delete_record('notes', note_id, deleted_at)
 
     def notes(self, project_id: int) -> list[Note]:
         """The project's notes by day (undated last), oldest first."""
@@ -976,15 +1160,29 @@ class Database:
             'SELECT id FROM tree', (folder_id,))
         return [row['id'] for row in rows]
 
-    def delete_folder(self, folder_id: int) -> None:
+    def delete_folder(self, folder_id: int,
+                      deleted_at: str | None = None) -> None:
         """Delete a folder, its sub-folders and the files they hold."""
         ids = self.folder_descendants(folder_id)
         marks = ', '.join('?' * len(ids))
-        stored = [row['stored_name'] for row in self.conn.execute(
-            f'SELECT stored_name FROM files WHERE folder_id IN ({marks})',
-            ids)]
-        self._delete_record('folders', folder_id)
-        self.remove_stored(stored)
+        files = self.conn.execute(
+            f'SELECT f.uuid, f.stored_name, p.uuid AS project_uuid '
+            f'FROM files f JOIN projects p ON p.id = f.project_id '
+            f'WHERE f.folder_id IN ({marks})', ids).fetchall()
+        inner = self.conn.execute(
+            f'SELECT f.uuid, p.uuid AS project_uuid FROM folders f '
+            f'JOIN projects p ON p.id = f.project_id '
+            f'WHERE f.id IN ({marks}) AND f.id != ?',
+            [*ids, folder_id]).fetchall()
+        with self.conn:
+            for row in files:
+                self._bury('file', row['uuid'], row['project_uuid'],
+                           deleted_at)
+            for row in inner:
+                self._bury('folder', row['uuid'], row['project_uuid'],
+                           deleted_at)
+        self._delete_record('folders', folder_id, deleted_at)
+        self.remove_stored([row['stored_name'] for row in files])
 
     def save_file(self, stored: StoredFile, touch: bool = True) -> StoredFile:
         """Save a file's record (name, folder, tags).
@@ -1023,11 +1221,12 @@ class Database:
             return
         stored.stored_name = name
 
-    def delete_file(self, file_id: int) -> None:
+    def delete_file(self, file_id: int,
+                    deleted_at: str | None = None) -> None:
         """Forget a file and delete its stored copy."""
         row = self.conn.execute('SELECT stored_name FROM files WHERE id = ?',
                                 (file_id,)).fetchone()
-        self._delete_record('files', file_id)
+        self._delete_record('files', file_id, deleted_at)
         if row is not None:
             self.remove_stored([row['stored_name']])
 
@@ -1102,7 +1301,7 @@ class Database:
                 'UPDATE projects SET photo_template = ?, video_template = ?, '
                 'audio_template = ? WHERE id = ?',
                 (photo, video, audio, project_id))
-            self._touch(project_id)
+            self._touch(project_id, meta=True)
 
     def _save_media_links(self, item: Media) -> None:
         self.conn.execute('DELETE FROM media_tags WHERE media_id = ?',
@@ -1126,19 +1325,26 @@ class Database:
             for item in items:
                 if not item.imported_at:
                     item.imported_at = now_iso()
-                self._save_record('media', item, touch=False)
+                self._save_record('media', item, touch=False, stamp=touch)
                 self._save_media_links(item)
             if touch:
                 for project_id in {item.project_id for item in items}:
                     self._touch(project_id)
 
-    def forget_media(self, media_ids: Iterable[int]) -> None:
+    def forget_media(self, media_ids: Iterable[int],
+                     deleted_at: str | None = None) -> None:
         """Remove media from Carnet. Their files are never touched."""
         ids = list(media_ids)
         if not ids:
             return
         marks = ', '.join('?' * len(ids))
         with self.conn:
+            for row in self.conn.execute(
+                    f'SELECT m.uuid, p.uuid AS project_uuid FROM media m '
+                    f'JOIN projects p ON p.id = m.project_id '
+                    f'WHERE m.id IN ({marks})', ids).fetchall():
+                self._bury('media', row['uuid'], row['project_uuid'],
+                           deleted_at)
             projects = [row['project_id'] for row in self.conn.execute(
                 f'SELECT DISTINCT project_id FROM media WHERE id IN ({marks})',
                 ids)]

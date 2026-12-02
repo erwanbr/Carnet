@@ -35,6 +35,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 from .db import Database, Project, default_db_path  # noqa: E402
 from .manager_window import ProjectManagerWindow  # noqa: E402
 from .preferences import PreferencesDialog  # noqa: E402
+from .sync_service import SyncService  # noqa: E402
 from .window import CarnetWindow  # noqa: E402
 
 APP_ID = 'io.github.erwanbr.Carnet'
@@ -48,6 +49,7 @@ class CarnetApplication(Adw.Application):
                          flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
                          resource_base_path='/io/github/erwanbr/Carnet')
         self.db: Database | None = None
+        self.sync: SyncService | None = None
         self.settings: Gio.Settings | None = None
         self.add_main_option('project', ord('p'), GLib.OptionFlags.NONE,
                              GLib.OptionArg.INT,
@@ -69,6 +71,8 @@ class CarnetApplication(Adw.Application):
     def do_startup(self):
         Adw.Application.do_startup(self)
         self.db = Database(default_db_path())
+        self.sync = SyncService(self)
+        self.sync.start()
         # Without the compiled schema (e.g. run from the source tree)
         # Gio.Settings would abort, so settings are simply left unset.
         source = Gio.SettingsSchemaSource.get_default()
@@ -77,6 +81,9 @@ class CarnetApplication(Adw.Application):
 
     def do_shutdown(self):
         if self.db is not None:
+            self.flush_windows()
+            if self.sync is not None:
+                self.sync.run_before_quitting()
             self.db.close()
         Adw.Application.do_shutdown(self)
 
@@ -142,8 +149,21 @@ class CarnetApplication(Adw.Application):
             self.props.active_window)
 
     def on_preferences_action(self, *args) -> None:
-        data_dir = self.db.path.parent if self.db.path else None
-        PreferencesDialog(data_dir).present(self.props.active_window)
+        PreferencesDialog(self).present(self.props.active_window)
+
+    def flush_windows(self) -> None:
+        """Save what is being typed, before synchronising or quitting."""
+        for window in self.get_windows():
+            if isinstance(window, CarnetWindow):
+                window.flush()
+
+    def on_synced(self, report) -> None:
+        """Other machines changed things: show them."""
+        for window in list(self.get_windows()):
+            if isinstance(window, CarnetWindow):
+                window.synced(report)
+            elif isinstance(window, ProjectManagerWindow):
+                window.refresh()
 
     def on_about_action(self, *args) -> None:
         about = Adw.AboutDialog(

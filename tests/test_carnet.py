@@ -674,4 +674,131 @@ results.clear(); saved.clear()
 job = importer.ImportJob(med.scan(rec, read_info=lambda p: infos.get(p.name, {'duration': 3.5})), job_root, templates, mp, thumbs, {}, lambda p: None, saved.append, finished)
 job.start(); loop = GLib.MainLoop(); GLib.timeout_add_seconds(60, loop.quit); loop.run()
 ok(sorted((m.rel_path, m.captured_at, m.camera) for m in saved) == [('Sons/2026-11-30/ZOOM0001.WAV', '2026-11-30T07:12:00', 'ZOOM H6'), ('Sons/2026-12-01/ZOOM0002.WAV', '2026-12-01T18:30:00', ''), ('rush/2026-11-30/CLIP0001.MOV', '2026-11-30T07:10:00', '')], 'imported the next day: folders and dates are those of the recordings')
+
+# phase 4: synchronisation between a laptop and a desktop ----------------
+from carnet import sync
+shared = Path(tempfile.mkdtemp()) / 'Carnet-Sync'
+shared.mkdir()
+laptop = Database(tmp / 'laptop' / 'carnet.db')
+desktop = Database(tmp / 'desktop' / 'carnet.db')
+laptop.set_setting('device_name', 'portable'); desktop.set_setting('device_name', 'fixe')
+try:
+    sync.synchronize(laptop, tmp / 'laptop'); ok(False, 'data folder as shared folder')
+except sync.SyncError:
+    ok(True, 'the data folder itself is never the shared folder')
+try:
+    sync.synchronize(laptop, ''); ok(False, 'no folder')
+except sync.SyncError:
+    ok(True, 'no shared folder: a clear error')
+# on the field, with the laptop
+lp = laptop.save_project(Project(None, 'Sahel', '2026-11-28', '2026-12-08', places=['Agadez'], tags=['or']))
+cover = laptop.new_cover_path('.jpg'); cover.write_bytes(b'\xff\xd8cover'); lp.cover_path = str(cover); laptop.save_project(lp)
+moussa = laptop.save_person(None, 'Moussa', contact='+227')
+laptop.add_to_project(lp.id, moussa, 'fixeur')
+note = laptop.save_note(Note(None, lp.id, '2026-12-02', 'Gare routière', 'Les camions', body_format='markdown'))
+expense = laptop.save_transaction(Transaction(None, lp.id, 'expense', '2026-12-02', 'transport', 'Taxi', 1500, 'EUR'))
+task = laptop.save_agenda_item(AgendaItem(None, lp.id, 'task', 'Batteries', '2026-12-02'))
+admin = laptop.save_folder(Folder(None, lp.id, None, 'Admin'))
+doc_name = laptop.new_stored_name(lp.uuid, 'contrat.pdf')
+laptop.stored_path(doc_name).write_bytes(b'%PDF contrat')
+doc = laptop.save_file(StoredFile(None, lp.id, admin.id, 'contrat.pdf', doc_name, 'contrat.pdf', 'application/pdf', 12, tags=['urgent']))
+shot = Media(None, lp.id, 'photo', 'Photos/2026-12-02/DSC_1.NEF', 'DSC_1.NEF', 10, 'dsc_1.nef|10', 'blake2b:x', '2026-12-02T09:00:00', tags=['mine'], people=[moussa])
+laptop.save_media(shot)
+laptop.set_media_root(lp.uuid, '/media/erwan/SSD/Sahel')
+r1 = sync.synchronize(laptop, shared)
+state_file = shared / 'devices' / sync.device_id(laptop) / 'state.json'
+ok(r1.wrote and state_file.is_file() and not list(shared.rglob('*.db')) and '/media/erwan/SSD' not in state_file.read_text(), 'the laptop writes its state: no database, no media folder')
+ok(not sync.synchronize(laptop, shared).wrote, 'nothing changed: the state is not rewritten (no needless traffic)')
+# back home, on the desktop
+r2 = sync.synchronize(desktop, str(shared))
+dp = desktop.find_project_by_uuid(lp.uuid)
+ok(dp is not None and dp.places == ['Agadez'] and dp.tags == ['or'] and Path(dp.cover_path).read_bytes() == b'\xff\xd8cover', 'project and cover arrive on the desktop')
+ok([n.title for n in desktop.notes(dp.id)] == ['Gare routière'] and desktop.notes(dp.id)[0].body_format == 'markdown' and [t.amount for t in desktop.transactions(dp.id)] == [1500] and [a.title for a in desktop.agenda(dp.id)] == ['Batteries'], 'notes, budget and agenda arrive')
+dfile = desktop.files(dp.id)[0]
+ok(dfile.name == 'contrat.pdf' and dfile.tags == ['urgent'] and desktop.stored_path(dfile).read_bytes() == b'%PDF contrat' and desktop.folders(dp.id)[0].name == 'Admin' and dfile.folder_id == desktop.folders(dp.id)[0].id, 'documents arrive with their folder')
+dmedia = desktop.media(dp.id)[0]
+ok(dmedia.rel_path == shot.rel_path and dmedia.tags == ['mine'] and [desktop.project_people(dp.id)[0]['name']] == ['Moussa'] and dmedia.people == [desktop.project_people(dp.id)[0]['id']] and desktop.media_root(dp.uuid) == '', 'media described with their people, but the media folder stays the laptop’s')
+ok([d.name for d in r2.devices] == ['portable'] and r2.changed and not r2.conflicts, 'the desktop sees the laptop')
+# both machines work on different things
+dnote = desktop.notes(dp.id)[0]; dnote.body = 'Les camions partent'; time.sleep(0.01); desktop.save_note(dnote)
+task.done = True; time.sleep(0.01); laptop.save_agenda_item(task)
+desktop.delete_transaction(desktop.transactions(dp.id)[0].id)
+laptop.save_transaction(Transaction(None, lp.id, 'income', '2026-12-03', 'sale', 'Le Monde', 50000, 'EUR'))
+for machine in (laptop, desktop, laptop, desktop):
+    sync.synchronize(machine, shared)
+def snapshot(machine):
+    p = machine.find_project_by_uuid(lp.uuid)
+    return ([(n.title, n.body) for n in machine.notes(p.id)], [(a.title, a.done) for a in machine.agenda(p.id)],
+            sorted((t.label, t.amount) for t in machine.transactions(p.id)), [f.name for f in machine.files(p.id)])
+ok(snapshot(laptop) == snapshot(desktop) == ([('Gare routière', 'Les camions partent')], [('Batteries', True)], [('Le Monde', 50000)], ['contrat.pdf']), f'both machines converge, each change kept ({snapshot(laptop)})')
+# the same note written on both sides: nothing is lost
+lnote = laptop.notes(lp.id)[0]; lnote.body = 'Version du portable'; laptop.save_note(lnote)
+time.sleep(0.01)
+dnote = desktop.notes(dp.id)[0]; dnote.body = 'Version du fixe'; desktop.save_note(dnote)
+sync.synchronize(desktop, shared)
+r3 = sync.synchronize(laptop, shared)
+sync.synchronize(desktop, shared)
+bodies = sorted(n.body for n in laptop.notes(lp.id))
+ok(r3.conflicts == 1 and bodies == ['Version du fixe', 'Version du portable'] and any('(conflict, portable)' in n.title for n in laptop.notes(lp.id)), 'a note changed on both sides: the newer one wins, the other is kept as a conflict copy')
+ok(sorted(n.body for n in desktop.notes(dp.id)) == bodies, 'the conflict copy reaches the other machine')
+r4 = sync.synchronize(laptop, shared)
+ok(r4.conflicts == 0, 'no conflict once both agree')
+# deletions travel; a change made after a deletion wins over it
+laptop.delete_folder(laptop.folders(lp.id)[0].id)
+laptop_media = laptop.media(lp.id)[0]
+sync.synchronize(laptop, shared); sync.synchronize(desktop, shared)
+ok(desktop.folders(dp.id) == [] and desktop.files(dp.id) == [] and not list((tmp / 'desktop' / 'carnet' / 'files' / lp.uuid).rglob('*.pdf')), 'a deleted folder and its documents disappear on the other machine')
+desktop.forget_media([desktop.media(dp.id)[0].id])
+time.sleep(0.01)
+laptop_media.caption = 'Légende ajoutée après'; laptop.save_media(laptop_media)
+sync.synchronize(desktop, shared); sync.synchronize(laptop, shared); sync.synchronize(desktop, shared)
+ok([m.caption for m in desktop.media(dp.id)] == ['Légende ajoutée après'] and len(laptop.media(lp.id)) == 1, 'edited after being removed elsewhere: the media comes back')
+# a third machine (a second laptop) gets everything from one of the others
+third = Database(tmp / 'third' / 'carnet.db')
+other_shared = Path(tempfile.mkdtemp())
+(other_shared / 'devices').mkdir()
+shutil.copytree(shared / 'devices' / sync.device_id(desktop), other_shared / 'devices' / sync.device_id(desktop))
+sync.synchronize(third, other_shared)
+tp = third.find_project_by_uuid(lp.uuid)
+ok(tp is not None and [n.body for n in sorted(third.notes(tp.id), key=lambda n: n.body)] == bodies, 'what a machine merged, it passes on')
+# a clock late by an hour does not lose the next change
+far = Database(tmp / 'far' / 'carnet.db')
+sync.synchronize(far, shared)
+fp = far.find_project_by_uuid(lp.uuid)
+dbm._clock_floor = ''
+real_datetime = dbm.datetime
+class Late(real_datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return real_datetime.now(tz) - dbm.timedelta(hours=1)
+dbm.datetime = Late
+far.close(); far = Database(tmp / 'far' / 'carnet.db')   # restarted late
+sync.synchronize(far, shared)          # sees the others' recent times
+fnote = far.notes(fp.id)[0]; fnote.body = 'Écrit avec une horloge en retard'; far.save_note(fnote)
+dbm.datetime = real_datetime
+sync.synchronize(far, shared); sync.synchronize(laptop, shared)
+ok('Écrit avec une horloge en retard' in [n.body for n in laptop.notes(lp.id)], 'a computer whose clock is late still has its latest change kept')
+# a document whose file has not arrived yet waits for the next time
+late_doc = laptop.new_stored_name(lp.uuid, 'carte.png')
+laptop.stored_path(late_doc).write_bytes(b'PNG' * 10)
+laptop.save_file(StoredFile(None, lp.id, None, 'carte.png', late_doc, 'carte.png', 'image/png', 30))
+sync.synchronize(laptop, shared)
+blob_dir = next((shared / 'devices' / sync.device_id(laptop) / 'files').glob('*/carte.png')).parent
+hidden = blob_dir.with_name('.hidden'); blob_dir.rename(hidden)
+r5 = sync.synchronize(desktop, shared)
+ok(r5.waiting == 1 and 'carte.png' not in [f.name for f in desktop.files(dp.id)], 'a document not arrived yet is not created empty')
+hidden.rename(blob_dir)
+r6 = sync.synchronize(desktop, shared)
+ok(r6.waiting == 0 and 'carte.png' in [f.name for f in desktop.files(dp.id)], 'it comes with the next synchronisation')
+# deleting a project deletes it everywhere
+laptop.delete_project(lp.id)
+sync.synchronize(laptop, shared); r7 = sync.synchronize(desktop, shared)
+ok(desktop.find_project_by_uuid(lp.uuid) is None and lp.uuid in r7.deleted_projects, 'a project deleted on one machine is deleted on the other')
+sync.synchronize(laptop, shared)
+ok(laptop.find_project_by_uuid(lp.uuid) is None, 'and it does not come back')
+# the command line
+code, out, err = run('sync', '--db', str(tmp / 'desktop' / 'carnet.db'), '--folder', str(shared))
+ok(code == 0 and 'conflicts: 0' in out and 'portable' in out, 'carnet sync')
+code, out, err = run('sync', '--db', str(tmp / 'nofolder' / 'carnet.db'))
+ok(code == 1 and 'No shared folder' in err, 'carnet sync without a folder: exit 1')
 print('ALL OK')

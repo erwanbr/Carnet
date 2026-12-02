@@ -57,6 +57,8 @@ carnet_sources = [
   'richtext.py',
   'search.py',
   'searchfield.py',
+  'sync.py',
+  'sync_service.py',
   'textutils.py',
   'thumbnails.py',
   'tokenentry.py',

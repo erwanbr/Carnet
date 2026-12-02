@@ -1,0 +1,738 @@
+# sync.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Synchronising Carnet between machines through a shared folder.
+
+The folder is shared by a tool such as Syncthing. Each machine only ever
+writes in its own sub-folder, `devices/<device id>/`:
+
+* `state.json`: everything that is synchronised (projects, people,
+  agenda, budget, notes, folders, files, media descriptions) with the time
+  each record changed, and the deletions it knows of;
+* `files/<uuid>/<name>`: the documents of the Files tabs;
+* `covers/<project uuid>.<ext>`: the covers.
+
+It reads the sub-folders of the other machines and merges them record by
+record: the most recent change wins and deletions are applied. When the
+text of a note changed on both sides since they last agreed, the local
+text is kept as a copy marked as a conflict. Nothing written by two
+machines is ever the same file, so the sharing tool never sees conflicts.
+
+Never synchronised: the database file itself, media files and where they
+are (each machine has its own media folder), thumbnails, and the settings
+of each machine. This module does not import GTK.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import socket
+from dataclasses import dataclass, field, fields
+from gettext import gettext as _
+from pathlib import Path
+from uuid import uuid4
+
+from .backup import _clean_date, _names, _text, _time
+from .db import (EVENT, EXPENSE, INCOME, MEDIA_KINDS, TASK, AgendaItem,
+                 Database, Folder, Media, Note, Project, StoredFile,
+                 Transaction, now_iso, observe_time, safe_filename)
+from .richtext import MARKDOWN, PLAIN
+
+FORMAT = 'carnet-sync'
+VERSION = 1
+DEVICES = 'devices'
+STATE = 'state.json'
+# Syncthing ignores its own temporary names: a half-written state is
+# never sent to the other machines.
+TEMPORARY = '.syncthing.state.json.tmp'
+
+# kind -> (record class, table)
+RECORDS = {
+    'agenda': (AgendaItem, 'agenda'),
+    'transaction': (Transaction, 'transactions'),
+    'note': (Note, 'notes'),
+    'folder': (Folder, 'folders'),
+    'file': (StoredFile, 'files'),
+    'media': (Media, 'media'),
+}
+# Fields that belong to this machine only, never sent.
+LOCAL_FIELDS = {'id', 'project_id', 'stored_name', 'parent_id', 'folder_id'}
+
+
+class SyncError(Exception):
+    """The shared folder cannot be used (the message says why)."""
+
+
+@dataclass
+class Device:
+    """Another machine seen in the shared folder."""
+
+    id: str
+    name: str
+    written_at: str
+
+
+@dataclass
+class SyncReport:
+    """What a synchronisation did."""
+
+    changed: set[tuple[str, str]] = field(default_factory=set)
+    deleted_projects: set[str] = field(default_factory=set)
+    conflicts: int = 0
+    waiting: int = 0            # records whose file has not arrived yet
+    wrote: bool = False
+    devices: list[Device] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def projects_changed(self) -> set[str]:
+        return {project for project, _kind in self.changed}
+
+
+# -- this machine ---------------------------------------------------------
+
+def device_id(db: Database) -> str:
+    """The identity of this machine (made once, then kept)."""
+    value = db.get_setting('device_id')
+    if not value:
+        value = uuid4().hex
+        db.set_setting('device_id', value)
+    return value
+
+
+def device_name(db: Database) -> str:
+    return db.get_setting('device_name') or socket.gethostname()
+
+
+def sync_folder(db: Database) -> str:
+    return db.get_setting('sync_folder')
+
+
+def check_folder(folder: str | Path, db: Database) -> Path:
+    """The shared folder, if it can be used; raises SyncError."""
+    if not folder:
+        raise SyncError(_('No shared folder chosen'))
+    folder = Path(folder)
+    if not folder.is_dir():
+        raise SyncError(_('The shared folder is missing: %s') % folder)
+    if db.path is not None:
+        data = db.path.parent.resolve()
+        here = folder.resolve()
+        if here == data or data in here.parents or here in data.parents:
+            raise SyncError(_('The shared folder must not hold Carnet’s own '
+                              'data folder, nor be inside it'))
+    return folder
+
+
+def list_devices(folder: str | Path, own: str = '') -> list[Device]:
+    """The machines that wrote in the shared folder (but this one)."""
+    devices = []
+    root = Path(folder) / DEVICES
+    if not root.is_dir():
+        return devices
+    for path in sorted(root.iterdir()):
+        if path.name == own or not (path / STATE).is_file():
+            continue
+        state = _read_state(path)
+        if state is not None:
+            info = state.get('device', {})
+            devices.append(Device(path.name, _text(info.get('name'))
+                                  or path.name[:8],
+                                  _text(state.get('written_at'))))
+    return devices
+
+
+# -- writing this machine's state ----------------------------------------
+
+def _digest(data) -> str:
+    text = json.dumps(data, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _record_data(record, project_uuid: str, folders: dict[int, str],
+                 people: dict[int, str]) -> dict:
+    data = {f.name: getattr(record, f.name) for f in fields(record)
+            if f.name not in LOCAL_FIELDS}
+    data['project'] = project_uuid
+    if isinstance(record, Folder):
+        data['parent'] = folders.get(record.parent_id)
+    elif isinstance(record, StoredFile):
+        data['folder'] = folders.get(record.folder_id)
+    elif isinstance(record, Media):
+        data['people'] = [people[p] for p in record.people if p in people]
+    return data
+
+
+def build_state(db: Database) -> tuple[dict, list, list]:
+    """This machine's state, with the files and covers to share.
+
+    Returns (state, [(stored file path, uuid, name)],
+    [(cover path, project uuid)]).
+    """
+    people = {row['id']: row['uuid'] for row in db.list_people()}
+    state = {
+        'format': FORMAT,
+        'version': VERSION,
+        'people': [{'uuid': row['uuid'], 'name': row['name'],
+                    'role': row['role'], 'contact': row['contact'],
+                    'notes': row['notes'], 'updated_at': row['updated_at']}
+                   for row in db.list_people()],
+        'projects': [],
+        'records': {kind: [] for kind in RECORDS},
+        'deletions': [{'uuid': row['uuid'], 'kind': row['kind'],
+                       'project': row['project_uuid'],
+                       'deleted_at': row['deleted_at']}
+                      for row in db.deletions()],
+    }
+    blobs, covers = [], []
+    for project in db.list_projects():
+        cover = ''
+        if project.cover_path and Path(project.cover_path).is_file():
+            cover = Path(project.cover_path).suffix.lower()
+            covers.append((Path(project.cover_path), project.uuid))
+        state['projects'].append({
+            'uuid': project.uuid, 'title': project.title,
+            'start_date': project.start_date, 'end_date': project.end_date,
+            'summary': project.summary,
+            'naming_template': project.naming_template,
+            'photo_template': project.photo_template,
+            'video_template': project.video_template,
+            'audio_template': project.audio_template,
+            'places': project.places, 'tags': project.tags,
+            'people': [{'person': link['person_uuid'], 'role': link['role']}
+                       for link in db.person_links(project.id)],
+            'cover': cover,
+            'updated_at': project.updated_at,
+            'meta_updated_at': project.meta_updated_at,
+        })
+        folders = {f.id: f.uuid for f in db.folders(project.id)}
+        lists = {
+            'agenda': db.agenda(project.id),
+            'transaction': db.transactions(project.id),
+            'note': db.notes(project.id),
+            'folder': db.folders(project.id),
+            'file': db.files(project.id),
+            'media': db.media(project.id),
+        }
+        for kind, records in lists.items():
+            for record in records:
+                if kind == 'file':
+                    path = db.stored_path(record)
+                    if path is None or not path.is_file():
+                        continue
+                    blobs.append((path, record.uuid,
+                                  safe_filename(record.name)))
+                state['records'][kind].append(
+                    _record_data(record, project.uuid, folders, people))
+    return state, blobs, covers
+
+
+def _write_state(own: Path, state: dict, db: Database) -> bool:
+    """Write `state.json` if the state changed; True if written."""
+    digest = _digest(state)
+    if digest == db.get_setting('state_digest') and (own / STATE).is_file():
+        return False
+    state = {**state, 'written_at': now_iso()}
+    temporary = own / TEMPORARY
+    temporary.write_text(json.dumps(state, ensure_ascii=False, indent=1),
+                         encoding='utf-8')
+    os.replace(temporary, own / STATE)
+    db.set_setting('state_digest', digest)
+    return True
+
+
+def _share_files(own: Path, blobs: list, covers: list) -> None:
+    """Keep the shared copies of documents and covers up to date."""
+    files_dir = own / 'files'
+    files_dir.mkdir(exist_ok=True)
+    wanted = set()
+    for path, uuid, name in blobs:
+        wanted.add(uuid)
+        target = files_dir / uuid / name
+        if target.is_file() and target.stat().st_size == path.stat().st_size:
+            continue
+        if (files_dir / uuid).is_dir():
+            shutil.rmtree(files_dir / uuid)
+        target.parent.mkdir(parents=True)
+        shutil.copyfile(path, files_dir / uuid / f'.{name}.part')
+        os.replace(files_dir / uuid / f'.{name}.part', target)
+    for old in files_dir.iterdir():
+        if old.name not in wanted:
+            shutil.rmtree(old, ignore_errors=True)
+    covers_dir = own / 'covers'
+    covers_dir.mkdir(exist_ok=True)
+    wanted = set()
+    for path, project_uuid in covers:
+        name = f'{project_uuid}{path.suffix.lower()}'
+        wanted.add(name)
+        target = covers_dir / name
+        if not target.is_file() or \
+                target.stat().st_size != path.stat().st_size:
+            shutil.copyfile(path, target)
+    for old in covers_dir.iterdir():
+        if old.name not in wanted:
+            old.unlink(missing_ok=True)
+
+
+# -- reading the others' ----------------------------------------------------
+
+def _read_state(device_dir: Path) -> dict | None:
+    try:
+        data = json.loads((device_dir / STATE).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get('format') != FORMAT or \
+            not isinstance(data.get('version'), int) or \
+            data['version'] > VERSION:
+        return None
+    return data
+
+
+def _dicts(value) -> list[dict]:
+    return [item for item in value if isinstance(item, dict)] \
+        if isinstance(value, list) else []
+
+
+def _number(value, kind: type, default=0):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return kind(value)
+
+
+def _newer(theirs: dict, ours: dict, stamp: str = 'updated_at') -> bool:
+    """Whether their version wins: later, or the same time and the larger
+    content (so that every machine makes the same choice)."""
+    a, b = _text(theirs.get(stamp)), _text(ours.get(stamp))
+    if a != b:
+        return a > b
+    return _digest(theirs) > _digest(ours)
+
+
+class _Merger:
+    """Merges the state of one other machine into the database."""
+
+    def __init__(self, db: Database, device_dir: Path, state: dict,
+                 report: SyncReport, own_name: str):
+        self.db = db
+        self.dir = device_dir
+        self.state = state
+        self.report = report
+        self.own_name = own_name
+        self.people: dict[str, int] = {}
+        self.projects: dict[str, Project] = {}
+
+    def run(self) -> None:
+        for stamp in (self.state.get('written_at'),):
+            observe_time(_text(stamp))
+        self._people()
+        self._projects()
+        records = self.state.get('records')
+        records = records if isinstance(records, dict) else {}
+        self._folders(_dicts(records.get('folder')))
+        for kind in ('agenda', 'transaction', 'note', 'file', 'media'):
+            for data in _dicts(records.get(kind)):
+                try:
+                    self._record(kind, data)
+                except (OSError, ValueError, TypeError) as error:
+                    self.report.errors.append(f'{kind}: {error}')
+        self._deletions()
+
+    # people and projects
+
+    def _people(self) -> None:
+        local = {row['uuid']: row for row in self.db.list_people()}
+        for data in _dicts(self.state.get('people')):
+            uuid = _text(data.get('uuid'))
+            if not uuid:
+                continue
+            observe_time(_text(data.get('updated_at')))
+            mine = local.get(uuid)
+            ours = dict(mine) if mine else None
+            if ours is not None:
+                ours = {k: ours[k] for k in ('uuid', 'name', 'role',
+                                             'contact', 'notes',
+                                             'updated_at')}
+            if ours is None or _newer(data, ours):
+                self.people[uuid] = self.db.upsert_person(
+                    uuid, _text(data.get('name')), _text(data.get('role')),
+                    _text(data.get('contact')), _text(data.get('notes')),
+                    _text(data.get('updated_at')))
+                self.report.changed.add(('', 'people'))
+            else:
+                self.people[uuid] = mine['id']
+        for row in self.db.list_people():
+            self.people.setdefault(row['uuid'], row['id'])
+
+    def _projects(self) -> None:
+        for data in _dicts(self.state.get('projects')):
+            uuid = _text(data.get('uuid'))
+            title = _text(data.get('title')).strip()
+            if not uuid or not title:
+                continue
+            updated = _text(data.get('updated_at'))
+            meta = _text(data.get('meta_updated_at')) or updated
+            observe_time(updated)
+            deleted = self.db.deleted_at(uuid)
+            if deleted and deleted >= updated:
+                continue            # deleted here after their last change
+            local = self.db.find_project_by_uuid(uuid)
+            if local is None or _newer({**data, 'meta_updated_at': meta},
+                                       self._project_data(local),
+                                       'meta_updated_at'):
+                self._save_project(local, data, title, updated, meta)
+            else:
+                self.projects[uuid] = local
+
+    def _project_data(self, project: Project) -> dict:
+        return {
+            'uuid': project.uuid, 'title': project.title,
+            'start_date': project.start_date, 'end_date': project.end_date,
+            'summary': project.summary,
+            'meta_updated_at': project.meta_updated_at}
+
+    def _save_project(self, local: Project | None, data: dict, title: str,
+                      updated: str, meta: str) -> None:
+        uuid = _text(data['uuid'])
+        project = Project(
+            id=local.id if local else None, title=title,
+            start_date=_clean_date(data.get('start_date')),
+            end_date=_clean_date(data.get('end_date')),
+            summary=_text(data.get('summary')),
+            root_dir=local.root_dir if local else '',
+            naming_template=(_text(data.get('naming_template'))
+                             or (local.naming_template if local
+                                 else Project(None, '').naming_template)),
+            cover_path=local.cover_path if local else '',
+            uuid=uuid,
+            updated_at=max(updated, local.updated_at if local else ''),
+            places=_names(data.get('places')), tags=_names(data.get('tags')),
+            photo_template=_text(data.get('photo_template')),
+            video_template=_text(data.get('video_template')),
+            audio_template=_text(data.get('audio_template')),
+            meta_updated_at=meta)
+        cover = _text(data.get('cover'))
+        old_cover = project.cover_path
+        if cover and len(cover) <= 6 and cover[1:].isalnum():
+            source = self.dir / 'covers' / f'{uuid}{cover}'
+            if source.is_file() and self.db.covers_dir is not None:
+                target = self.db.new_cover_path(cover)
+                shutil.copyfile(source, target)
+                project.cover_path = str(target)
+        elif not cover:
+            project.cover_path = ''
+        links = []
+        for link in _dicts(data.get('people')):
+            person = self.people.get(_text(link.get('person')))
+            if person is not None:
+                links.append((person, _text(link.get('role'))))
+        self.db.save_project(project, touch=False, person_links=links)
+        if old_cover and old_cover != project.cover_path:
+            self.db.remove_cover(old_cover)
+        self.projects[uuid] = project
+        self.report.changed.add((uuid, 'project'))
+
+    # records
+
+    def _project(self, data: dict) -> Project | None:
+        uuid = _text(data.get('project'))
+        if uuid not in self.projects:
+            local = self.db.find_project_by_uuid(uuid)
+            if local is None:
+                return None
+            self.projects[uuid] = local
+        return self.projects[uuid]
+
+    def _folders(self, items: list[dict]) -> None:
+        """Folders, parents first."""
+        pending = list(items)
+        for _round in range(64):
+            if not pending:
+                return
+            left = []
+            for data in pending:
+                parent = data.get('parent')
+                if parent and self.db.record_by_uuid(
+                        Folder, 'folders', _text(parent)) is None and \
+                        any(d.get('uuid') == parent for d in pending):
+                    left.append(data)
+                    continue
+                self._record('folder', data)
+            if len(left) == len(pending):
+                return
+            pending = left
+
+    def _record(self, kind: str, data: dict) -> None:
+        cls, table = RECORDS[kind]
+        uuid = _text(data.get('uuid'))
+        project = self._project(data)
+        if not uuid or project is None:
+            return
+        updated = _text(data.get('updated_at'))
+        observe_time(updated)
+        deleted = self.db.deleted_at(uuid)
+        if deleted and deleted >= updated:
+            return
+        local = self.db.record_by_uuid(cls, table, uuid)
+        ours = None
+        if local is not None:
+            ours = _record_data(local, project.uuid, self._folder_uuids(
+                project), self._person_uuids())
+            if local.project_id != project.id or not _newer(data, ours):
+                if kind == 'note':
+                    self._agree(data, ours)
+                return
+        record = self._build(kind, data, project, local)
+        if record is None:
+            return
+        if kind == 'note' and ours is not None:
+            self._keep_conflict(local, data, ours)
+        save = {'agenda': self.db.save_agenda_item,
+                'transaction': self.db.save_transaction,
+                'note': self.db.save_note, 'folder': self.db.save_folder,
+                'file': self.db.save_file}.get(kind)
+        if kind == 'media':
+            self.db.save_media(record, touch=False)
+        else:
+            save(record, touch=False)
+        if kind == 'note':
+            self._set_base(uuid, data)
+        self.report.changed.add((project.uuid, kind))
+
+    def _folder_uuids(self, project: Project) -> dict[int, str]:
+        return {f.id: f.uuid for f in self.db.folders(project.id)}
+
+    def _person_uuids(self) -> dict[int, str]:
+        return {pid: uuid for uuid, pid in self.people.items()}
+
+    def _folder_id(self, uuid) -> int | None:
+        if not uuid:
+            return None
+        folder = self.db.record_by_uuid(Folder, 'folders', _text(uuid))
+        return folder.id if folder else None
+
+    def _build(self, kind: str, data: dict, project: Project, local):
+        pid, uuid = project.id, _text(data['uuid'])
+        updated = _text(data.get('updated_at'))
+        record_id = local.id if local else None
+        if kind == 'agenda':
+            title = _text(data.get('title')).strip()
+            if not title:
+                return None
+            return AgendaItem(
+                record_id, pid, TASK if data.get('kind') == TASK else EVENT,
+                title, _clean_date(data.get('day')),
+                _time(data.get('start_time')), _time(data.get('end_time')),
+                _text(data.get('location')), _text(data.get('details')),
+                data.get('done') is True, uuid, updated)
+        if kind == 'transaction':
+            amount = _number(data.get('amount'), int, -1)
+            currency = _text(data.get('currency')).upper()
+            if amount < 0 or len(currency) != 3:
+                return None
+            return Transaction(
+                record_id, pid,
+                INCOME if data.get('kind') == INCOME else EXPENSE,
+                _clean_date(data.get('day')),
+                _text(data.get('category')) or 'other',
+                _text(data.get('label')), amount, currency,
+                _text(data.get('notes')), uuid, updated)
+        if kind == 'note':
+            return Note(
+                record_id, pid, _clean_date(data.get('day')),
+                _text(data.get('title')), _text(data.get('body')),
+                _text(data.get('created_at')), updated, uuid,
+                MARKDOWN if data.get('body_format') == MARKDOWN else PLAIN)
+        if kind == 'folder':
+            name = _text(data.get('name')).strip()
+            if not name:
+                return None
+            return Folder(record_id, pid, self._folder_id(data.get('parent')),
+                          name, uuid, updated)
+        if kind == 'file':
+            return self._build_file(data, project, local, updated)
+        return self._build_media(data, pid, record_id, updated)
+
+    def _build_file(self, data: dict, project: Project, local,
+                    updated: str) -> StoredFile | None:
+        name = _text(data.get('name')).strip()
+        size = _number(data.get('size'), int, -1)
+        if not name or size < 0:
+            return None
+        uuid = _text(data['uuid'])
+        if local is not None:
+            stored_name = local.stored_name
+        else:
+            shared = self.dir / 'files' / uuid
+            sources = [p for p in shared.iterdir() if p.is_file()
+                       and not p.name.startswith('.')] \
+                if shared.is_dir() else []
+            if len(sources) != 1 or sources[0].stat().st_size != size:
+                self.report.waiting += 1    # not arrived yet: next time
+                return None
+            stored_name = self.db.new_stored_name(project.uuid,
+                                                  sources[0].name)
+            shutil.copyfile(sources[0], self.db.stored_path(stored_name))
+        return StoredFile(
+            local.id if local else None, project.id,
+            self._folder_id(data.get('folder')), name, stored_name,
+            _text(data.get('original_name')), _text(data.get('mime')), size,
+            _text(data.get('added_at')), uuid, _names(data.get('tags')),
+            updated)
+
+    def _build_media(self, data: dict, pid: int, record_id: int | None,
+                     updated: str) -> Media | None:
+        rel_path = _text(data.get('rel_path')).strip()
+        kind = data.get('kind')
+        if not rel_path or kind not in MEDIA_KINDS or \
+                rel_path.startswith('/') or '..' in rel_path.split('/'):
+            return None
+        latitude = _number(data.get('latitude'), float, None)
+        longitude = _number(data.get('longitude'), float, None)
+        if latitude is None or longitude is None:
+            latitude = longitude = None
+        return Media(
+            record_id, pid, kind, rel_path,
+            _text(data.get('original_name')) or Path(rel_path).name,
+            max(0, _number(data.get('size'), int)),
+            _text(data.get('source_key')), _text(data.get('checksum')),
+            _text(data.get('captured_at')), _text(data.get('imported_at')),
+            _text(data.get('camera')), _text(data.get('lens')),
+            max(0, _number(data.get('width'), int)),
+            max(0, _number(data.get('height'), int)),
+            max(0.0, _number(data.get('duration'), float, 0.0)),
+            latitude, longitude, _text(data.get('caption')),
+            _text(data.get('place')), _text(data.get('category')),
+            min(5, max(0, _number(data.get('rating'), int))),
+            _text(data['uuid']), _names(data.get('tags')),
+            [self.people[p] for p in _names(data.get('people'))
+             if p in self.people], updated)
+
+    # notes changed on both sides
+
+    @staticmethod
+    def _text_of(data: dict) -> str:
+        return _digest([_text(data.get('title')), _text(data.get('body'))])
+
+    def _set_base(self, uuid: str, data: dict) -> None:
+        self.db.set_setting(f'base:{uuid}', self._text_of(data))
+
+    def _agree(self, theirs: dict, ours: dict) -> None:
+        """Same text on both sides: that is the version they share."""
+        if self._text_of(theirs) == self._text_of(ours):
+            self._set_base(_text(theirs.get('uuid')), ours)
+
+    def _keep_conflict(self, local: Note, theirs: dict, ours: dict) -> None:
+        """Their note replaces ours: keep ours as a copy if both changed
+        since the version they last shared."""
+        base = self.db.get_setting(f'base:{local.uuid}')
+        mine, other = self._text_of(ours), self._text_of(theirs)
+        if not base or mine == other or base in (mine, other):
+            return
+        title = local.title.strip() or _('Untitled Note')
+        copy = Note(None, local.project_id, local.day,
+                    _('%(title)s (conflict, %(device)s)') % {
+                        'title': title, 'device': self.own_name},
+                    local.body, body_format=local.body_format)
+        self.db.save_note(copy)
+        self.report.conflicts += 1
+
+    # deletions
+
+    def _deletions(self) -> None:
+        for data in _dicts(self.state.get('deletions')):
+            uuid = _text(data.get('uuid'))
+            kind = _text(data.get('kind'))
+            when = _text(data.get('deleted_at'))
+            if not uuid or not when:
+                continue
+            observe_time(when)
+            if self.db.deleted_at(uuid) >= when:
+                continue
+            if kind == 'project':
+                local = self.db.find_project_by_uuid(uuid)
+                if local is None or local.updated_at <= when:
+                    if local is not None:
+                        self.report.deleted_projects.add(uuid)
+                    self.db.delete_project(local.id if local else -1, when)
+                    if local is None:
+                        self._bury(kind, uuid, uuid, when)
+                continue
+            if kind not in RECORDS:
+                continue
+            cls, table = RECORDS[kind]
+            local = self.db.record_by_uuid(cls, table, uuid)
+            project_uuid = _text(data.get('project'))
+            if local is None:
+                self._bury(kind, uuid, project_uuid, when)
+                continue
+            if local.updated_at > when:
+                continue            # changed here after it was deleted there
+            delete = {'agenda': self.db.delete_agenda_item,
+                      'transaction': self.db.delete_transaction,
+                      'note': self.db.delete_note,
+                      'folder': self.db.delete_folder,
+                      'file': self.db.delete_file}.get(kind)
+            if kind == 'media':
+                self.db.forget_media([local.id], when)
+            else:
+                delete(local.id, when)
+            self.report.changed.add((project_uuid, kind))
+
+    def _bury(self, kind: str, uuid: str, project_uuid: str,
+              when: str) -> None:
+        with self.db.conn:
+            self.db._bury(kind, uuid, project_uuid, when)
+
+
+# -- all together -----------------------------------------------------------
+
+def synchronize(db: Database, folder: str | Path | None = None,
+                ) -> SyncReport:
+    """Merge what the other machines wrote, then write this one's state.
+
+    Raises SyncError if the shared folder cannot be used.
+    """
+    folder = check_folder(folder if folder is not None else sync_folder(db),
+                          db)
+    report = SyncReport()
+    me = device_id(db)
+    own_name = device_name(db)
+    root = folder / DEVICES
+    root.mkdir(exist_ok=True)
+    for device_dir in sorted(root.iterdir()):
+        if device_dir.name == me or not device_dir.is_dir():
+            continue
+        state = _read_state(device_dir)
+        if state is None:
+            continue
+        written = _text(state.get('written_at'))
+        observe_time(written)
+        if written and db.get_setting(f'seen:{device_dir.name}') == written:
+            continue                # nothing new from that machine
+        waiting = report.waiting
+        _Merger(db, device_dir, state, report, own_name).run()
+        if report.waiting == waiting:
+            db.set_setting(f'seen:{device_dir.name}', written)
+    own = root / me
+    own.mkdir(exist_ok=True)
+    state, blobs, covers = build_state(db)
+    state['device'] = {'id': me, 'name': own_name}
+    try:
+        _share_files(own, blobs, covers)
+        report.wrote = _write_state(own, state, db)
+    except OSError as error:
+        raise SyncError(str(error)) from error
+    for note in state['records']['note']:
+        # What this machine says is, from now on, the shared version
+        # unless the others change it.
+        if not db.get_setting(f'base:{note["uuid"]}'):
+            db.set_setting(f'base:{note["uuid"]}', _Merger._text_of(note))
+    report.devices = list_devices(folder, me)
+    db.set_setting('last_sync', now_iso())
+    return report

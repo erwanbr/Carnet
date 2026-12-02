@@ -24,6 +24,7 @@ src/project_dialog.py
 src/richeditor.py
 src/search.py
 src/searchfield.py
+src/sync.py
 src/shortcuts-dialog.ui
 src/widgets.py
 src/window.py
