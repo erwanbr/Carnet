@@ -117,11 +117,15 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
             tooltip_text=_('Import a Backup…')))
 
         menu = Gio.Menu()
+        menu.append(_('_Preferences'), 'app.preferences')
         menu.append(_('_Keyboard Shortcuts'), 'app.shortcuts')
         menu.append(_('_About Carnet'), 'app.about')
         header.pack_end(Gtk.MenuButton(
             icon_name='open-menu-symbolic', menu_model=menu, primary=True,
             tooltip_text=_('Main Menu')))
+        header.pack_end(Gtk.Button(
+            icon_name='preferences-system-symbolic',
+            action_name='app.preferences', tooltip_text=_('Preferences')))
 
         grid_button = Gtk.ToggleButton(icon_name='view-grid-symbolic',
                                        tooltip_text=_('Grid View'))

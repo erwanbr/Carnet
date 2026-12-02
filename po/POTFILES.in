@@ -15,6 +15,7 @@ src/files_page.py
 src/manager_window.py
 src/notes_page.py
 src/places.py
+src/preferences.py
 src/project_dialog.py
 src/richeditor.py
 src/search.py

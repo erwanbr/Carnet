@@ -45,6 +45,7 @@ carnet_sources = [
   'manager_window.py',
   'notes_page.py',
   'places.py',
+  'preferences.py',
   'project_dialog.py',
   'richeditor.py',
   'richtext.py',

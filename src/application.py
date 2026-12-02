@@ -34,6 +34,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 from .db import Database, Project, default_db_path  # noqa: E402
 from .manager_window import ProjectManagerWindow  # noqa: E402
+from .preferences import PreferencesDialog  # noqa: E402
 from .window import CarnetWindow  # noqa: E402
 
 APP_ID = 'io.github.erwanbr.Carnet'
@@ -53,6 +54,8 @@ class CarnetApplication(Adw.Application):
                              _('Open the project with this id'), _('ID'))
         self.create_action('quit', lambda *args: self.quit(), ['<control>q'])
         self.create_action('about', self.on_about_action)
+        self.create_action('preferences', self.on_preferences_action,
+                           ['<control>comma'])
         self.create_action('shortcuts', self.on_shortcuts_action,
                            ['<control>question'])
         self.create_action('projects', lambda *args: self.show_manager(),
@@ -137,6 +140,10 @@ class CarnetApplication(Adw.Application):
             '/io/github/erwanbr/Carnet/shortcuts-dialog.ui')
         builder.get_object('shortcuts_dialog').present(
             self.props.active_window)
+
+    def on_preferences_action(self, *args) -> None:
+        data_dir = self.db.path.parent if self.db.path else None
+        PreferencesDialog(data_dir).present(self.props.active_window)
 
     def on_about_action(self, *args) -> None:
         about = Adw.AboutDialog(
