@@ -144,7 +144,7 @@ def _project_content(db: Database, project: Project,
             'uuid': line.uuid, 'kind': line.kind, 'day': line.day,
             'category': line.category, 'label': line.label,
             'amount': line.amount, 'currency': line.currency,
-            'notes': line.notes,
+            'notes': line.notes, 'receipt': line.receipt,
         } for line in db.transactions(project.id)],
         'notes': [{
             'uuid': note.uuid, 'day': note.day, 'title': note.title,
@@ -415,7 +415,8 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
             _clean_date(item.get('day')),
             _text(item.get('category')) or 'other',
             _text(item.get('label')), amount, currency,
-            _text(item.get('notes')), uuid(item, 'transactions')),
+            _text(item.get('notes')), uuid(item, 'transactions'),
+            receipt=_text(item.get('receipt'))),
             touch=False)
 
     for item in _entries(entry, 'notes'):

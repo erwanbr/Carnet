@@ -241,3 +241,27 @@ def mark_invalid(widget: Gtk.Widget, invalid: bool) -> None:
         widget.add_css_class('error')
     else:
         widget.remove_css_class('error')
+
+
+def template_preview(row: Gtk.Widget, kind: str,
+                     project: Callable[[], tuple[str, str | None]],
+                     ) -> Callable[[], None]:
+    """Show, when hovering a naming template, the file it would make.
+
+    `project` gives the title and start date the example uses. Returns
+    the function that updates the example (when they change).
+    """
+    from .media import TemplateError, example_path
+
+    def update(*_args) -> None:
+        title, start = project()
+        try:
+            text = _('For example: %s') % example_path(
+                row.get_text(), kind, title, start)
+        except TemplateError as error:
+            text = str(error)
+        row.set_tooltip_text(text)
+
+    row.connect('changed', update)
+    update()
+    return update

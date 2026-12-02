@@ -869,4 +869,93 @@ try:
     backup.auto_backup(cur, bdir / 'missing'); ok(False, 'missing folder')
 except backup.BackupError:
     ok(not list(bdir.glob('.*.part')), 'missing folder: error, nothing left behind')
+
+# captions written into the media files ----------------------------------
+from carnet import xmp, lock
+xdir = Path(tempfile.mkdtemp())
+raw_file = xdir / 'DSC_0042.NEF'; raw_file.write_bytes(b'raw')
+(xdir / 'DSC_0042.xmp').write_text("""<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+ xmlns:dc="http://purl.org/dc/elements/1.1/" xmp:Rating="1" crs:Exposure2012="+0.35">
+<dc:subject><rdf:Bag><rdf:li>ancien</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>
+<?xpacket end="w"?>""", encoding='utf-8')
+fields = xmp.Fields(caption='Orpailleurs & poussière <aube>', tags=['mine', 'or'], place='Tchibarakaten (Niger)', people=['Amadou Issa'], rating=4, event='Sahel', created='2026-12-02T09:15:00', author='Erwan Briand', rights='© Erwan Briand')
+written = xmp.write(raw_file, fields)
+ok(written == xdir / 'DSC_0042.xmp' and raw_file.read_bytes() == b'raw', 'RAW files: an XMP sidecar, the RAW itself untouched')
+ok(xmp.read_sidecar(written) == fields, 'every field written in the sidecar')
+side = written.read_text(encoding='utf-8')
+ok('crs:Exposure2012="+0.35"' in side and 'ancien' not in side and side.startswith('<?xpacket begin'), 'what other software wrote is kept (develop settings), Carnet’s fields replaced')
+xmp.write(raw_file, xmp.Fields(caption='Autre', tags=[]))
+again = xmp.read_sidecar(written)
+ok(again.caption == 'Autre' and again.tags == [] and again.rating == 0 and again.people == [] and 'crs:Exposure2012' in written.read_text(), 'cleared fields are removed from the files')
+ok(xmp.write(xdir / 'CLIP.MOV', fields) == xdir / 'CLIP.xmp' and xmp.sidecar_path(Path('a/b.WAV')) == Path('a/b.xmp'), 'videos and sounds get sidecars too')
+ok(xmp.writes_inside(Path('x.JPG')) and not xmp.writes_inside(Path('x.NEF')) and not xmp.writes_inside(Path('x.MOV')), 'which files get the fields inside')
+ok(xmp.write(png, fields, inside=False) == png.with_suffix('.xmp'), 'inside writing switched off: a sidecar')
+if xmp.gexiv2() is not None:
+    jpeg = xdir / 'photo.jpg'
+    Gdk.MemoryTexture.new(64, 48, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(bytes(64 * 48 * 3)), 64 * 3).save_to_png(str(xdir / 'p.png'))
+    from carnet import images
+    images.save_image(images.load_scaled(str(xdir / 'p.png'), 64), xdir / 'photo')
+    if jpeg.is_file():
+        before_sum = med.checksum(jpeg)
+        ok(xmp.write(jpeg, fields) == jpeg and not jpeg.with_suffix('.xmp').exists() and med.checksum(jpeg) != before_sum, 'JPEG files: the fields go inside')
+        G = xmp.gexiv2(); meta = G.Metadata(); meta.open_path(str(jpeg))
+        ok(meta.get_tag_string('Iptc.Application2.Caption') == 'Orpailleurs & poussière <aube>' and meta.get_tag_multiple('Iptc.Application2.Keywords') == ['mine', 'or'] and meta.get_tag_string('Xmp.xmp.Rating') == '4' and meta.get_tag_multiple('Xmp.iptcExt.PersonInImage') == ['Amadou Issa'], 'IPTC and XMP fields read back (UTF-8)')
+    else:
+        print('SKIP JPEG writing (no JPEG encoder here)')
+else:
+    print('SKIP JPEG writing (GExiv2 not installed)')
+fm = Media(None, 1, 'photo', 'P/a.jpg', 'a.jpg', 1, 'a|1', caption='C', tags=['t'], people=[7, 99], rating=2, captured_at='2026-12-02T09:00:00')
+ff = xmp.fields_for(fm, 'Sahel', {7: 'Amadou'}, 'Erwan', '©')
+ok((ff.caption, ff.tags, ff.people, ff.rating, ff.event, ff.author, ff.rights, ff.created) == ('C', ['t'], ['Amadou'], 2, 'Sahel', 'Erwan', '©', '2026-12-02T09:00:00'), 'fields of a media')
+
+# receipts and the expense report ----------------------------------------
+rc = Database(tmp / 'receipts' / 'carnet.db')
+rp = rc.save_project(Project(None, 'Notes de frais'))
+ticket_name = rc.new_stored_name(rp.uuid, 'ticket.jpg')
+rc.stored_path(ticket_name).write_bytes(b'\xff\xd8ticket')
+ticket = rc.save_file(StoredFile(None, rp.id, None, 'ticket.jpg', ticket_name, 'ticket.jpg', 'image/jpeg', 9))
+taxi = rc.save_transaction(Transaction(None, rp.id, 'expense', '2026-12-02', 'transport', 'Taxi / aéroport', 1500, 'EUR', receipt=ticket.uuid))
+rc.save_transaction(Transaction(None, rp.id, 'expense', '2026-12-03', 'fixer', 'Moussa', 6559570, 'XOF'))
+rc.save_transaction(Transaction(None, rp.id, 'income', '2026-12-04', 'sale', 'Le Monde', 30000, 'EUR'))
+ok(rc.transactions(rp.id)[-1].receipt == ticket.uuid, 'a budget line keeps its receipt')
+report_zip = tmp / 'report.zip'
+count = budget.export_report(rc.transactions(rp.id), report_zip, 'EUR', {}, {ticket.uuid: rc.stored_path(ticket)}, 'Notes de frais')
+zr = zipfile.ZipFile(report_zip)
+csv_text = zr.read('Notes-de-frais.csv').decode('utf-8-sig').splitlines()
+ok(count == 1 and zr.read('receipts/001_2026-12-02_Taxi-aéroport.jpg') == b'\xff\xd8ticket', 'expense report: receipts numbered with their line')
+ok(csv_text[1].split(',')[-1] == 'receipts/001_2026-12-02_Taxi-aéroport.jpg' and ',-15000.00,XOF' not in csv_text[2] and csv_text[2].split(',')[7] == '-100.00' and csv_text[3].split(',')[7] == '300.00', f'CSV with each line in the reference currency ({csv_text[2]})')
+backup.export_backup(rc, tmp / 'rc.zip')
+rc2 = Database(tmp / 'receipts2' / 'carnet.db'); backup.import_backup(rc2, tmp / 'rc.zip')
+rp2 = rc2.find_project_by_uuid(rp.uuid)
+ok([t.receipt for t in rc2.transactions(rp2.id) if t.label.startswith('Taxi')] == [ticket.uuid] and ticket.uuid in {f.uuid for f in rc2.files(rp2.id)}, 'receipts in backups')
+rc_shared = Path(tempfile.mkdtemp())
+rc3 = Database(tmp / 'receipts3' / 'carnet.db')
+sync.synchronize(rc, rc_shared); sync.synchronize(rc3, rc_shared)
+rp3 = rc3.find_project_by_uuid(rp.uuid)
+r3 = [t for t in rc3.transactions(rp3.id) if t.receipt]
+ok(len(r3) == 1 and rc3.stored_path([f for f in rc3.files(rp3.id) if f.uuid == r3[0].receipt][0]).read_bytes() == b'\xff\xd8ticket', 'receipts synchronised with their file')
+
+# the password -------------------------------------------------------------
+stored = lock.hash_password('mot de passe')
+ok(stored.startswith('scrypt$') and 'mot de passe' not in stored and stored != lock.hash_password('mot de passe'), 'password stored salted and hashed, never as is')
+ok(lock.check_password('mot de passe', stored) and not lock.check_password('Mot de passe', stored) and not lock.check_password('x', 'garbage') and not lock.check_password('x', ''), 'password check')
+ok([lock.wait_after(n) for n in (1, 4, 5, 6, 9, 30)] == [0, 0, 2, 4, 32, 300], 'waiting grows after five wrong passwords')
+pw_db = str(tmp / 'pw' / 'carnet.db')
+Database(pw_db).set_setting('lock_hash', stored)
+code, out, err = run('password', '--db', pw_db)
+ok(code == 0 and 'asks for a password' in out, 'carnet password')
+code, out, err = run('password', '--remove', '--db', pw_db)
+ok(code == 0 and Database(pw_db).get_setting('lock_hash') == '', 'carnet password --remove (forgotten password)')
+
+# hover previews of naming templates; rates the budget lacks
+ok(med.example_path('rush/{date}/{name}{ext}', 'video', 'Sahel', '2026-11-28') == 'rush/2026-11-29/DSC_0043.MOV' and med.example_path('J{reportage_day}_{project}/{name}{ext}', 'audio', 'Sahel', '2026-11-28') == 'J02_Sahel/ZOOM0007.WAV', 'example of a renamed file for a template')
+try:
+    med.example_path('{nope}', 'photo'); ok(False, 'bad template example')
+except med.TemplateError:
+    ok(True, 'a wrong template says why instead of an example')
+ok(budget.missing_rates(tots, 'EUR', rates) == ['GBP'] and budget.missing_rates(tots, 'EUR', {**rates, 'GBP': {'rate': 1.2}}) == [] and budget.missing_rates(budget.summarize([]), 'EUR', {}) == [], 'currencies without a rate (fixed rates count)')
+cur.set_exchange_rates(cp.id, {'GBP': {'rate': 1.17, 'date': '2026-12-02', 'source': 'open.er-api.com'}})
+ok(cur.get_project(cp.id).exchange_rates['GBP']['rate'] == 1.17, 'fetched rates kept with the project')
 print('ALL OK')

@@ -9,23 +9,27 @@
 from __future__ import annotations
 
 import locale
+import shutil
 import sys
 import threading
 from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
+from gettext import ngettext
+from pathlib import Path
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from .budget import (CATEGORIES, RATES_SOURCE, SYMBOLS, Totals,
                      category_label, convert, convert_amount,
                      currency_names, default_reference, export_csv,
-                     fetch_rates, fixed_rate, format_amount, format_number,
-                     is_currency, parse_amount, rate_of, summarize)
+                     export_report, fetch_rates, fixed_rate, format_amount,
+                     format_number, is_currency, missing_rates, parse_amount,
+                     rate_of, summarize)
 from .tokenentry import TokenEntryRow
 from .datepicker import DateRow
 from .dates import format_date
-from .db import EXPENSE, INCOME, Transaction
+from .db import EXPENSE, INCOME, Folder, StoredFile, Transaction
 from .widgets import (RecordDialog, clear_box, heading, mark_invalid,
                       plain_row)
 
@@ -74,7 +78,14 @@ class BudgetPage(Gtk.Stack):
             tooltip_text=_('Reference currency and exchange rates'),
             css_classes=['flat'])
         rates.connect('clicked', lambda _btn: self.edit_rates())
+        report = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='mail-attachment-symbolic',
+                                    label=_('Expense Report…')),
+            tooltip_text=_('The budget and its receipts, in a zip file'),
+            css_classes=['flat'])
+        report.connect('clicked', lambda _btn: self._export_report())
         toolbar.append(rates)
+        toolbar.append(report)
         toolbar.append(export)
 
         self.totals = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
@@ -96,7 +107,12 @@ class BudgetPage(Gtk.Stack):
         self.add_named(Gtk.ScrolledWindow(
             child=Adw.Clamp(maximum_size=900, child=content),
             hscrollbar_policy=Gtk.PolicyType.NEVER), 'budget')
+        self._fetching = False
+        self._tried: set[tuple] = set()
         self.refresh()
+        # Opening the tab fetches the rates the budget lacks.
+        window.stack.connect('notify::visible-child',
+                             lambda *_a: self._on_shown())
 
     @property
     def db(self):
@@ -287,6 +303,10 @@ class BudgetPage(Gtk.Stack):
                 row.add_suffix(Gtk.Label(
                     label='≈ ' + format_amount(converted, self.reference),
                     css_classes=['caption', 'dim-label', 'numeric']))
+        if line.receipt:
+            row.add_suffix(Gtk.Image(icon_name='mail-attachment-symbolic',
+                                     tooltip_text=_('Receipt attached'),
+                                     css_classes=['dim-label']))
         row.add_suffix(amount)
         row.connect('activated',
                     lambda _row: self._open_dialog(line, line.kind))
@@ -299,7 +319,52 @@ class BudgetPage(Gtk.Stack):
         TransactionDialog(
             self.window.project.id, kind, date.today(),
             currencies[0] if currencies else self.reference,
-            self._save, self._delete, line=line).present(self.window)
+            self._save, self._delete, line=line,
+            receipts=ReceiptStore(self.window)).present(self.window)
+
+    # -- rates the budget lacks ---------------------------------------------
+
+    def _on_shown(self) -> None:
+        if self.window.stack.get_visible_child() is self:
+            self.fetch_missing_rates()
+
+    def fetch_missing_rates(self) -> None:
+        """Get today's rate of the currencies that have none, once.
+
+        Rates typed by the person, or fetched before, are never replaced:
+        only missing ones are filled, with the date they were fetched.
+        """
+        missing = missing_rates(self._all_totals, self.reference,
+                                self.rates)
+        key = (self.window.project.uuid, self.reference, tuple(missing))
+        if not missing or self._fetching or key in self._tried:
+            return
+        self._tried.add(key)
+        self._fetching = True
+        reference, project = self.reference, self.window.project
+
+        def work() -> None:
+            try:
+                found = fetch_rates(reference, missing)
+            except (OSError, ValueError) as error:
+                print(f'carnet: no exchange rates: {error}', file=sys.stderr)
+                found = {}
+            GLib.idle_add(self._missing_fetched, project, reference, found)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _missing_fetched(self, project, reference: str,
+                         found: dict) -> bool:
+        self._fetching = False
+        if not found or project is not self.window.project or \
+                reference != self.reference:
+            return GLib.SOURCE_REMOVE
+        rates = {**found, **project.exchange_rates}   # never replace
+        self.db.set_exchange_rates(project.id, rates)
+        project.exchange_rates = rates
+        self.refresh()
+        self.window.toast(_('Today’s rate fetched for %s')
+                          % ', '.join(sorted(found)))
+        return GLib.SOURCE_REMOVE
 
     def edit_rates(self) -> None:
         codes = [t.currency for t in self._all_totals]
@@ -315,11 +380,48 @@ class BudgetPage(Gtk.Stack):
     def _save(self, line: Transaction) -> None:
         self.db.save_transaction(line)
         self.refresh()
+        if line.receipt:
+            self.window.files.refresh()   # the receipts folder
 
     def _delete(self, line: Transaction) -> None:
         self.db.delete_transaction(line.id)
         self.refresh()
         self.window.toast(_('Line deleted'))
+
+    def _export_report(self) -> None:
+        title = self.window.project.title
+        dialog = Gtk.FileDialog(title=_('Expense Report'),
+                                initial_name=_('%s – expense report.zip')
+                                % title)
+        dialog.save(self.window, None, self._on_report_chosen)
+
+    def _on_report_chosen(self, dialog: Gtk.FileDialog, result) -> None:
+        try:
+            file = dialog.save_finish(result)
+        except GLib.Error:
+            return
+        store = ReceiptStore(self.window)
+        receipts = {line.receipt: store.path(line.receipt)
+                    for line in self._lines if line.receipt}
+        try:
+            count = export_report(
+                self._lines, file.get_path(), self.reference, self.rates,
+                {k: v for k, v in receipts.items() if v is not None},
+                self.window.project.title)
+        except OSError as error:
+            print(f'carnet: cannot export the report: {error}',
+                  file=sys.stderr)
+            self.window.toast(_('The report could not be exported'))
+            return
+        missing = sum(1 for line in self._lines if not line.receipt
+                      and line.kind == EXPENSE)
+        message = ngettext('Report exported with %d receipt',
+                           'Report exported with %d receipts', count) % count
+        if missing:
+            message += ' · ' + ngettext('%d expense without receipt',
+                                        '%d expenses without receipt',
+                                        missing) % missing
+        self.window.toast(message)
 
     def _export(self) -> None:
         title = self.window.project.title
@@ -348,10 +450,13 @@ class TransactionDialog(RecordDialog):
     def __init__(self, project_id: int, kind: str, day: date,
                  currency: str, on_save: Callable[[Transaction], None],
                  on_delete: Callable[[Transaction], None],
-                 line: Transaction | None = None):
+                 line: Transaction | None = None,
+                 receipts: ReceiptStore | None = None):
         editing = line is not None
         self._line = line
         self._project_id = project_id
+        self._receipts = receipts
+        self._receipt = line.receipt if editing else ''
         super().__init__(_('Edit Line') if editing else _('New Line'),
                          editing, on_save, lambda: on_delete(line))
 
@@ -367,10 +472,32 @@ class TransactionDialog(RecordDialog):
         self.label_row = Adw.EntryRow(title=_('Description'))
         self.day_row = DateRow(_('Day'))
         self.notes_row = Adw.EntryRow(title=_('Notes'))
+        self.receipt_row = Adw.ActionRow(title=_('Receipt'), use_markup=False)
+        self.receipt_open = Gtk.Button(icon_name='document-open-symbolic',
+                                       valign=Gtk.Align.CENTER,
+                                       tooltip_text=_('Open'),
+                                       css_classes=['flat'])
+        self.receipt_open.connect('clicked', lambda _b: self._open_receipt())
+        self.receipt_remove = Gtk.Button(icon_name='edit-clear-symbolic',
+                                         valign=Gtk.Align.CENTER,
+                                         tooltip_text=_('Detach'),
+                                         css_classes=['flat'])
+        self.receipt_remove.connect('clicked',
+                                    lambda _b: self._set_receipt(''))
+        attach = Gtk.Button(icon_name='mail-attachment-symbolic',
+                            valign=Gtk.Align.CENTER,
+                            tooltip_text=_('Attach a Photo or a Document…'),
+                            css_classes=['flat'])
+        attach.connect('clicked', lambda _b: self._attach())
+        for button in (self.receipt_open, self.receipt_remove, attach):
+            self.receipt_row.add_suffix(button)
         group = Adw.PreferencesGroup()
         for row in (self.amount_row, self.currency_row, self.category_row,
                     self.label_row, self.day_row, self.notes_row):
             group.add(row)
+        if receipts is not None:
+            group.add(self.receipt_row)
+        self._show_receipt()
         self.content.append(self.kind)
         self.content.append(group)
 
@@ -424,7 +551,46 @@ class TransactionDialog(RecordDialog):
         day = self.day_row.value
         line.day = day.isoformat() if day else None
         line.notes = self.notes_row.get_text().strip()
+        line.receipt = self._receipt
         return line
+
+    # -- receipt ----------------------------------------------------------
+
+    def _show_receipt(self) -> None:
+        name = self._receipts.name(self._receipt) \
+            if self._receipts and self._receipt else ''
+        if self._receipt and not name:
+            name = _('(file deleted)')
+        self.receipt_row.set_subtitle(name or _('None'))
+        self.receipt_open.set_visible(bool(self._receipt) and name
+                                      != _('(file deleted)'))
+        self.receipt_remove.set_visible(bool(self._receipt))
+
+    def _set_receipt(self, uuid: str) -> None:
+        self._receipt = uuid
+        self._show_receipt()
+
+    def _attach(self) -> None:
+        dialog = Gtk.FileDialog(title=_('Receipt'))
+        dialog.open(self.get_root(), None, self._on_attach_chosen)
+
+    def _on_attach_chosen(self, dialog, result) -> None:
+        try:
+            path = dialog.open_finish(result).get_path()
+        except GLib.Error:
+            return
+        try:
+            label = self.label_row.get_text().strip()
+            self._set_receipt(self._receipts.add(Path(path), label))
+        except OSError as error:
+            print(f'carnet: cannot attach {path}: {error}', file=sys.stderr)
+            self.receipt_row.set_subtitle(_('The file could not be copied'))
+
+    def _open_receipt(self) -> None:
+        path = self._receipts.path(self._receipt)
+        if path is not None:
+            Gtk.FileLauncher.new(Gio.File.new_for_path(str(path))).launch(
+                self.get_root(), None, None)
 
 
 def currency_row(title: str) -> TokenEntryRow:
@@ -611,3 +777,52 @@ class RatesDialog(Adw.Dialog):
             rates[code] = entry
         self._on_save(reference, rates)
         self.close()
+
+
+class ReceiptStore:
+    """Receipts are files of the project, in a "Receipts" folder of the
+    Files tab: they travel with backups and synchronisation."""
+
+    def __init__(self, window):
+        self.db = window.db
+        self.project = window.project
+
+    def _files(self) -> dict[str, StoredFile]:
+        return {f.uuid: f for f in self.db.files(self.project.id)}
+
+    def name(self, uuid: str) -> str:
+        found = self._files().get(uuid)
+        return found.name if found else ''
+
+    def path(self, uuid: str) -> Path | None:
+        found = self._files().get(uuid)
+        if found is None:
+            return None
+        path = self.db.stored_path(found)
+        return path if path is not None and path.is_file() else None
+
+    def _folder(self) -> int:
+        name = _('Receipts')
+        for folder in self.db.folders(self.project.id):
+            if folder.parent_id is None and folder.name == name:
+                return folder.id
+        return self.db.save_folder(
+            Folder(None, self.project.id, None, name)).id
+
+    def add(self, source: Path, label: str = '') -> str:
+        """Copy a receipt into the project; returns the file's uuid."""
+        mime, _uncertain = Gio.content_type_guess(source.name, None)
+        name = f'{date.today().isoformat()} {label}{source.suffix}' \
+            if label else source.name
+        stored_name = self.db.new_stored_name(self.project.uuid, name)
+        target = self.db.stored_path(stored_name)
+        try:
+            shutil.copyfile(source, target)
+        except OSError:
+            self.db.remove_stored([stored_name])
+            raise
+        record = self.db.save_file(StoredFile(
+            None, self.project.id, self._folder(), name, stored_name,
+            source.name, mime or '', source.stat().st_size,
+            tags=[_('receipt')]))
+        return record.uuid

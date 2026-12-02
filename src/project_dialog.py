@@ -27,7 +27,7 @@ from .media import (TemplateError, check_template, effective_template,
 from .places import world_places
 from .textutils import unique_names
 from .tokenentry import TokenEntryRow
-from .widgets import mark_invalid
+from .widgets import mark_invalid, template_preview
 
 
 def _split(text: str) -> list[str]:
@@ -92,6 +92,7 @@ class ProjectDialog(Adw.Dialog):
         self.root_row.connect('activated', lambda _row: self._choose_root())
         settings.add(self.root_row)
         self.template_rows = {}
+        self._previews = []
         for kind, title in ((PHOTO, _('Photos Go To')),
                             (VIDEO, _('Videos Go To')),
                             (AUDIO, _('Sounds Go To'))):
@@ -101,6 +102,10 @@ class ProjectDialog(Adw.Dialog):
             row.connect('changed', lambda _row: self._validate())
             settings.add(row)
             self.template_rows[kind] = row
+            self._previews.append(template_preview(row, kind, lambda: (
+                self.title_row.get_text(),
+                self.start_row.value.isoformat() if self.start_row.value
+                else None)))
         self.currency_row = currency_row(_('Budget Currency'))
         self.currency_row.set_text(
             (project.currency if editing else '')
@@ -120,6 +125,11 @@ class ProjectDialog(Adw.Dialog):
 
         for row in (self.title_row, self.start_row, self.end_row):
             row.connect('changed', lambda _row: self._validate())
+        for row in (self.title_row, self.start_row):
+            row.connect('changed', lambda _row: [
+                update() for update in self._previews])
+        for update in self._previews:
+            update()
 
         header = Adw.HeaderBar(show_start_title_buttons=False,
                                show_end_title_buttons=False)
@@ -226,10 +236,8 @@ class ProjectDialog(Adw.Dialog):
             try:
                 check_template(row.get_text())
                 mark_invalid(row, False)
-                row.set_tooltip_text(None)
-            except TemplateError as error:
+            except TemplateError:
                 mark_invalid(row, True)
-                row.set_tooltip_text(str(error))
                 ok = False
         return ok
 

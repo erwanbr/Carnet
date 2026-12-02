@@ -12,6 +12,7 @@ import socket
 import threading
 from datetime import datetime
 from gettext import gettext as _
+from gettext import ngettext
 from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk
@@ -24,7 +25,8 @@ from .db import AUDIO, PHOTO, VIDEO
 from .media import TemplateError, check_template, template_default
 from .sync import (SyncError, check_folder, device_id, device_name,
                    host_name, list_devices, sync_folder)
-from .widgets import mark_invalid
+from .lock_window import DELAYS, PasswordDialog
+from .widgets import mark_invalid, template_preview
 
 SYNCTHING_ADDRESS = ('127.0.0.1', 8384)
 SYNCTHING_URL = 'http://127.0.0.1:8384'
@@ -53,6 +55,11 @@ def when_text(stamp: str) -> str:
     return f'{format_date(moment.date())}, {moment:%H:%M}'
 
 
+def _real_name() -> str:
+    name = GLib.get_real_name()
+    return '' if not name or name == 'Unknown' else name
+
+
 def _launch(widget: Gtk.Widget, uri: str) -> None:
     Gtk.UriLauncher.new(uri).launch(widget.get_root(), None, None)
 
@@ -68,6 +75,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.add(self._backup_page())
         self.sync_page_widget = self._sync_page()
         self.add(self.sync_page_widget)
+        self.privacy_page_widget = self._privacy_page()
+        self.add(self.privacy_page_widget)
         self._handlers = [
             (app.sync, app.sync.connect('started',
                                         lambda *_a: self._show_status())),
@@ -87,6 +96,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
         for service, handler in self._handlers:
             service.disconnect(handler)
         self._save_name()
+        for row, key in ((self.author_row, 'author_name'),
+                         (self.rights_row, 'copyright')):
+            self.db.set_setting(key, row.get_text().strip())
 
     # -- general ----------------------------------------------------------
 
@@ -143,6 +155,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
             row.connect('apply', self._on_template, kind)
             defaults.add(row)
             self.default_templates[kind] = row
+            template_preview(row, kind, lambda: (_('Reportage'), None))
         self.default_currency = currency_row(_('Budget Currency'))
         self.default_currency.set_show_apply_button(True)
         self.default_currency.set_text(
@@ -150,6 +163,40 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.default_currency.connect('apply', self._on_currency)
         defaults.add(self.default_currency)
         page.add(defaults)
+
+        author = Adw.PreferencesGroup(
+            title=_('Captions in the Files'),
+            description=_('Caption, tags, place, people, rating and the '
+                          'reportage can be written into the media files '
+                          '(Media › Write to Files), as IPTC/XMP fields read '
+                          'by Lightroom, darktable, Photo Mechanic and the '
+                          'agencies: inside JPEG files, in an XMP file '
+                          'beside RAW files, videos and sounds.'))
+        self.author_row = Adw.EntryRow(title=_('Author'),
+                                       show_apply_button=True)
+        self.author_row.set_text(self.db.get_setting('author_name')
+                                 or _real_name())
+        self.author_row.connect('apply', lambda r: self.db.set_setting(
+            'author_name', r.get_text().strip()))
+        author.add(self.author_row)
+        self.rights_row = Adw.EntryRow(title=_('Copyright Notice'),
+                                       show_apply_button=True)
+        self.rights_row.set_text(self.db.get_setting('copyright'))
+        self.rights_row.connect('apply', lambda r: self.db.set_setting(
+            'copyright', r.get_text().strip()))
+        author.add(self.rights_row)
+        for key, title, subtitle, default in (
+                ('write_metadata_auto', _('Write Automatically'),
+                 _('Each time a media is described'), '0'),
+                ('write_inside', _('Inside JPEG Files'),
+                 _('Agencies expect it; off, JPEG files get an XMP file '
+                   'beside them too, and stay untouched'), '1')):
+            row = Adw.SwitchRow(title=title, subtitle=subtitle)
+            row.set_active(self.db.get_setting(key, default) == '1')
+            row.connect('notify::active', lambda r, _p, k=key: (
+                self.db.set_setting(k, '1' if r.get_active() else '0')))
+            author.add(row)
+        page.add(author)
         return page
 
     def _show_base(self) -> None:
@@ -306,6 +353,88 @@ class PreferencesDialog(Adw.PreferencesDialog):
     def _open_folder(self, folder: Path) -> None:
         Gtk.FileLauncher.new(Gio.File.new_for_path(str(folder))).launch(
             self.get_root(), None, None)
+
+    # -- privacy ----------------------------------------------------------
+
+    def _privacy_page(self) -> Adw.PreferencesPage:
+        page = Adw.PreferencesPage(title=_('Privacy'),
+                                   icon_name='system-lock-screen-symbolic')
+        group = Adw.PreferencesGroup(
+            title=_('Password'),
+            description=_('Carnet asks for it when it starts, and hides its '
+                          'windows when it locks (Ctrl+L, after a while '
+                          'without use, or with the screen).'))
+        self.lock_row = Adw.SwitchRow(title=_('Lock Carnet With a Password'))
+        self.lock_row.set_active(self.app.guard.enabled)
+        self.lock_row.connect('notify::active', self._on_lock_switch)
+        group.add(self.lock_row)
+        self.change_row = Adw.ButtonRow(title=_('Change the Password…'))
+        self.change_row.connect('activated', lambda _r: self._password())
+        group.add(self.change_row)
+        labels = [_('Never') if minutes == 0 else
+                  ngettext('After %d minute', 'After %d minutes', minutes)
+                  % minutes for minutes in DELAYS]
+        self.after_row = Adw.ComboRow(title=_('Lock When Not Used'),
+                                      model=Gtk.StringList.new(labels))
+        current = self.db.get_setting('lock_after', '0')
+        self.after_row.set_selected(
+            DELAYS.index(int(current)) if current.isdigit()
+            and int(current) in DELAYS else 0)
+        self.after_row.connect('notify::selected', lambda *_a: (
+            self.db.set_setting('lock_after', str(DELAYS[
+                self.after_row.get_selected()]))))
+        group.add(self.after_row)
+        self.screen_row = Adw.SwitchRow(
+            title=_('Lock With the Screen'),
+            subtitle=_('When the computer’s screen locks'))
+        self.screen_row.set_active(
+            self.db.get_setting('lock_with_screen', '1') == '1')
+        self.screen_row.connect('notify::active', lambda r, _p: (
+            self.db.set_setting('lock_with_screen',
+                                '1' if r.get_active() else '0')))
+        group.add(self.screen_row)
+        page.add(group)
+        page.add(Adw.PreferencesGroup(
+            title=_('What a Password Does Not Do'),
+            description=_(
+                'The password keeps people who use this computer out of '
+                'Carnet, but the data on the disk is not encrypted: anyone '
+                'who takes the disk can read it, and so can other programs '
+                'of your account. To protect your sources if the laptop is '
+                'lost, stolen or seized, encrypt the whole disk (Debian '
+                'offers it when installing: “encrypted LVM”), switch the '
+                'computer off at borders and checkpoints, and keep the '
+                'backup and media disks encrypted too (Disks › Format › '
+                'Password protect volume).')))
+        self._show_lock()
+        return page
+
+    def _show_lock(self) -> None:
+        enabled = self.app.guard.enabled
+        self.change_row.set_visible(enabled)
+        self.after_row.set_sensitive(enabled)
+        self.screen_row.set_sensitive(enabled)
+
+    def _on_lock_switch(self, row: Adw.SwitchRow, _param) -> None:
+        if row.get_active() == self.app.guard.enabled:
+            return
+        current = self.db.get_setting('lock_hash')
+        dialog = PasswordDialog(current, self._password_set,
+                                remove=bool(current))
+        dialog.connect('closed', lambda _d: (
+            row.set_active(self.app.guard.enabled), self._show_lock()))
+        dialog.present(self)
+
+    def _password(self) -> None:
+        PasswordDialog(self.db.get_setting('lock_hash'),
+                       self._password_set).present(self)
+
+    def _password_set(self, value: str) -> None:
+        self.db.set_setting('lock_hash', value)
+        self.add_toast(Adw.Toast(
+            title=_('Carnet now asks for its password') if value
+            else _('Carnet no longer asks for a password')))
+        self._show_lock()
 
     # -- synchronisation --------------------------------------------------
 

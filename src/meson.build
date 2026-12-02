@@ -45,6 +45,8 @@ carnet_sources = [
   'images.py',
   'import_dialog.py',
   'importer.py',
+  'lock.py',
+  'lock_window.py',
   'main.py',
   'manager_window.py',
   'media.py',
@@ -65,6 +67,7 @@ carnet_sources = [
   'tokenentry.py',
   'widgets.py',
   'window.py',
+  'xmp.py',
 ]
 
 install_data(carnet_sources, install_dir: moduledir)

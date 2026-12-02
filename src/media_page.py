@@ -15,6 +15,7 @@ machine only; the project itself is not modified.
 from __future__ import annotations
 
 import queue
+import sys
 import threading
 from datetime import date, datetime
 from gettext import gettext as _
@@ -28,13 +29,14 @@ from .dates import day_number, format_date, format_day
 from .db import AUDIO, PHOTO, VIDEO, Media
 from .import_dialog import ImportDialog, ProgressDialog
 from .importer import removable_sources
-from .media import (Cancelled, categories_for, category_label,
+from .media import (Cancelled, categories_for, category_label, checksum,
                     duration_text, find_media, looks_like_card)
 from .places import world_places
 from .textutils import fold, unique_names
 from .thumbnails import make_thumbnail, thumbnail_file
 from .tokenentry import TokenEntryRow
 from .widgets import clear_box, confirm
+from .xmp import fields_for, write as write_xmp, writes_inside
 
 KIND_ICONS = {PHOTO: 'camera-photo-symbolic', VIDEO: 'camera-video-symbolic',
               AUDIO: 'audio-x-generic-symbolic'}
@@ -183,11 +185,14 @@ class MediaPage(Gtk.Stack):
         menu = Gio.Menu()
         menu.append(_('Media Folder on This Computer…'), 'media.root')
         menu.append(_('Link Media…'), 'media.link')
+        menu.append(_('Write Metadata of All Media'), 'media.write')
         more = Gtk.MenuButton(icon_name='view-more-symbolic', menu_model=menu,
                               tooltip_text=_('More'))
         group = Gio.SimpleActionGroup()
         for name, callback in (('root', self.choose_root),
-                               ('link', self.link_media)):
+                               ('link', self.link_media),
+                               ('write', lambda: self.write_metadata(
+                                   list(self._items)))):
             action = Gio.SimpleAction(name=name)
             action.connect('activate', lambda *_a, cb=callback: cb())
             group.add_action(action)
@@ -711,6 +716,73 @@ class MediaPage(Gtk.Stack):
             item.notify('available')   # redraw the cell
         self._refilter()
         self.window.people.refresh()   # how many media each person is in
+        if self.db.get_setting('write_metadata_auto') == '1':
+            self.write_metadata(items, quiet=True)
+
+    # -- metadata in the files --------------------------------------------
+
+    def write_metadata(self, items: list[MediaItem],
+                       quiet: bool = False) -> None:
+        """Write caption, tags, place, people… into the media files.
+
+        Inside JPEG files, in XMP sidecars for RAW files, videos and
+        sounds (see `xmp`). A file changed inside gets its new checksum.
+        Media not on this computer are skipped.
+        """
+        db, project = self.db, self.project
+        people = dict(self._people)
+        author = db.get_setting('author_name')
+        rights = db.get_setting('copyright')
+        inside = db.get_setting('write_inside', '1') == '1'
+        todo = [(item, item.path) for item in items
+                if item.available and item.path is not None]
+        skipped = len(items) - len(todo)
+        if not todo:
+            if not quiet:
+                self.window.toast(_('None of these media is on this '
+                                    'computer'))
+            return
+        jobs = [(item, path, fields_for(item.media, project.title, people,
+                                        author, rights))
+                for item, path in todo]
+
+        def work() -> None:
+            changed, errors = [], []
+            for item, path, fields in jobs:
+                try:
+                    written = write_xmp(path, fields, inside)
+                    if written == path:
+                        changed.append((item, checksum(path),
+                                        path.stat().st_size))
+                except OSError as error:
+                    errors.append(f'{path.name}: {error}')
+            GLib.idle_add(self._metadata_written, len(jobs), changed,
+                          errors, skipped, quiet)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _metadata_written(self, count: int, changed: list, errors: list,
+                          skipped: int, quiet: bool) -> bool:
+        if changed:
+            for item, total, size in changed:
+                item.media.checksum, item.media.size = total, size
+            self.db.save_media([item.media for item, _t, _s in changed],
+                               touch=False)
+        for error in errors:
+            print(f'carnet: metadata not written: {error}', file=sys.stderr)
+        if errors:
+            self.window.toast(ngettext(
+                '%d file could not be written', '%d files could not be '
+                'written', len(errors)) % len(errors))
+        elif not quiet:
+            message = ngettext('Metadata written for %d media',
+                               'Metadata written for %d media',
+                               count - len(errors)) % (count - len(errors))
+            if skipped:
+                message += ' · ' + ngettext(
+                    '%d not on this computer', '%d not on this computer',
+                    skipped) % skipped
+            self.window.toast(message)
+        return GLib.SOURCE_REMOVE
 
     def forget(self, items: list[MediaItem]) -> None:
         def forget_now() -> None:
@@ -812,8 +884,17 @@ class MediaPanel(Gtk.ScrolledWindow):
                                    sensitive=item.available)
         folder_button.connect('clicked',
                               lambda _b: self.page.show_in_folder(item))
+        write = Gtk.Button(
+            icon_name='document-save-symbolic', sensitive=item.available,
+            tooltip_text=_('Write the caption, tags, place and people into '
+                           'the file') if item.path and writes_inside(
+                item.path) else _('Write the caption, tags, place and '
+                                  'people into an XMP file beside it'))
+        write.connect('clicked', lambda _b: (
+            self.flush(), self.page.write_metadata([item])))
         buttons.append(open_button)
         buttons.append(folder_button)
+        buttons.append(write)
         self.box.append(buttons)
 
         self._build_fields(single=True)
@@ -869,6 +950,11 @@ class MediaPanel(Gtk.ScrolledWindow):
                            halign=Gtk.Align.CENTER)
         apply.connect('clicked', lambda _b: self._apply_many())
         self.box.append(apply)
+        write = Gtk.Button(label=_('Write Metadata to the Files'),
+                           halign=Gtk.Align.CENTER, css_classes=['flat'])
+        write.connect('clicked', lambda _b: self.page.write_metadata(
+            list(self._items)))
+        self.box.append(write)
         self._add_forget_button()
 
     def _add_forget_button(self) -> None:

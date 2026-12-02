@@ -13,6 +13,7 @@ src/datepicker.py
 src/dates.py
 src/files_page.py
 src/import_dialog.py
+src/lock_window.py
 src/manager_window.py
 src/media.py
 src/media_page.py
@@ -24,8 +25,9 @@ src/project_dialog.py
 src/richeditor.py
 src/search.py
 src/searchfield.py
-src/sync.py
 src/shortcuts-dialog.ui
+src/sync.py
 src/widgets.py
 src/window.py
 src/window.ui
+src/xmp.py

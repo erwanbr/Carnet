@@ -36,6 +36,7 @@ from .db import Database, Project, default_db_path  # noqa: E402
 from .manager_window import ProjectManagerWindow  # noqa: E402
 from .preferences import PreferencesDialog  # noqa: E402
 from .backup_service import BackupService  # noqa: E402
+from .lock_window import LockGuard, LockWindow  # noqa: E402
 from .sync_service import SyncService  # noqa: E402
 from .window import CarnetWindow  # noqa: E402
 
@@ -68,7 +69,10 @@ class CarnetApplication(Adw.Application):
             'new-project',
             lambda *args: self.show_manager().on_new_project(),
             ['<control>n'])
+        self.create_action('lock', lambda *args: self.guard.lock(),
+                           ['<control>l'])
         self.set_accels_for_action('win.focus-search', ['<control>f'])
+        self.guard: LockGuard | None = None
 
     def do_startup(self):
         Adw.Application.do_startup(self)
@@ -77,6 +81,7 @@ class CarnetApplication(Adw.Application):
         self.sync.start()
         self.backups = BackupService(self)
         self.backups.start()
+        self.guard = LockGuard(self)
         # Without the compiled schema (e.g. run from the source tree)
         # Gio.Settings would abort, so settings are simply left unset.
         source = Gio.SettingsSchemaSource.get_default()
@@ -100,6 +105,18 @@ class CarnetApplication(Adw.Application):
         return 0
 
     def start(self, project_id: int | None = None) -> None:
+        """Ask for the password if Carnet is locked, then open."""
+        if self.guard.locked:
+            for window in self.get_windows():
+                if isinstance(window, LockWindow):
+                    window.present()
+            return
+        if self.guard.enabled and not self.get_windows():
+            self.guard.lock(then=lambda: self._start(project_id))
+            return
+        self._start(project_id)
+
+    def _start(self, project_id: int | None = None) -> None:
         """Open the requested project or, failing that, today's one.
 
         With no request, the project in progress is opened directly when
@@ -135,6 +152,7 @@ class CarnetApplication(Adw.Application):
     def open_project(self, project: Project) -> None:
         window = CarnetWindow(application=self, project=project)
         window.maximize()
+        self.guard.watch(window)
         self._replace_windows(window)
 
     def show_manager(self) -> ProjectManagerWindow:
@@ -145,6 +163,7 @@ class CarnetApplication(Adw.Application):
                 window.present()
                 return window
         manager = ProjectManagerWindow(application=self)
+        self.guard.watch(manager)
         self._replace_windows(manager)
         return manager
 

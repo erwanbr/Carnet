@@ -27,7 +27,7 @@ from .media import (FIELDS, Cancelled, SourceFile, TemplateError,
                     check_template, day_groups, effective_template, render,
                     scan, suggested_media_folder, template_default,
                     template_values)
-from .widgets import clear_box, mark_invalid
+from .widgets import clear_box, mark_invalid, template_preview
 
 
 def kind_title(kind: str) -> str:
@@ -148,6 +148,8 @@ class ImportDialog(Adw.Dialog):
             row = Adw.EntryRow(title=kind_title(kind))
             row.set_text(effective_template(window.db, project, kind))
             row.connect('changed', lambda _row: self._refresh())
+            template_preview(row, kind, lambda: (project.title,
+                                                 project.start_date))
             naming.add(row)
             self.templates[kind] = row
         self.example = Gtk.Label(xalign=0, wrap=True, margin_top=6,
@@ -328,11 +330,9 @@ class ImportDialog(Adw.Dialog):
                 check_template(text)
             except TemplateError as error:
                 mark_invalid(row, True)
-                row.set_tooltip_text(str(error))
                 self.example.set_label(f'{kind_title(kind)} : {error}')
                 return None
             mark_invalid(row, False)
-            row.set_tooltip_text(None)
             found[kind] = text
         return found
 

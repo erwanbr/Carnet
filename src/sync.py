@@ -252,8 +252,11 @@ def build_state(db: Database) -> tuple[dict, list, list]:
                         continue
                     blobs.append((path, record.uuid,
                                   safe_filename(record.name)))
-                state['records'][kind].append(
-                    _record_data(record, project.uuid, folders, people))
+                data = _record_data(record, project.uuid, folders, people)
+                if kind == 'file':
+                    # The size the others check is the file's real one.
+                    data['size'] = path.stat().st_size
+                state['records'][kind].append(data)
     return state, blobs, covers
 
 
@@ -635,7 +638,8 @@ class _Merger:
                 _clean_date(data.get('day')),
                 _text(data.get('category')) or 'other',
                 _text(data.get('label')), amount, currency,
-                _text(data.get('notes')), uuid, updated)
+                _text(data.get('notes')), uuid, updated,
+                _text(data.get('receipt')))
         if kind == 'note':
             return Note(
                 record_id, pid, _clean_date(data.get('day')),

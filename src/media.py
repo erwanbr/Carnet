@@ -603,3 +603,34 @@ def suggested_media_folder(db, project) -> str:
     if base and project.title.strip():
         return str(Path(base) / project_slug(project.title))
     return ''
+
+
+# Typical files of each kind, to show what a template makes of them.
+_EXAMPLES = {PHOTO: ('DSC_0042.NEF', 'NIKON Z 6'),
+             VIDEO: ('DSC_0043.MOV', 'NIKON Z 6'),
+             AUDIO: ('ZOOM0007.WAV', 'ZOOM H6')}
+
+
+def example_path(template: str, kind: str, title: str = '',
+                 start_date: str | None = None) -> str:
+    """What a template makes of a typical file (to check what is typed).
+
+    The example is taken on the second day of the reportage (or today),
+    at 09:15. Raises TemplateError if the template cannot be used.
+    """
+    check_template(template)
+    name, camera = _EXAMPLES[kind]
+    day = datetime.now().replace(hour=9, minute=15, second=0,
+                                 microsecond=0)
+    if start_date:
+        try:
+            day = datetime.fromisoformat(start_date).replace(
+                hour=9, minute=15) + timedelta(days=1)
+        except ValueError:
+            pass
+    stem, _dot, extension = name.rpartition('.')
+    return render(template.strip(), {
+        'captured': day, 'name': stem, 'ext': f'.{extension}',
+        'camera': camera,
+        'reportage_day': day_number(day.date(), start_date) or 2,
+        'project': project_slug(title) or _('Project'), 'counter': 42})

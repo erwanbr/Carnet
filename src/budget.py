@@ -14,9 +14,11 @@ This module does not import GTK.
 from __future__ import annotations
 
 import csv
+import io
 import json
 import locale
 import re
+import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -325,3 +327,66 @@ def default_reference(project_currency: str, default: str,
     if is_currency(default):
         return default
     return totals[0].currency if totals else DEFAULT_CURRENCY
+
+
+# -- expense report ---------------------------------------------------------
+
+def _receipt_name(number: int, line: Transaction, source: Path) -> str:
+    label = re.sub(r'[^\w\-]+', '-', line.label or line.category,
+                   flags=re.UNICODE).strip('-')[:40] or 'receipt'
+    return f'{number:03d}_{line.day or "undated"}_{label}' \
+        f'{source.suffix.lower()}'
+
+
+def export_report(lines: Iterable[Transaction], dest: str | Path,
+                  reference: str, rates: dict,
+                  receipts: dict[str, Path], title: str = '') -> int:
+    """An expense report: a zip with the budget as CSV and the receipts.
+
+    `receipts` maps the uuid of a receipt file to where it is stored.
+    Each line gets its value in the reference currency (empty if there
+    is no rate) and the name of its receipt in the `receipts/` folder.
+    Returns how many receipts were included.
+    """
+    lines = sorted(lines, key=lambda line: (line.day or '', line.id or 0))
+    table = io.StringIO()
+    writer = csv.writer(table)
+    writer.writerow([_('No.'), _('Date'), _('Type'), _('Category'),
+                     _('Label'), _('Amount'), _('Currency'),
+                     _('Amount in %s') % reference, _('Notes'),
+                     _('Receipt')])
+    attached = []
+    for number, line in enumerate(lines, start=1):
+        signed = line.signed_amount
+        converted = convert_amount(signed, line.currency, reference, rates)
+        receipt = ''
+        source = receipts.get(line.receipt) if line.receipt else None
+        if source is not None and source.is_file():
+            receipt = f'receipts/{_receipt_name(number, line, source)}'
+            attached.append((source, receipt))
+        writer.writerow([
+            number, line.day or '',
+            _('Income') if line.kind == INCOME else _('Expense'),
+            category_label(line.kind, line.category), line.label,
+            _decimal(signed), line.currency,
+            _decimal(converted) if converted is not None else '',
+            line.notes, receipt])
+    with zipfile.ZipFile(dest, 'w', zipfile.ZIP_DEFLATED) as archive:
+        name = re.sub(r'[^\w\-]+', '-', title, flags=re.UNICODE).strip('-')
+        archive.writestr(f'{name or "budget"}.csv',
+                         '﻿' + table.getvalue())   # Excel wants a BOM
+        for source, receipt in attached:
+            archive.write(source, receipt)
+    return len(attached)
+
+
+def _decimal(cents: int) -> str:
+    sign = '-' if cents < 0 else ''
+    return f'{sign}{abs(cents) // 100}.{abs(cents) % 100:02d}'
+
+
+def missing_rates(totals: Iterable[Totals], reference: str,
+                  rates: dict) -> list[str]:
+    """Currencies of the budget that have no rate yet (fixed ones have)."""
+    return sorted({t.currency for t in totals
+                   if rate_of(t.currency, reference, rates) is None})

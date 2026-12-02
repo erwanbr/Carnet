@@ -306,6 +306,10 @@ MIGRATIONS = [
     ALTER TABLE projects ADD COLUMN exchange_rates TEXT NOT NULL
         DEFAULT '{}';
     """,
+    # A receipt for a budget line: the uuid of a file of the project.
+    """
+    ALTER TABLE transactions ADD COLUMN receipt TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 
@@ -475,6 +479,7 @@ class Transaction:
     notes: str = ''
     uuid: str = ''
     updated_at: str = ''
+    receipt: str = ''               # uuid of a file of the project
 
     @property
     def signed_amount(self) -> int:
@@ -1327,6 +1332,14 @@ class Database:
                 'UPDATE projects SET currency = ?, exchange_rates = ? '
                 'WHERE id = ?',
                 (currency, json.dumps(rates, sort_keys=True), project_id))
+            self._touch(project_id, meta=True)
+
+    def set_exchange_rates(self, project_id: int, rates: dict) -> None:
+        """The exchange rates of a project's budget."""
+        with self.conn:
+            self.conn.execute(
+                'UPDATE projects SET exchange_rates = ? WHERE id = ?',
+                (json.dumps(rates, sort_keys=True), project_id))
             self._touch(project_id, meta=True)
 
     @property

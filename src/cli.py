@@ -124,6 +124,16 @@ def cmd_sync(db: Database, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_password(db: Database, args: argparse.Namespace) -> int:
+    if args.remove:
+        db.set_setting('lock_hash', '')
+        print(_('Carnet no longer asks for a password'))
+    else:
+        print(_('Carnet asks for a password') if db.get_setting('lock_hash')
+              else _('Carnet does not ask for a password'))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
@@ -172,6 +182,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument('--folder', metavar='DIR',
                      help=_('use (and remember) this shared folder'))
     sub.set_defaults(func=cmd_sync)
+
+    sub = commands.add_parser(
+        'password', parents=[common],
+        help=_('whether Carnet asks for a password; remove a forgotten one'))
+    sub.add_argument('--remove', action='store_true',
+                     help=_('stop asking for the password'))
+    sub.set_defaults(func=cmd_password)
     return parser
 
 
