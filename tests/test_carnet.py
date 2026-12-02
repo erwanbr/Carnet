@@ -1291,4 +1291,60 @@ if _gx is not None:
     _xmp.strip_sorting(sorted_)
     md_ = _gx.Metadata(); md_.open_path(str(sorted_))
     ok(not any(md_.has_tag(t) for t in _xmp.SORTING_TAGS if not t.startswith(('Xmp.darktable', 'Xmp.MicrosoftPhoto'))) and md_.has_tag('Xmp.dc.title'), 'delivery: stars and colour labels removed, the rest kept')
+import threading
+# cloud: encrypted copies on a server (a local folder here)
+from carnet import cloud as cl
+k1 = cl.Keys.derive('une longue phrase', b'0' * 16, n=2 ** 10)
+big = os.urandom(cl.CHUNK * 2 + 5)
+sealed = k1.seal(big)
+ok(len(sealed) == cl.sealed_size(len(big)) and k1.open(sealed) == big and k1.open(k1.seal(b'')) == b'', 'cloud: sealed in chunks and opened back, sizes known in advance')
+for bad_, what_ in ((sealed[:-1], 'cut'), (sealed[:40] + bytes([sealed[40] ^ 1]) + sealed[41:], 'changed'), (cl.Keys.derive('autre phrase!!', b'0' * 16, n=2 ** 10), 'key')):
+    try:
+        (bad_.open(sealed) if what_ == 'key' else k1.open(bad_)); ok(False, 'cloud: ' + what_)
+    except cl.CloudError:
+        pass
+ok(True, 'cloud: a cut, changed or foreign file is refused')
+ok(k1.name('media/a.wav') == k1.name('media/a.wav') != k1.name('media/b.wav') and 'wav' not in k1.name('media/a.wav'), 'cloud: names replaced by keyed digests')
+ok(cl.make_uri('sftp', 'example.org', 2222, 'moi@x', '/home/moi/sauvegardes/') == 'sftp://moi%40x@example.org:2222/home/moi/sauvegardes' and cl.make_uri('davs', '::1') == 'davs://[::1]/', 'cloud: server addresses')
+srv_ = Path(tempfile.mkdtemp()); med_ = Path(tempfile.mkdtemp())
+(med_ / 'son.wav').write_bytes(os.urandom(3000)); (med_ / 'film.mov').write_bytes(os.urandom(cl.CHUNK + 10)); (med_ / 'p.zip').write_bytes(b'PK zip')
+def items_():
+    return [cl.Item('v', med_ / 'film.mov', 'media/film.mov', 'video', cl.CHUNK + 10, cl.signature_of(med_ / 'film.mov')),
+            cl.Item('a', med_ / 'son.wav', 'media/Sons/son.wav', 'audio', 3000, cl.signature_of(med_ / 'son.wav')),
+            cl.Item('project', med_ / 'p.zip', 'project.zip', 'project', 6, '2026-12-02T10:00:00.000Z')]
+dest_ = cl.Destination('d1', 'test', srv_.as_uri(), True)
+keys_ = cl.open_keys(dest_, 'une longue phrase', create=True)
+order_ = []
+rep_ = cl.send_project(dest_, keys_, cl.Manifest('ab' * 16, 'Sahel', '2026'), items_(), progress=lambda k, n: order_.append(k) if k not in order_ else None)
+ok(rep_.sent == ['project', 'a', 'v'] and order_ == ['project', 'a', 'v'] and not rep_.failed, 'cloud: the project first, then the interviews, the videos last')
+names_ = sorted(p.name for p in (srv_ / 'Carnet' / ('ab' * 16) / 'data').iterdir())
+ok(len(names_) == 3 and not any('wav' in n or 'mov' in n or n.startswith('.') for n in names_) and b'Sahel' not in (srv_ / 'Carnet' / ('ab' * 16) / 'manifest').read_bytes(), 'cloud: nothing readable on the server, no part file left')
+ok(cl.send_project(dest_, keys_, cl.Manifest('ab' * 16, 'Sahel'), items_()).sent == [], 'cloud: what is there is not sent again')
+time.sleep(1.1); (med_ / 'son.wav').write_bytes(os.urandom(3001))
+ok(cl.send_project(dest_, keys_, cl.Manifest('ab' * 16, 'Sahel'), items_()).sent == ['a'], 'cloud: a changed file is sent again')
+try:
+    cl.open_keys(dest_, 'mauvaise phrase'); ok(False, 'wrong')
+except cl.CloudError:
+    ok(True, 'cloud: a wrong passphrase is refused')
+other_ = cl.Destination('d2', 'second computer', srv_.as_uri(), True)
+k2_ = cl.open_keys(other_, 'une longue phrase')
+listed_ = cl.list_projects(other_, k2_)
+ok([(m.title, len(m.files)) for m in listed_] == [('Sahel', 3)], 'cloud: another computer with the passphrase sees the project')
+back_ = Path(tempfile.mkdtemp())
+failed_ = cl.fetch_project(other_, k2_, listed_[0], back_ / 'p.zip', back_ / 'm')
+ok(not failed_ and (back_ / 'p.zip').read_bytes() == b'PK zip' and (back_ / 'm' / 'Sons' / 'son.wav').read_bytes() == (med_ / 'son.wav').read_bytes() and (back_ / 'm' / 'film.mov').stat().st_size == cl.CHUNK + 10, 'cloud: a project brought back whole')
+(back_ / 'm' / 'film.mov').write_bytes(b'mine')
+cl.fetch_project(other_, k2_, listed_[0], back_ / 'p2.zip', back_ / 'm')
+ok((back_ / 'm' / 'film.mov').read_bytes() == b'mine', 'cloud: files already there are kept')
+stop_ = threading.Event(); stop_.set()
+ok(cl.send_project(dest_, keys_, cl.Manifest('cd' * 16, 'X'), items_(), stop_).sent == [], 'cloud: stopped, nothing sent')
+plain_ = cl.Destination('d3', 'plain', Path(tempfile.mkdtemp()).as_uri(), False)
+ok(cl.open_keys(plain_, '') is None and cl.send_project(plain_, None, cl.Manifest('ef' * 16, 'P'), items_()).sent == ['project', 'a', 'v'], 'cloud: a server without encryption')
+th_ = cl.Throttle(1_000_000); t0_ = time.monotonic(); th_.spent(300_000, threading.Event())
+ok(0.25 < time.monotonic() - t0_ < 0.6, 'cloud: speed limit')
+cl.save_destinations(cal_db, [dest_, plain_])
+ok([d.id for d in cl.load_destinations(cal_db)] == ['d1', 'd3'] and cl.load_destinations(cal_db)[1].encrypt is False, 'cloud: servers kept in the settings of this computer')
+from carnet.cloud_service import Summary
+sm_ = Summary(10, 1000, 7, 600, 1)
+ok(sm_.todo_files == 3 and sm_.todo_bytes == 400 and sm_.fraction == 0.6 and Summary(0, 0, 0, 0).fraction == 1.0 and Summary(1, 0, 0, 0).fraction == 0.0, 'cloud: what is here, what the server has, what is left')
 print('ALL OK')

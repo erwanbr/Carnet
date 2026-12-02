@@ -33,8 +33,14 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from cryptography.exceptions import InvalidTag
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+try:
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+except ImportError:             # Carnet still starts; encryption cannot
+    AESGCM = None
+
+    class InvalidTag(Exception):
+        pass
 
 MAGIC = b'CARNETV1'
 CHUNK = 1024 * 1024
@@ -60,7 +66,7 @@ class _Writer(io.RawIOBase):
         self._target = target
         salt = os.urandom(16)
         self._prefix = os.urandom(8)
-        self._aes = AESGCM(_key(passphrase, salt, N, R, P))
+        self._aes = _aes(_key(passphrase, salt, N, R, P))
         self._buffer = bytearray()
         self._number = 0
         target.write(MAGIC + salt + struct.pack('<III', N, R, P)
@@ -102,7 +108,7 @@ class _Reader(io.RawIOBase):
         if n > 2 ** 20 or r > 32 or p > 16:
             raise VaultError('not a Carnet vault')
         self._prefix = head[36:44]
-        self._aes = AESGCM(_key(passphrase, salt, n, r, p))
+        self._aes = _aes(_key(passphrase, salt, n, r, p))
         self._buffer = b''
         self._number = 0
         self._ended = False
@@ -299,3 +305,15 @@ def temporary_dir(near: Path) -> tempfile.TemporaryDirectory:
     """A private temporary folder next to Carnet's data."""
     near.mkdir(parents=True, exist_ok=True)
     return tempfile.TemporaryDirectory(dir=near, prefix='.vault-')
+
+
+def available() -> bool:
+    """Whether encryption works (the `cryptography` module is there)."""
+    return AESGCM is not None
+
+
+def _aes(key: bytes):
+    if AESGCM is None:
+        raise VaultError('the Python module cryptography is not '
+                         'installed (package python3-cryptography)')
+    return AESGCM(key)

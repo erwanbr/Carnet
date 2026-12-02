@@ -1,0 +1,234 @@
+# cloud_restore.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Bringing a project back from a server (Projects › Restore From a
+Server…): after a lost or seized laptop, on a new computer, or to get
+the media of a project on the desk.
+
+The project is merged like a backup (the newest of each record wins);
+its media come back into a chosen folder, files already there are kept.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import threading
+from gettext import gettext as _
+from gettext import ngettext
+from pathlib import Path
+
+from gi.repository import Adw, GLib, Gtk
+
+from . import cloud
+from .backup import BackupError, import_backup
+from .cloud import CloudError, Manifest
+from .cloud_service import lookup_passphrase, store_passphrase
+
+
+class RestoreDialog(Adw.Dialog):
+    """Choose a server, a project on it, and where its media go."""
+
+    def __init__(self, manager, on_done):
+        super().__init__(title=_('Restore From a Server'),
+                         content_width=500, content_height=640)
+        self.manager = manager
+        self.app = manager.get_application()
+        self.on_done = on_done
+        self.destinations = self.app.cloud.destinations()
+        self.manifests: list[Manifest] = []
+        self.keys = None
+        page = Adw.PreferencesPage()
+        group = Adw.PreferencesGroup()
+        self.server_row = Adw.ComboRow(
+            title=_('Server'), model=Gtk.StringList.new(
+                [d.name for d in self.destinations] or [_('None')]))
+        self.server_row.connect('notify::selected',
+                                lambda *_a: self._on_server())
+        group.add(self.server_row)
+        self.pass_row = Adw.PasswordEntryRow(title=_('Passphrase'))
+        group.add(self.pass_row)
+        look = Adw.ButtonRow(title=_('Look at What It Holds'),
+                             start_icon_name='system-search-symbolic')
+        look.connect('activated', lambda _r: self._look())
+        group.add(look)
+        page.add(group)
+        self.projects = Adw.PreferencesGroup(title=_('Projects'))
+        self.choice = Adw.ComboRow(title=_('Project'), sensitive=False,
+                                   model=Gtk.StringList.new(['—']))
+        self.projects.add(self.choice)
+        self.media_row = Adw.SwitchRow(title=_('Bring the Media Back'),
+                                       active=True)
+        self.projects.add(self.media_row)
+        self.folder = Path.home() / _('Carnet – restored')
+        self.folder_row = Adw.ActionRow(title=_('Into'),
+                                        subtitle=str(self.folder))
+        choose = Gtk.Button(icon_name='folder-open-symbolic',
+                            valign=Gtk.Align.CENTER, css_classes=['flat'])
+        choose.connect('clicked', lambda _b: self._choose())
+        self.folder_row.add_suffix(choose)
+        self.media_row.bind_property('active', self.folder_row, 'sensitive')
+        self.projects.add(self.folder_row)
+        page.add(self.projects)
+        self.status = Gtk.Label(wrap=True, xalign=0, css_classes=['caption'],
+                                margin_start=12, margin_end=12)
+        self.button = Gtk.Button(label=_('Bring It Back'), sensitive=False,
+                                 halign=Gtk.Align.CENTER, margin_bottom=18,
+                                 css_classes=['suggested-action', 'pill'])
+        self.button.connect('clicked', lambda _b: self._restore())
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.append(page)
+        box.append(self.status)
+        box.append(self.button)
+        view = Adw.ToolbarView(content=box)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_child(view)
+        if not self.destinations:
+            self.status.set_text(_('Add the server in Preferences › Cloud '
+                                   'first.'))
+        self._on_server()
+
+    def _destination(self):
+        index = self.server_row.get_selected()
+        return self.destinations[index] \
+            if 0 <= index < len(self.destinations) else None
+
+    def _on_server(self) -> None:
+        destination = self._destination()
+        encrypted = destination is not None and destination.encrypt
+        self.pass_row.set_visible(encrypted)
+        if encrypted:
+            self.pass_row.set_text(lookup_passphrase(destination))
+
+    def _look(self) -> None:
+        destination = self._destination()
+        if destination is None:
+            return
+        passphrase = self.pass_row.get_text()
+        self.status.set_text(_('Connecting…'))
+
+        def work() -> None:
+            keys, found, error = None, [], ''
+            try:
+                keys = cloud.open_keys(destination, passphrase)
+                found = cloud.list_projects(destination, keys)
+            except CloudError as failure:
+                error = str(failure)
+            GLib.idle_add(self._looked, keys, found, error, passphrase)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _looked(self, keys, found: list[Manifest], error: str,
+                passphrase: str) -> bool:
+        if error:
+            self.status.set_text(error)
+            return GLib.SOURCE_REMOVE
+        destination = self._destination()
+        if destination is not None and destination.encrypt:
+            store_passphrase(destination, passphrase)
+        self.keys = keys
+        self.manifests = found
+        labels = []
+        for manifest in found:
+            size = sum(int(e.get('size') or 0)
+                       for e in manifest.files.values())
+            labels.append(f'{manifest.title or manifest.project} — '
+                          f'{GLib.format_size(size)}')
+        self.choice.set_model(Gtk.StringList.new(labels or ['—']))
+        self.choice.set_sensitive(bool(found))
+        self.button.set_sensitive(bool(found))
+        self.status.set_text(ngettext('%d project on this server',
+                                      '%d projects on this server',
+                                      len(found)) % len(found))
+        return GLib.SOURCE_REMOVE
+
+    def _choose(self) -> None:
+        dialog = Gtk.FileDialog(title=_('Folder for the Media'))
+
+        def chosen(source, result) -> None:
+            try:
+                self.folder = Path(source.select_folder_finish(
+                    result).get_path())
+            except GLib.Error:
+                return
+            self.folder_row.set_subtitle(str(self.folder))
+
+        dialog.select_folder(self.manager, None, chosen)
+
+    def _restore(self) -> None:
+        index = self.choice.get_selected()
+        if not 0 <= index < len(self.manifests):
+            return
+        manifest = self.manifests[index]
+        destination = self._destination()
+        keys = self.keys
+        media_root = None
+        if self.media_row.get_active():
+            name = (manifest.media_root or manifest.title
+                    or manifest.project).replace('/', '_')
+            media_root = self.folder / name
+        stop = threading.Event()
+        task = self.app.activity.add(
+            _('Bringing back %s') % (manifest.title or manifest.project),
+            stop.set)
+        total = sum(int(e.get('stored') or e.get('size') or 0)
+                    for e in manifest.files.values())
+        done = [0]
+        near = self.app.db.path.parent if self.app.db.path else None
+        work_dir = Path(tempfile.mkdtemp(prefix='.carnet-restore-',
+                                         dir=near))
+        backup = work_dir / 'project.zip'
+
+        def moved(count: int) -> None:
+            done[0] += count
+            GLib.idle_add(task.update, done[0] / total if total else -1)
+
+        def work() -> None:
+            failed, error = [], ''
+            try:
+                failed = cloud.fetch_project(destination, keys, manifest,
+                                             backup, media_root, stop, moved)
+            except CloudError as failure:
+                error = str(failure)
+            GLib.idle_add(self._fetched, task, manifest, backup, media_root,
+                          failed, error, work_dir)
+
+        threading.Thread(target=work, daemon=True).start()
+        self.close()
+
+    def _fetched(self, task, manifest: Manifest, backup: Path,
+                 media_root: Path | None, failed: list[str], error: str,
+                 work_dir: Path) -> bool:
+        task.finish()
+        db = self.app.db
+        try:
+            if not error:
+                db.set_hidden(manifest.project, False)
+                import_backup(db, backup)
+                if media_root is not None:
+                    db.set_media_root(manifest.project, str(media_root))
+        except BackupError as failure:
+            error = str(failure)
+        finally:
+            backup.unlink(missing_ok=True)
+            try:
+                work_dir.rmdir()
+            except OSError:
+                pass
+        if error:
+            self.manager.toast(_('The project could not be brought back: '
+                                 '%s') % error)
+        else:
+            if failed:
+                self.manager.toast(ngettext(
+                    '%d file could not be brought back',
+                    '%d files could not be brought back',
+                    len(failed)) % len(failed))
+            self.on_done(manifest.project)
+        return GLib.SOURCE_REMOVE
+
+
+def restore(manager, on_done) -> None:
+    RestoreDialog(manager, on_done).present(manager)

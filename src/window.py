@@ -14,6 +14,7 @@ from pathlib import Path
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from .activity import ActivityButton
+from .cloud_page import CloudPage
 from .export_page import ExportPage
 from .border import BorderDialog
 from .budget_page import BudgetPage
@@ -57,6 +58,7 @@ class CarnetWindow(Adw.ApplicationWindow):
         self.media = MediaPage(self)
         self.people = PeoplePage(self)
         self.map = MapPage(self)
+        self.cloud = CloudPage(self)
         self.export = ExportPage(self)
         pages = (
             (self.dashboard, 'dashboard', _('Dashboard'),
@@ -67,6 +69,7 @@ class CarnetWindow(Adw.ApplicationWindow):
             (self.notes, 'notes', _('Notes'), 'document-edit-symbolic'),
             (self.people, 'people', _('People'), 'system-users-symbolic'),
             (self.files, 'files', _('Files'), 'folder-symbolic'),
+            (self.cloud, 'cloud', _('Cloud'), 'network-server-symbolic'),
             (self.export, 'export', _('Export'), 'document-send-symbolic'),
         )
         shortcuts = Gtk.ShortcutController(

@@ -1,0 +1,413 @@
+# cloud_service.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Sends the projects to their servers while Carnet is open (see `cloud`).
+
+Each project may have a server (a setting of this computer:
+`cloud:<project uuid>`). Carnet sends what is missing shortly after
+starting, after an import, every ten minutes and when the network comes
+back; never on a metered connection (a phone's hotspot, a satellite
+link) unless allowed, and within the chosen speed. Passphrases of the
+encrypted servers are kept in GNOME's keyring. The database is only read
+in the main thread; the worker thread gets files and paths.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+from dataclasses import dataclass
+from gettext import gettext as _
+from pathlib import Path
+
+import gi
+
+gi.require_version('Secret', '1')
+from gi.repository import Gio, GLib, GObject, Secret  # noqa: E402
+
+from . import cloud  # noqa: E402
+from .backup import export_backup  # noqa: E402
+from .cloud import CloudError, Destination, Item, Manifest  # noqa: E402
+from .db import AUDIO, LABELS, PHOTO, VIDEO, Project, now_iso  # noqa: E402
+from .delivery import Selection  # noqa: E402
+
+CHECK_SECONDS = 10 * 60
+FIRST_DELAY_SECONDS = 20
+SCHEMA = Secret.Schema.new(
+    'io.github.erwanbr.Carnet.Cloud', Secret.SchemaFlags.NONE,
+    {'destination': Secret.SchemaAttributeType.STRING})
+LIMITS = (0, 100_000, 300_000, 1_000_000, 3_000_000, 10_000_000)
+PHOTOS = ('all', 'chosen', 'none')
+
+
+@dataclass
+class Summary:
+    """A project on this computer and on its server (files, bytes)."""
+
+    local_files: int
+    local_bytes: int
+    sent_files: int
+    sent_bytes: int
+    failed: int = 0
+
+    @property
+    def todo_files(self) -> int:
+        return self.local_files - self.sent_files
+
+    @property
+    def todo_bytes(self) -> int:
+        return max(0, self.local_bytes - self.sent_bytes)
+
+    @property
+    def fraction(self) -> float:
+        if not self.local_bytes:
+            return 1.0 if not self.todo_files else 0.0
+        return self.sent_bytes / self.local_bytes
+
+
+@dataclass
+class ProjectCloud:
+    """How a project is sent (a setting of this computer)."""
+
+    destination: str = ''       # Destination.id, '' for none
+    auto: bool = True
+    photos: str = 'all'         # PHOTOS
+    videos: bool = True
+
+
+def store_passphrase(destination: Destination, passphrase: str) -> None:
+    Secret.password_store_sync(
+        SCHEMA, {'destination': destination.id}, Secret.COLLECTION_DEFAULT,
+        f'Carnet: {destination.name}', passphrase, None)
+
+
+def lookup_passphrase(destination: Destination) -> str:
+    try:
+        return Secret.password_lookup_sync(
+            SCHEMA, {'destination': destination.id}, None) or ''
+    except GLib.Error:
+        return ''
+
+
+def forget_passphrase(destination: Destination) -> None:
+    try:
+        Secret.password_clear_sync(SCHEMA, {'destination': destination.id},
+                                   None)
+    except GLib.Error:
+        pass
+
+
+class CloudService(GObject.Object):
+    """Signal `changed` (a project's state moved: its uuid)."""
+
+    __gtype_name__ = 'CarnetCloudService'
+    __gsignals__ = {
+        'changed': (GObject.SignalFlags.RUN_LAST, None, (str,)),
+    }
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.running: str = ''          # uuid of the project being sent
+        self.progress = (0, 0)          # bytes sent, bytes to send
+        self._stop: threading.Event | None = None
+        self._again: set[str] = set()
+        self._delay = 0
+        monitor = Gio.NetworkMonitor.get_default()
+        monitor.connect('network-changed', self._on_network)
+
+    @property
+    def db(self):
+        return self.app.db
+
+    # -- settings ---------------------------------------------------------
+
+    def destinations(self) -> list[Destination]:
+        return cloud.load_destinations(self.db)
+
+    def destination(self, uid: str) -> Destination | None:
+        return next((d for d in self.destinations() if d.id == uid), None)
+
+    def settings(self, project: Project) -> ProjectCloud:
+        try:
+            data = json.loads(self.db.get_setting(f'cloud:{project.uuid}',
+                                                  '{}'))
+        except ValueError:
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        found = ProjectCloud(
+            str(data.get('destination') or ''), bool(data.get('auto', True)),
+            data.get('photos') if data.get('photos') in PHOTOS else 'all',
+            bool(data.get('videos', True)))
+        return found
+
+    def set_settings(self, project: Project, settings: ProjectCloud) -> None:
+        self.db.set_setting(f'cloud:{project.uuid}', json.dumps(
+            settings.__dict__))
+        self.soon()
+
+    @property
+    def limit(self) -> int:
+        value = self.db.get_setting('cloud_limit', '0')
+        return int(value) if value.isdigit() else 0
+
+    @property
+    def metered_allowed(self) -> bool:
+        return self.db.get_setting('cloud_metered', '0') == '1'
+
+    def state(self, project: Project) -> dict:
+        """{'sent': {key: signature}, 'failed': {key: error},
+        'error': '', 'at': ISO time} of a project on this computer."""
+        try:
+            data = json.loads(self.db.get_setting(
+                f'cloud_state:{project.uuid}', '{}'))
+        except ValueError:
+            data = {}
+        return data if isinstance(data, dict) else {}
+
+    # -- what to send -----------------------------------------------------
+
+    def items(self, project: Project, settings: ProjectCloud,
+              backup: Path | None) -> list[Item]:
+        """The files of a project to have on its server."""
+        db = self.db
+        found = []
+        if backup is not None:
+            found.append(Item('project', backup, 'project.zip', 'project',
+                              backup.stat().st_size, project.updated_at))
+        media = db.media(project.id)
+        root = db.media_root(project.uuid)
+        paths = db.media_paths(media)
+        stars = db.get_setting(f'deliver_stars:{project.uuid}', '3')
+        label = db.get_setting(f'deliver_label:{project.uuid}', '0')
+        chosen = Selection(
+            int(stars) if stars.isdigit() else 3,
+            (LABELS[int(label) - 1],) if label.isdigit() and
+            0 < int(label) <= len(LABELS) else ())
+        for item in media:
+            if item.kind == PHOTO:
+                if settings.photos == 'none' or (
+                        settings.photos == 'chosen'
+                        and not chosen.wants(item)):
+                    continue
+                kind = 'chosen' if chosen.wants(item) else 'photo'
+            elif item.kind == VIDEO:
+                if not settings.videos:
+                    continue
+                kind = 'video'
+            elif item.kind == AUDIO:
+                kind = 'audio'
+            else:
+                continue
+            path = db.locate(item, root, paths)
+            if path is None or not path.is_file():
+                continue
+            relative = f'media/{item.rel_path}'
+            found.append(Item(item.uuid, path, relative, kind,
+                              path.stat().st_size, cloud.signature_of(path)))
+            for sidecar in (path.with_suffix('.xmp'),
+                            path.with_name(path.name + '.xmp')):
+                if sidecar.is_file():
+                    found.append(Item(
+                        f'{item.uuid}:{sidecar.name}', sidecar,
+                        str(Path(relative).parent / sidecar.name),
+                        'sidecar', sidecar.stat().st_size,
+                        cloud.signature_of(sidecar)))
+        return found
+
+    def summary(self, project: Project) -> Summary:
+        """What a project has here, and how much of it the server has."""
+        settings = self.settings(project)
+        state = self.state(project)
+        sent = state.get('sent') or {}
+        items = self.items(project, settings, None)
+        size = state.get('project_size')
+        items.append(Item('project', Path(), 'project.zip', 'project',
+                          size if isinstance(size, int) else 0,
+                          project.updated_at))
+        done = [i for i in items if sent.get(i.key) == i.signature]
+        return Summary(len(items), sum(i.size for i in items),
+                       len(done), sum(i.size for i in done),
+                       len(state.get('failed') or {}))
+
+    # -- running ----------------------------------------------------------
+
+    def start(self) -> None:
+        GLib.timeout_add_seconds(FIRST_DELAY_SECONDS, self._tick_once)
+        GLib.timeout_add_seconds(CHECK_SECONDS, self._tick)
+
+    def _tick_once(self) -> bool:
+        self.run()
+        return GLib.SOURCE_REMOVE
+
+    def _tick(self) -> bool:
+        self.run()
+        return GLib.SOURCE_CONTINUE
+
+    def _on_network(self, monitor, available: bool) -> None:
+        if available:
+            self.soon()
+
+    def soon(self) -> None:
+        """Something changed (an import…): send in a little while."""
+        if self._delay:
+            GLib.source_remove(self._delay)
+        self._delay = GLib.timeout_add_seconds(5, self._delayed)
+
+    def _delayed(self) -> bool:
+        self._delay = 0
+        self.run()
+        return GLib.SOURCE_REMOVE
+
+    def why_waiting(self) -> str:
+        """Why nothing is sent now ('' if it can be)."""
+        monitor = Gio.NetworkMonitor.get_default()
+        if not monitor.get_network_available():
+            return _('No network')
+        if monitor.get_network_metered() and not self.metered_allowed:
+            return _('Paused: the connection is metered')
+        return ''
+
+    def run(self, only: Project | None = None, force: bool = False) -> None:
+        """Send every project set to be sent automatically (or `only`)."""
+        if self.db is None:
+            return
+        if self.running:
+            if only is not None:
+                self._again.add(only.uuid)
+            return
+        if self.why_waiting() and not force:
+            return
+        projects = [only] if only else self.db.list_projects()
+        for project in projects:
+            settings = self.settings(project)
+            if not settings.destination or not (settings.auto or only):
+                continue
+            if self._send(project, settings):
+                return              # one at a time; the next after it
+
+    def stop(self) -> None:
+        if self._stop is not None:
+            self._stop.set()
+
+    def _send(self, project: Project, settings: ProjectCloud) -> bool:
+        destination = self.destination(settings.destination)
+        if destination is None:
+            return False
+        state = self.state(project)
+        sent = state.get('sent') or {}
+        backup = None
+        if sent.get('project') != project.updated_at:
+            folder = self.db.path.parent if self.db.path else Path.home()
+            backup = folder / f'.cloud-{project.uuid}.zip'
+            try:
+                self.app.flush_windows()
+                export_backup(self.db, backup, [project.id])
+            except OSError as error:
+                self._record(project, {}, {}, str(error))
+                return False
+        items = self.items(project, settings, backup)
+        todo = [i for i in items if sent.get(i.key) != i.signature]
+        if not todo:
+            return False
+        passphrase = lookup_passphrase(destination) \
+            if destination.encrypt else ''
+        if destination.encrypt and not passphrase:
+            self._record(project, {}, {}, _(
+                'The passphrase of this server is not in the keyring: '
+                'set it again in the preferences.'))
+            return False
+        info = Manifest(project.uuid, project.title, project.updated_at,
+                        Path(self.db.media_root(project.uuid) or '').name)
+        stop = threading.Event()
+        self._stop = stop
+        self.running = project.uuid
+        total = sum(i.size for i in todo)
+        self.progress = (0, total)
+        task = self.app.activity.add(
+            _('Sending %(project)s to %(server)s')
+            % {'project': project.title, 'server': destination.name},
+            stop.set)
+        task.update(0.0, GLib.format_size(total))
+        done = [0]
+        limit = self.limit          # the database stays in this thread
+
+        def moved(_key: str, count: int) -> None:
+            done[0] += count
+            GLib.idle_add(self._moved, task, done[0], total)
+
+        def work() -> None:
+            report, error = None, ''
+            try:
+                keys = cloud.open_keys(destination, passphrase, create=True)
+                report = cloud.send_project(destination, keys, info, items,
+                                            stop, moved, limit)
+            except CloudError as failure:
+                error = str(failure)
+            except Exception as failure:  # noqa: BLE001 - keep Carnet up
+                error = f'{type(failure).__name__}: {failure}'
+                print(f'carnet: sending failed: {error}', file=sys.stderr)
+            GLib.idle_add(self._sent, project, task, items, report, error,
+                          backup)
+
+        threading.Thread(target=work, daemon=True).start()
+        self.emit('changed', project.uuid)
+        return True
+
+    def _moved(self, task, done: int, total: int) -> bool:
+        self.progress = (done, total)
+        task.update(done / total if total else -1,
+                    _('%(done)s of %(total)s') % {
+                        'done': GLib.format_size(done),
+                        'total': GLib.format_size(total)})
+        if self.running:
+            self.emit('changed', self.running)
+        return GLib.SOURCE_REMOVE
+
+    def _record(self, project: Project, sent: dict, failed: dict,
+                error: str, project_size: int | None = None) -> None:
+        state = self.state(project)
+        if project_size is not None:
+            state['project_size'] = project_size
+        state['sent'] = {**(state.get('sent') or {}), **sent}
+        state['failed'] = failed
+        state['error'] = error
+        state['at'] = now_iso()
+        self.db.set_setting(f'cloud_state:{project.uuid}', json.dumps(state))
+        self.emit('changed', project.uuid)
+
+    def _sent(self, project: Project, task, items: list[Item],
+              report: cloud.Report | None, error: str,
+              backup: Path | None) -> bool:
+        task.finish()
+        self.running = ''
+        self._stop = None
+        signatures = {i.key: i.signature for i in items}
+        sizes = {i.key: i.size for i in items}
+        if report is not None:
+            sent = {k: signatures[k] for k in report.sent + report.present
+                    if k in signatures}
+            self._record(project, sent, report.failed, error,
+                         sizes['project'] if 'project' in sent else None)
+        else:
+            self._record(project, {}, {}, error)
+        if backup is not None:
+            backup.unlink(missing_ok=True)
+        again = self._again
+        self._again = set()
+        if report is not None and not report.failed and not error:
+            GLib.idle_add(self._next, again)
+        return GLib.SOURCE_REMOVE
+
+    def _next(self, again: set[str]) -> bool:
+        for uuid in again:
+            project = self.db.find_project_by_uuid(uuid)
+            if project is not None:
+                self.run(project)
+                return GLib.SOURCE_REMOVE
+        self.run()
+        return GLib.SOURCE_REMOVE

@@ -18,6 +18,7 @@ from gi.repository import Adw, Gio, GLib, Gtk, Pango
 from .activity import ActivityButton
 from .backup import BackupError, export_backup, import_backup
 from .border import choose_vault
+from .cloud_restore import restore as restore_cloud
 from .covers import CoverArt, set_avatar_cover
 from .dates import format_period, year_span
 from .db import Project
@@ -120,6 +121,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
 
         menu = Gio.Menu()
         menu.append(_('Open a _Border Vault…'), 'win.open-vault')
+        menu.append(_('_Restore From a Server…'), 'win.restore-cloud')
         menu.append(_('_Preferences'), 'app.preferences')
         menu.append(_('_Keyboard Shortcuts'), 'app.shortcuts')
         menu.append(_('_About Carnet'), 'app.about')
@@ -224,6 +226,9 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         self._add_action('import', None, lambda *args: self._import())
         self._add_action('open-vault', None,
                          lambda *args: choose_vault(self, self._vault_opened))
+        self._add_action('restore-cloud', None,
+                         lambda *args: restore_cloud(self,
+                                                     self._vault_opened))
         self._add_action('focus-search', None,
                          lambda *args: self.search.focus_text())
         self._add_action('edit-project', 'i', self._on_edit)

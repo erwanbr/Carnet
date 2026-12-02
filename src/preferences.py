@@ -20,6 +20,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from .backup import last_auto_backup
 from .budget import DEFAULT_CURRENCY, is_currency
 from .budget_page import currency_row
+from .cloud_prefs import CloudPrefs
 from . import gnome_calendar
 from .gnome_calendar import EVENTS, TASKS, CalendarError
 from . import transcription, translation
@@ -87,6 +88,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.add(self.sync_page_widget)
         self.privacy_page_widget = self._privacy_page()
         self.add(self.privacy_page_widget)
+        self.add(CloudPrefs(self).page())
         self._handlers = [
             (app.sync, app.sync.connect('started',
                                         lambda *_a: self._show_status())),

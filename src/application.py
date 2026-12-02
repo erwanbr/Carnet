@@ -38,6 +38,7 @@ from .preferences import PreferencesDialog  # noqa: E402
 from .activity import ActivityCenter  # noqa: E402
 from .backup_service import BackupService  # noqa: E402
 from .calendar_service import CalendarService  # noqa: E402
+from .cloud_service import CloudService  # noqa: E402
 from .lock_window import LockGuard, LockWindow  # noqa: E402
 from .search_dialog import SearchDialog  # noqa: E402
 from .sync_service import SyncService  # noqa: E402
@@ -61,6 +62,7 @@ class CarnetApplication(Adw.Application):
         self.calendar: CalendarService | None = None
         self.transcriber: TranscriptionService | None = None
         self.activity = ActivityCenter()
+        self.cloud: CloudService | None = None
         self.settings: Gio.Settings | None = None
         self.add_main_option('project', ord('p'), GLib.OptionFlags.NONE,
                              GLib.OptionArg.INT,
@@ -95,6 +97,8 @@ class CarnetApplication(Adw.Application):
         self.calendar = CalendarService(self)
         self.calendar.start()
         self.transcriber = TranscriptionService(self)
+        self.cloud = CloudService(self)
+        self.cloud.start()
         self.guard = LockGuard(self)
         # Without the compiled schema (e.g. run from the source tree)
         # Gio.Settings would abort, so settings are simply left unset.

@@ -676,6 +676,9 @@ class MediaPage(Gtk.Stack):
         item = MediaItem(media, self.db.locate(media, root))
         self._items.append(item)
         self.store.append(item)
+        cloud = getattr(self.window.get_application(), 'cloud', None)
+        if cloud is not None:
+            cloud.soon()            # off to the server, as it comes
 
     # -- where the files are ----------------------------------------------
 

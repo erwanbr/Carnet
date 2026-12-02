@@ -1,0 +1,696 @@
+# cloud.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Copies of the projects on a remote server, while the reportage goes on.
+
+A laptop and its disk travel with the reporter, and can be lost, stolen
+or seized. Carnet sends each project to a server of the reporter's
+(SFTP, FTP, WebDAV such as Nextcloud, Windows/Samba shares, OneDrive
+through GNOME's online accounts…): its data first, then the interviews,
+the chosen photos, the other photos, the videos.
+
+Servers are reached through GIO (GVfs), which keeps their passwords in
+GNOME's keyring. Unless told otherwise, everything is encrypted before
+it leaves the computer (AES-256-GCM in authenticated chunks, a key
+derived once from a passphrase by scrypt) and the files' names are
+replaced by keyed digests: the server learns nothing but sizes.
+
+On the server, under the chosen folder:
+
+    Carnet/key.json             salt and check of the passphrase
+    Carnet/<project uuid>/manifest      what was sent (encrypted JSON)
+    Carnet/<project uuid>/data/<name>   the project's backup, media, XMP
+
+The manifest is read before sending, so that two computers sending to
+the same server share it. This module does not import GTK.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import struct
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from urllib.parse import quote
+
+try:
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+except ImportError:             # Carnet still starts; encryption cannot
+    AESGCM = None
+
+    class InvalidTag(Exception):
+        pass
+from gi.repository import Gio, GLib
+
+ROOT = 'Carnet'
+MAGIC = b'CARNETC1'
+CHUNK = 1024 * 1024
+N, R, P = 2 ** 15, 8, 1
+MINIMUM_PASSPHRASE = 10
+CHECK = b'carnet-cloud-check'
+# Order of sending: what matters most, and weighs least, first.
+PRIORITY = {'project': 0, 'audio': 1, 'chosen': 2, 'sidecar': 3,
+            'photo': 4, 'video': 5}
+PROTOCOLS = (('sftp', 'SFTP (SSH)'), ('davs', 'WebDAV (HTTPS)'),
+             ('dav', 'WebDAV'), ('ftp', 'FTP'), ('ftps', 'FTP (TLS)'),
+             ('smb', 'Windows / Samba'))
+
+
+class CloudError(Exception):
+    """The server cannot be reached, refuses, or the passphrase is wrong
+    (the message says)."""
+
+
+class Cancelled(CloudError):
+    """Stopped by the user."""
+
+
+class NeedsLogin(CloudError):
+    """The server asks for a password GNOME's keyring does not have."""
+
+
+# -- destinations ---------------------------------------------------------
+
+@dataclass
+class Destination:
+    """A server folder (a GIO URI) where projects are sent."""
+
+    id: str
+    name: str
+    uri: str
+    encrypt: bool = True
+
+    @property
+    def root(self) -> Gio.File:
+        return Gio.File.new_for_uri(self.uri.rstrip('/') + '/' + ROOT)
+
+
+def make_uri(scheme: str, host: str, port: int = 0, user: str = '',
+             folder: str = '') -> str:
+    """'sftp://me@example.org:2222/home/me/backups'."""
+    who = f'{quote(user, safe="")}@' if user else ''
+    where = host.strip()
+    if ':' in where and not where.startswith('['):
+        where = f'[{where}]'            # IPv6
+    if port:
+        where += f':{port}'
+    path = '/'.join(quote(part) for part in folder.strip('/').split('/')
+                    if part)
+    return f'{scheme}://{who}{where}/{path}'
+
+
+def load_destinations(db) -> list[Destination]:
+    try:
+        data = json.loads(db.get_setting('cloud_destinations', '[]'))
+    except ValueError:
+        return []
+    found = []
+    for item in data if isinstance(data, list) else []:
+        if isinstance(item, dict) and item.get('id') and item.get('uri'):
+            found.append(Destination(str(item['id']), str(item.get('name')
+                                                          or item['uri']),
+                                     str(item['uri']),
+                                     bool(item.get('encrypt', True))))
+    return found
+
+
+def save_destinations(db, destinations: list[Destination]) -> None:
+    db.set_setting('cloud_destinations', json.dumps(
+        [asdict(d) for d in destinations], ensure_ascii=False))
+
+
+# -- encryption -----------------------------------------------------------
+
+class Keys:
+    """The key of an encrypted destination, and the one of its names."""
+
+    def __init__(self, key: bytes):
+        self.aes = _aes(key)
+        self.names = hashlib.blake2b(key, digest_size=32,
+                                     person=b'carnet-names').digest()
+
+    @classmethod
+    def derive(cls, passphrase: str, salt: bytes, n: int = N, r: int = R,
+               p: int = P) -> Keys:
+        return cls(hashlib.scrypt(passphrase.encode(), salt=salt, n=n, r=r,
+                                  p=p, dklen=32,
+                                  maxmem=128 * 1024 * 1024))
+
+    def name(self, relative: str) -> str:
+        """The name a file gets on the server."""
+        return hashlib.blake2b(relative.encode(), key=self.names,
+                               digest_size=20).hexdigest()
+
+    def seal(self, data: bytes) -> bytes:
+        out = bytearray()
+        sealer = Sealer(self, out.extend)
+        sealer.write(data)
+        sealer.finish()
+        return bytes(out)
+
+    def open(self, data: bytes) -> bytes:
+        opener = Opener(self)
+        return opener.feed(data, last=True)
+
+
+class Sealer:
+    """Encrypts a stream into authenticated chunks (as the border vault
+    does): MAGIC, an 8 byte prefix, then (length, sealed chunk)…"""
+
+    def __init__(self, keys: Keys, write: Callable[[bytes], None]):
+        self.keys = keys
+        self._write = write
+        self._prefix = os.urandom(8)
+        self._buffer = bytearray()
+        self._number = 0
+        write(MAGIC + self._prefix)
+
+    def write(self, data: bytes) -> None:
+        self._buffer += data
+        while len(self._buffer) > CHUNK:
+            self._seal(bytes(self._buffer[:CHUNK]), last=False)
+            del self._buffer[:CHUNK]
+
+    def _seal(self, chunk: bytes, last: bool) -> None:
+        header = struct.pack('<IB', self._number, int(last))
+        nonce = self._prefix + struct.pack('<I', self._number)
+        sealed = self.keys.aes.encrypt(nonce, chunk, header)
+        self._write(struct.pack('<I', len(sealed)) + sealed)
+        self._number += 1
+
+    def finish(self) -> None:
+        self._seal(bytes(self._buffer), last=True)
+        self._buffer.clear()
+
+
+def sealed_size(size: int) -> int:
+    """The size of a file once sealed."""
+    chunks = max(1, -(-size // CHUNK))
+    return len(MAGIC) + 8 + size + chunks * (4 + 16)
+
+
+class Opener:
+    """Decrypts what a Sealer wrote, fed in pieces."""
+
+    def __init__(self, keys: Keys):
+        self.keys = keys
+        self._pending = bytearray()
+        self._prefix: bytes | None = None
+        self._number = 0
+        self.ended = False
+
+    def feed(self, data: bytes, last: bool = False) -> bytes:
+        self._pending += data
+        out = bytearray()
+        if self._prefix is None:
+            if len(self._pending) < len(MAGIC) + 8:
+                return b''
+            if not self._pending.startswith(MAGIC):
+                raise CloudError('not a file sent by Carnet')
+            self._prefix = bytes(self._pending[len(MAGIC):len(MAGIC) + 8])
+            del self._pending[:len(MAGIC) + 8]
+        while len(self._pending) >= 4 and not self.ended:
+            (length,) = struct.unpack('<I', self._pending[:4])
+            if length > CHUNK + 16:
+                raise CloudError('the file is damaged')
+            if len(self._pending) < 4 + length:
+                break
+            sealed = bytes(self._pending[4:4 + length])
+            del self._pending[:4 + length]
+            nonce = self._prefix + struct.pack('<I', self._number)
+            for final in (False, True):
+                header = struct.pack('<IB', self._number, int(final))
+                try:
+                    out += self.keys.aes.decrypt(nonce, sealed, header)
+                except InvalidTag:
+                    continue
+                self._number += 1
+                self.ended = final
+                break
+            else:
+                raise CloudError('wrong passphrase, or a damaged file')
+        if last and (not self.ended or self._pending):
+            raise CloudError('the file is cut short')
+        return bytes(out)
+
+
+# -- GIO, from a worker thread -------------------------------------------
+
+def _gio(call: Callable, *args):
+    try:
+        return call(*args)
+    except GLib.Error as error:
+        if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
+            raise Cancelled('stopped') from error
+        raise CloudError(error.message) from error
+
+
+def mount(file: Gio.File, cancellable: Gio.Cancellable | None = None,
+          operation: Gio.MountOperation | None = None) -> None:
+    """Mount the server of `file` if needed (blocking, any thread).
+
+    Without an `operation`, nothing is asked: the password must be in
+    GNOME's keyring (saved when connecting from the preferences).
+    """
+    if file.get_uri_scheme() == 'file':
+        return
+    try:
+        file.find_enclosing_mount(cancellable)
+        return
+    except GLib.Error:
+        pass
+    context = GLib.MainContext.new()
+    context.push_thread_default()
+    result = {}
+    try:
+        if operation is None:
+            operation = Gio.MountOperation()
+            operation.connect('ask-password', _refuse)
+            operation.connect('ask-question', _refuse)
+
+        def done(source, outcome) -> None:
+            try:
+                source.mount_enclosing_volume_finish(outcome)
+            except GLib.Error as error:
+                if not error.matches(Gio.io_error_quark(),
+                                     Gio.IOErrorEnum.ALREADY_MOUNTED):
+                    result['error'] = error
+            result['done'] = True
+
+        file.mount_enclosing_volume(Gio.MountMountFlags.NONE, operation,
+                                    cancellable, done)
+        while 'done' not in result:
+            context.iteration(True)
+    finally:
+        context.pop_thread_default()
+    error = result.get('error')
+    if error is not None:
+        if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED) \
+                or error.matches(Gio.io_error_quark(),
+                                 Gio.IOErrorEnum.FAILED_HANDLED):
+            raise NeedsLogin('connect to this server once from the '
+                             'preferences, saving its password')
+        raise CloudError(error.message)
+
+
+def _refuse(operation: Gio.MountOperation, *_args) -> None:
+    operation.reply(Gio.MountOperationResult.ABORTED)
+
+
+def _make_dirs(folder: Gio.File, cancellable) -> None:
+    try:
+        folder.make_directory_with_parents(cancellable)
+    except GLib.Error as error:
+        if not error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
+            raise CloudError(error.message) from error
+
+
+def _read_all(file: Gio.File, cancellable=None) -> bytes | None:
+    """A small remote file, or None if it does not exist."""
+    try:
+        _ok, data, _etag = file.load_contents(cancellable)
+    except GLib.Error as error:
+        if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
+            return None
+        if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
+            raise Cancelled('stopped') from error
+        raise CloudError(error.message) from error
+    return bytes(data)
+
+
+def _write_all(file: Gio.File, data: bytes, cancellable=None) -> None:
+    _gio(lambda: file.replace_contents(
+        data, None, False, Gio.FileCreateFlags.REPLACE_DESTINATION,
+        cancellable))
+
+
+class Throttle:
+    """Keeps a speed limit (bytes a second, 0 for none)."""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        self._start = time.monotonic()
+        self._sent = 0
+
+    def spent(self, count: int, cancel: threading.Event | None) -> None:
+        self._sent += count
+        if not self.limit:
+            return
+        ahead = self._sent / self.limit - (time.monotonic() - self._start)
+        if ahead > 0 and cancel is not None:
+            cancel.wait(min(ahead, 5))
+
+
+def send_file(source: Path, target: Gio.File, keys: Keys | None,
+              cancel: threading.Event | None = None,
+              progress: Callable[[int], None] = lambda _n: None,
+              throttle: Throttle | None = None) -> int:
+    """Send a local file (sealed if `keys`) under a temporary name, then
+    give it its name once its size is checked. Returns its size there.
+    """
+    cancellable = None
+    partial = target.get_parent().get_child(f'.{target.get_basename()}.part')
+    out = _gio(partial.replace, None, False,
+               Gio.FileCreateFlags.REPLACE_DESTINATION, cancellable)
+    written = 0
+
+    def write(data: bytes) -> None:
+        nonlocal written
+        if cancel is not None and cancel.is_set():
+            raise Cancelled('stopped')
+        _gio(out.write_all, data, cancellable)
+        written += len(data)
+        if throttle is not None:
+            throttle.spent(len(data), cancel)
+
+    try:
+        with open(source, 'rb') as handle:
+            sealer = Sealer(keys, write) if keys is not None else None
+            while chunk := handle.read(CHUNK):
+                if sealer is not None:
+                    sealer.write(chunk)
+                else:
+                    write(chunk)
+                progress(len(chunk))
+            if sealer is not None:
+                sealer.finish()
+        _gio(out.close, cancellable)
+        size = _gio(partial.query_info, Gio.FILE_ATTRIBUTE_STANDARD_SIZE,
+                    Gio.FileQueryInfoFlags.NONE, cancellable).get_size()
+        if size != written:
+            raise CloudError(f'{source.name} arrived incomplete')
+        _gio(partial.move, target, Gio.FileCopyFlags.OVERWRITE,
+             cancellable, None)
+    except BaseException:
+        try:
+            out.close(None)
+        except GLib.Error:
+            pass
+        try:
+            partial.delete(None)
+        except GLib.Error:
+            pass
+        raise
+    return written
+
+
+def fetch_file(source: Gio.File, target: Path, keys: Keys | None,
+               cancel: threading.Event | None = None,
+               progress: Callable[[int], None] = lambda _n: None) -> None:
+    """Bring a file back (opened if `keys`), never over an existing one.
+    """
+    cancellable = Gio.Cancellable()
+    stream = _gio(source.read, cancellable)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(f'.{target.name}.part')
+    opener = Opener(keys) if keys is not None else None
+    try:
+        with open(partial, 'wb') as out:
+            while True:
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled('stopped')
+                data = _gio(stream.read_bytes, CHUNK, cancellable).get_data()
+                if not data:
+                    break
+                progress(len(data))
+                out.write(opener.feed(data) if opener else data)
+            if opener is not None:
+                out.write(opener.feed(b'', last=True))
+        if target.exists():
+            raise CloudError(f'{target} already exists')
+        os.replace(partial, target)
+    finally:
+        partial.unlink(missing_ok=True)
+        stream.close(None)
+
+
+# -- the passphrase -------------------------------------------------------
+
+def open_keys(destination: Destination, passphrase: str,
+              create: bool = False) -> Keys | None:
+    """The keys of a destination (None if it is not encrypted), checked
+    against the server's key.json, made there with `create`."""
+    if not destination.encrypt:
+        return None
+    if len(passphrase) < MINIMUM_PASSPHRASE:
+        raise CloudError('the passphrase is too short')
+    root = destination.root
+    mount(root)
+    data = _read_all(root.get_child('key.json'))
+    if data is None:
+        if not create:
+            raise CloudError('nothing was ever sent to this folder')
+        salt = os.urandom(16)
+        keys = Keys.derive(passphrase, salt)
+        _make_dirs(root, None)
+        _write_all(root.get_child('key.json'), json.dumps({
+            'format': 'carnet-cloud', 'version': 1, 'salt': salt.hex(),
+            'n': N, 'r': R, 'p': P, 'check': keys.seal(CHECK).hex(),
+        }).encode())
+        return keys
+    try:
+        info = json.loads(data)
+        n, r, p = int(info['n']), int(info['r']), int(info['p'])
+        if n > 2 ** 20 or r > 32 or p > 16:
+            raise ValueError
+        keys = Keys.derive(passphrase, bytes.fromhex(info['salt']), n, r, p)
+        check = bytes.fromhex(info['check'])
+    except (ValueError, KeyError, TypeError) as error:
+        raise CloudError('key.json is damaged') from error
+    try:
+        if keys.open(check) != CHECK:
+            raise CloudError('wrong passphrase')
+    except CloudError as error:
+        raise CloudError('wrong passphrase for this server') from error
+    return keys
+
+
+# -- what to send ---------------------------------------------------------
+
+@dataclass
+class Item:
+    """A file to have on the server."""
+
+    key: str            # 'project', a media uuid, '<uuid>.xmp'
+    path: Path
+    relative: str       # its path in the project (media/…)
+    kind: str           # a PRIORITY key
+    size: int
+    signature: str      # changes when the file changes
+
+    @property
+    def priority(self) -> tuple:
+        return (PRIORITY.get(self.kind, 9), self.size)
+
+
+def signature_of(path: Path) -> str:
+    try:
+        stat = path.stat()
+    except OSError:
+        return ''
+    return f'{stat.st_size}:{int(stat.st_mtime)}'
+
+
+@dataclass
+class Manifest:
+    """What a server holds of a project."""
+
+    project: str
+    title: str = ''
+    updated_at: str = ''
+    media_root: str = ''
+    files: dict[str, dict] = field(default_factory=dict)
+
+    def to_json(self) -> bytes:
+        return json.dumps({'format': 'carnet-cloud-project', 'version': 1,
+                           **asdict(self)}, ensure_ascii=False).encode()
+
+    @classmethod
+    def from_json(cls, data: bytes, project: str) -> Manifest:
+        try:
+            info = json.loads(data)
+        except ValueError as error:
+            raise CloudError('the manifest is damaged') from error
+        files = info.get('files') if isinstance(info, dict) else None
+        return cls(project, str(info.get('title') or ''),
+                   str(info.get('updated_at') or ''),
+                   str(info.get('media_root') or ''),
+                   {str(k): v for k, v in (files or {}).items()
+                    if isinstance(v, dict) and v.get('remote')})
+
+    def has(self, item: Item) -> bool:
+        entry = self.files.get(item.key)
+        return entry is not None and entry.get('signature') == \
+            item.signature
+
+
+def remote_name(item_relative: str, keys: Keys | None) -> str:
+    if keys is None:
+        return item_relative.replace('/', '__') if item_relative else 'x'
+    return keys.name(item_relative)
+
+
+def read_manifest(folder: Gio.File, project: str,
+                  keys: Keys | None) -> Manifest:
+    data = _read_all(folder.get_child('manifest'))
+    if data is None:
+        return Manifest(project)
+    return Manifest.from_json(keys.open(data) if keys else data, project)
+
+
+def write_manifest(folder: Gio.File, manifest: Manifest,
+                   keys: Keys | None) -> None:
+    data = manifest.to_json()
+    _write_all(folder.get_child('manifest'),
+               keys.seal(data) if keys else data)
+
+
+@dataclass
+class Report:
+    sent: list[str] = field(default_factory=list)       # item keys
+    present: list[str] = field(default_factory=list)    # already there
+    failed: dict[str, str] = field(default_factory=dict)
+    bytes: int = 0
+
+
+def send_project(destination: Destination, keys: Keys | None,
+                 manifest_info: Manifest, items: list[Item],
+                 cancel: threading.Event | None = None,
+                 progress: Callable[[str, int], None] = lambda _k, _n: None,
+                 limit: int = 0) -> Report:
+    """Send what the server lacks of a project, most important first.
+
+    `manifest_info` carries the project's title and dates; the server's
+    manifest is read, completed after each file, and written back.
+    """
+    report = Report()
+    root = destination.root
+    mount(root)
+    folder = root.get_child(manifest_info.project)
+    data = folder.get_child('data')
+    _make_dirs(data, None)
+    manifest = read_manifest(folder, manifest_info.project, keys)
+    manifest.title = manifest_info.title
+    manifest.updated_at = manifest_info.updated_at
+    manifest.media_root = manifest_info.media_root or manifest.media_root
+    throttle = Throttle(limit)
+    pending = []
+    for item in sorted(items, key=lambda i: i.priority):
+        if manifest.has(item):
+            report.present.append(item.key)
+        else:
+            pending.append(item)
+    written_since = 0
+    failures = 0
+    for item in pending:
+        if cancel is not None and cancel.is_set():
+            break
+        name = remote_name(item.relative, keys)
+        try:
+            size = send_file(item.path, data.get_child(name), keys, cancel,
+                             lambda n, k=item.key: progress(k, n), throttle)
+        except (Cancelled, NeedsLogin):
+            break
+        except (CloudError, OSError) as error:
+            report.failed[item.key] = str(error)
+            failures += 1
+            if failures >= 3:       # the connection is gone: later
+                break
+            continue
+        failures = 0
+        manifest.files[item.key] = {
+            'path': item.relative, 'remote': name, 'kind': item.kind,
+            'size': item.size, 'stored': size,
+            'signature': item.signature}
+        report.sent.append(item.key)
+        report.bytes += size
+        written_since += size
+        if item.kind == 'project' or written_since > 50 * CHUNK:
+            write_manifest(folder, manifest, keys)
+            written_since = 0
+    write_manifest(folder, manifest, keys)
+    return report
+
+
+# -- bringing a project back ----------------------------------------------
+
+def list_projects(destination: Destination,
+                  keys: Keys | None) -> list[Manifest]:
+    """The projects a server holds."""
+    root = destination.root
+    mount(root)
+    try:
+        children = root.enumerate_children(
+            Gio.FILE_ATTRIBUTE_STANDARD_NAME, Gio.FileQueryInfoFlags.NONE,
+            None)
+    except GLib.Error as error:
+        if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
+            return []
+        raise CloudError(error.message) from error
+    found = []
+    for info in children:
+        name = info.get_name()
+        if len(name) != 32 or not all(c in '0123456789abcdef'
+                                      for c in name):
+            continue
+        manifest = read_manifest(root.get_child(name), name, keys)
+        if manifest.files:
+            found.append(manifest)
+    return sorted(found, key=lambda m: m.updated_at, reverse=True)
+
+
+def fetch_project(destination: Destination, keys: Keys | None,
+                  manifest: Manifest, backup_target: Path,
+                  media_root: Path | None,
+                  cancel: threading.Event | None = None,
+                  progress: Callable[[int], None] = lambda _n: None,
+                  ) -> list[str]:
+    """Bring back a project's backup (to `backup_target`) and its media
+    (under `media_root`, if given; existing files are kept). Returns what
+    could not be brought back."""
+    data = destination.root.get_child(manifest.project).get_child('data')
+    failed = []
+    entries = sorted(manifest.files.items(),
+                     key=lambda pair: PRIORITY.get(pair[1].get('kind'), 9))
+    for key, entry in entries:
+        relative = str(entry.get('path') or '')
+        if key == 'project':
+            target = backup_target
+        elif media_root is None or not relative.startswith('media/') or \
+                '..' in relative.split('/'):
+            continue
+        else:
+            target = media_root / relative[len('media/'):]
+            if target.exists():
+                continue
+        try:
+            fetch_file(data.get_child(entry['remote']), target, keys,
+                       cancel, progress)
+        except Cancelled:
+            raise
+        except (CloudError, OSError) as error:
+            if key == 'project':
+                raise CloudError(f'the project itself: {error}') from error
+            failed.append(f'{relative}: {error}')
+    return failed
+
+
+def available() -> bool:
+    """Whether encryption works (the `cryptography` module is there)."""
+    return AESGCM is not None
+
+
+def _aes(key: bytes):
+    if AESGCM is None:
+        raise CloudError('the Python module cryptography is not '
+                         'installed (package python3-cryptography)')
+    return AESGCM(key)
