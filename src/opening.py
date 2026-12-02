@@ -1,0 +1,92 @@
+# opening.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Which application opens the media: one choice per kind of file.
+
+The choices are this computer's settings ('open_with_<kind>'): '' for
+the system's default application, ASK to choose each time in the
+system's chooser, or the id of an installed application (a .desktop
+file). Inside a Flatpak sandbox Carnet cannot see the applications of
+the computer: only the default and the system's chooser are offered.
+"""
+
+from __future__ import annotations
+
+from gettext import gettext as _
+from pathlib import Path
+
+from gi.repository import Gio, GLib, Gtk
+
+from .db import AUDIO, PHOTO, VIDEO
+from .media import is_raw
+
+ASK = '@ask'
+RAW = 'raw'
+# kind -> MIME types of the files it covers (to list the applications).
+KINDS = {
+    PHOTO: ('image/jpeg', 'image/png', 'image/tiff', 'image/heif',
+            'image/webp'),
+    RAW: ('image/x-nikon-nef', 'image/x-sony-arw', 'image/x-canon-cr2',
+          'image/x-canon-cr3', 'image/x-adobe-dng', 'image/x-fuji-raf',
+          'image/x-olympus-orf', 'image/x-panasonic-rw2',
+          'image/x-pentax-pef'),
+    VIDEO: ('video/mp4', 'video/quicktime', 'video/x-msvideo',
+            'video/x-matroska'),
+    AUDIO: ('audio/x-wav', 'audio/mpeg', 'audio/mp4', 'audio/flac'),
+}
+
+
+def kind_title(kind: str) -> str:
+    return {PHOTO: _('Photos (JPEG…)'), RAW: _('RAW Photos'),
+            VIDEO: _('Videos'), AUDIO: _('Sounds')}[kind]
+
+
+def sandboxed() -> bool:
+    """Whether Carnet runs inside Flatpak (and cannot see applications)."""
+    return Path('/.flatpak-info').exists()
+
+
+def kind_of_media(media) -> str:
+    if media.kind == PHOTO and is_raw(media.rel_path):
+        return RAW
+    return media.kind
+
+
+def applications(kind: str) -> list[Gio.AppInfo]:
+    """The installed applications that open this kind of file."""
+    found: dict[str, Gio.AppInfo] = {}
+    for mime in KINDS[kind]:
+        for info in Gio.AppInfo.get_all_for_type(mime):
+            if info.should_show() and info.get_id():
+                found.setdefault(info.get_id(), info)
+    return sorted(found.values(), key=lambda info: info.get_name().lower())
+
+
+def default_application(kind: str) -> Gio.AppInfo | None:
+    info = Gio.AppInfo.get_default_for_type(KINDS[kind][0], False)
+    return info
+
+
+def open_media(window: Gtk.Window, path: Path, kind: str,
+               choice: str) -> None:
+    """Open a media file with the application chosen for its kind."""
+    file = Gio.File.new_for_path(str(path))
+    if choice and choice != ASK:
+        info = None
+        try:
+            info = Gio.DesktopAppInfo.new(choice)
+        except TypeError:
+            info = None
+        if info is not None:
+            context = window.get_display().get_app_launch_context()
+            try:
+                info.launch([file], context)
+                return
+            except GLib.Error:
+                pass        # gone, or broken: the default one then
+    launcher = Gtk.FileLauncher.new(file)
+    launcher.set_always_ask(choice == ASK)
+    launcher.launch(window, None, None)

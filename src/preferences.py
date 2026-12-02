@@ -26,6 +26,9 @@ from .media import TemplateError, check_template, template_default
 from .sync import (SyncError, check_folder, device_id, device_name,
                    host_name, list_devices, sync_folder)
 from .lock_window import DELAYS, PasswordDialog
+from .opening import (ASK, KINDS, applications, default_application,
+                      sandboxed)
+from .opening import kind_title as open_kind_title
 from .widgets import mark_invalid, template_preview
 
 SYNCTHING_ADDRESS = ('127.0.0.1', 8384)
@@ -197,7 +200,44 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 self.db.set_setting(k, '1' if r.get_active() else '0')))
             author.add(row)
         page.add(author)
+        page.add(self._open_with_group())
         return page
+
+    def _open_with_group(self) -> Adw.PreferencesGroup:
+        """One application per kind of media (Media › Open)."""
+        boxed = sandboxed()
+        self._open_rows = []
+        group = Adw.PreferencesGroup(
+            title=_('Open Media With'),
+            description=_(
+                'Carnet runs in a sandbox (Flatpak) and cannot see the '
+                'applications of this computer: “Ask Every Time” shows '
+                'the system’s chooser, which can remember your choice.')
+            if boxed else None)
+        for kind in KINDS:
+            default = default_application(kind)
+            choices = [('', _('Default Application (%s)')
+                        % default.get_name() if default and not boxed
+                        else _('Default Application')),
+                       (ASK, _('Ask Every Time'))]
+            if not boxed:
+                choices += [(info.get_id(), info.get_name())
+                            for info in applications(kind)]
+            current = self.db.get_setting(f'open_with_{kind}')
+            ids = [value for value, _label in choices]
+            if current and current not in ids:
+                choices.append((current, current))   # uninstalled since
+                ids.append(current)
+            row = Adw.ComboRow(title=open_kind_title(kind),
+                               use_markup=False,
+                               model=Gtk.StringList.new(
+                                   [label for _v, label in choices]))
+            row.set_selected(ids.index(current) if current in ids else 0)
+            row.connect('notify::selected', lambda r, _p, k=kind, i=ids: (
+                self.db.set_setting(f'open_with_{k}', i[r.get_selected()])))
+            group.add(row)
+            self._open_rows.append(row)
+        return group
 
     def _show_base(self) -> None:
         base = self.db.get_setting('default_media_base')

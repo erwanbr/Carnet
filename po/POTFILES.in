@@ -18,6 +18,7 @@ src/manager_window.py
 src/media.py
 src/media_page.py
 src/notes_page.py
+src/opening.py
 src/people_page.py
 src/places.py
 src/preferences.py

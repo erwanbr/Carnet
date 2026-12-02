@@ -14,6 +14,8 @@ here run in worker threads.
 from __future__ import annotations
 
 import threading
+import time
+from array import array
 from pathlib import Path
 
 import gi
@@ -28,7 +30,7 @@ from gi.repository import (GdkPixbuf, GLib, Gst, GstPbutils,  # noqa: E402
 
 from . import exif, images  # noqa: E402
 from .db import PHOTO, VIDEO  # noqa: E402
-from .media import is_raw  # noqa: E402
+from .media import is_raw, waveform_peaks  # noqa: E402
 
 THUMB_SIDE = 480
 TIMEOUT = 10 * Gst.SECOND
@@ -59,7 +61,7 @@ def make_thumbnail(source: Path, kind: str, folder: Path,
         elif kind == VIDEO:
             pixbuf = video_frame(source)
         else:
-            return None
+            pixbuf = waveform(source)
         if pixbuf is None:
             return None
         folder.mkdir(parents=True, exist_ok=True)
@@ -158,3 +160,75 @@ def video_frame(source: Path) -> GdkPixbuf.Pixbuf | None:
         return pixbuf
     finally:
         pipeline.set_state(Gst.State.NULL)
+
+
+# -- sounds -----------------------------------------------------------------
+
+WAVE_WIDTH, WAVE_HEIGHT = 480, 340
+WAVE_BACKGROUND = bytes((0x24, 0x24, 0x24))
+WAVE_COLOR = bytes((0x62, 0xA0, 0xEA))
+WAVE_MIDDLE = bytes((0x3A, 0x3A, 0x3A))
+DECODE_SECONDS = 60          # give up on sounds too long to decode
+
+
+def audio_samples(source: Path, duration: float) -> array | None:
+    """The sound, mono, 16 bits, at a rate low enough to stay quick (about
+    400 000 samples whatever its length)."""
+    _init_gst()
+    rate = max(200, min(8000, int(400_000 / max(duration, 1.0))))
+    uri = GLib.filename_to_uri(str(Path(source).resolve()))
+    try:
+        pipeline = Gst.parse_launch(
+            f'uridecodebin uri="{uri}" ! audioconvert ! audioresample ! '
+            f'audio/x-raw,format=S16LE,channels=1,rate={rate} ! '
+            'appsink name=sink sync=false')
+    except GLib.Error:
+        return None
+    sink = pipeline.get_by_name('sink')
+    samples = array('h')
+    started = time.monotonic()
+    try:
+        if pipeline.set_state(Gst.State.PLAYING) == \
+                Gst.StateChangeReturn.FAILURE:
+            return None
+        while time.monotonic() - started < DECODE_SECONDS:
+            sample = sink.emit('try-pull-sample', 5 * Gst.SECOND)
+            if sample is None:
+                break               # the end (or nothing more to come)
+            buffer = sample.get_buffer()
+            ok, mapped = buffer.map(Gst.MapFlags.READ)
+            if ok:
+                try:
+                    data = bytes(mapped.data)
+                finally:
+                    buffer.unmap(mapped)
+                samples.frombytes(data[:len(data) // 2 * 2])
+    finally:
+        pipeline.set_state(Gst.State.NULL)
+    return samples if len(samples) else None
+
+
+def draw_waveform(peaks: list[float]) -> GdkPixbuf.Pixbuf:
+    """A waveform picture: one bar per column, around the middle."""
+    width, height = len(peaks), WAVE_HEIGHT
+    rows = [bytearray(WAVE_BACKGROUND * width) for _row in range(height)]
+    middle = height // 2
+    rows[middle] = bytearray(WAVE_MIDDLE * width)
+    room = middle - 8
+    for x, peak in enumerate(peaks):
+        half = int(round(peak * room))
+        for y in range(middle - half, middle + half + 1):
+            rows[y][3 * x:3 * x + 3] = WAVE_COLOR
+    data = b''.join(bytes(row) for row in rows)
+    return GdkPixbuf.Pixbuf.new_from_bytes(
+        GLib.Bytes.new(data), GdkPixbuf.Colorspace.RGB, False, 8, width,
+        height, width * 3)
+
+
+def waveform(source: Path) -> GdkPixbuf.Pixbuf | None:
+    """The thumbnail of a sound: its waveform, to see what is in it."""
+    duration = media_info(source).get('duration') or 0.0
+    samples = audio_samples(source, duration)
+    if samples is None:
+        return None
+    return draw_waveform(waveform_peaks(samples, WAVE_WIDTH))

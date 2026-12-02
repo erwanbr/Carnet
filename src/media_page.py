@@ -31,6 +31,7 @@ from .import_dialog import ImportDialog, ProgressDialog
 from .importer import removable_sources
 from .media import (Cancelled, categories_for, category_label, checksum,
                     duration_text, find_media, looks_like_card)
+from .opening import kind_of_media, open_media
 from .places import world_places
 from .textutils import fold, unique_names
 from .thumbnails import make_thumbnail, thumbnail_file
@@ -511,6 +512,15 @@ class MediaPage(Gtk.Stack):
             (picture, icon, badge, badge_icon, badge_text, missing, name,
              overlay) = cell.parts
             picture.set_paintable(item.texture)
+            # Upright media are shown whole, between black bars; the others
+            # fill their thumbnail.
+            upright = is_upright(item.texture)
+            picture.set_content_fit(Gtk.ContentFit.CONTAIN if upright
+                                    else Gtk.ContentFit.COVER)
+            if upright:
+                overlay.add_css_class('letterbox')
+            else:
+                overlay.remove_css_class('letterbox')
             icon.set_from_icon_name(KIND_ICONS[media.kind])
             icon.set_visible(item.texture is None)
             text = []
@@ -561,11 +571,13 @@ class MediaPage(Gtk.Stack):
         self.open_item(item)
 
     def open_item(self, item: MediaItem) -> None:
+        """Open with the application chosen for this kind of file."""
         if item.path is None or not item.path.exists():
             self.window.toast(_('This media is not on this computer'))
             return
-        Gtk.FileLauncher.new(Gio.File.new_for_path(str(item.path))).launch(
-            self.window, None, None)
+        kind = kind_of_media(item.media)
+        open_media(self.window, item.path, kind,
+                   self.db.get_setting(f'open_with_{kind}'))
 
     def show_in_folder(self, item: MediaItem) -> None:
         if item.path is not None and item.path.exists():
@@ -803,6 +815,11 @@ class MediaPage(Gtk.Stack):
                 _('Remove'), forget_now)
 
 
+def is_upright(texture: Gdk.Texture | None) -> bool:
+    """Whether a thumbnail is taller than wide (a portrait, a phone…)."""
+    return texture is not None and texture.get_height() > texture.get_width()
+
+
 def kind_name(kind: str) -> str:
     return {PHOTO: _('Photo'), VIDEO: _('Video'), AUDIO: _('Sound')}[kind]
 
@@ -862,9 +879,15 @@ class MediaPanel(Gtk.ScrolledWindow):
         picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN,
                               height_request=200, paintable=item.texture,
                               css_classes=['media-preview'])
-        self._watch = (item, item.connect(
-            'notify::texture',
-            lambda *_a: picture.set_paintable(item.texture)))
+
+        def show_preview(*_args) -> None:
+            picture.set_paintable(item.texture)
+            if is_upright(item.texture):
+                picture.add_css_class('letterbox')
+            else:
+                picture.remove_css_class('letterbox')
+        show_preview()
+        self._watch = (item, item.connect('notify::texture', show_preview))
         self.box.append(picture)
         self.box.append(Gtk.Label(label=Path(media.rel_path).name, xalign=0,
                                   wrap=True, selectable=True,

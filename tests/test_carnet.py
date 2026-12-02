@@ -958,4 +958,22 @@ except med.TemplateError:
 ok(budget.missing_rates(tots, 'EUR', rates) == ['GBP'] and budget.missing_rates(tots, 'EUR', {**rates, 'GBP': {'rate': 1.2}}) == [] and budget.missing_rates(budget.summarize([]), 'EUR', {}) == [], 'currencies without a rate (fixed rates count)')
 cur.set_exchange_rates(cp.id, {'GBP': {'rate': 1.17, 'date': '2026-12-02', 'source': 'open.er-api.com'}})
 ok(cur.get_project(cp.id).exchange_rates['GBP']['rate'] == 1.17, 'fetched rates kept with the project')
+
+# which application opens which media
+from carnet import opening
+ok([opening.kind_of_media(Media(None, 1, k, n, n, 1, 'k')) for k, n in (('photo', 'a/x.NEF'), ('photo', 'a/x.jpg'), ('video', 'v.MOV'), ('audio', 's.WAV'))] == ['raw', 'photo', 'video', 'audio'], 'RAW photos are a kind of their own for opening')
+apps = {k: [a.get_id() for a in opening.applications(k)] for k in opening.KINDS}
+ok(all(isinstance(v, list) and len(v) == len(set(v)) for v in apps.values()), f'applications listed per kind, without doubles ({sum(map(len, apps.values()))} found)')
+
+# waveforms of sounds
+from array import array as _array
+ok(med.waveform_peaks(_array('h', [0, 100, -200, 50, 0, 0, 400, -400]), 4) == [0.25, 0.5, 0.0, 1.0] and med.waveform_peaks(_array('h'), 3) == [0.0, 0.0, 0.0] and med.waveform_peaks(_array('h', [0, 0]), 2) == [0.0, 0.0], 'waveform peaks, scaled to the loudest moment')
+import math, wave
+take = Path(tempfile.mkdtemp()) / 'ZOOM0001.WAV'
+with wave.open(str(take), 'wb') as out:
+    out.setnchannels(2); out.setsampwidth(2); out.setframerate(8000)
+    out.writeframes(b''.join(struct.pack('<hh', v, v) for v in (int(20000 * math.sin(i / 5) * (1 if 4000 < i < 12000 else 0.05)) for i in range(16000))))
+wave_thumb = thumbnails.make_thumbnail(take, 'audio', thumbs, 'take')
+ok(wave_thumb is not None and Gdk.Texture.new_from_filename(str(wave_thumb)).get_width() == thumbnails.WAVE_WIDTH, 'a sound gets its waveform as thumbnail')
+ok(thumbnails.make_thumbnail(png, 'audio', thumbs, 'notsound') is None, 'not a sound: no waveform, no crash')
 print('ALL OK')

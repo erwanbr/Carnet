@@ -634,3 +634,19 @@ def example_path(template: str, kind: str, title: str = '',
         'camera': camera,
         'reportage_day': day_number(day.date(), start_date) or 2,
         'project': project_slug(title) or _('Project'), 'counter': 42})
+
+
+def waveform_peaks(samples, columns: int) -> list[float]:
+    """The loudness of each column of a waveform (0 to 1), from 16-bit
+    samples. Scaled to the loudest moment, so quiet takes stay visible."""
+    count = len(samples)
+    if count == 0 or columns <= 0:
+        return [0.0] * max(0, columns)
+    peaks = []
+    for column in range(columns):
+        start = column * count // columns
+        end = max(start + 1, (column + 1) * count // columns)
+        chunk = samples[start:end]
+        peaks.append(max(max(chunk), -min(chunk)))
+    loudest = max(peaks) or 1
+    return [peak / loudest for peak in peaks]

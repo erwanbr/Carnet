@@ -276,3 +276,9 @@ gridview.media-grid > child {
   background-color: rgba(0, 0, 0, 0.6);
   color: white;
 }
+
+/* Upright media: the whole picture between black bars. */
+.media-thumb.letterbox,
+picture.media-preview.letterbox {
+  background-color: black;
+}

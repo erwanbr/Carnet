@@ -52,6 +52,7 @@ carnet_sources = [
   'media.py',
   'media_page.py',
   'notes_page.py',
+  'opening.py',
   'people_page.py',
   'places.py',
   'preferences.py',
