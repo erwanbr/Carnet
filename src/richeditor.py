@@ -326,12 +326,33 @@ class RichTextView(Gtk.TextView):
         self.emit('styles-changed')
 
     def clear_styles(self) -> None:
+        """Back to plain text: the selection, or else the cursor's line.
+
+        Styles are removed, and the lines become paragraphs (no heading,
+        quote or list).
+        """
         bounds = self.buffer.get_selection_bounds()
+        lines = self._selected_lines()
+        self.buffer.begin_user_action()
         if bounds:
-            for style in STYLES:
-                self.buffer.remove_tag_by_name(style, *bounds)
-            self.emit('edited')
+            start, end = bounds
+        else:
+            start = self._line_start(lines.start)
+            end = self._line_end(lines.start)
+        start_mark = self.buffer.create_mark(None, start, True)
+        end_mark = self.buffer.create_mark(None, end, False)
+        for line in lines:
+            if self.line_kind(line)[0] != PARAGRAPH:
+                self.set_line_kind(line, PARAGRAPH)
+        start = self.buffer.get_iter_at_mark(start_mark)
+        end = self.buffer.get_iter_at_mark(end_mark)
+        for style in STYLES:
+            self.buffer.remove_tag_by_name(style, start, end)
+        self.buffer.delete_mark(start_mark)
+        self.buffer.delete_mark(end_mark)
+        self.buffer.end_user_action()
         self._typing.clear()
+        self.emit('edited')
         self.emit('styles-changed')
 
     def block_kind(self) -> str:
