@@ -30,6 +30,7 @@ carnet_sources = [
   '__init__.py',
   'application.py',
   'backup.py',
+  'backup_service.py',
   'budget.py',
   'budget_page.py',
   'calendar_view.py',

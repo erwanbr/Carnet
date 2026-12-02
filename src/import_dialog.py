@@ -24,8 +24,9 @@ from .importer import ImportJob, Progress, Result, eject, mount_of
 from .thumbnails import media_info
 from .importer import removable_sources
 from .media import (FIELDS, Cancelled, SourceFile, TemplateError,
-                    check_template, day_groups, default_template, render,
-                    scan, template_values)
+                    check_template, day_groups, effective_template, render,
+                    scan, suggested_media_folder, template_default,
+                    template_values)
 from .widgets import clear_box, mark_invalid
 
 
@@ -77,7 +78,7 @@ class ImportDialog(Adw.Dialog):
         self._scan_cancel = threading.Event()
         self._source: Path | None = None
         project = window.project
-        self._root = window.db.media_root(project.uuid)
+        self._root = suggested_media_folder(window.db, project)
 
         header = Adw.HeaderBar(show_start_title_buttons=False,
                                show_end_title_buttons=False)
@@ -145,7 +146,7 @@ class ImportDialog(Adw.Dialog):
         self.templates: dict[str, Adw.EntryRow] = {}
         for kind in MEDIA_KINDS:
             row = Adw.EntryRow(title=kind_title(kind))
-            row.set_text(project.template(kind) or default_template(kind))
+            row.set_text(effective_template(window.db, project, kind))
             row.connect('changed', lambda _row: self._refresh())
             naming.add(row)
             self.templates[kind] = row
@@ -305,7 +306,7 @@ class ImportDialog(Adw.Dialog):
 
     def _choose_root(self) -> None:
         dialog = Gtk.FileDialog(title=_('Media Folder'))
-        if self._root:
+        if self._root and Path(self._root).is_dir():
             dialog.set_initial_folder(Gio.File.new_for_path(self._root))
         dialog.select_folder(self.window, None, self._on_root_chosen)
 
@@ -381,7 +382,7 @@ class ImportDialog(Adw.Dialog):
             return
         db, project = self.window.db, self.window.project
         db.set_media_root(project.uuid, self._root)
-        stored = {kind: '' if text == default_template(kind) else text
+        stored = {kind: '' if text == template_default(db, kind) else text
                   for kind, text in templates.items()}
         if any(stored[k] != project.template(k) for k in MEDIA_KINDS):
             db.set_media_templates(project.id, stored[PHOTO], stored[VIDEO],

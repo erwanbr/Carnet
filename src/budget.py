@@ -14,10 +14,13 @@ This module does not import GTK.
 from __future__ import annotations
 
 import csv
+import json
 import locale
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from functools import lru_cache
 from gettext import gettext as _
 from pathlib import Path
 
@@ -181,3 +184,144 @@ def export_csv(transactions: Iterable[Transaction], dest: str | Path) -> int:
                              line.label, amount, line.currency, line.notes])
             count += 1
     return count
+
+
+# -- currencies and conversion ---------------------------------------------
+
+# Currencies tied to the euro by a fixed rate (units for one euro).
+EURO_PEGS = {'XOF': 655.957, 'XAF': 655.957, 'KMF': 491.96775,
+             'CVE': 110.265, 'BAM': 1.95583, 'XPF': 1000 / 8.38}
+RATES_SOURCE = 'open.er-api.com'
+RATES_URL = 'https://open.er-api.com/v6/latest/{base}'
+
+
+@lru_cache(maxsize=1)
+def currency_names() -> tuple[tuple[str, str], ...]:
+    """(ISO code, name in the person's language) of every currency.
+
+    From the `iso-codes` package; only the codes when it is missing.
+    """
+    from .places import _iso_codes_dir, _read_entries, _translator
+    base = _iso_codes_dir()
+    if base is None:
+        return tuple((code, code) for code in sorted(
+            {*SYMBOLS, *EURO_PEGS, DEFAULT_CURRENCY}))
+    translate = _translator(base, 'iso_4217')
+    found = []
+    for entry in _read_entries(base, 'iso_4217', '4217'):
+        code = entry.get('alpha_3')
+        if isinstance(code, str) and is_currency(code):
+            found.append((code, translate(entry.get('name') or code)))
+    return tuple(sorted(found))
+
+
+def fixed_rate(code: str, reference: str) -> float | None:
+    """The rate (reference units for one unit) of currencies tied to the
+    euro, or None."""
+    if code == reference:
+        return 1.0
+    per_euro = {**EURO_PEGS, 'EUR': 1.0}
+    if code in per_euro and reference in per_euro:
+        return per_euro[reference] / per_euro[code]
+    return None
+
+
+@dataclass
+class Converted:
+    """Totals of every currency, converted into the reference currency."""
+
+    currency: str
+    expenses: int = 0
+    income: int = 0
+    missing: list[str] = field(default_factory=list)   # codes without rate
+    dates: set[str] = field(default_factory=set)
+
+    @property
+    def balance(self) -> int:
+        return self.income - self.expenses
+
+
+def rate_of(code: str, reference: str, rates: dict) -> float | None:
+    """Reference units for one unit of `code` (None if unknown)."""
+    if code == reference:
+        return 1.0
+    entry = rates.get(code)
+    if isinstance(entry, dict):
+        rate = entry.get('rate')
+        if isinstance(rate, (int, float)) and not isinstance(rate, bool) \
+                and rate > 0:
+            return float(rate)
+    return fixed_rate(code, reference)
+
+
+def convert_amount(cents: int, code: str, reference: str,
+                   rates: dict) -> int | None:
+    rate = rate_of(code, reference, rates)
+    return None if rate is None else round(cents * rate)
+
+
+def convert(totals: Iterable[Totals], reference: str,
+            rates: dict) -> Converted:
+    """Add up the totals of several currencies at the given rates."""
+    result = Converted(reference)
+    for total in totals:
+        rate = rate_of(total.currency, reference, rates)
+        if rate is None:
+            result.missing.append(total.currency)
+            continue
+        result.expenses += round(total.expenses * rate)
+        result.income += round(total.income * rate)
+        entry = rates.get(total.currency)
+        if total.currency != reference and isinstance(entry, dict) and \
+                isinstance(entry.get('date'), str):
+            result.dates.add(entry['date'])
+    return result
+
+
+def parse_rates(data: dict, reference: str,
+                codes: Iterable[str]) -> dict[str, dict]:
+    """Rates for `codes` from an open.er-api.com answer (units of each
+    currency for one unit of the reference)."""
+    if not isinstance(data, dict) or data.get('result') != 'success' or \
+            data.get('base_code') != reference:
+        raise ValueError('unexpected answer')
+    day = ''
+    updated = data.get('time_last_update_unix')
+    if isinstance(updated, (int, float)):
+        day = datetime.fromtimestamp(updated, timezone.utc).date().isoformat()
+    found = {}
+    per_reference = data.get('rates')
+    if not isinstance(per_reference, dict):
+        raise ValueError('no rates')
+    for code in codes:
+        value = per_reference.get(code)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) \
+                and value > 0 and code != reference:
+            found[code] = {'rate': 1 / value, 'date': day,
+                           'source': RATES_SOURCE}
+    return found
+
+
+def fetch_rates(reference: str, codes: Iterable[str],
+                timeout: float = 10) -> dict[str, dict]:
+    """Today's rates from the Internet; raises OSError or ValueError.
+
+    Only the reference currency is sent; nothing about the person.
+    """
+    import urllib.request
+    request = urllib.request.Request(
+        RATES_URL.format(base=reference),
+        headers={'User-Agent': 'Carnet'})
+    with urllib.request.urlopen(request, timeout=timeout) as answer:
+        data = json.loads(answer.read(1024 * 1024))
+    return parse_rates(data, reference, codes)
+
+
+def default_reference(project_currency: str, default: str,
+                      totals: list[Totals]) -> str:
+    """The currency the budget is added up in."""
+    if is_currency(project_currency):
+        return project_currency
+    if is_currency(default):
+        return default
+    return totals[0].currency if totals else DEFAULT_CURRENCY

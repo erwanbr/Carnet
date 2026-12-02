@@ -801,4 +801,72 @@ code, out, err = run('sync', '--db', str(tmp / 'desktop' / 'carnet.db'), '--fold
 ok(code == 0 and 'conflicts: 0' in out and 'portable' in out, 'carnet sync')
 code, out, err = run('sync', '--db', str(tmp / 'nofolder' / 'carnet.db'))
 ok(code == 1 and 'No shared folder' in err, 'carnet sync without a folder: exit 1')
+
+# currencies, conversion, defaults, automatic backups (phase 4, part 2) --
+names = dict(budget.currency_names())
+ok(len(names) > 150 and 'XOF' in names and 'EUR' in names, 'currency list from iso-codes')
+ok(abs(budget.fixed_rate('XOF', 'EUR') - 1 / 655.957) < 1e-12 and abs(budget.fixed_rate('EUR', 'XOF') - 655.957) < 1e-9 and budget.fixed_rate('USD', 'EUR') is None and budget.fixed_rate('XAF', 'XOF') == 1.0, 'currencies tied to the euro')
+rates = {'USD': {'rate': 0.9, 'date': '2026-12-02', 'source': 'manual'}}
+tots = budget.summarize([Transaction(None, 1, 'expense', None, 'food', 'a', 10000, 'EUR'),
+                         Transaction(None, 1, 'expense', None, 'fixer', 'b', 6559570, 'XOF'),
+                         Transaction(None, 1, 'income', None, 'sale', 'c', 20000, 'USD'),
+                         Transaction(None, 1, 'expense', None, 'food', 'd', 500, 'GBP')])
+conv = budget.convert(tots, 'EUR', rates)
+ok((conv.expenses, conv.income, conv.balance) == (20000, 18000, -2000) and conv.missing == ['GBP'] and conv.dates == {'2026-12-02'}, 'everything added up in the reference currency; currencies without a rate are named')
+ok(budget.convert_amount(1000, 'USD', 'EUR', rates) == 900 and budget.convert_amount(1000, 'GBP', 'EUR', rates) is None and budget.rate_of('USD', 'EUR', {'USD': {'rate': -1}}) is None, 'line conversion, bad rates ignored')
+answer = {'result': 'success', 'base_code': 'EUR', 'time_last_update_unix': 1795219200, 'rates': {'EUR': 1, 'USD': 1.25, 'XOF': 655.957, 'BAD': 0, 'NAN': 'x'}}
+parsed = budget.parse_rates(answer, 'EUR', ['USD', 'XOF', 'BAD', 'NAN', 'GBP'])
+ok(set(parsed) == {'USD', 'XOF'} and parsed['USD']['rate'] == 0.8 and parsed['USD']['date'] == '2026-11-21' and parsed['USD']['source'] == budget.RATES_SOURCE, 'today’s rates read from the service answer')
+for broken in ({'result': 'error'}, {'result': 'success', 'base_code': 'USD', 'rates': {}}, [], {'result': 'success', 'base_code': 'EUR'}):
+    try:
+        budget.parse_rates(broken, 'EUR', ['USD']); ok(False, 'broken answer')
+    except ValueError:
+        pass
+ok(True, 'broken answers refused')
+ok(budget.default_reference('USD', 'EUR', tots) == 'USD' and budget.default_reference('', 'CHF', tots) == 'CHF' and budget.default_reference('', '', tots) == tots[0].currency and budget.default_reference('', '', []) == 'EUR', 'reference currency: the project’s, the default, the most used')
+cur = Database(tmp / 'cur' / 'carnet.db')
+cp = cur.save_project(Project(None, 'Kyiv'))
+cur.set_budget_currency(cp.id, 'EUR', {'UAH': {'rate': 0.022, 'date': '2026-12-02', 'source': 'manual'}})
+ok(cur.get_project(cp.id).currency == 'EUR' and cur.get_project(cp.id).exchange_rates['UAH']['rate'] == 0.022, 'currency and rates kept with the project')
+backup.export_backup(cur, tmp / 'cur.zip')
+cur2 = Database(tmp / 'cur2' / 'carnet.db'); backup.import_backup(cur2, tmp / 'cur.zip')
+ok(cur2.find_project_by_uuid(cp.uuid).exchange_rates == cur.get_project(cp.id).exchange_rates, 'rates in backups')
+cur_shared = Path(tempfile.mkdtemp())
+sync.synchronize(cur, cur_shared); sync.synchronize(cur2, cur_shared)
+time.sleep(0.01); cur.set_budget_currency(cp.id, 'USD', {})
+sync.synchronize(cur, cur_shared); sync.synchronize(cur2, cur_shared)
+ok(cur2.find_project_by_uuid(cp.uuid).currency == 'USD' and cur2.find_project_by_uuid(cp.uuid).exchange_rates == {}, 'currency changes synchronised')
+# defaults of this machine
+ok(med.template_default(cur, 'video') == med.default_template('video'), 'built-in template by default')
+cur.set_setting('default_template_video', 'rush/{date}/{name}{ext}')
+ok(med.effective_template(cur, cp, 'video') == 'rush/{date}/{name}{ext}' and med.effective_template(cur, Project(None, 'x', video_template='v/{name}'), 'video') == 'v/{name}', 'templates: the project’s, else this machine’s default')
+ok(med.suggested_media_folder(cur, cur.get_project(cp.id)) == '', 'no media folder suggested without a default')
+cur.set_setting('default_media_base', '/srv/Reportages')
+ok(med.suggested_media_folder(cur, cur.get_project(cp.id)) == '/srv/Reportages/Kyiv' and (cur.set_media_root(cp.uuid, '/nas/Kyiv') or med.suggested_media_folder(cur, cur.get_project(cp.id)) == '/nas/Kyiv'), 'media folder: this machine’s, else the default folder + title')
+# host name and thumbnails
+ok(sync.host_name() and sync.device_name(Database(':memory:')) == sync.host_name(), 'machine name prefilled with the computer’s name')
+thumb_a = Database(tmp / 'tha' / 'carnet.db'); thumb_b = Database(tmp / 'thb' / 'carnet.db')
+tp_ = thumb_a.save_project(Project(None, 'Thumbs'))
+tm = Media(None, tp_.id, 'photo', 'P/x.jpg', 'x.jpg', 1, 'x.jpg|1'); thumb_a.save_media(tm)
+thumb_a.thumbnails_dir.mkdir(parents=True); (thumb_a.thumbnails_dir / f'{tm.uuid}.jpg').write_bytes(b'\xff\xd8thumb')
+th_shared = Path(tempfile.mkdtemp())
+sync.synchronize(thumb_a, th_shared); sync.synchronize(thumb_b, th_shared)
+ok(not (thumb_b.thumbnails_dir / f'{tm.uuid}.jpg').exists(), 'thumbnails not shared unless asked')
+thumb_a.set_setting('sync_thumbnails', '1'); sync.synchronize(thumb_a, th_shared)
+thumb_b.set_setting(f'seen:{sync.device_id(thumb_a)}', '')
+r8 = sync.synchronize(thumb_b, th_shared)
+ok((thumb_b.thumbnails_dir / f'{tm.uuid}.jpg').read_bytes() == b'\xff\xd8thumb' and (tp_.uuid, 'media') in r8.changed, 'shared thumbnails reach the other computer')
+thumb_a.set_setting('sync_thumbnails', '0'); sync.synchronize(thumb_a, th_shared)
+ok(not (th_shared / 'devices' / sync.device_id(thumb_a) / 'thumbnails').exists(), 'switched off: the shared thumbnails are removed')
+# automatic backups
+bdir = Path(tempfile.mkdtemp())
+(bdir / 'my-export.zip').write_bytes(b'mine')
+made = [backup.auto_backup(cur, bdir, keep=3, now=datetime(2026, 12, d, 9, 0, 0)) for d in range(1, 6)]
+left = sorted(p.name for p in bdir.iterdir())
+ok(left == ['carnet-auto-2026-12-03-090000.zip', 'carnet-auto-2026-12-04-090000.zip', 'carnet-auto-2026-12-05-090000.zip', 'my-export.zip'], f'automatic backups: the last ones kept, those exported by hand never removed ({left})')
+ok(backup.last_auto_backup(bdir).name == 'carnet-auto-2026-12-05-090000.zip' and zipfile.is_zipfile(made[-1]) and backup.last_auto_backup(Path(tempfile.mkdtemp())) is None, 'last automatic backup')
+try:
+    backup.auto_backup(cur, bdir / 'missing'); ok(False, 'missing folder')
+except backup.BackupError:
+    ok(not list(bdir.glob('.*.part')), 'missing folder: error, nothing left behind')
 print('ALL OK')

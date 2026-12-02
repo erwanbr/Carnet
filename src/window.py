@@ -94,9 +94,7 @@ class CarnetWindow(Adw.ApplicationWindow):
     @property
     def thumbnails_dir(self) -> Path:
         """Thumbnails of the media: they belong to this machine."""
-        if self.db.path is None:
-            return Path(GLib.get_user_cache_dir()) / 'carnet' / 'thumbnails'
-        return self.db.path.parent / 'thumbnails'
+        return self.db.thumbnails_dir
 
     def people_changed(self, from_media: bool = False) -> None:
         """People were added, edited or removed: update every tab."""

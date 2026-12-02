@@ -578,3 +578,28 @@ def duration_text(seconds: float) -> str:
     if hours:
         return f'{hours}:{minutes:02d}:{seconds:02d}'
     return f'{minutes}:{seconds:02d}'
+
+
+# -- defaults of this machine -------------------------------------------------
+
+def template_default(db, kind: str) -> str:
+    """The template new projects use (Preferences), or the built-in one."""
+    return db.get_setting(f'default_template_{kind}') or default_template(
+        kind)
+
+
+def effective_template(db, project, kind: str) -> str:
+    """The naming template of a project for a kind of media."""
+    return project.template(kind) or template_default(db, kind)
+
+
+def suggested_media_folder(db, project) -> str:
+    """This machine's media folder for a project, or the one the default
+    folder of the Preferences suggests ('' if neither)."""
+    root = db.media_root(project.uuid) if project.uuid else ''
+    if root:
+        return root
+    base = db.get_setting('default_media_base')
+    if base and project.title.strip():
+        return str(Path(base) / project_slug(project.title))
+    return ''

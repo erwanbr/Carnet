@@ -4,7 +4,8 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""An entry row for comma separated lists, with autocompletion."""
+"""An entry row with autocompletion, for comma separated lists or one value.
+"""
 
 from __future__ import annotations
 
@@ -22,14 +23,19 @@ class TokenEntryRow(Adw.EntryRow):
 
     Down/Up pick a suggestion, Tab or Enter accepts it, Escape closes the
     list. Names already present in the entry are not suggested again.
+
+    With `multiple=False` the whole text is one value. Suggestions may be
+    (value, label) pairs: the label is shown and searched, the value is
+    what goes in the entry (a currency code and its name, say).
     """
 
     __gtype_name__ = 'CarnetTokenEntryRow'
 
-    def __init__(self, title: str, suggestions: Iterable[str] = (),
-                 **kwargs):
+    def __init__(self, title: str, suggestions: Iterable = (),
+                 multiple: bool = True, **kwargs):
         super().__init__(title=title, **kwargs)
-        self._index: list[tuple[str, str]] = []
+        self._multiple = multiple
+        self._index: list[tuple[str, str, str]] = []
         self._updating = False
         self.set_suggestions(suggestions)
 
@@ -58,25 +64,35 @@ class TokenEntryRow(Adw.EntryRow):
             popover.unparent()
         super().do_dispose()
 
-    def set_suggestions(self, suggestions: Iterable[str]) -> None:
-        self._index = [(fold(name), name) for name in suggestions]
+    def set_suggestions(self, suggestions: Iterable) -> None:
+        self._index = []
+        for item in suggestions:
+            value, label = item if isinstance(item, tuple) else (item, item)
+            self._index.append((fold(label), value, label))
 
     # -- matching ---------------------------------------------------------
 
     def _current_token(self) -> str:
+        if not self._multiple:
+            return self.get_text().strip()
         return self.get_text().rpartition(',')[2].strip()
 
-    def _matches(self, token: str) -> list[str]:
-        used = {fold(part) for part in self.get_text().split(',')[:-1]}
+    def _matches(self, token: str) -> list[tuple[str, str]]:
+        """(value, label) of the suggestions for `token`."""
+        used = set()
+        if self._multiple:
+            used = {fold(part) for part in self.get_text().split(',')[:-1]}
         needle = fold(token)
         prefix, inside = [], []
-        for folded, name in self._index:
-            if folded in used:
+        for folded, value, label in self._index:
+            if fold(value) in used:
                 continue
+            if not self._multiple and fold(value) == needle:
+                return []           # already a whole value
             if folded.startswith(needle):
-                prefix.append(name)
+                prefix.append((value, label))
             elif needle in folded:
-                inside.append(name)
+                inside.append((value, label))
         return (prefix + inside)[:MAX_SUGGESTIONS]
 
     # -- popover ----------------------------------------------------------
@@ -96,12 +112,13 @@ class TokenEntryRow(Adw.EntryRow):
             self._popover.popdown()
             return
         self._list.remove_all()
-        for name in matches:
+        for value, label in matches:
             row = Gtk.ListBoxRow(focusable=False)
-            row.set_child(Gtk.Label(label=name, xalign=0, margin_top=6,
+            row.set_child(Gtk.Label(label=label, xalign=0, margin_top=6,
                                     margin_bottom=6, margin_start=8,
                                     margin_end=8, max_width_chars=40,
                                     ellipsize=Pango.EllipsizeMode.END))
+            row.value = value
             self._list.append(row)
         self._list.select_row(self._list.get_row_at_index(0))
         self._popover.set_size_request(self.get_width(), -1)
@@ -111,13 +128,19 @@ class TokenEntryRow(Adw.EntryRow):
         self._popover.popdown()
 
     def _on_row_activated(self, _list, row) -> None:
-        self._accept(row.get_child().get_label())
+        self._accept(row.value)
 
     def _accept(self, name: str) -> None:
+        self._updating = True
+        if not self._multiple:
+            self.set_text(name)
+            self.set_position(-1)
+            self._updating = False
+            self._popover.popdown()
+            return
         text = self.get_text()
         head = text.rpartition(',')[0]
         prefix = f'{head.rstrip()}, ' if head else ''
-        self._updating = True
         self.set_text(f'{prefix}{name}, ')
         self.set_position(-1)
         self._updating = False
@@ -145,6 +168,6 @@ class TokenEntryRow(Adw.EntryRow):
         if keyval in (Gdk.KEY_Tab, Gdk.KEY_Return, Gdk.KEY_KP_Enter):
             row = self._list.get_selected_row()
             if row is not None:
-                self._accept(row.get_child().get_label())
+                self._accept(row.value)
                 return True
         return False

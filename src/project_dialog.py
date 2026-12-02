@@ -10,18 +10,24 @@ from __future__ import annotations
 
 import dataclasses
 import sys
+from pathlib import Path
 from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
+from .budget import DEFAULT_CURRENCY, is_currency
+from .budget_page import currency_row
 from .covers import CoverArt, import_cover
 from .datepicker import DateRow
-from .db import Database, Project
+from .db import AUDIO, PHOTO, VIDEO, Database, Project
+from .media import (TemplateError, check_template, effective_template,
+                    suggested_media_folder, template_default)
 from .places import world_places
 from .textutils import unique_names
 from .tokenentry import TokenEntryRow
+from .widgets import mark_invalid
 
 
 def _split(text: str) -> list[str]:
@@ -72,6 +78,36 @@ class ProjectDialog(Adw.Dialog):
                     self.places_row, self.tags_row):
             group.add(row)
 
+        # Media and budget: the media folder is this computer's own, the
+        # rest belongs to the project (and is synchronised with it).
+        self._root = db.media_root(project.uuid) if editing else ''
+        settings = Adw.PreferencesGroup(
+            title=_('Media and Budget'),
+            description=_('Fields of the names: {date} {time} {name} {ext} '
+                          '{camera} {reportage_day} {project} {counter}'))
+        self.root_row = Adw.ActionRow(
+            title=_('Media Folder on This Computer'), use_markup=False,
+            activatable=True, subtitle_selectable=True)
+        self.root_row.add_suffix(Gtk.Image(icon_name='folder-open-symbolic'))
+        self.root_row.connect('activated', lambda _row: self._choose_root())
+        settings.add(self.root_row)
+        self.template_rows = {}
+        for kind, title in ((PHOTO, _('Photos Go To')),
+                            (VIDEO, _('Videos Go To')),
+                            (AUDIO, _('Sounds Go To'))):
+            row = Adw.EntryRow(title=title)
+            row.set_text(effective_template(db, project, kind) if editing
+                         else template_default(db, kind))
+            row.connect('changed', lambda _row: self._validate())
+            settings.add(row)
+            self.template_rows[kind] = row
+        self.currency_row = currency_row(_('Budget Currency'))
+        self.currency_row.set_text(
+            (project.currency if editing else '')
+            or db.get_setting('default_currency') or DEFAULT_CURRENCY)
+        self.currency_row.connect('changed', lambda _row: self._validate())
+        settings.add(self.currency_row)
+
         if editing:
             self.title_row.set_text(project.title)
             if project.start_date:
@@ -103,6 +139,7 @@ class ProjectDialog(Adw.Dialog):
         content.append(self.cover)
         content.append(cover_buttons)
         content.append(group)
+        content.append(settings)
 
         toolbar = Adw.ToolbarView()
         toolbar.add_top_bar(header)
@@ -162,7 +199,47 @@ class ProjectDialog(Adw.Dialog):
 
     # -- validation and saving --------------------------------------------
 
+    def _choose_root(self) -> None:
+        dialog = Gtk.FileDialog(title=_('Media Folder on This Computer'))
+        current = self._root_shown()
+        if current and Path(current).is_dir():
+            dialog.set_initial_folder(Gio.File.new_for_path(current))
+        dialog.select_folder(self.get_root(), None, self._on_root_chosen)
+
+    def _on_root_chosen(self, dialog, result) -> None:
+        try:
+            self._root = dialog.select_folder_finish(result).get_path()
+        except GLib.Error:
+            return
+        self._validate()
+
+    def _root_shown(self) -> str:
+        """The folder chosen, or the one the Preferences suggest."""
+        if self._root:
+            return self._root
+        draft = Project(None, self.title_row.get_text().strip())
+        return suggested_media_folder(self._db, draft)
+
+    def _templates_ok(self) -> bool:
+        ok = True
+        for row in self.template_rows.values():
+            try:
+                check_template(row.get_text())
+                mark_invalid(row, False)
+                row.set_tooltip_text(None)
+            except TemplateError as error:
+                mark_invalid(row, True)
+                row.set_tooltip_text(str(error))
+                ok = False
+        return ok
+
     def _validate(self) -> None:
+        shown = self._root_shown()
+        self.root_row.set_subtitle(shown or _('Not chosen yet'))
+        currency_ok = is_currency(self.currency_row.get_text().strip()
+                                  .upper())
+        mark_invalid(self.currency_row, not currency_ok)
+        settings_ok = self._templates_ok() and currency_ok
         title_ok = bool(self.title_row.get_text().strip())
         start, end = self.start_row.value, self.end_row.value
         if end and not start:
@@ -172,7 +249,8 @@ class ProjectDialog(Adw.Dialog):
         else:
             message = ''
         self.end_row.set_subtitle(message)
-        self.save_button.set_sensitive(title_ok and not message)
+        self.save_button.set_sensitive(title_ok and not message
+                                       and settings_ok)
 
     def _save(self) -> None:
         if not self.save_button.get_sensitive():
@@ -186,10 +264,23 @@ class ProjectDialog(Adw.Dialog):
             'tags': _split(self.tags_row.get_text()),
             'cover_path': self._cover_path,
         }
+        for kind, row in self.template_rows.items():
+            text = row.get_text().strip()
+            fields[f'{kind}_template'] = (
+                '' if text == template_default(self._db, kind) else text)
+        currency = self.currency_row.get_text().strip().upper()
+        fields['currency'] = currency
+        if self._project is not None and \
+                currency != self._project.currency:
+            fields['exchange_rates'] = {}   # they were for the former one
         if self._project is not None:
             project = dataclasses.replace(self._project, **fields)
         else:
             project = Project(id=None, **fields)
         self._saved = True
+        root = self._root_shown()
         self._on_save(project)
+        if root and project.uuid and root != self._db.media_root(
+                project.uuid):
+            self._db.set_media_root(project.uuid, root)
         self.close()

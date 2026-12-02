@@ -13,7 +13,10 @@ writes in its own sub-folder, `devices/<device id>/`:
   agenda, budget, notes, folders, files, media descriptions) with the time
   each record changed, and the deletions it knows of;
 * `files/<uuid>/<name>`: the documents of the Files tabs;
-* `covers/<project uuid>.<ext>`: the covers.
+* `covers/<project uuid>.<ext>`: the covers;
+* `thumbnails/<media uuid>.jpg`: thumbnails of the media, if this machine
+  shares them (an option): the others show them before their media are
+  linked. Thumbnails shared by others are always taken.
 
 It reads the sub-folders of the other machines and merges them record by
 record: the most recent change wins and deletions are applied. When the
@@ -22,8 +25,8 @@ text is kept as a copy marked as a conflict. Nothing written by two
 machines is ever the same file, so the sharing tool never sees conflicts.
 
 Never synchronised: the database file itself, media files and where they
-are (each machine has its own media folder), thumbnails, and the settings
-of each machine. This module does not import GTK.
+are (each machine has its own media folder), and the settings of each
+machine. This module does not import GTK.
 """
 
 from __future__ import annotations
@@ -106,8 +109,27 @@ def device_id(db: Database) -> str:
     return value
 
 
+def host_name() -> str:
+    """The computer's name: its "pretty" name if it has one, else its host
+    name (read from the host when Carnet runs in a Flatpak sandbox)."""
+    for root in ('/run/host', ''):
+        try:
+            text = Path(f'{root}/etc/machine-info').read_text()
+        except OSError:
+            text = ''
+        for line in text.splitlines():
+            key, _sep, value = line.partition('=')
+            if key.strip() == 'PRETTY_HOSTNAME' and value.strip(' "\''):
+                return value.strip(' "\'')
+    try:
+        name = Path('/run/host/etc/hostname').read_text().strip()
+    except OSError:
+        name = ''
+    return name or socket.gethostname()
+
+
 def device_name(db: Database) -> str:
-    return db.get_setting('device_name') or socket.gethostname()
+    return db.get_setting('device_name') or host_name()
 
 
 def sync_folder(db: Database) -> str:
@@ -204,6 +226,8 @@ def build_state(db: Database) -> tuple[dict, list, list]:
             'photo_template': project.photo_template,
             'video_template': project.video_template,
             'audio_template': project.audio_template,
+            'currency': project.currency,
+            'exchange_rates': project.exchange_rates,
             'places': project.places, 'tags': project.tags,
             'people': [{'person': link['person_uuid'], 'role': link['role']}
                        for link in db.person_links(project.id)],
@@ -245,6 +269,31 @@ def _write_state(own: Path, state: dict, db: Database) -> bool:
     os.replace(temporary, own / STATE)
     db.set_setting('state_digest', digest)
     return True
+
+
+def _share_thumbnails(own: Path, db: Database, share: bool) -> None:
+    """Keep this machine's thumbnails in the shared folder (or none)."""
+    target = own / 'thumbnails'
+    if not share:
+        if target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+        return
+    target.mkdir(exist_ok=True)
+    wanted = set()
+    for project in db.list_projects():
+        for item in db.media(project.id):
+            for extension in ('.jpg', '.png'):
+                source = db.thumbnails_dir / f'{item.uuid}{extension}'
+                if source.is_file():
+                    wanted.add(source.name)
+                    copy = target / source.name
+                    if not copy.is_file() or \
+                            copy.stat().st_size != source.stat().st_size:
+                        shutil.copyfile(source, copy)
+                    break
+    for old in target.iterdir():
+        if old.name not in wanted:
+            old.unlink(missing_ok=True)
 
 
 def _share_files(own: Path, blobs: list, covers: list) -> None:
@@ -305,6 +354,27 @@ def _number(value, kind: type, default=0):
     return kind(value)
 
 
+def _currency(value) -> str:
+    text = _text(value).upper()
+    return text if len(text) == 3 and text.isalpha() else ''
+
+
+def _rates(value) -> dict:
+    """Exchange rates as stored in a project, the others dropped."""
+    found = {}
+    if not isinstance(value, dict):
+        return found
+    for code, entry in value.items():
+        if not _currency(code) or not isinstance(entry, dict):
+            continue
+        rate = _number(entry.get('rate'), float, 0.0)
+        if rate > 0:
+            found[_currency(code)] = {'rate': rate,
+                                      'date': _text(entry.get('date')),
+                                      'source': _text(entry.get('source'))}
+    return found
+
+
 def _newer(theirs: dict, ours: dict, stamp: str = 'updated_at') -> bool:
     """Whether their version wins: later, or the same time and the larger
     content (so that every machine makes the same choice)."""
@@ -342,6 +412,28 @@ class _Merger:
                 except (OSError, ValueError, TypeError) as error:
                     self.report.errors.append(f'{kind}: {error}')
         self._deletions()
+        self._thumbnails(records)
+
+    def _thumbnails(self, records: dict) -> None:
+        """Take the other machine's thumbnails of media lacking one here."""
+        shared = self.dir / 'thumbnails'
+        if not shared.is_dir():
+            return
+        folder = self.db.thumbnails_dir
+        for data in _dicts(records.get('media')):
+            uuid = _text(data.get('uuid'))
+            if not uuid or not uuid.isalnum() or any(
+                    (folder / f'{uuid}{e}').is_file()
+                    for e in ('.jpg', '.png')):
+                continue
+            for extension in ('.jpg', '.png'):
+                source = shared / f'{uuid}{extension}'
+                if source.is_file():
+                    folder.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(source, folder / source.name)
+                    self.report.changed.add((_text(data.get('project')),
+                                             'media'))
+                    break
 
     # people and projects
 
@@ -415,7 +507,9 @@ class _Merger:
             photo_template=_text(data.get('photo_template')),
             video_template=_text(data.get('video_template')),
             audio_template=_text(data.get('audio_template')),
-            meta_updated_at=meta)
+            meta_updated_at=meta,
+            currency=_currency(data.get('currency')),
+            exchange_rates=_rates(data.get('exchange_rates')))
         cover = _text(data.get('cover'))
         old_cover = project.cover_path
         if cover and len(cover) <= 6 and cover[1:].isalnum():
@@ -725,6 +819,7 @@ def synchronize(db: Database, folder: str | Path | None = None,
     state['device'] = {'id': me, 'name': own_name}
     try:
         _share_files(own, blobs, covers)
+        _share_thumbnails(own, db, db.get_setting('sync_thumbnails') == '1')
         report.wrote = _write_state(own, state, db)
     except OSError as error:
         raise SyncError(str(error)) from error

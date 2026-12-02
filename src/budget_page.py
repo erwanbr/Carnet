@@ -8,16 +8,21 @@
 
 from __future__ import annotations
 
+import locale
 import sys
+import threading
 from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
 
 from gi.repository import Adw, GLib, Gtk
 
-from .budget import (CATEGORIES, DEFAULT_CURRENCY, Totals, category_label,
-                     export_csv, format_amount, format_number, is_currency,
-                     parse_amount, summarize)
+from .budget import (CATEGORIES, RATES_SOURCE, SYMBOLS, Totals,
+                     category_label, convert, convert_amount,
+                     currency_names, default_reference, export_csv,
+                     fetch_rates, fixed_rate, format_amount, format_number,
+                     is_currency, parse_amount, rate_of, summarize)
+from .tokenentry import TokenEntryRow
 from .datepicker import DateRow
 from .dates import format_date
 from .db import EXPENSE, INCOME, Transaction
@@ -63,6 +68,13 @@ class BudgetPage(Gtk.Stack):
         toolbar.append(self._add_button(EXPENSE))
         toolbar.append(self._add_button(INCOME))
         toolbar.append(Gtk.Box(hexpand=True))
+        rates = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='view-refresh-symbolic',
+                                    label=_('Currencies…')),
+            tooltip_text=_('Reference currency and exchange rates'),
+            css_classes=['flat'])
+        rates.connect('clicked', lambda _btn: self.edit_rates())
+        toolbar.append(rates)
         toolbar.append(export)
 
         self.totals = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
@@ -104,7 +116,13 @@ class BudgetPage(Gtk.Stack):
         return button
 
     def refresh(self) -> None:
-        self._lines = self.db.transactions(self.window.project.id)
+        project = self.window.project
+        self._lines = self.db.transactions(project.id)
+        self._all_totals = summarize(self._lines)
+        self.reference = default_reference(
+            project.currency, self.db.get_setting('default_currency'),
+            self._all_totals)
+        self.rates = project.exchange_rates
         self.set_visible_child_name('budget' if self._lines else 'empty')
         self._fill_totals()
         self._fill_ledger()
@@ -114,7 +132,11 @@ class BudgetPage(Gtk.Stack):
     def _fill_totals(self) -> None:
         clear_box(self.totals)
         clear_box(self.categories)
-        all_totals = summarize(self._lines)
+        all_totals = self._all_totals
+        foreign = [t for t in all_totals if t.currency != self.reference]
+        if foreign:
+            self.totals.append(self._result_card(all_totals))
+            self.totals.append(heading(_('By Currency'), margin_top=6))
         for totals in all_totals:
             self.totals.append(self._totals_card(totals))
         for totals in all_totals:
@@ -130,6 +152,59 @@ class BudgetPage(Gtk.Stack):
                              css_classes=['caption-heading', 'dim-label']))
         box.append(Gtk.Label(label=value, xalign=0, selectable=True,
                              css_classes=['title-2', 'numeric', css_class]))
+        return box
+
+    def _result_card(self, all_totals: list[Totals]) -> Gtk.Box:
+        """Everything added up in the reference currency."""
+        reference = self.reference
+        result = convert(all_totals, reference, self.rates)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                      css_classes=['card', 'budget-totals', 'budget-result'])
+        top = Gtk.Box(spacing=12)
+        top.append(Gtk.Label(
+            label=_('Result in %s') % reference, xalign=0, hexpand=True,
+            css_classes=['heading']))
+        change = Gtk.Button(label=_('Exchange Rates…'),
+                            css_classes=['flat'])
+        change.connect('clicked', lambda _btn: self.edit_rates())
+        top.append(change)
+        box.append(top)
+        stats = Gtk.Box(spacing=12)
+        stats.append(self._stat(_('Expenses'),
+                                format_amount(result.expenses, reference),
+                                'error'))
+        stats.append(self._stat(_('Income'),
+                                format_amount(result.income, reference),
+                                'success'))
+        stats.append(self._stat(
+            _('Balance'), format_amount(result.balance, reference),
+            'success' if result.balance >= 0 else 'error'))
+        box.append(stats)
+        lines = []
+        for total in all_totals:
+            code = total.currency
+            if code == reference:
+                continue
+            rate = rate_of(code, reference, self.rates)
+            if rate is None:
+                continue
+            entry = self.rates.get(code) or {}
+            how = (_('fixed rate') if fixed_rate(code, reference)
+                   and code not in self.rates
+                   else _('rate of %s') % format_date(
+                       date.fromisoformat(entry['date']))
+                   if entry.get('date') else _('rate set by hand'))
+            lines.append(_('1 %(code)s = %(rate)s (%(how)s)') % {
+                'code': code, 'rate': rate_text(rate, reference),
+                'how': how})
+        if result.missing:
+            lines.append(_('Not counted, no rate yet: %s')
+                         % ', '.join(result.missing))
+        note = Gtk.Label(label='\n'.join(lines), xalign=0, wrap=True,
+                         css_classes=['caption', 'dim-label'])
+        if result.missing:
+            note.set_css_classes(['caption', 'warning'])
+        box.append(note)
         return box
 
     def _totals_card(self, totals: Totals) -> Gtk.Box:
@@ -205,6 +280,13 @@ class BudgetPage(Gtk.Stack):
             label=f'{sign} {format_amount(line.amount, line.currency)}',
             css_classes=['numeric', 'heading',
                          'error' if line.kind == EXPENSE else 'success'])
+        if line.currency != self.reference:
+            converted = convert_amount(line.amount, line.currency,
+                                       self.reference, self.rates)
+            if converted is not None:
+                row.add_suffix(Gtk.Label(
+                    label='≈ ' + format_amount(converted, self.reference),
+                    css_classes=['caption', 'dim-label', 'numeric']))
         row.add_suffix(amount)
         row.connect('activated',
                     lambda _row: self._open_dialog(line, line.kind))
@@ -216,8 +298,19 @@ class BudgetPage(Gtk.Stack):
         currencies = self.db.currencies(self.window.project.id)
         TransactionDialog(
             self.window.project.id, kind, date.today(),
-            currencies[0] if currencies else DEFAULT_CURRENCY,
+            currencies[0] if currencies else self.reference,
             self._save, self._delete, line=line).present(self.window)
+
+    def edit_rates(self) -> None:
+        codes = [t.currency for t in self._all_totals]
+        RatesDialog(self.reference, codes, self.rates,
+                    self._save_rates).present(self.window)
+
+    def _save_rates(self, reference: str, rates: dict) -> None:
+        project = self.window.project
+        self.db.set_budget_currency(project.id, reference, rates)
+        project.currency, project.exchange_rates = reference, rates
+        self.refresh()
 
     def _save(self, line: Transaction) -> None:
         self.db.save_transaction(line)
@@ -269,8 +362,7 @@ class TransactionDialog(RecordDialog):
 
         self.amount_row = Adw.EntryRow(title=_('Amount'),
                                        input_purpose=Gtk.InputPurpose.NUMBER)
-        self.currency_row = Adw.EntryRow(title=_('Currency (ISO code)'),
-                                         max_length=3)
+        self.currency_row = currency_row(_('Currency'))
         self.category_row = Adw.ComboRow(title=_('Category'), use_markup=False)
         self.label_row = Adw.EntryRow(title=_('Description'))
         self.day_row = DateRow(_('Day'))
@@ -333,3 +425,189 @@ class TransactionDialog(RecordDialog):
         line.day = day.isoformat() if day else None
         line.notes = self.notes_row.get_text().strip()
         return line
+
+
+def currency_row(title: str) -> TokenEntryRow:
+    """An entry for a currency code, completing codes and names."""
+    return TokenEntryRow(title, [(code, f'{code} – {name}')
+                                 for code, name in currency_names()],
+                         multiple=False)
+
+
+def rate_text(rate: float, reference: str) -> str:
+    """A rate with enough digits to be useful (0.001524 €, 1.0832 €)."""
+    digits = 4 if rate >= 0.01 else 8
+    number = f'{rate:.{digits}f}'.rstrip('0').rstrip('.')
+    point = locale.localeconv()['decimal_point'] or '.'
+    return _('{amount} {currency}').format(
+        amount=number.replace('.', point),
+        currency=SYMBOLS.get(reference, reference))
+
+
+def _parse_rate(text: str) -> float | None:
+    text = text.strip().replace(' ', '').replace(',', '.')
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+class RatesDialog(Adw.Dialog):
+    """The currency the budget adds up in, and the other currencies' rates.
+
+    Rates come from the person, or from the Internet (today's rates,
+    open.er-api.com: only the reference currency is sent). Currencies tied
+    to the euro (FCFA…) get their fixed rate.
+    """
+
+    def __init__(self, reference: str, codes: list[str], rates: dict,
+                 on_save: Callable[[str, dict], None]):
+        super().__init__(title=_('Currencies'), content_width=480)
+        self._codes = sorted(set(codes))
+        self._rates = {code: dict(entry) for code, entry in rates.items()
+                       if isinstance(entry, dict)}
+        self._on_save = on_save
+        self._rows: dict[str, Adw.EntryRow] = {}
+
+        header = Adw.HeaderBar(show_start_title_buttons=False,
+                               show_end_title_buttons=False)
+        cancel = Gtk.Button(label=_('Cancel'))
+        cancel.connect('clicked', lambda _b: self.close())
+        self.save_button = Gtk.Button(label=_('Save'),
+                                      css_classes=['suggested-action'])
+        self.save_button.connect('clicked', lambda _b: self._save())
+        header.pack_start(cancel)
+        header.pack_end(self.save_button)
+
+        page = Adw.PreferencesPage()
+        group = Adw.PreferencesGroup(
+            description=_('The budget is added up in this currency. Lines in '
+                          'other currencies are converted at the rates '
+                          'below.'))
+        self.reference = currency_row(_('Reference Currency'))
+        self.reference.set_text(reference)
+        self.reference.connect('changed', lambda _r: self._on_reference())
+        group.add(self.reference)
+        page.add(group)
+        self.rates_group = Adw.PreferencesGroup(title=_('Exchange Rates'))
+        self.fetch = Gtk.Button(label=_('Get Today’s Rates'),
+                                css_classes=['flat'],
+                                tooltip_text=_('From %s; only the reference '
+                                               'currency is sent')
+                                % RATES_SOURCE)
+        self.fetch.connect('clicked', lambda _b: self._fetch())
+        self.rates_group.set_header_suffix(self.fetch)
+        page.add(self.rates_group)
+        self.status = Gtk.Label(wrap=True, xalign=0,
+                                css_classes=['caption', 'dim-label'])
+        status_group = Adw.PreferencesGroup()
+        status_group.add(self.status)
+        page.add(status_group)
+
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(page)
+        self.set_child(toolbar)
+        self._fill_rows()
+
+    def _ref(self) -> str:
+        return self.reference.get_text().strip().upper()
+
+    def _on_reference(self) -> None:
+        if is_currency(self._ref()):
+            self._rates = {}        # rates were for the former reference
+            self._fill_rows()
+        self._validate()
+
+    def _fill_rows(self) -> None:
+        for row in self._rows.values():
+            self.rates_group.remove(row)
+        self._rows = {}
+        reference = self._ref()
+        for code in self._codes:
+            if code == reference:
+                continue
+            row = Adw.EntryRow(title=_('1 %(code)s in %(reference)s') % {
+                'code': code, 'reference': reference})
+            entry = self._rates.get(code)
+            rate = entry.get('rate') if entry else fixed_rate(code,
+                                                              reference)
+            if isinstance(rate, (int, float)):
+                row.set_text(f'{rate:.8f}'.rstrip('0').rstrip('.'))
+            row.connect('changed', lambda _r: self._validate())
+            self.rates_group.add(row)
+            self._rows[code] = row
+        self.rates_group.set_visible(bool(self._rows))
+        self.fetch.set_sensitive(bool(self._rows))
+        self._show_dates()
+        self._validate()
+
+    def _show_dates(self) -> None:
+        days = {e.get('date') for e in self._rates.values()
+                if e.get('source') == RATES_SOURCE and e.get('date')}
+        self.status.set_label(
+            _('Rates of %(day)s, from %(source)s.') % {
+                'day': ', '.join(format_date(date.fromisoformat(d))
+                                 for d in sorted(days)),
+                'source': RATES_SOURCE} if days else
+            _('Type the rates you paid, or get today’s rates.'))
+
+    def _validate(self) -> bool:
+        ok = is_currency(self._ref())
+        for row in self._rows.values():
+            bad = bool(row.get_text().strip()) and \
+                _parse_rate(row.get_text()) is None
+            mark_invalid(row, bad)
+            ok = ok and not bad
+        self.save_button.set_sensitive(ok)
+        return ok
+
+    def _fetch(self) -> None:
+        reference, codes = self._ref(), list(self._rows)
+        self.fetch.set_sensitive(False)
+        self.status.set_label(_('Getting today’s rates…'))
+
+        def work() -> None:
+            try:
+                found, error = fetch_rates(reference, codes), ''
+            except (OSError, ValueError) as failure:
+                found, error = {}, str(failure)
+            GLib.idle_add(self._fetched, reference, found, error)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _fetched(self, reference: str, found: dict, error: str) -> bool:
+        self.fetch.set_sensitive(True)
+        if reference != self._ref():
+            return GLib.SOURCE_REMOVE
+        if error or not found:
+            self.status.set_label(_('The rates could not be obtained: %s')
+                                  % (error or _('unknown currencies')))
+            return GLib.SOURCE_REMOVE
+        self._rates.update(found)
+        for code, entry in found.items():
+            if code in self._rows:
+                self._rows[code].set_text(
+                    f'{entry["rate"]:.8f}'.rstrip('0').rstrip('.'))
+        self._show_dates()
+        return GLib.SOURCE_REMOVE
+
+    def _save(self) -> None:
+        if not self._validate():
+            return
+        reference = self._ref()
+        rates = {}
+        for code, row in self._rows.items():
+            rate = _parse_rate(row.get_text())
+            if rate is None:
+                continue
+            entry = self._rates.get(code, {})
+            if not entry or abs(entry.get('rate', 0) - rate) > 1e-12:
+                pegged = fixed_rate(code, reference)
+                if pegged is not None and abs(pegged - rate) < 1e-9:
+                    continue        # the fixed rate needs no storing
+                entry = {'rate': rate, 'date': date.today().isoformat(),
+                         'source': 'manual'}
+            rates[code] = entry
+        self._on_save(reference, rates)
+        self.close()

@@ -98,6 +98,8 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
             'photo_template': project.photo_template,
             'video_template': project.video_template,
             'audio_template': project.audio_template,
+            'currency': project.currency,
+            'exchange_rates': project.exchange_rates,
             'cover': cover,
             'updated_at': project.updated_at,
             'places': project.places,
@@ -223,6 +225,22 @@ def _time(value: object) -> str | None:
     return None
 
 
+def _rates(value: object) -> dict:
+    found = {}
+    if isinstance(value, dict):
+        for code, entry in value.items():
+            if not (isinstance(code, str) and len(code) == 3
+                    and code.isalpha() and isinstance(entry, dict)):
+                continue
+            rate = entry.get('rate')
+            if isinstance(rate, (int, float)) and not isinstance(rate, bool) \
+                    and rate > 0:
+                found[code.upper()] = {'rate': float(rate),
+                                       'date': _text(entry.get('date')),
+                                       'source': _text(entry.get('source'))}
+    return found
+
+
 def _entries(entry: dict, key: str) -> list[dict]:
     value = entry.get(key)
     if not isinstance(value, list):
@@ -329,7 +347,9 @@ def _import_project(db: Database, archive: zipfile.ZipFile, entry: dict,
         tags=_names(entry.get('tags')),
         photo_template=_text(entry.get('photo_template')),
         video_template=_text(entry.get('video_template')),
-        audio_template=_text(entry.get('audio_template')))
+        audio_template=_text(entry.get('audio_template')),
+        currency=_text(entry.get('currency')).upper()[:3],
+        exchange_rates=_rates(entry.get('exchange_rates')))
 
     links = []
     for link in entry.get('people', []):
@@ -503,3 +523,39 @@ def _import_media(db: Database, project_id: int, entries: list[dict],
             uuid(item, 'media'), _names(item.get('tags')),
             [people[p] for p in _names(item.get('people')) if p in people]))
     db.save_media(items, touch=False)
+
+
+# -- automatic backups ------------------------------------------------------
+
+AUTO_PREFIX = 'carnet-auto-'
+
+
+def auto_backup(db: Database, folder: str | Path, keep: int = 10,
+                now: datetime | None = None) -> Path:
+    """Write a dated backup into `folder` and keep only the last `keep`.
+
+    Only the archives this function wrote (carnet-auto-*.zip) are ever
+    removed, never the backups exported by hand. Returns the new archive.
+    """
+    folder = Path(folder)
+    if not folder.is_dir():
+        raise BackupError(f'the backup folder is missing: {folder}')
+    moment = (now or datetime.now()).strftime('%Y-%m-%d-%H%M%S')
+    target = folder / f'{AUTO_PREFIX}{moment}.zip'
+    partial = folder / f'.{target.name}.part'
+    try:
+        export_backup(db, partial)
+        partial.replace(target)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    archives = sorted(folder.glob(f'{AUTO_PREFIX}*.zip'))
+    for old in archives[:max(0, len(archives) - max(1, keep))]:
+        old.unlink(missing_ok=True)
+    return target
+
+
+def last_auto_backup(folder: str | Path) -> Path | None:
+    archives = sorted(Path(folder).glob(f'{AUTO_PREFIX}*.zip')) \
+        if folder and Path(folder).is_dir() else []
+    return archives[-1] if archives else None

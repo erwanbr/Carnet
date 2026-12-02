@@ -16,9 +16,15 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from .backup import last_auto_backup
+from .budget import DEFAULT_CURRENCY, is_currency
+from .budget_page import currency_row
 from .dates import format_date
+from .db import AUDIO, PHOTO, VIDEO
+from .media import TemplateError, check_template, template_default
 from .sync import (SyncError, check_folder, device_id, device_name,
-                   list_devices, sync_folder)
+                   host_name, list_devices, sync_folder)
+from .widgets import mark_invalid
 
 SYNCTHING_ADDRESS = ('127.0.0.1', 8384)
 SYNCTHING_URL = 'http://127.0.0.1:8384'
@@ -59,19 +65,27 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.app = app
         self.db = app.db
         self.add(self._general_page())
+        self.add(self._backup_page())
         self.sync_page_widget = self._sync_page()
         self.add(self.sync_page_widget)
         self._handlers = [
-            app.sync.connect('started', lambda *_a: self._show_status()),
-            app.sync.connect('finished', lambda *_a: self._show_status()),
+            (app.sync, app.sync.connect('started',
+                                        lambda *_a: self._show_status())),
+            (app.sync, app.sync.connect('finished',
+                                        lambda *_a: self._show_status())),
+            (app.backups, app.backups.connect(
+                'started', lambda *_a: self._show_backup())),
+            (app.backups, app.backups.connect(
+                'finished', lambda *_a: self._show_backup())),
         ]
         self.connect('closed', self._on_closed)
         self._show_status()
+        self._show_backup()
         self._detect_syncthing()
 
     def _on_closed(self, _dialog) -> None:
-        for handler in self._handlers:
-            self.app.sync.disconnect(handler)
+        for service, handler in self._handlers:
+            service.disconnect(handler)
         self._save_name()
 
     # -- general ----------------------------------------------------------
@@ -103,7 +117,191 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 title=_('Space Used'), css_classes=['property'],
                 subtitle=GLib.format_size(_folder_size(data_dir))))
         page.add(data)
+
+        defaults = Adw.PreferencesGroup(
+            title=_('New Projects'),
+            description=_('What a new project starts with; each project '
+                          'can change it (Edit Project…).'))
+        self.base_row = Adw.ActionRow(
+            title=_('Media Folders Go In'), use_markup=False,
+            activatable=True, subtitle_selectable=True)
+        clear = Gtk.Button(icon_name='edit-clear-symbolic',
+                           valign=Gtk.Align.CENTER, css_classes=['flat'],
+                           tooltip_text=_('No Default Folder'))
+        clear.connect('clicked', lambda _b: self._set_base(''))
+        self.base_row.add_suffix(clear)
+        self.base_row.add_suffix(Gtk.Image(icon_name='folder-open-symbolic'))
+        self.base_row.connect('activated', lambda _row: self._choose_base())
+        defaults.add(self.base_row)
+        self._show_base()
+        self.default_templates = {}
+        for kind, title in ((PHOTO, _('Photos Go To')),
+                            (VIDEO, _('Videos Go To')),
+                            (AUDIO, _('Sounds Go To'))):
+            row = Adw.EntryRow(title=title, show_apply_button=True)
+            row.set_text(template_default(self.db, kind))
+            row.connect('apply', self._on_template, kind)
+            defaults.add(row)
+            self.default_templates[kind] = row
+        self.default_currency = currency_row(_('Budget Currency'))
+        self.default_currency.set_show_apply_button(True)
+        self.default_currency.set_text(
+            self.db.get_setting('default_currency') or DEFAULT_CURRENCY)
+        self.default_currency.connect('apply', self._on_currency)
+        defaults.add(self.default_currency)
+        page.add(defaults)
         return page
+
+    def _show_base(self) -> None:
+        base = self.db.get_setting('default_media_base')
+        self.base_row.set_subtitle(
+            _('%s/<project title>') % base if base
+            else _('None: chosen at the first import of each project'))
+
+    def _set_base(self, folder: str) -> None:
+        self.db.set_setting('default_media_base', folder)
+        self._show_base()
+
+    def _choose_base(self) -> None:
+        dialog = Gtk.FileDialog(title=_('Media Folders Go In'))
+        dialog.select_folder(self.get_root(), None, self._on_base_chosen)
+
+    def _on_base_chosen(self, dialog, result) -> None:
+        try:
+            self._set_base(dialog.select_folder_finish(result).get_path())
+        except GLib.Error:
+            return
+
+    def _on_template(self, row: Adw.EntryRow, kind: str) -> None:
+        text = row.get_text().strip()
+        try:
+            check_template(text)
+        except TemplateError as error:
+            mark_invalid(row, True)
+            self.add_toast(Adw.Toast(title=str(error)))
+            return
+        mark_invalid(row, False)
+        self.db.set_setting(f'default_template_{kind}', text)
+
+    def _on_currency(self, row) -> None:
+        code = row.get_text().strip().upper()
+        mark_invalid(row, not is_currency(code))
+        if is_currency(code):
+            self.db.set_setting('default_currency', code)
+
+    # -- backup -----------------------------------------------------------
+
+    def _backup_page(self) -> Adw.PreferencesPage:
+        page = Adw.PreferencesPage(title=_('Backup'),
+                                   icon_name='document-save-symbolic')
+        group = Adw.PreferencesGroup(
+            title=_('Automatic Backup'),
+            description=_('A backup of every project (notes, budget, '
+                          'agenda, files, media descriptions; not the photos '
+                          'and videos themselves) written regularly into a '
+                          'folder, ideally on another disk. Restore one with '
+                          '“Import a Backup…” in the project list.'))
+        self.backup_folder = Adw.EntryRow(title=_('Folder'),
+                                          show_apply_button=True)
+        self.backup_folder.set_text(self.db.get_setting('backup_folder'))
+        self.backup_folder.connect('apply', lambda _r: self._apply_backup())
+        browse = Gtk.Button(icon_name='folder-open-symbolic',
+                            valign=Gtk.Align.CENTER, css_classes=['flat'],
+                            tooltip_text=_('Choose a Folder'))
+        browse.connect('clicked', lambda _b: self._browse(
+            _('Backup Folder'), self.backup_folder, self._apply_backup))
+        self.backup_folder.add_suffix(browse)
+        group.add(self.backup_folder)
+        self.backup_auto = Adw.SwitchRow(
+            title=_('Back Up Automatically'),
+            subtitle=_('Checked when Carnet starts, every hour and when it '
+                       'quits'))
+        self.backup_auto.set_active(
+            self.db.get_setting('backup_auto') == '1')
+        self.backup_auto.connect('notify::active', self._on_backup_auto)
+        group.add(self.backup_auto)
+        self.backup_interval = Adw.ComboRow(
+            title=_('How Often'),
+            model=Gtk.StringList.new([_('Every day'), _('Every week')]))
+        self.backup_interval.set_selected(
+            1 if self.db.get_setting('backup_interval') == 'weekly' else 0)
+        self.backup_interval.connect(
+            'notify::selected', lambda *_a: self.db.set_setting(
+                'backup_interval',
+                'weekly' if self.backup_interval.get_selected() else
+                'daily'))
+        group.add(self.backup_interval)
+        self.backup_keep = Adw.SpinRow.new_with_range(1, 100, 1)
+        self.backup_keep.set_title(_('Backups Kept'))
+        self.backup_keep.set_subtitle(_('The oldest are removed; backups '
+                                        'you export yourself never are'))
+        self.backup_keep.set_value(self.app.backups.keep)
+        self.backup_keep.connect('notify::value', lambda *_a: (
+            self.db.set_setting('backup_keep',
+                                str(int(self.backup_keep.get_value())))))
+        group.add(self.backup_keep)
+        self.backup_status = Adw.ActionRow(title=_('Last Backup'),
+                                           use_markup=False,
+                                           css_classes=['property'])
+        self.backup_spinner = Adw.Spinner(visible=False)
+        self.backup_button = Gtk.Button(label=_('Back Up Now'),
+                                        valign=Gtk.Align.CENTER)
+        self.backup_button.connect('clicked',
+                                   lambda _b: self.app.backups.run())
+        self.backup_status.add_suffix(self.backup_spinner)
+        self.backup_status.add_suffix(self.backup_button)
+        group.add(self.backup_status)
+        page.add(group)
+        return page
+
+    def _browse(self, title: str, row: Adw.EntryRow, apply) -> None:
+        dialog = Gtk.FileDialog(title=title)
+        current = row.get_text().strip()
+        if current and Path(current).is_dir():
+            dialog.set_initial_folder(Gio.File.new_for_path(current))
+
+        def chosen(source, result) -> None:
+            try:
+                row.set_text(source.select_folder_finish(result).get_path())
+            except GLib.Error:
+                return
+            apply()
+        dialog.select_folder(self.get_root(), None, chosen)
+
+    def _apply_backup(self) -> None:
+        folder = self.backup_folder.get_text().strip()
+        if folder and not Path(folder).is_dir():
+            mark_invalid(self.backup_folder, True)
+            self.add_toast(Adw.Toast(title=_('This folder does not exist')))
+            return
+        mark_invalid(self.backup_folder, False)
+        self.db.set_setting('backup_folder', folder)
+        self.app.backups.start()
+        self._show_backup()
+
+    def _on_backup_auto(self, row: Adw.SwitchRow, _param) -> None:
+        self.db.set_setting('backup_auto', '1' if row.get_active() else '0')
+        self.app.backups.start()
+
+    def _show_backup(self) -> None:
+        service = self.app.backups
+        folder = service.folder
+        self.backup_auto.set_sensitive(bool(folder))
+        self.backup_spinner.set_visible(service.running)
+        self.backup_button.set_sensitive(bool(folder)
+                                         and not service.running)
+        last = last_auto_backup(folder) if folder else None
+        if service.running:
+            text = _('Backing up…')
+        elif service.last_error:
+            text = _('Failed: %s') % service.last_error
+        elif last is not None:
+            moment = datetime.fromtimestamp(last.stat().st_mtime)
+            text = f'{format_date(moment.date())}, {moment:%H:%M} · ' \
+                f'{GLib.format_size(last.stat().st_size)}'
+        else:
+            text = _('Never')
+        self.backup_status.set_subtitle(text)
 
     def _open_folder(self, folder: Path) -> None:
         Gtk.FileLauncher.new(Gio.File.new_for_path(str(folder))).launch(
@@ -129,17 +327,26 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.name_row.set_text(device_name(self.db))
         self.name_row.connect('apply', lambda _row: self._save_name())
         self.name_row.set_show_apply_button(True)
+        reset = Gtk.Button(icon_name='edit-undo-symbolic',
+                           valign=Gtk.Align.CENTER, css_classes=['flat'],
+                           tooltip_text=_('Use the Computer’s Name (%s)')
+                           % host_name())
+        reset.connect('clicked', lambda _b: self._reset_name())
+        self.name_row.add_suffix(reset)
         machine.add(self.name_row)
         page.add(machine)
 
         shared = Adw.PreferencesGroup(title=_('Shared Folder'))
-        self.folder_row = Adw.ActionRow(title=_('Folder'), use_markup=False,
-                                        activatable=True,
-                                        subtitle_selectable=True)
-        self.folder_row.add_suffix(Gtk.Image(
-            icon_name='folder-open-symbolic'))
-        self.folder_row.connect('activated',
-                                lambda _row: self._choose_folder())
+        self.folder_row = Adw.EntryRow(title=_('Folder'),
+                                       show_apply_button=True)
+        self.folder_row.set_text(sync_folder(self.db))
+        self.folder_row.connect('apply', lambda _r: self._apply_folder())
+        browse = Gtk.Button(icon_name='folder-open-symbolic',
+                            valign=Gtk.Align.CENTER, css_classes=['flat'],
+                            tooltip_text=_('Choose a Folder'))
+        browse.connect('clicked', lambda _b: self._browse(
+            _('Shared Folder'), self.folder_row, self._apply_folder))
+        self.folder_row.add_suffix(browse)
         shared.add(self.folder_row)
         self.auto_row = Adw.SwitchRow(
             title=_('Synchronise Automatically'),
@@ -148,6 +355,16 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.auto_row.set_active(self.db.get_setting('sync_auto') == '1')
         self.auto_row.connect('notify::active', self._on_auto)
         shared.add(self.auto_row)
+        self.thumbs_row = Adw.SwitchRow(
+            title=_('Share the Thumbnails'),
+            subtitle=_('The other computers show the media imported here '
+                       'before they are linked (about 50 KB each)'))
+        self.thumbs_row.set_active(
+            self.db.get_setting('sync_thumbnails') == '1')
+        self.thumbs_row.connect('notify::active', lambda row, _p: (
+            self.db.set_setting('sync_thumbnails',
+                                '1' if row.get_active() else '0')))
+        shared.add(self.thumbs_row)
         self.status_row = Adw.ActionRow(title=_('Last Synchronisation'),
                                         use_markup=False,
                                         css_classes=['property'])
@@ -239,34 +456,33 @@ class PreferencesDialog(Adw.PreferencesDialog):
         if name and name != device_name(self.db):
             self.db.set_setting('device_name', name)
 
-    def _choose_folder(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Shared Folder'))
-        current = sync_folder(self.db)
-        if current and Path(current).is_dir():
-            dialog.set_initial_folder(Gio.File.new_for_path(current))
-        dialog.select_folder(self.get_root(), None, self._on_folder_chosen)
+    def _reset_name(self) -> None:
+        self.db.set_setting('device_name', '')
+        self.name_row.set_text(host_name())
 
-    def _on_folder_chosen(self, dialog, result) -> None:
-        try:
-            folder = dialog.select_folder_finish(result).get_path()
-        except GLib.Error:
-            return
-        try:
-            check_folder(folder, self.db)
-        except SyncError as error:
-            self.add_toast(Adw.Toast(title=str(error)))
-            return
+    def _apply_folder(self) -> None:
+        folder = self.folder_row.get_text().strip()
+        if folder:
+            folder = str(Path(folder).expanduser())
+            try:
+                check_folder(folder, self.db)
+            except SyncError as error:
+                mark_invalid(self.folder_row, True)
+                self.add_toast(Adw.Toast(title=str(error)))
+                return
+        mark_invalid(self.folder_row, False)
+        self.folder_row.set_text(folder)
         self.db.set_setting('sync_folder', folder)
         self._show_status()
         self.app.sync.start()
-        self.app.sync.run()
+        if folder:
+            self.app.sync.run()
 
     def _on_auto(self, row: Adw.SwitchRow, _param) -> None:
         self.app.sync.set_automatic(row.get_active())
 
     def _show_status(self) -> None:
         folder = sync_folder(self.db)
-        self.folder_row.set_subtitle(folder or _('Not chosen yet'))
         self.auto_row.set_sensitive(bool(folder))
         service = self.app.sync
         self.spinner.set_visible(service.running)

@@ -35,6 +35,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 from .db import Database, Project, default_db_path  # noqa: E402
 from .manager_window import ProjectManagerWindow  # noqa: E402
 from .preferences import PreferencesDialog  # noqa: E402
+from .backup_service import BackupService  # noqa: E402
 from .sync_service import SyncService  # noqa: E402
 from .window import CarnetWindow  # noqa: E402
 
@@ -50,6 +51,7 @@ class CarnetApplication(Adw.Application):
                          resource_base_path='/io/github/erwanbr/Carnet')
         self.db: Database | None = None
         self.sync: SyncService | None = None
+        self.backups: BackupService | None = None
         self.settings: Gio.Settings | None = None
         self.add_main_option('project', ord('p'), GLib.OptionFlags.NONE,
                              GLib.OptionArg.INT,
@@ -73,6 +75,8 @@ class CarnetApplication(Adw.Application):
         self.db = Database(default_db_path())
         self.sync = SyncService(self)
         self.sync.start()
+        self.backups = BackupService(self)
+        self.backups.start()
         # Without the compiled schema (e.g. run from the source tree)
         # Gio.Settings would abort, so settings are simply left unset.
         source = Gio.SettingsSchemaSource.get_default()
@@ -84,6 +88,8 @@ class CarnetApplication(Adw.Application):
             self.flush_windows()
             if self.sync is not None:
                 self.sync.run_before_quitting()
+            if self.backups is not None:
+                self.backups.run_before_quitting()
             self.db.close()
         Adw.Application.do_shutdown(self)
 
@@ -156,6 +162,12 @@ class CarnetApplication(Adw.Application):
         for window in self.get_windows():
             if isinstance(window, CarnetWindow):
                 window.flush()
+
+    def notify_backup_failed(self, error: str) -> None:
+        notification = Gio.Notification.new(_('Automatic Backup Failed'))
+        notification.set_body(error)
+        notification.set_icon(Gio.ThemedIcon.new('dialog-warning-symbolic'))
+        self.send_notification('backup', notification)
 
     def on_synced(self, report) -> None:
         """Other machines changed things: show them."""

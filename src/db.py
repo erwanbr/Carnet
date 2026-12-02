@@ -14,6 +14,7 @@ which is what backups compare when they are merged.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -298,7 +299,22 @@ MIGRATIONS = [
         value TEXT NOT NULL
     );
     """,
+    # The budget's reference currency and the exchange rates used to add
+    # up lines in other currencies (JSON: code -> rate, date, source).
+    """
+    ALTER TABLE projects ADD COLUMN currency TEXT NOT NULL DEFAULT '';
+    ALTER TABLE projects ADD COLUMN exchange_rates TEXT NOT NULL
+        DEFAULT '{}';
+    """,
 ]
+
+
+def _json_dict(text: str) -> dict:
+    try:
+        value = json.loads(text or '{}')
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def default_db_path() -> Path:
@@ -376,6 +392,9 @@ class Project:
     video_template: str = ''
     audio_template: str = ''
     meta_updated_at: str = ''       # the project's own fields changed
+    currency: str = ''              # budget reference ('' for the default)
+    # code -> {'rate': reference units for 1 unit, 'date', 'source'}
+    exchange_rates: dict = field(default_factory=dict)
 
     def template(self, kind: str) -> str:
         return getattr(self, f'{kind}_template', '')
@@ -649,7 +668,9 @@ class Database:
             photo_template=row['photo_template'],
             video_template=row['video_template'],
             audio_template=row['audio_template'],
-            meta_updated_at=row['meta_updated_at'])
+            meta_updated_at=row['meta_updated_at'],
+            currency=row['currency'],
+            exchange_rates=_json_dict(row['exchange_rates']))
 
     def _link_names(self, project_id: int, names: Iterable[str],
                     table: str, link_table: str, link_column: str) -> None:
@@ -683,15 +704,18 @@ class Database:
                   project.summary, project.root_dir, project.naming_template,
                   project.cover_path, project.uuid, project.updated_at,
                   project.photo_template, project.video_template,
-                  project.audio_template, project.meta_updated_at)
+                  project.audio_template, project.meta_updated_at,
+                  project.currency, json.dumps(project.exchange_rates,
+                                               sort_keys=True))
         with self.conn:
             if project.id is None:
                 cursor = self.conn.execute(
                     'INSERT INTO projects (title, start_date, end_date, '
                     'summary, root_dir, naming_template, cover_path, uuid, '
                     'updated_at, photo_template, video_template, '
-                    'audio_template, meta_updated_at) '
-                    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', values)
+                    'audio_template, meta_updated_at, currency, '
+                    'exchange_rates) VALUES '
+                    '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', values)
                 project.id = cursor.lastrowid
             else:
                 self.conn.execute(
@@ -700,7 +724,8 @@ class Database:
                     'naming_template = ?, cover_path = ?, uuid = ?, '
                     'updated_at = ?, photo_template = ?, '
                     'video_template = ?, audio_template = ?, '
-                    'meta_updated_at = ? WHERE id = ?', values + (project.id,))
+                    'meta_updated_at = ?, currency = ?, exchange_rates = ? '
+                    'WHERE id = ?', values + (project.id,))
             self._link_names(project.id, project.places, 'places',
                              'project_places', 'place_id')
             self._link_names(project.id, project.tags, 'tags',
@@ -1293,6 +1318,24 @@ class Database:
             self.conn.execute(
                 'INSERT OR REPLACE INTO media_roots (project_uuid, path) '
                 'VALUES (?, ?)', (project_uuid, str(path)))
+
+    def set_budget_currency(self, project_id: int, currency: str,
+                            rates: dict) -> None:
+        """The reference currency of a project's budget, and its rates."""
+        with self.conn:
+            self.conn.execute(
+                'UPDATE projects SET currency = ?, exchange_rates = ? '
+                'WHERE id = ?',
+                (currency, json.dumps(rates, sort_keys=True), project_id))
+            self._touch(project_id, meta=True)
+
+    @property
+    def thumbnails_dir(self) -> Path:
+        """Thumbnails of the media, kept by this machine."""
+        if self.path is None:
+            return Path(os.environ.get('XDG_CACHE_HOME')
+                        or Path.home() / '.cache') / 'carnet' / 'thumbnails'
+        return self.path.parent / 'thumbnails'
 
     def set_media_templates(self, project_id: int, photo: str, video: str,
                             audio: str) -> None:
