@@ -177,11 +177,13 @@ class PreferencesDialog(Adw.PreferencesDialog):
             files.add(row)
         styles = (BOTH, ADOBE, DARKTABLE)
         style_row = Adw.ComboRow(
-            title=_('Name of the XMP files'),
-            subtitle=_('Lightroom and RapidRAW read DSC_0042.xmp, '
-                       'darktable DSC_0042.NEF.xmp; Both suits them all'),
-            model=Gtk.StringList.new([_('Both'), 'DSC_0042.xmp',
-                                      'DSC_0042.NEF.xmp']))
+            title=_('XMP files'),
+            subtitle=_('Each program uses its own format'),
+            # Lightroom and RapidRAW read DSC_0042.xmp, darktable
+            # DSC_0042.NEF.xmp.
+            model=sectioned_model([[_('Both')], [_('Lightroom style'),
+                                                 _('darktable style')]]),
+            header_factory=section_separators())
         current = self.db.get_setting('sidecar_style', BOTH)
         style_row.set_selected(styles.index(current) if current in styles
                                else 0)

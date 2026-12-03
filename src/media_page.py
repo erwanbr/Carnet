@@ -43,6 +43,7 @@ from .transcript_window import open_transcript
 from .widgets import clear_box, confirm
 from .lighttable import LightTable, label_name, table_items
 from .xmp import BOTH, fields_for, write as write_xmp
+from . import xmp_watch
 
 KIND_ICONS = {PHOTO: 'camera-photo-symbolic', VIDEO: 'camera-video-symbolic',
               AUDIO: 'audio-x-generic-symbolic'}
@@ -124,6 +125,7 @@ class MediaPage(Gtk.Stack):
         self._card: Path | None = None
         self._looking = False
         self._look_again = False
+        self._xmp_seen: dict[Path, float] = {}  # sidecar -> mtime read
         self._importing = False
         self._looked_at = GLib.get_monotonic_time()
         self.loader = ThumbnailLoader(window.thumbnails_dir)
@@ -356,6 +358,11 @@ class MediaPage(Gtk.Stack):
         # Files added by hand imported (moved ones are always followed).
         adopt = not self._importing and \
             self.db.get_setting('watch_folders', '1') == '1'
+        # What RAW editors changed in the XMP files.
+        sidecars = [(item.media, item.path) for item in items
+                    if item.path is not None]
+        inside = self.db.get_setting('write_inside', '1') == '1'
+        seen = self._xmp_seen
         thumbs = self.window.thumbnails_dir
 
         def work() -> None:
@@ -376,12 +383,18 @@ class MediaPage(Gtk.Stack):
             except (OSError, Cancelled) as error:
                 print(f'carnet: looking at the media folder: {error}',
                       file=sys.stderr)
+            outside = []
+            try:
+                outside = xmp_watch.look(sidecars, seen, inside)
+            except OSError as error:
+                print(f'carnet: reading the XMP files: {error}',
+                      file=sys.stderr)
             moved = {uuid: str(path) for uuid, path in changes.moved.items()}
             missing = [item for item in items
                        if item.media.uuid not in moved
                        and (item.path is None or not item.path.exists())]
             GLib.idle_add(self._changes_found, changes, moved, new, missing,
-                          items)
+                          items, outside)
         threading.Thread(target=work, daemon=True).start()
 
     def _in_mirror(self, root: str) -> bool:
@@ -399,8 +412,10 @@ class MediaPage(Gtk.Stack):
 
     def _changes_found(self, changes: Changes, moved: dict[str, str],
                        new: list[Media], missing: list[MediaItem],
-                       checked: list[MediaItem]) -> bool:
+                       checked: list[MediaItem],
+                       outside: list[xmp_watch.Outside] = ()) -> bool:
         self._looking = False
+        self._take_outside(outside)
         if moved:
             self.db.set_media_paths(moved)
             for item in checked:
@@ -430,6 +445,25 @@ class MediaPage(Gtk.Stack):
             GLib.timeout_add_seconds(
                 2 if self._look_again else 25, self._look_later)
         return GLib.SOURCE_REMOVE
+
+    def _take_outside(self, outside: list[xmp_watch.Outside]) -> None:
+        """Take what a RAW editor wrote into XMP files (rating, label,
+        keywords, caption); the other style of sidecar follows."""
+        by_uuid = {item.media.uuid: item for item in self._items}
+        taken = []
+        for change in outside:
+            item = by_uuid.get(change.uuid)
+            if item is not None:
+                xmp_watch.apply(item.media, change)
+                taken.append(item)
+        if not taken:
+            return
+        self.save(taken)
+        self._fill_filters()
+        self.window.toast(ngettext(
+            '%d media changed in another program',
+            '%d media changed in another program',
+            len(taken)) % len(taken))
 
     def _look_later(self) -> bool:
         if self.window.get_visible():

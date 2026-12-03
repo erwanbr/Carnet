@@ -1553,4 +1553,30 @@ back3_ = Path(tempfile.mkdtemp())
 lst3_ = cl.list_projects(plain_, None)[0]
 pl3_ = Placement({'photo': back3_ / 'm', 'video': back3_ / 'v', 'audio': back3_ / 's'}, [str(e['path'])[6:] for e in lst3_.files.values() if str(e.get('path', '')).startswith('media/')])
 ok(not cl.fetch_project(plain_, None, lst3_, back3_ / 'p.zip', pl3_) and (back3_ / 's' / 'Sons' / 'son.wav').exists() and (back3_ / 'v' / 'film.mov').exists(), 'cloud: media brought back into the folder of their kind')
+# what RAW editors change in the XMP files comes back into Carnet
+from carnet import xmp_watch, xmp as _xmp
+from datetime import timezone
+xw = Path(tempfile.mkdtemp()); (xw / 'DSC_9.NEF').write_bytes(b'raw')
+xm = _Media(None, 1, 'photo', 'DSC_9.NEF', 'DSC_9.NEF', 3, 'k', uuid='xw1', tags=['or'], rating=2, label='', caption='Mine')
+xm.updated_at = '2026-12-01T10:00:00.000Z'
+_xmp.write_sidecar(xw / 'DSC_9.NEF', _xmp.fields_for(xm, 'Sahel', {}))
+old_ = datetime(2026, 12, 1, 10, 0, 1, tzinfo=timezone.utc).timestamp()
+for f_ in xw.glob('*.xmp'): os.utime(f_, (old_, old_))
+xseen = {}
+ok(xmp_watch.look([(xm, xw / 'DSC_9.NEF')], xseen) == [], 'xmp watch: the sidecars Carnet wrote change nothing')
+dt_ = (xw / 'DSC_9.NEF.xmp')
+dt_.write_text(dt_.read_text().replace('<x:xmpmeta ', '<x:xmpmeta xmlns:darktable="http://darktable.sf.net/" ').replace('<xmp:Rating>2</xmp:Rating>', '<xmp:Rating>5</xmp:Rating>').replace('<rdf:li>or</rdf:li>', '<rdf:li>or</rdf:li><rdf:li>Niger</rdf:li><rdf:li>darktable|format|nef</rdf:li>').replace('</rdf:Description>', '<darktable:xmp_version>5</darktable:xmp_version><darktable:colorlabels><rdf:Seq><rdf:li>2</rdf:li></rdf:Seq></darktable:colorlabels></rdf:Description>'))
+got_ = xmp_watch.look([(xm, xw / 'DSC_9.NEF')], xseen)
+ok(len(got_) == 1 and got_[0].values == {'rating': 5, 'label': 'green', 'tags': ['or', 'Niger']}, f'xmp watch: darktable\'s rating, colour label and tags taken ({got_ and got_[0].values})')
+ok(xmp_watch.look([(xm, xw / 'DSC_9.NEF')], xseen) == [], 'xmp watch: a file already read is not read again')
+xmp_watch.apply(xm, got_[0]); xm.updated_at = '2026-12-02T10:00:00.000Z'
+ad_ = xw / 'DSC_9.xmp'
+ad_.write_text(ad_.read_text().replace('<xmp:Rating>2</xmp:Rating>', '<xmp:Rating>-1</xmp:Rating>').replace('</rdf:Description>', '<xmp:Label>Blue</xmp:Label></rdf:Description>'))
+later_ = datetime(2026, 12, 2, 11, 0, tzinfo=timezone.utc).timestamp(); os.utime(ad_, (later_, later_))
+got_ = xmp_watch.look([(xm, xw / 'DSC_9.NEF')], xseen)
+ok(len(got_) == 1 and got_[0].values.get('rating') == -1 and got_[0].values.get('label') == 'blue' and 'caption' not in got_[0].values, f'xmp watch: Lightroom or RapidRAW: a rejection and a label ({got_ and got_[0].values})')
+bare_ = xw / 'B.NEF'; bare_.write_bytes(b'r'); (xw / 'B.xmp').write_text('<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmp="http://ns.adobe.com/xap/1.0/"><rdf:RDF><rdf:Description rdf:about="" xmp:Rating="3"/></rdf:RDF></x:xmpmeta>')
+bm_ = _Media(None, 1, 'photo', 'B.NEF', 'B.NEF', 1, 'b', uuid='xw2', tags=['gardé'], caption='Gardée')
+got_ = xmp_watch.look([(bm_, bare_)], {})
+ok(len(got_) == 1 and got_[0].values == {'rating': 3}, 'xmp watch: what a sidecar does not hold is left as it is')
 print('ALL OK')

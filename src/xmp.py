@@ -240,12 +240,14 @@ def update_sidecar_text(existing: str, fields: Fields) -> str:
     return PACKET_START + ET.tostring(root, encoding='unicode') + PACKET_END
 
 
-def read_sidecar(path: Path) -> Fields:
-    """What a sidecar says (used to check what was written)."""
-    fields = Fields()
+def read_values(path: Path) -> dict[str, list[str]]:
+    """The values of the properties Carnet knows that a sidecar holds,
+    by attribute of Fields (as `PROPERTIES` names them); absent ones are
+    left out."""
+    found: dict[str, list[str]] = {}
     root = ET.fromstring(path.read_text(encoding='utf-8').strip())
     for description in root.iter(_q('rdf:Description')):
-        for name, kind, attribute in PROPERTIES:
+        for name, _kind, attribute in PROPERTIES:
             tag = _q(name)
             values = []
             if tag in description.attrib:
@@ -254,27 +256,45 @@ def read_sidecar(path: Path) -> Fields:
                 items = element.findall('.//' + _q('rdf:li'))
                 values += [i.text or '' for i in items] if items \
                     else [element.text or '']
-            if not values:
-                continue
-            if attribute == 'rating':
-                fields.rating = int(values[0])
-            elif attribute == 'label_name':
-                names = {v: k for k, v in LABEL_NAMES.items()}
-                fields.label = names.get(values[0], '')
-            elif attribute == 'label_number':
-                continue
-            elif attribute in ('gps_latitude', 'gps_longitude'):
-                text = values[0]
-                number = float(text[:-1].split(',')[0]) + float(
-                    text[:-1].split(',')[1]) / 60
-                if text[-1] in 'SW':
-                    number = -number
-                setattr(fields, 'latitude' if attribute == 'gps_latitude'
-                        else 'longitude', round(number, 6))
-            elif isinstance(getattr(fields, attribute), list):
-                setattr(fields, attribute, values)
-            else:
-                setattr(fields, attribute, values[0])
+            if tag in description.attrib or description.find(tag) \
+                    is not None:
+                found.setdefault(attribute, []).extend(values)
+    return found
+
+
+def written_by_darktable(path: Path) -> bool:
+    """Whether darktable wrote this sidecar (it keeps its version)."""
+    try:
+        return 'darktable:xmp_version' in path.read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def read_sidecar(path: Path) -> Fields:
+    """What a sidecar says (used to check what was written)."""
+    fields = Fields()
+    for attribute, values in read_values(path).items():
+        if not values:
+            continue
+        if attribute == 'rating':
+            fields.rating = int(values[0])
+        elif attribute == 'label_name':
+            names = {v: k for k, v in LABEL_NAMES.items()}
+            fields.label = names.get(values[0], '')
+        elif attribute == 'label_number':
+            continue
+        elif attribute in ('gps_latitude', 'gps_longitude'):
+            text = values[0]
+            number = float(text[:-1].split(',')[0]) + float(
+                text[:-1].split(',')[1]) / 60
+            if text[-1] in 'SW':
+                number = -number
+            setattr(fields, 'latitude' if attribute == 'gps_latitude'
+                    else 'longitude', round(number, 6))
+        elif isinstance(getattr(fields, attribute), list):
+            setattr(fields, attribute, values)
+        else:
+            setattr(fields, attribute, values[0])
     return fields
 
 

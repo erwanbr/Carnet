@@ -94,6 +94,7 @@ carnet_sources = [
   'widgets.py',
   'window.py',
   'xmp.py',
+  'xmp_watch.py',
 ]
 
 install_data(carnet_sources, install_dir: moduledir)
