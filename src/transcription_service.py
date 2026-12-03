@@ -148,7 +148,7 @@ class TranscriptionService(GObject.Object):
         """'' when speakers can be recognised, else what is missing."""
         if speakers.missing(self.models_folder):
             return _('Download what recognises the speakers in '
-                     'Preferences › Transcription.')
+                     'Preferences › AI models.')
         return ''
 
     def find_speakers(self, media: Media, path: Path,

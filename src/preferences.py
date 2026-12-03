@@ -21,8 +21,8 @@ from .budget_page import currency_row
 from .cloud_prefs import CloudPrefs
 from . import gnome_calendar
 from .gnome_calendar import EVENTS, TASKS, CalendarError
-from . import (credentials, provenance, speakers, transcription,
-               translation)
+from . import (caption_suggest, credentials, geonames, provenance,
+               speakers, transcription, translation)
 from .transcript_window import language_name
 from .db import AUDIO, PHOTO, VIDEO
 from .checkin_ui import CheckinGroup, GuardGroup
@@ -207,8 +207,85 @@ class PreferencesDialog(Adw.PreferencesDialog):
         files.add(style_row)
         page.add(files)
         page.add(self._captions_group())
+        page.add(self._places_group())
         page.add(self._credentials_group())
         return page
+
+    def _places_group(self) -> Adw.PreferencesGroup:
+        """The town and country of the located media, from GeoNames."""
+        group = Adw.PreferencesGroup(
+            title=_('Places'),
+            description=_('The town and country of each located photo, '
+                          'video or sound, found on this computer in '
+                          'GeoNames’ list of places (downloaded once): an '
+                          'empty Place is filled, and written into the '
+                          'files. Positions never leave the computer.'))
+        switch = Adw.SwitchRow(title=_('Name the places from the GPS'))
+        switch.set_active(self.db.get_setting('places_from_gps', '1')
+                          == '1')
+        switch.connect('notify::active', lambda r, _p: self.db.set_setting(
+            'places_from_gps', '1' if r.get_active() else '0'))
+        group.add(switch)
+        self.geonames_row = Adw.ActionRow(title='GeoNames')
+        self.geonames_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
+                                            width_request=120,
+                                            visible=False)
+        self.geonames_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.geonames_button.connect('clicked',
+                                     lambda _b: self._on_geonames())
+        self.geonames_row.add_suffix(self.geonames_bar)
+        self.geonames_row.add_suffix(self.geonames_button)
+        group.add(self.geonames_row)
+        self._geonames_stop: threading.Event | None = None
+        self._show_geonames()
+        return group
+
+    def _show_geonames(self, error: str = '') -> None:
+        data_dir = self.app.transcriber.models_folder
+        going = self._geonames_stop is not None
+        self.geonames_bar.set_visible(going)
+        if going:
+            self.geonames_row.set_subtitle(_('Downloading…'))
+            self.geonames_button.set_label(_('Stop'))
+        elif geonames.available(data_dir):
+            self.geonames_row.set_subtitle(
+                str(geonames.path_of(data_dir)))
+            self.geonames_button.set_label(_('Remove'))
+        else:
+            self.geonames_row.set_subtitle(error or _('Not downloaded'))
+            self.geonames_button.set_label(_('Download (%s)')
+                                           % GLib.format_size(geonames.SIZE))
+
+    def _on_geonames(self) -> None:
+        data_dir = self.app.transcriber.models_folder
+        if self._geonames_stop is not None:
+            self._geonames_stop.set()
+            return
+        if geonames.available(data_dir):
+            geonames.path_of(data_dir).unlink(missing_ok=True)
+            self._show_geonames()
+            return
+        stop = self._geonames_stop = threading.Event()
+
+        def moved(done: int, total: int) -> None:
+            GLib.idle_add(self.geonames_bar.set_fraction,
+                          done / total if total else 0)
+
+        def work() -> None:
+            error = ''
+            try:
+                geonames.download(data_dir, moved, stop)
+            except geonames.GeoNamesError as failure:
+                error = str(failure)
+            GLib.idle_add(finished, error)
+
+        def finished(error: str) -> bool:
+            self._geonames_stop = None
+            self._show_geonames(error)
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()
+        self._show_geonames()
 
     def _credentials_group(self) -> Adw.PreferencesGroup:
         """c2patool, to check the content credentials of the media."""
@@ -450,8 +527,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
     def _transcription_page(self) -> Adw.PreferencesPage:
         page = Adw.PreferencesPage(
-            title=_('Transcription'),
-            icon_name='audio-input-microphone-symbolic')
+            title=_('AI models'),
+            icon_name='applications-science-symbolic')
         page.add(self._models_group())         # where, before downloading
         page.add(self._transcription_group())
         page.add(self._translation_group())
@@ -575,12 +652,31 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.translation_row.add_suffix(self.translation_bar)
         self.translation_row.add_suffix(self.translation_button)
         group.add(self.translation_row)
+        # So that Gemma sees the picture when it suggests a caption.
+        vision = caption_suggest.MMPROJ
+        self.vision_row = Adw.ActionRow(
+            title=_('Seeing the pictures: %s') % vision.title,
+            subtitle_lines=3)
+        self.vision_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
+                                          width_request=120, visible=False)
+        self.vision_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.vision_button.connect('clicked',
+                                   lambda _b: self._toggle_download(vision))
+        self.vision_row.add_suffix(self.vision_bar)
+        self.vision_row.add_suffix(self.vision_button)
+        self.vision_row.set_tooltip_text(_('For the suggested captions: '
+                                           'without it, Gemma writes them '
+                                           'from the facts only'))
+        group.add(self.vision_row)
         self._show_translation_model()
         return group
 
     def _show_translation_model(self) -> None:
         self._show_download(translation.MODELS[0], self.translation_row,
                             self.translation_bar, self.translation_button)
+        if hasattr(self, 'vision_row'):
+            self._show_download(caption_suggest.MMPROJ, self.vision_row,
+                                self.vision_bar, self.vision_button)
 
     def _on_translation_download(self, _button) -> None:
         self._toggle_download(translation.MODELS[0])

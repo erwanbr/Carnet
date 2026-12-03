@@ -130,3 +130,26 @@ def world_places() -> tuple[str, ...]:
             subdivisions.append(f'{label} ({country})')
     names.extend(sorted(subdivisions))
     return tuple(names)
+
+
+@lru_cache(maxsize=1)
+def _country_names() -> dict[str, str]:
+    base = _iso_codes_dir()
+    if base is None:
+        return {}
+    translate = _translator(base, 'iso_3166-1')
+    return {entry['alpha_2']: _without_comma(translate(
+        entry.get('common_name') or entry['name']))
+        for entry in _read_entries(base, 'iso_3166-1', '3166-1')
+        if entry.get('alpha_2') and entry.get('name')}
+
+
+def country_name(code: str) -> str:
+    """'NE' -> 'Niger' (in the language of the interface)."""
+    return _country_names().get(code.upper(), code)
+
+
+def place_text(town: str, country: str) -> str:
+    """The Place of a media: 'Kalsaka, Burkina Faso'."""
+    name = country_name(country) if country else ''
+    return f'{town}, {name}' if town and name else town or name

@@ -15,14 +15,18 @@ from gettext import ngettext
 
 from gi.repository import Adw, GLib, Gtk
 
+from . import day_report
+from .budget import format_amount
+
 from .export_page import ExportCard
-from .map_page import MapPage
+from .map_page import MapPage, SquareThumb
 from .calendar_view import MonthCalendar
 from .covers import CoverArt
 from .datepicker import DateRow
 from .dates import (day_number, default_day, format_date, format_day,
                     format_period, parse_time)
-from .db import EVENT, TASK, AgendaItem
+from .db import AUDIO, EVENT, PHOTO, TASK, VIDEO, AgendaItem
+from .media import duration_text
 from .checkin_ui import CheckinCard
 from .documents_ui import DocumentsCard
 from .widgets import (RecordDialog, SplitColumns, clear_box, heading,
@@ -81,7 +85,12 @@ class DashboardPage(Gtk.ScrolledWindow):
         # Located media, pins and GPS tracks (the whole map: a button).
         self.map = MapPage(window, compact=True, css_classes=['card'],
                            overflow=Gtk.Overflow.HIDDEN)
-        for widget in (self.day_panel, self.todo, self.coming, self.map):
+        # What the day gave (photos, people, places, spending…).
+        self.report = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                              spacing=8, css_classes=['card'],
+                              visible=False)
+        for widget in (self.day_panel, self.report, self.todo, self.coming,
+                       self.map):
             main.append(widget)
 
         # 30 % for the project, 70 % for the day; in a narrow
@@ -94,6 +103,14 @@ class DashboardPage(Gtk.ScrolledWindow):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         page.append(CheckinCard(window))    # "I'm safe"
         page.append(self.alerts)        # documents that would fail
+        # Files no longer what was imported (Media checks them).
+        self.integrity = Gtk.Box(spacing=10, margin_top=6, margin_start=24,
+                                 margin_end=24, visible=False,
+                                 css_classes=['anonymity-banner'])
+        self.integrity.append(Gtk.Image(icon_name='dialog-warning-symbolic'))
+        self.integrity_label = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+        self.integrity.append(self.integrity_label)
+        page.append(self.integrity)
         page.append(self.columns)
         self.set_child(Adw.Clamp(maximum_size=1200, child=page))
 
@@ -106,6 +123,12 @@ class DashboardPage(Gtk.ScrolledWindow):
     @property
     def db(self):
         return self.window.db
+
+    def show_integrity(self, text: str, serious: bool = True) -> None:
+        self.integrity_label.set_label(text)
+        self.integrity.set_css_classes(['anonymity-banner' if serious
+                                        else 'document-notice'])
+        self.integrity.set_visible(bool(text))
 
     def set_narrow(self, narrow: bool) -> None:
         """In one column, the agenda of the day comes first."""
@@ -195,9 +218,23 @@ class DashboardPage(Gtk.ScrolledWindow):
         day = self.calendar.selected
         iso = day.isoformat()
         self._build_day_panel(day, [i for i in self._items if i.day == iso])
+        self._build_report(iso)
         self._build_todo(iso)
         self._build_coming(iso)
         self.map.set_day(iso)           # the media of that day
+        # A day gone by: what it gave first, its agenda greyed; what is
+        # coming only from today on.
+        past = day < date.today()
+        if past:
+            self.main.reorder_child_after(self.report, None)
+        else:
+            self.main.reorder_child_after(self.report, self.day_panel)
+        for widget in (self.day_panel, self.todo):
+            if past:
+                widget.add_css_class('day-gone')
+            else:
+                widget.remove_css_class('day-gone')
+        self.coming.set_visible(not past)
 
     def _build_day_panel(self, day: date, items: list[AgendaItem]) -> None:
         panel = self.day_panel
@@ -250,6 +287,134 @@ class DashboardPage(Gtk.ScrolledWindow):
                 css_classes=['dim-label']))
             return
         panel.append(self._item_list(items, show_day=False))
+
+    def _build_report(self, iso: str) -> None:
+        """The day's report: what it gave, each thing a way to it."""
+        clear_box(self.report)
+        window = self.window
+        media_page = getattr(window, 'media', None)
+        if media_page is None:
+            return
+        items = {item.media.uuid: item for item in media_page._items}
+        track = [point for _stored, t in getattr(self.map, '_tracks', [])
+                 for point in t.points]
+        stars = self.db.get_setting(f'deliver_stars:{self.project.uuid}',
+                                    '3')
+        said = day_report.report(
+            iso, [item.media for item in items.values()],
+            self.db.transactions(self.project.id),
+            self.db.notes(self.project.id), media_page.people_names(),
+            track, self.db.transcribed(self.project.id),
+            int(stars) if stars.isdigit() and int(stars) > 0 else 3,
+            best=6)
+        self.report.set_visible(not said.empty)
+        if said.empty:
+            return
+
+        def media(kind=None, person=None, text='') -> None:
+            window.stack.set_visible_child_name('media')
+            media_page.show_filtered(iso, kind, person, text)
+
+        def table() -> None:
+            window.stack.set_visible_child_name('media')
+            media_page.show_filtered(iso)
+            media_page.open_light_table()
+
+        def link(label: str, action, tip: str = '') -> Gtk.Button:
+            button = Gtk.Button(label=label, css_classes=['report-link'],
+                                tooltip_text=tip or None)
+            button.connect('clicked', lambda _b: action())
+            return button
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                      margin_top=14, margin_bottom=16, margin_start=16,
+                      margin_end=16)
+        box.append(Gtk.Label(label=_('Day report'), xalign=0,
+                             css_classes=['title-3']))
+        counts = Adw.WrapBox(child_spacing=6, line_spacing=6)
+        if said.photos:
+            counts.append(link(ngettext('%d photo', '%d photos',
+                                        said.photos) % said.photos,
+                               lambda: media(PHOTO)))
+        if said.kept:
+            counts.append(link(ngettext('%d kept', '%d kept', said.kept)
+                               % said.kept, table, _('Light table')))
+        if said.rejected:
+            counts.append(link(ngettext('%d rejected', '%d rejected',
+                                        said.rejected) % said.rejected,
+                               table, _('Light table')))
+        if said.videos:
+            counts.append(link(ngettext(
+                '%(n)d video (%(t)s)', '%(n)d videos (%(t)s)',
+                said.videos) % {'n': said.videos,
+                                't': duration_text(said.video_seconds)},
+                lambda: media(VIDEO)))
+        if said.sounds:
+            counts.append(link(ngettext(
+                '%(n)d sound (%(t)s)', '%(n)d sounds (%(t)s)',
+                said.sounds) % {'n': said.sounds,
+                                't': duration_text(said.sound_seconds)},
+                lambda: media(AUDIO)))
+        if said.transcribed:
+            counts.append(link(ngettext(
+                '%d interview transcribed', '%d interviews transcribed',
+                said.transcribed) % said.transcribed,
+                lambda: media(AUDIO)))
+        box.append(counts)
+        if said.best:
+            strip = Adw.WrapBox(child_spacing=8, line_spacing=8)
+            for best in said.best:
+                item = items.get(best.uuid)
+                picture = SquareThumb(132, item.texture if item else None)
+                button = Gtk.Button(child=picture,
+                                    css_classes=['flat', 'report-photo'],
+                                    overflow=Gtk.Overflow.HIDDEN,
+                                    tooltip_text='★' * best.rating)
+                button.connect('clicked', lambda _b, u=best.uuid: (
+                    window.stack.set_visible_child_name('media'),
+                    media_page.select_uuid(u, on_its_day=True)))
+                strip.append(button)
+            box.append(strip)
+        rows = []
+        if said.people:
+            rows.append((_('People'), [
+                link(name, lambda p=pid: media(person=p))
+                for name, pid in zip(said.people, said.people_ids)]))
+        if said.places:
+            rows.append((_('Places'), [
+                link(place, lambda t=place: media(text=t))
+                for place in said.places]))
+        if said.spent:
+            rows.append((_('Spent'), [link(
+                ' · '.join(format_amount(cents, currency) for currency,
+                           cents in sorted(said.spent.items())),
+                lambda: window.stack.set_visible_child_name('budget'))]))
+        if said.km >= 0.1:
+            rows.append((_('Track'), [link(_('%.1f km') % said.km,
+                                           lambda: self._map_of(iso))]))
+        if said.notes:
+            rows.append((_('Notes'), [
+                link(title, lambda u=uuid: window.show_record('note', u))
+                for title, uuid in zip(said.notes, said.note_uuids)]))
+        for title, buttons in rows:
+            line = Gtk.Box(spacing=12)
+            line.append(Gtk.Label(label=title, xalign=0, width_chars=9,
+                                  valign=Gtk.Align.CENTER,
+                                  css_classes=['dim-label']))
+            wrap = Adw.WrapBox(child_spacing=4, line_spacing=4,
+                               hexpand=True)
+            for button in buttons:
+                wrap.append(button)
+            line.append(wrap)
+            box.append(line)
+        self.report.append(box)
+
+    def _map_of(self, iso: str) -> None:
+        """The big map, on the media and track of a day."""
+        from .map_page import MapWindow
+        window = MapWindow(self.window)
+        window.page.set_day(iso)
+        window.present()
 
     def _build_todo(self, iso: str) -> None:
         clear_box(self.todo)

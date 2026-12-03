@@ -475,3 +475,13 @@ popover listview > header > separator {
 .speaker-chip.speaker-3 { color: #9141ac; }
 .speaker-chip.speaker-4 { color: #c01c28; }
 .speaker-chip.speaker-5 { color: #986a44; }
+
+/* The dashboard: a day gone by, its agenda behind; the report's links. */
+.day-gone { opacity: 0.55; }
+.report-link {
+  padding: 2px 10px;
+  min-height: 0;
+  border-radius: 999px;
+  font-weight: normal;
+}
+.report-photo { padding: 0; border-radius: 8px; }

@@ -109,6 +109,8 @@ PROPERTIES = (
     ('dc:description', 'alt', 'caption'),
     ('dc:subject', 'bag', 'tags'),
     ('Iptc4xmpCore:Location', 'text', 'place'),
+    ('photoshop:City', 'text', 'city'),
+    ('photoshop:Country', 'text', 'country'),
     ('Iptc4xmpExt:PersonInImage', 'bag', 'people'),
     ('xmp:Rating', 'text', 'rating'),
     ('xmp:Label', 'text', 'label_name'),
@@ -445,9 +447,10 @@ def fields_for(media, project_title: str, people: dict[int, str],
                author: str = '', rights: str = '',
                extra_tags: Iterable[str] = ()) -> Fields:
     """The fields of a `db.Media`."""
+    city, country = split_place(media.place)
     return Fields(
         caption=media.caption, tags=[*media.tags, *extra_tags],
-        place=media.place,
+        place=media.place, city=city, country=country,
         people=[people[p] for p in media.people if p in people],
         rating=media.rating, label=media.label, event=project_title,
         created=media.captured_at, author=author, rights=rights,

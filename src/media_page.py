@@ -14,8 +14,10 @@ machine only; the project itself is not modified.
 
 from __future__ import annotations
 
+import math
 import queue
 import sys
+import tempfile
 import threading
 from datetime import date, datetime
 from gettext import gettext as _
@@ -26,25 +28,28 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from .calendar_view import MonthCalendar
 from .dates import day_label, day_number, format_date, format_day
-from .db import AUDIO, LABELS, PHOTO, VIDEO, Media
+from .db import AUDIO, LABELS, PHOTO, REJECTED, VIDEO, Media, now_iso
 from .import_dialog import ImportDialog, ProgressDialog
 from .folder_watch import Changes, look, others_files, places
 from .importer import make_media, removable_sources
 from .media import (CATEGORIES, Cancelled, author_name, caption_codes,
                     categories_for, expand_codes,
                     category_label, checksum, developed_folder,
-                    duration_text, find_media, looks_like_card,
+                    duration_text, find_media, is_raw, looks_like_card,
                     source_file)
+from .transcription import TranscriptionError
 from .opening import kind_of_media, open_media
-from .places import world_places
+from .places import place_text, world_places
 from .textutils import fold, unique_names
-from .thumbnails import make_thumbnail, media_info, thumbnail_file
+from .thumbnails import (make_thumbnail, media_info, thumbnail_file,
+                         video_frame)
 from .tokenentry import TokenEntryRow
 from .transcript_window import open_transcript
 from .widgets import anonymity_banner, anonymity_mark, clear_box, confirm
 from .lighttable import LightTable, label_name, table_items
 from .xmp import BOTH, fields_for, write as write_xmp
-from . import credentials, xmp_watch
+from . import (caption_suggest, credentials, exif, geonames, images,
+               integrity, transcription, xmp_watch)
 
 KIND_ICONS = {PHOTO: 'camera-photo-symbolic', VIDEO: 'camera-video-symbolic',
               AUDIO: 'audio-x-generic-symbolic'}
@@ -163,6 +168,12 @@ class MediaPage(Gtk.Stack):
         self.missing_banner = Adw.Banner(button_label=_('Link media…'))
         self.missing_banner.connect('button-clicked',
                                     lambda _b: self.link_media())
+        # Files that are no longer what was imported (see `integrity`).
+        self.integrity_banner = Adw.Banner(button_label=_('Details…'))
+        self.integrity_banner.connect('button-clicked',
+                                      lambda _b: self._integrity_details())
+        self._verified_once = False
+        self._problems: list = []
 
         # Sidebar: calendar and days.
         self.calendar = MonthCalendar(margin_top=12, margin_bottom=12,
@@ -303,6 +314,7 @@ class MediaPage(Gtk.Stack):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         page.append(self.card_banner)
         page.append(self.missing_banner)
+        page.append(self.integrity_banner)
         page.append(split)
         self.add_named(page, 'media')
 
@@ -339,6 +351,10 @@ class MediaPage(Gtk.Stack):
                        for m in media]
         self.store.splice(0, self.store.get_n_items(), self._items)
         self.set_visible_child_name('media' if media else 'empty')
+        if not self._verified_once:     # once a window, a moment later
+            self._verified_once = True
+            GLib.timeout_add_seconds(8, self._verify)
+            GLib.timeout_add_seconds(3, self._places_once)
         self._fill_days()
         self._fill_filters()
         self._refilter()
@@ -409,6 +425,133 @@ class MediaPage(Gtk.Stack):
                        and (item.path is None or not item.path.exists())]
             GLib.idle_add(self._changes_found, changes, moved, new, missing,
                           items, outside)
+        threading.Thread(target=work, daemon=True).start()
+
+    # -- integrity of the files --------------------------------------------
+
+    def _verify(self) -> bool:
+        """Read again, in the background, the files that are due."""
+        if not self.window.get_visible():
+            return GLib.SOURCE_REMOVE
+        items = [(item.media, item.path) for item in self._items
+                 if item.available and item.path is not None]
+        checks = self.db.media_checks()
+        todo = integrity.due(items, checks)
+        if not todo:
+            self._show_integrity(checks)
+            return GLib.SOURCE_REMOVE
+        total = sum(path.stat().st_size for _m, path in todo
+                    if path.exists()) or 1
+        stop = threading.Event()
+        task = self.window.get_application().activity.add(
+            _('Checking the files of %s') % self.project.title, stop.set)
+        read = [0]
+
+        def progress(count: int) -> None:
+            read[0] += count
+            if read[0] % (64 * 1024 * 1024) < count:
+                GLib.idle_add(task.update, read[0] / total, '')
+
+        def work() -> None:
+            found = []
+            try:
+                found = integrity.verify(todo, progress, stop.is_set)
+            except Cancelled:
+                pass
+            GLib.idle_add(done, found)
+
+        def done(found: list) -> bool:
+            task.finish()
+            stamp = now_iso()
+            self.db.set_media_checks([(c.uuid, c.size, c.mtime_ns, stamp,
+                                       c.state) for c in found])
+            self._show_integrity(self.db.media_checks())
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()
+        return GLib.SOURCE_REMOVE
+
+    def _show_integrity(self, checks: dict) -> None:
+        here = {item.media.uuid: item for item in self._items}
+        self._problems = [(here[uuid], row['state'])
+                          for uuid, row in checks.items()
+                          if uuid in here and row['state'] != integrity.OK]
+        damaged = sum(1 for _i, s in self._problems
+                      if s == integrity.DAMAGED)
+        rewritten = len(self._problems) - damaged
+        parts = []
+        if damaged:
+            parts.append(ngettext('%d file is damaged',
+                                  '%d files are damaged', damaged)
+                         % damaged)
+        if rewritten:
+            parts.append(ngettext(
+                '%d file was rewritten by another program',
+                '%d files were rewritten by another program', rewritten)
+                % rewritten)
+        text = ' · '.join(parts)
+        self.integrity_banner.set_title(text)
+        self.integrity_banner.set_revealed(bool(parts))
+        self.window.dashboard.show_integrity(
+            _('%s since the import (Media)') % text if parts else '',
+            serious=bool(damaged))
+
+    def _integrity_details(self) -> None:
+        dialog = Adw.Dialog(title=_('Files changed since the import'),
+                            content_width=520, content_height=480)
+        group = Adw.PreferencesGroup(description=_(
+            'Damaged: the content changed though the file was not written '
+            'since (a disk, a card or a copy that failed): find a copy. '
+            'Rewritten: a program wrote into it after the import; accept '
+            'it if it was you.'))
+        for item, state in self._problems:
+            row = Adw.ActionRow(
+                title=Path(item.media.rel_path).name, use_markup=False,
+                subtitle=_('Damaged') if state == integrity.DAMAGED
+                else _('Rewritten by another program'))
+            folder = Gtk.Button(icon_name='folder-open-symbolic',
+                                valign=Gtk.Align.CENTER,
+                                css_classes=['flat'],
+                                tooltip_text=_('Show in folder'))
+            folder.connect('clicked', lambda _b, i=item:
+                           self.show_in_folder(i))
+            accept = Gtk.Button(label=_('Accept as it is'),
+                                valign=Gtk.Align.CENTER)
+            accept.connect('clicked', lambda b, i=item, r=row:
+                           self._accept(i, b, r))
+            row.add_suffix(folder)
+            row.add_suffix(accept)
+            group.add(row)
+        page = Adw.PreferencesPage()
+        page.add(group)
+        view = Adw.ToolbarView(content=page)
+        view.add_top_bar(Adw.HeaderBar())
+        dialog.set_child(view)
+        dialog.present(self.window)
+
+    def _accept(self, item: MediaItem, button: Gtk.Button,
+                row: Adw.ActionRow) -> None:
+        """The file as it is now becomes the reference."""
+        button.set_sensitive(False)
+        path = item.path
+
+        def work() -> None:
+            try:
+                stat = path.stat()
+                total = checksum(path)
+            except OSError:
+                return
+            GLib.idle_add(done, total, stat)
+
+        def done(total: str, stat) -> bool:
+            item.media.checksum, item.media.size = total, stat.st_size
+            self.db.save_media([item.media], touch=False)
+            self.db.set_media_checks([(item.media.uuid, stat.st_size,
+                                       stat.st_mtime_ns, now_iso(),
+                                       integrity.OK)])
+            row.set_subtitle(_('Accepted'))
+            self._show_integrity(self.db.media_checks())
+            return GLib.SOURCE_REMOVE
         threading.Thread(target=work, daemon=True).start()
 
     def _in_mirror(self, root: str) -> bool:
@@ -612,6 +755,24 @@ class MediaPage(Gtk.Stack):
                         if 0 < index <= len(self._person_ids) else None)
         self._refilter()
 
+    def show_filtered(self, day: str | None, kind: str | None = None,
+                      person: int | None = None, text: str = '') -> None:
+        """Show the media of a day (from the dashboard): of a kind, of
+        a person, or matching a text (a place)."""
+        self.search.set_text(text)
+        self.kind_filter.set_selected(
+            (None, PHOTO, VIDEO, AUDIO).index(kind) if kind in (
+                PHOTO, VIDEO, AUDIO) else 0)
+        self.camera_filter.set_selected(0)
+        self.person_filter.set_selected(
+            1 + self._person_ids.index(person)
+            if person in self._person_ids else 0)
+        self._day = day
+        self._select_day_row()
+        if day:
+            self.calendar.select(date.fromisoformat(day), emit=False)
+        self._refilter()
+
     def show_person(self, person_id: int) -> None:
         """Show the media where a person appears (from the People tab)."""
         self._day = None
@@ -716,6 +877,15 @@ class MediaPage(Gtk.Stack):
         cell.band = band
         cell.danger = danger
         cell.handlers = []
+        # A right click (or a long press): what can be done with it.
+        click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
+        click.connect('pressed', lambda _g, _n, x, y, c=cell:
+                      self._context_menu(c, x, y))
+        cell.add_controller(click)
+        press = Gtk.GestureLongPress(touch_only=True)
+        press.connect('pressed', lambda _g, x, y, c=cell:
+                      self._context_menu(c, x, y))
+        cell.add_controller(press)
         list_item.set_child(cell)
 
     def _bind_cell(self, _factory, list_item: Gtk.ListItem) -> None:
@@ -781,10 +951,18 @@ class MediaPage(Gtk.Stack):
         cell.handlers = []
         cell.item = None
 
-    def select_uuid(self, uuid: str) -> None:
-        """Select a media (from the global search), whatever the filters."""
-        self._day = None
+    def select_uuid(self, uuid: str, on_its_day: bool = False) -> None:
+        """Select a media, whatever the filters: among all (the global
+        search), or `on_its_day`, among those of its day (from the
+        dashboard, the map)."""
+        found = next((i for i in self._items if i.media.uuid == uuid), None)
+        self._day = found.media.day or None \
+            if on_its_day and found is not None else None
         self._select_day_row()
+        if self._day:
+            self.calendar.select(date.fromisoformat(self._day), emit=False)
+        elif self.days.get_row_at_index(0) is not None:
+            self.days.select_row(self.days.get_row_at_index(0))
         self.search.set_text('')
         self.kind_filter.set_selected(0)
         self.camera_filter.set_selected(0)
@@ -797,6 +975,131 @@ class MediaPage(Gtk.Stack):
                 self.grid.scroll_to(position, Gtk.ListScrollFlags.FOCUS,
                                     None)
                 return
+
+    # -- right click --------------------------------------------------------
+
+    def _context_menu(self, cell, x: float, y: float) -> None:
+        item = getattr(cell, 'item', None)
+        if item is None:
+            return
+        if item not in self.selected_items():     # it alone, then
+            model = self.selection.get_model()
+            for position in range(model.get_n_items()):
+                if model.get_item(position) is item:
+                    self.selection.select_item(position, True)
+                    break
+        items = self.selected_items()
+        single = items[0] if len(items) == 1 else None
+        here = [i for i in items if i.available and i.path is not None]
+        menu = Gio.Menu()
+        first = Gio.Menu()
+        if single is not None and single in here:
+            first.append(_('Open'), 'item.open')
+            first.append(_('Show in folder'), 'item.folder')
+            if single.media.kind in (AUDIO, VIDEO):
+                first.append(_('Transcript…'), 'item.transcript')
+            first.append(_('Copy the path'), 'item.path')
+        if single is not None and single.media.latitude is not None:
+            first.append(_('Show on the map'), 'item.map')
+        if any(i.media.kind == PHOTO for i in items):
+            first.append(_('Light table'), 'item.table')
+        menu.append_section(None, first)
+        rating = Gio.Menu()
+        for value, label in ((5, '★★★★★'), (4, '★★★★'), (3, '★★★'),
+                             (2, '★★'), (1, '★'), (0, _('No rating')),
+                             (REJECTED, _('Rejected'))):
+            rating.append(label, f'item.rate({value})')
+        colours = Gio.Menu()
+        for label in LABELS:
+            colours.append(label_name(label), f"item.label('{label}')")
+        colours.append(_('No label'), "item.label('')")
+        sorting = Gio.Menu()
+        sorting.append_submenu(_('Rating'), rating)
+        sorting.append_submenu(_('Colour label'), colours)
+        menu.append_section(None, sorting)
+        files = Gio.Menu()
+        if here:
+            files.append(ngettext('Write the metadata into the file',
+                                  'Write the metadata into the files',
+                                  len(here)), 'item.write')
+        problems = {i.media.uuid for i, _s in self._problems}
+        if any(i.media.uuid in problems for i in here):
+            files.append(_('Accept the file as it is'), 'item.accept')
+        files.append(_('Remove from the project…') if single is not None
+                     else ngettext('Remove %d media from the project…',
+                                   'Remove %d media from the project…',
+                                   len(items)) % len(items), 'item.forget')
+        menu.append_section(None, files)
+
+        group = Gio.SimpleActionGroup()
+
+        def add(name: str, callback, kind: str | None = None) -> None:
+            action = Gio.SimpleAction(
+                name=name, parameter_type=GLib.VariantType(kind)
+                if kind else None)
+            action.connect('activate', lambda _a, value: callback(
+                value.unpack() if value is not None else None))
+            group.add_action(action)
+
+        add('open', lambda _v: self.open_item(single))
+        add('folder', lambda _v: self.show_in_folder(single))
+        add('transcript', lambda _v: open_transcript(self, single))
+        add('path', lambda _v: self.get_clipboard().set(str(single.path)))
+        add('map', lambda _v: self._show_on_map(single))
+        add('table', lambda _v: self.open_light_table())
+        add('rate', lambda value: self._sort(items, rating=value), 'i')
+        add('label', lambda value: self._sort(items, label=value), 's')
+        add('write', lambda _v: self.write_metadata(here))
+        add('accept', lambda _v: [self._accept_quietly(i) for i in here
+                                  if i.media.uuid in problems])
+        add('forget', lambda _v: self.forget(items))
+        popover = Gtk.PopoverMenu.new_from_model(menu)
+        popover.insert_action_group('item', group)
+        popover.set_parent(cell)
+        popover.set_has_arrow(False)
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        popover.set_pointing_to(rect)
+        popover.connect('closed', lambda p: GLib.idle_add(p.unparent))
+        popover.popup()
+
+    def _sort(self, items: list[MediaItem], rating: int | None = None,
+              label: str | None = None) -> None:
+        """A rating or a colour label for several media at once."""
+        for item in items:
+            if rating is not None:
+                item.media.rating = rating
+            if label is not None:
+                item.media.label = label
+        self.save(items, write=True)
+
+    def _show_on_map(self, item: MediaItem) -> None:
+        from .map_page import MapWindow
+        window = MapWindow(self.window)
+        window.page.set_day(item.media.day or None)
+        window.present()
+        GLib.timeout_add(300, lambda: window.page._go_to(
+            item.media.latitude, item.media.longitude, 15) or False)
+
+    def _accept_quietly(self, item: MediaItem) -> None:
+        """Accept a changed file as the reference (see integrity)."""
+        def work() -> None:
+            try:
+                stat = item.path.stat()
+                total = checksum(item.path)
+            except OSError:
+                return
+            GLib.idle_add(done, total, stat)
+
+        def done(total: str, stat) -> bool:
+            item.media.checksum, item.media.size = total, stat.st_size
+            self.db.save_media([item.media], touch=False)
+            self.db.set_media_checks([(item.media.uuid, stat.st_size,
+                                       stat.st_mtime_ns, now_iso(),
+                                       integrity.OK)])
+            self._show_integrity(self.db.media_checks())
+            return GLib.SOURCE_REMOVE
+        threading.Thread(target=work, daemon=True).start()
 
     def selected_items(self) -> list[MediaItem]:
         bitset = self.selection.get_selection()
@@ -874,6 +1177,7 @@ class MediaPage(Gtk.Stack):
         self.refresh()
 
     def _on_imported(self, media: Media) -> None:
+        self.fill_places([media])
         self.db.save_media(media)
         if self.get_visible_child_name() == 'empty':
             self.set_visible_child_name('media')
@@ -963,6 +1267,43 @@ class MediaPage(Gtk.Stack):
         if created:
             self.window.people_changed(from_media=True)
         return ids
+
+    def fill_places(self, media: list[Media]) -> list[Media]:
+        """Give an empty Place the town and country of the position
+        (GeoNames, offline); the media whose Place was filled."""
+        if self.db.get_setting('places_from_gps', '1') != '1':
+            return []
+        data_dir = self.window.get_application().transcriber.models_folder
+        if not geonames.available(data_dir):
+            return []
+        gazetteer = getattr(self, '_gazetteer', None)
+        if gazetteer is None or gazetteer.path != geonames.path_of(data_dir):
+            gazetteer = self._gazetteer = geonames.Gazetteer(data_dir)
+        # Each media is named once: a Place emptied on purpose stays so.
+        named = self.db.places_named()
+        filled, looked = [], []
+        for item in media:
+            if item.uuid in named or item.latitude is None or \
+                    item.longitude is None:
+                continue
+            looked.append(item.uuid)
+            if item.place.strip():
+                continue                # the reporter's own
+            found = gazetteer.nearest(item.latitude, item.longitude)
+            if found is not None:
+                item.place = place_text(*found)
+                filled.append(item)
+        self.db.mark_places_named(looked)
+        return filled
+
+    def _places_once(self) -> bool:
+        """Name the places of the located media that have none."""
+        filled = {m.uuid for m in self.fill_places(
+            [item.media for item in self._items])}
+        if filled:
+            self.save([item for item in self._items
+                       if item.media.uuid in filled])
+        return GLib.SOURCE_REMOVE
 
     def save(self, items: list[MediaItem], write: bool = False) -> None:
         """Save media; `write` also writes their files' metadata (as the
@@ -1099,6 +1440,38 @@ def _tooltip(media: Media) -> str:
     if media.caption:
         parts.append(media.caption)
     return '\n'.join(parts)
+
+
+def _picture_of(path: Path | None, kind: str, folder: Path) -> Path | None:
+    """A JPEG the model can look at: a RAW's preview, a video's frame,
+    the photo itself (None for a sound, or without the file)."""
+    if path is None or not path.is_file():
+        return None
+    try:
+        if kind == VIDEO:
+            frame = video_frame(path)
+            if frame is None:
+                return None
+            target = folder / 'frame.jpg'
+            frame.savev(str(target), 'jpeg', ['quality'], ['90'])
+            return target
+        if kind != PHOTO:
+            return None
+        if is_raw(path.name):
+            preview = exif.raw_preview(path)
+            if preview is None:
+                return None
+            target = folder / 'preview.jpg'
+            target.write_bytes(preview)
+            return target
+        if path.suffix.lower() in ('.jpg', '.jpeg', '.png'):
+            return path
+        picture = images.load_scaled(str(path), 1600)
+        target = folder / 'picture.jpg'
+        picture.savev(str(target), 'jpeg', ['quality'], ['90'])
+        return target
+    except (OSError, GLib.Error):
+        return None
 
 
 def _expand_in(row: Adw.EntryRow, codes: dict[str, str]) -> None:
@@ -1318,6 +1691,99 @@ class MediaPanel(Gtk.ScrolledWindow):
             GLib.idle_add(show, cache[stamp])
         threading.Thread(target=work, daemon=True).start()
 
+    def _caption_facts(self, item: MediaItem) -> caption_suggest.Facts:
+        """What Carnet knows of a media (read here, in the main thread).
+        """
+        page = self.page
+        db, project, media = page.db, page.project, item.media
+        roles = {row['id']: row['role'] or ''
+                 for row in db.project_people(project.id)}
+        names = page.people_names()
+        nearby = []
+        if media.latitude is not None:
+            for pin in db.pins(project.id):
+                north = (pin.latitude - media.latitude) * 111.0
+                east = (pin.longitude - media.longitude) * 111.0 * max(
+                    0.1, math.cos(math.radians(media.latitude)))
+                if pin.title and math.hypot(north, east) <= 2.0:
+                    nearby.append(pin.title)
+        said = db.transcript(media.uuid)
+        day = format_day(date.fromisoformat(media.day)) if media.day else ''
+        return caption_suggest.Facts(
+            {PHOTO: 'photo', VIDEO: 'video'}.get(media.kind, 'sound'), day,
+            media.place, [(names[p], roles.get(p, '')) for p in media.people
+                          if p in names], project.title, list(media.tags),
+            category_label(media.category) if media.category else '',
+            nearby, said.text[:600] if said is not None else '',
+            media.caption)
+
+    def _suggest_caption(self, item: MediaItem, button: Gtk.Button) -> None:
+        """A caption written by Gemma, from the facts and the picture."""
+        page = self.page
+        app = page.window.get_application()
+        service = app.transcriber
+        missing = service.translation_ready()
+        if missing:
+            page.window.toast(missing)
+            return
+        model = service.translation_model()
+        projector = transcription.model_path(
+            service.models_folder, caption_suggest.MMPROJ.name,
+            caption_suggest.MMPROJ.magic)
+        facts = self._caption_facts(item)
+        language = service.reader_language
+        work_dir = service.data_dir
+        path = item.path if item.available else None
+        kind = item.media.kind
+        button.set_sensitive(False)
+        stop = threading.Event()
+        task = app.activity.add(_('Suggesting a caption for %s')
+                                % Path(item.media.rel_path).name, stop.set)
+        task.update(-1, '')
+
+        def work() -> None:
+            caption, error = '', ''
+            with tempfile.TemporaryDirectory(dir=work_dir,
+                                             prefix='.picture-') as folder:
+                image = _picture_of(path, kind, Path(folder)) \
+                    if projector is not None else None
+                try:
+                    caption = caption_suggest.suggest(
+                        facts, model, language, image, projector, stop,
+                        work_dir)
+                except Cancelled:
+                    error = _('Stopped')
+                except TranscriptionError as failure:
+                    error = str(failure)
+            GLib.idle_add(done, caption, error)
+
+        def done(caption: str, error: str) -> bool:
+            task.finish()
+            button.set_sensitive(True)
+            if error:
+                page.window.toast(_('No caption suggested: %s') % error)
+                return GLib.SOURCE_REMOVE
+            if len(self._items) != 1 or self._items[0] is not item:
+                return GLib.SOURCE_REMOVE     # another media shown now
+            current = self.caption.get_text().strip()
+            if not current:
+                self.caption.set_text(caption)
+                page.window.toast(_('Caption suggested: read it before '
+                                    'keeping it'))
+                return GLib.SOURCE_REMOVE
+            dialog = Adw.AlertDialog(heading=_('Suggested caption'),
+                                     body=caption)
+            dialog.add_response('keep', _('Keep mine'))
+            dialog.add_response('use', _('Use it'))
+            dialog.set_response_appearance(
+                'use', Adw.ResponseAppearance.SUGGESTED)
+            dialog.connect('response', lambda _d, r: r == 'use' and
+                           self.caption.set_text(caption))
+            dialog.present(page.window)
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _transcript_state(self, uuid: str) -> tuple:
         said = self.page.db.transcript(uuid)
         app = self.page.window.get_application()
@@ -1394,6 +1860,15 @@ class MediaPanel(Gtk.ScrolledWindow):
         # Shortcuts: =pm= becomes "Prime Minister" as soon as typed.
         codes = caption_codes(db)
         self.caption.connect('changed', lambda row: _expand_in(row, codes))
+        if single and self._items:
+            suggest = Gtk.Button(icon_name='star-new-symbolic',
+                                 valign=Gtk.Align.CENTER,
+                                 css_classes=['flat'],
+                                 tooltip_text=_('Suggest a caption'))
+            item = self._items[0]
+            suggest.connect('clicked', lambda b: self._suggest_caption(
+                item, b))
+            self.caption.add_suffix(suggest)
         self.place = TokenEntryRow(_('Place'), unique_names([
             *db.media_place_names(project.id), *project.places,
             *db.place_names(), *world_places()]))

@@ -425,6 +425,22 @@ MIGRATIONS = [
     """
     ALTER TABLE transcripts ADD COLUMN speakers TEXT NOT NULL DEFAULT '';
     """,
+    # When this machine last read each media file whole, and what it
+    # found (never synchronised: each machine checks its own disks).
+    """
+    CREATE TABLE media_checks (
+        media_uuid TEXT PRIMARY KEY,
+        size INTEGER NOT NULL,
+        mtime_ns INTEGER NOT NULL,
+        checked_at TEXT NOT NULL,
+        state TEXT NOT NULL
+    );
+    """,
+    # Media whose Place Carnet named once from the GPS (this machine): it
+    # does not again, even if the reporter empties it on purpose.
+    """
+    CREATE TABLE media_places_named (media_uuid TEXT PRIMARY KEY);
+    """,
 ]
 
 
@@ -1929,6 +1945,37 @@ class Database:
 
     def pins(self, project_id: int) -> list[Pin]:
         return self._records(Pin, 'pins', project_id, 'title, id')
+
+    # -- integrity of the media files --------------------------------------
+
+    def media_checks(self) -> dict[str, sqlite3.Row]:
+        return {row['media_uuid']: row for row in self.conn.execute(
+            'SELECT * FROM media_checks')}
+
+    def set_media_checks(self, checks: list[tuple]) -> None:
+        """(uuid, size, mtime_ns, checked_at, state) of files read."""
+        with self.conn:
+            self.conn.executemany(
+                'INSERT OR REPLACE INTO media_checks (media_uuid, size, '
+                'mtime_ns, checked_at, state) VALUES (?, ?, ?, ?, ?)',
+                checks)
+
+    def places_named(self) -> set[str]:
+        return {row[0] for row in self.conn.execute(
+            'SELECT media_uuid FROM media_places_named')}
+
+    def mark_places_named(self, uuids: list[str]) -> None:
+        with self.conn:
+            self.conn.executemany(
+                'INSERT OR IGNORE INTO media_places_named VALUES (?)',
+                [(u,) for u in uuids])
+
+    def forget_place_named(self, uuids: list[str]) -> None:
+        """A new position (a track): its town may be named again."""
+        with self.conn:
+            self.conn.executemany(
+                'DELETE FROM media_places_named WHERE media_uuid = ?',
+                [(u,) for u in uuids])
 
     # -- paper edits -------------------------------------------------------
 

@@ -382,7 +382,7 @@ class MapPage(Gtk.Box):
 
     def _show_photo(self, uuid: str) -> None:
         self.window.stack.set_visible_child_name('media')
-        self.window.media.select_uuid(uuid)
+        self.window.media.select_uuid(uuid, on_its_day=True)
         self.window.present()
 
     def _toast(self, message: str) -> None:
@@ -533,7 +533,10 @@ class MapPage(Gtk.Box):
             item.media.latitude, item.media.longitude = found[
                 item.media.uuid]
         if items:
-            # The positions go into the files at once (XMP, JPEG).
+            # The town and country too, where none was given; then the
+            # positions go into the files at once (XMP, JPEG).
+            self.db.forget_place_named([i.media.uuid for i in items])
+            self.window.media.fill_places([item.media for item in items])
             self.window.media.save(items, write=True)
         self.refresh()
         self._fit(self._coordinates())

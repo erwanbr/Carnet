@@ -1889,4 +1889,83 @@ ok(_pv.identity(pdir_) is None, 'provenance: a certificate removed')
 from carnet import delivery as _dl3
 nm_ = [d.name for d in _dl3.delivery_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o1', captured_at='2026-12-01T10:00:00'), Path('/x/DSC_1.NEF')), (_Media(None, 1, 'photo', 'b.JPG', 'b.JPG', 1, 'b', uuid='o2', captured_at='2026-12-01T11:00:00'), Path('/x/DSC_2.JPG'))])]
 ok(nm_ == ['01_DSC_1.nef', '02_DSC_2.jpg'] and _ag.agency_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o3'), Path('/x/DSC_1.NEF'))], 'Sahel')[0].name == 'sahel_DSC_1.nef', 'unretouched: a RAW delivered keeps its extension')
+# integrity: the files read again, damaged told from rewritten
+from carnet import integrity as _ig
+from carnet.media import checksum as _cs
+igd_ = Path(tempfile.mkdtemp())
+good_ = igd_ / 'good.NEF'; good_.write_bytes(b'a' * 5000)
+bad_ = igd_ / 'bad.NEF'; bad_.write_bytes(b'b' * 5000)
+edit_ = igd_ / 'edit.JPG'; edit_.write_bytes(b'c' * 5000)
+imp_ = '2026-12-01T10:00:00.000Z'; before_ts = datetime(2026, 11, 30, tzinfo=timezone.utc).timestamp()
+for f_ in (good_, bad_, edit_): os.utime(f_, (before_ts, before_ts))
+mk_ = lambda u, f: _Media(None, 1, 'photo', f.name, f.name, 5000, u, uuid=u, checksum=_cs(f), imported_at=imp_)
+mg_, mb_, me_ = mk_('g', good_), mk_('b', bad_), mk_('e', edit_)
+bad_.write_bytes(b'B' + b'b' * 4999); os.utime(bad_, (before_ts, before_ts))      # bit rot: date unchanged
+edit_.write_bytes(b'C' + b'c' * 4999)                                               # a program wrote it now
+items_ig = [(mg_, good_), (mb_, bad_), (me_, edit_)]
+ok(len(_ig.due(items_ig, {})) == 3, 'integrity: files never checked are read')
+res_ = {c.uuid: c.state for c in _ig.verify(items_ig)}
+ok(res_ == {'g': 'ok', 'b': 'damaged', 'e': 'rewritten'}, f'integrity: damaged told from rewritten ({res_})')
+idb_ = Database(tmp / 'integ' / 'carnet.db')
+now_ = datetime.now(timezone.utc)
+idb_.set_media_checks([(c.uuid, c.size, c.mtime_ns, now_.isoformat(), c.state) for c in _ig.verify(items_ig)])
+chk_ = idb_.media_checks()
+ok([m.uuid for m, _p in _ig.due(items_ig, chk_)] == ['b', 'e'], 'integrity: a file checked whole is not read again, problems are')
+ok([m.uuid for m, _p in _ig.due(items_ig, chk_, now_ + _td(days=31))] == ['g', 'b', 'e'], 'integrity: read again a month later')
+os.utime(good_, (before_ts + 10, before_ts + 10))
+ok([m.uuid for m, _p in _ig.due(items_ig, chk_)][0] == 'g', 'integrity: a file whose date changed is read again')
+# places from the GPS: GeoNames, offline
+from carnet import geonames as _gn
+from carnet.places import place_text as _pt
+gnd_ = Path(tempfile.mkdtemp())
+def _gl(i, name, lat, lon, cc, pop, cls='P'):
+    return '\t'.join([str(i), name, name, '', str(lat), str(lon), cls, 'PPL', cc, '', '', '', '', '', str(pop), '', '', 'Africa/Ouagadougou', '2024-01-01']) + '\n'
+lines_ = [_gl(9, 'Ouahigouya Secteur 3', 13.56, -2.40, 'BF', 90000).replace('PPL', 'PPLX', 1), _gl(1, 'Kalsaka', 13.27, -2.08, 'BF', 3000), _gl(2, 'Ouahigouya', 13.58, -2.42, 'BF', 120000), _gl(3, 'Petit hameau', 13.28, -2.09, 'BF', 0), _gl(4, 'A mountain', 13.27, -2.08, 'BF', 0, 'T'), _gl(5, 'Niamey', 13.51, 2.11, 'NE', 1000000)]
+ok(_gn.make(iter(lines_), _gn.path_of(gnd_)) == 4, 'places: GeoNames\' populated places kept')
+gz_ = _gn.Gazetteer(gnd_)
+ok(gz_.nearest(13.271, -2.081) == ('Kalsaka', 'BF') and gz_.nearest(13.52, 2.10) == ('Niamey', 'NE') and gz_.nearest(0.0, 0.0) is None, 'places: the nearest town within 30 km, nothing at sea')
+ok(gz_.nearest(13.56, -2.40) == ('Ouahigouya', 'BF'), 'places: a town a little further wins over a hamlet next door')
+ok(_pt('Kalsaka', 'BF') == 'Kalsaka, Burkina Faso' and _pt('', 'NE') == 'Niger', 'places: the Place of a media')
+xr_ = Path(tempfile.mkdtemp()) / 'DSC_7.NEF'; xr_.write_bytes(b'raw')
+_xmp.write_sidecar(xr_, _xmp.fields_for(_Media(None, 1, 'photo', 'DSC_7.NEF', 'DSC_7.NEF', 1, 'k', uuid='pl1', place='Kalsaka, Burkina Faso'), 'Sahel', {}))
+vals_ = _xmp.read_values(xr_.with_suffix('.xmp'))
+ok(vals_.get('city') == ['Kalsaka'] and vals_.get('country') == ['Burkina Faso'], 'places: town and country written into the XMP of a RAW')
+# the report of a day
+from carnet import day_report as _drp
+from carnet.db import Transaction as _Tx, Note as _Nt
+dm_ = [_Media(None, 1, 'photo', 'a.NEF', 'a', 1, 'a', uuid='d1', captured_at='2026-12-02T09:00:00', rating=5, place='Kalsaka, Burkina Faso'),
+       _Media(None, 1, 'photo', 'b.NEF', 'b', 1, 'b', uuid='d2', captured_at='2026-12-02T10:00:00', rating=-1),
+       _Media(None, 1, 'photo', 'c.NEF', 'c', 1, 'c', uuid='d3', captured_at='2026-12-02T11:00:00', rating=3),
+       _Media(None, 1, 'video', 'v.MOV', 'v', 1, 'v', uuid='d4', captured_at='2026-12-02T12:00:00', duration=125.0),
+       _Media(None, 1, 'audio', 's.WAV', 's', 1, 's', uuid='d5', captured_at='2026-12-02T13:00:00', duration=600.0),
+       _Media(None, 1, 'photo', 'x.NEF', 'x', 1, 'x', uuid='d6', captured_at='2026-12-03T09:00:00', rating=5)]
+dm_[0].people = [7]; dm_[4].people = [7, 8]
+tx_ = [_Tx(None, 1, 'expense', '2026-12-02', 'food', 'Repas', 4200, 'EUR'), _Tx(None, 1, 'expense', '2026-12-02', 'transport', 'Taxi', 12500, 'XOF'), _Tx(None, 1, 'income', '2026-12-02', 'other', 'Avance', 50000, 'EUR'), _Tx(None, 1, 'expense', '2026-12-03', 'other', 'Autre', 1000, 'EUR')]
+nt_ = [_Nt(None, 1, '2026-12-02', 'Rencontre à la mine'), _Nt(None, 1, '2026-12-03', 'Demain')]
+from datetime import datetime as _dtt
+tk_ = [(_dtt(2026, 12, 2, 9, tzinfo=timezone.utc), 13.27, -2.08), (_dtt(2026, 12, 2, 10, tzinfo=timezone.utc), 13.36, -2.08)]
+rp_ = _drp.report('2026-12-02', dm_, tx_, nt_, {7: 'Amadou', 8: 'Fatima'}, tk_, {'d5'})
+ok((rp_.photos, rp_.kept, rp_.rejected, rp_.videos, rp_.sounds, rp_.video_seconds, rp_.transcribed) == (3, 2, 1, 1, 1, 125.0, 1) and [m.uuid for m in rp_.best] == ['d1', 'd3'], 'day report: photos taken, kept, rejected, the best first')
+ok(rp_.people == ['Amadou', 'Fatima'] and rp_.places == ['Kalsaka, Burkina Faso'] and rp_.spent == {'EUR': 4200, 'XOF': 12500} and rp_.notes == ['Rencontre à la mine'] and 9.5 < rp_.km < 10.5, f'day report: people, places, spending, notes, kilometres ({rp_.km:.1f})')
+ok(_drp.report('2026-12-10', dm_, tx_, nt_, {}).empty, 'day report: an empty day says nothing')
+# a Place named once from the GPS is never named again by itself
+pndb_ = Database(tmp / 'pn' / 'carnet.db')
+pndb_.mark_places_named(['m1', 'm2'])
+pndb_.forget_place_named(['m2'])
+ok(pndb_.places_named() == {'m1'}, 'places: named once, again only after a new position')
+# suggested captions: the facts given, the answer cleaned
+from carnet import caption_suggest as _cap
+f_cap = _cap.Facts('photo', '2 December 2026', 'Kalsaka, Burkina Faso', [('Amadou Issa', 'orpailleur')], 'Sahel', ['or', 'mine'], 'Portrait', ['Mine de Tchibarakaten'], '', '')
+p_cap = _cap.prompt(f_cap, 'fr', True)
+ok('in French' in p_cap and 'Person seen in the picture: Amadou Issa (orpailleur)' in p_cap and 'never invent' in p_cap and 'Look at the picture' in p_cap and 'cannot see' in _cap.prompt(f_cap, 'en', False), 'captions: the facts and the rules given to the model')
+ok(_cap.clean('<start_of_turn>model\nCaption: « Un orpailleur remonte du puits à Kalsaka. » [end of text]') == 'Un orpailleur remonte du puits à Kalsaka.' and _cap.clean('llama_model_loader: x\n> prompt\nAmadou Issa travaille.\n') == 'Amadou Issa travaille.', 'captions: the caption alone, from the answer')
+fk_cap = tmp / 'fake-llama'; fk_cap.write_text('#!/bin/sh\necho "<start_of_turn>model"\necho "Légende : Amadou Issa remonte du puits."\n'); fk_cap.chmod(0o755)
+os.environ['CARNET_LLAMA'] = str(fk_cap)
+try:
+    ok(_cap.suggest(f_cap, Path('/m.gguf'), 'fr') == 'Amadou Issa remonte du puits.', 'captions: written by llama.cpp from the facts')
+finally:
+    del os.environ['CARNET_LLAMA']
+cli_out = "Loading model... |-\\|/\n\n available commands:\n  /exit or Ctrl+C     stop\n\nLoaded media from 'x.jpg'\n\n> Write the caption of a news photograph… Place: Agadez\nHere’s a caption:\n\nAmadou Issa, orpailleur, pose à Agadez.\n\n[ Prompt: 12,3 t/s | Generation: 9,9 t/s ]\n\nExiting...\n"
+ok(_cap.clean(_cap.answer_of_cli(cli_out)) == 'Amadou Issa, orpailleur, pose à Agadez.', 'captions: the answer alone, from llama-cli\'s chat')
+ok(_cap.clean('**Agadez, Niger – 16 novembre 2026** Une vue **aérienne** de la ville.') == 'Une vue aérienne de la ville.', 'captions: no title, no markdown')
 print('ALL OK')
