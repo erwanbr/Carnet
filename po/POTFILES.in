@@ -36,6 +36,7 @@ src/map_page.py
 src/media.py
 src/media_page.py
 src/notes_page.py
+src/offline_map_ui.py
 src/opening.py
 src/paper_edit_window.py
 src/people_page.py

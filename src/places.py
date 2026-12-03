@@ -130,3 +130,39 @@ def world_places() -> tuple[str, ...]:
             subdivisions.append(f'{label} ({country})')
     names.extend(sorted(subdivisions))
     return tuple(names)
+
+
+@lru_cache(maxsize=1)
+def _country_codes() -> dict[str, str]:
+    """Country names (English and translated, folded) -> ISO alpha-2."""
+    base = _iso_codes_dir()
+    if base is None:
+        return {}
+    translate = _translator(base, 'iso_3166-1')
+    found: dict[str, str] = {}
+    for entry in _read_entries(base, 'iso_3166-1', '3166-1'):
+        code = entry.get('alpha_2')
+        if not code:
+            continue
+        for key in ('name', 'common_name', 'official_name'):
+            raw = entry.get(key)
+            if raw:
+                for name in (raw, translate(raw), _without_comma(raw),
+                             _without_comma(translate(raw))):
+                    found[name.replace('’', "'").casefold()] = code
+    return found
+
+
+def country_codes(places: list[str]) -> set[str]:
+    """The countries (ISO alpha-2) named by places: 'Niger', 'Agadez
+    (Niger)', 'Burkina Faso'…"""
+    codes = _country_codes()
+    found = set()
+    for place in places:
+        for part in [place, *place.replace(')', '(').split('(')]:
+            for piece in part.split(','):
+                code = codes.get(piece.strip().replace('’', "'")
+                                 .casefold())
+                if code:
+                    found.add(code)
+    return found

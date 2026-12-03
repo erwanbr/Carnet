@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-03 17:17+0100\n"
+"POT-Creation-Date: 2026-12-03 17:28+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -115,7 +115,7 @@ msgid "Add an agency"
 msgstr ""
 
 #: src/agency_prefs.py:60 src/cloud_prefs.py:147 src/files_page.py:454
-#: src/map_page.py:589 src/people_page.py:167
+#: src/map_page.py:632 src/people_page.py:167
 msgid "Name"
 msgstr ""
 
@@ -174,9 +174,10 @@ msgid "Add the FTP server your agency or newsroom gave you with +"
 msgstr ""
 
 #: src/agency_prefs.py:208 src/cloud_prefs.py:453 src/cloud_prefs.py:597
-#: src/lock_window.py:123 src/media_page.py:1082 src/paper_edit_window.py:220
-#: src/preferences.py:235 src/preferences.py:349 src/preferences.py:413
-#: src/preferences.py:617 src/preferences.py:688 src/project_dialog.py:59
+#: src/lock_window.py:123 src/media_page.py:1082 src/offline_map_ui.py:210
+#: src/paper_edit_window.py:220 src/preferences.py:235 src/preferences.py:349
+#: src/preferences.py:413 src/preferences.py:617 src/preferences.py:688
+#: src/project_dialog.py:59
 msgid "Remove"
 msgstr ""
 
@@ -184,7 +185,7 @@ msgstr ""
 msgid "Send to an agency"
 msgstr ""
 
-#: src/agency_send.py:46 src/preferences.py:408
+#: src/agency_send.py:46 src/offline_map_ui.py:200 src/preferences.py:408
 msgid "None yet"
 msgstr ""
 
@@ -443,7 +444,7 @@ msgstr ""
 msgid "Food"
 msgstr ""
 
-#: src/budget.py:41 src/map_page.py:563
+#: src/budget.py:41 src/map_page.py:606
 msgid "Lodging"
 msgstr ""
 
@@ -471,8 +472,8 @@ msgstr ""
 msgid "Fees & visas"
 msgstr ""
 
-#: src/budget.py:48 src/budget.py:55 src/documents.py:43 src/map_page.py:565
-#: src/map_page.py:576 src/media.py:560
+#: src/budget.py:48 src/budget.py:55 src/documents.py:43 src/map_page.py:608
+#: src/map_page.py:619 src/media.py:560
 msgid "Other"
 msgstr ""
 
@@ -508,7 +509,7 @@ msgid "Type"
 msgstr ""
 
 #: src/budget.py:177 src/budget.py:354 src/budget_page.py:474
-#: src/map_page.py:596 src/media_page.py:1419
+#: src/map_page.py:639 src/media_page.py:1419
 msgid "Category"
 msgstr ""
 
@@ -526,7 +527,7 @@ msgid "Currency"
 msgstr ""
 
 #: src/budget.py:178 src/budget.py:356 src/budget_page.py:477
-#: src/documents_ui.py:86 src/map_page.py:602 src/people_page.py:170
+#: src/documents_ui.py:86 src/map_page.py:645 src/people_page.py:170
 #: src/window.py:67
 msgid "Notes"
 msgstr ""
@@ -2148,8 +2149,9 @@ msgstr ""
 msgid "Delivering %s"
 msgstr ""
 
-#: src/export_page.py:526 src/transcription_service.py:217
-#: src/transcription_service.py:237 src/transcription_service.py:320
+#: src/export_page.py:526 src/offline_map_ui.py:247
+#: src/transcription_service.py:217 src/transcription_service.py:237
+#: src/transcription_service.py:320
 msgid "Stopped"
 msgstr ""
 
@@ -3016,244 +3018,256 @@ msgstr ""
 msgid "Imported: %(created)d new, %(updated)d updated, %(skipped)d unchanged"
 msgstr ""
 
-#: src/map_page.py:47 src/map_page.py:331
+#: src/map_page.py:49 src/map_page.py:374
 msgid "GPS Tracks"
 msgstr ""
 
-#: src/map_page.py:114
+#: src/map_page.py:116
 msgid "Map tiles are switched off (Preferences › Privacy)"
 msgstr ""
 
-#: src/map_page.py:126
+#: src/map_page.py:128
 msgid "Add a pin"
 msgstr ""
 
-#: src/map_page.py:127
+#: src/map_page.py:129
 msgid "Add a pin, then click on the map"
 msgstr ""
 
-#: src/map_page.py:130
+#: src/map_page.py:132
 msgid "Import a GPS track…"
 msgstr ""
 
-#: src/map_page.py:133
+#: src/map_page.py:135
 msgid "Locate the media…"
 msgstr ""
 
-#: src/map_page.py:134
+#: src/map_page.py:136
 msgid ""
 "Place the photos, videos and sounds recorded without GPS, with the tracks of "
 "the phone, and write their position into the files"
 msgstr ""
 
-#: src/map_page.py:144
+#: src/map_page.py:142
+msgid "Offline map"
+msgstr ""
+
+#: src/map_page.py:143
+msgid "Show the map made on this computer (no network used)"
+msgstr ""
+
+#: src/map_page.py:149
+msgid "Map for offline use…"
+msgstr ""
+
+#: src/map_page.py:160
 msgid "The whole map"
 msgstr ""
 
-#: src/map_page.py:151 src/preferences.py:1091
+#: src/map_page.py:167 src/preferences.py:1091
 msgid "Map"
 msgstr ""
 
-#: src/map_page.py:206
+#: src/map_page.py:249
 #, python-format
 msgid "%d located media that day"
 msgid_plural "%d located media that day"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:208
+#: src/map_page.py:251
 #, python-format
 msgid "%d located media"
 msgid_plural "%d located media"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:210
+#: src/map_page.py:253
 #, python-format
 msgid "%d pin"
 msgid_plural "%d pins"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:212
+#: src/map_page.py:255
 #, python-format
 msgid "%d track"
 msgid_plural "%d tracks"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:314
+#: src/map_page.py:357
 msgid "Pins"
 msgstr ""
 
-#: src/map_page.py:319 src/map_page.py:585
+#: src/map_page.py:362 src/map_page.py:628
 msgid "Pin"
 msgstr ""
 
-#: src/map_page.py:336
+#: src/map_page.py:379
 #, python-format
 msgid "%d point"
 msgid_plural "%d points"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:427
+#: src/map_page.py:470
 msgid "Pin removed"
 msgstr ""
 
-#: src/map_page.py:432
+#: src/map_page.py:475
 msgid "GPS tracks (GPX)"
 msgstr ""
 
-#: src/map_page.py:435
+#: src/map_page.py:478
 msgid "Import a GPS track"
 msgstr ""
 
-#: src/map_page.py:477
+#: src/map_page.py:520
 msgid "This is not a GPS track (GPX)"
 msgstr ""
 
-#: src/map_page.py:492
+#: src/map_page.py:535
 msgid "No point of this track is within the dates of the reportage"
 msgstr ""
 
-#: src/map_page.py:495
+#: src/map_page.py:538
 msgid "Nothing new: this track is already there"
 msgstr ""
 
-#: src/map_page.py:503
+#: src/map_page.py:546
 #, python-format
 msgid "%s – GPS Track.gpx"
 msgstr ""
 
-#: src/map_page.py:504
+#: src/map_page.py:547
 msgid "GPS"
 msgstr ""
 
-#: src/map_page.py:508
+#: src/map_page.py:551
 msgid "The track could not be copied"
 msgstr ""
 
-#: src/map_page.py:517
+#: src/map_page.py:560
 #, python-format
 msgid "%d new point added"
 msgid_plural "%d new points added"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:520
+#: src/map_page.py:563
 #, python-format
 msgid "%d already there"
 msgid_plural "%d already there"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:540
+#: src/map_page.py:583
 #, python-format
 msgid "%d media located and written"
 msgid_plural "%d media located and written"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:552
+#: src/map_page.py:595
 msgid "Important"
 msgstr ""
 
-#: src/map_page.py:553
+#: src/map_page.py:596
 msgid "Danger"
 msgstr ""
 
-#: src/map_page.py:554
+#: src/map_page.py:597
 msgid "To visit"
 msgstr ""
 
-#: src/map_page.py:555
+#: src/map_page.py:598
 msgid "Meeting point"
 msgstr ""
 
-#: src/map_page.py:556
+#: src/map_page.py:599
 msgid "Waypoint"
 msgstr ""
 
-#: src/map_page.py:557
+#: src/map_page.py:600
 msgid "Checkpoint"
 msgstr ""
 
-#: src/map_page.py:558
+#: src/map_page.py:601
 msgid "Administration"
 msgstr ""
 
-#: src/map_page.py:559
+#: src/map_page.py:602
 msgid "Military"
 msgstr ""
 
-#: src/map_page.py:560
+#: src/map_page.py:603
 msgid "Monument"
 msgstr ""
 
-#: src/map_page.py:561
+#: src/map_page.py:604
 msgid "Infrastructure"
 msgstr ""
 
-#: src/map_page.py:564
+#: src/map_page.py:607
 msgid "Restaurant, bar"
 msgstr ""
 
-#: src/map_page.py:585
+#: src/map_page.py:628
 msgid "New pin"
 msgstr ""
 
-#: src/map_page.py:628
+#: src/map_page.py:671
 msgid "Locate the media"
 msgstr ""
 
-#: src/map_page.py:630
+#: src/map_page.py:673
 msgid "Locate"
 msgstr ""
 
-#: src/map_page.py:638
+#: src/map_page.py:681
 msgid "Camera time zone"
 msgstr ""
 
-#: src/map_page.py:639
+#: src/map_page.py:682
 msgid "The time its clock was set to"
 msgstr ""
 
-#: src/map_page.py:644
+#: src/map_page.py:687
 msgid "Camera clock ahead by (minutes)"
 msgstr ""
 
-#: src/map_page.py:645
+#: src/map_page.py:688
 msgid "Negative if it was late"
 msgstr ""
 
-#: src/map_page.py:647
+#: src/map_page.py:690
 msgid "Also media already located"
 msgstr ""
 
-#: src/map_page.py:648
+#: src/map_page.py:691
 msgid "By their own GPS, or before"
 msgstr ""
 
-#: src/map_page.py:650
+#: src/map_page.py:693
 msgid ""
 "Each photo, video and sound is placed where the phone was when it was "
 "recorded (within ten minutes), and its position is written into its file "
 "(XMP), for Lightroom, darktable and the agencies."
 msgstr ""
 
-#: src/map_page.py:678
+#: src/map_page.py:721
 #, python-format
 msgid "%d media will be located"
 msgid_plural "%d media will be located"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:680
+#: src/map_page.py:723
 msgid "Nothing was recorded while the tracks were: check the time zone."
 msgstr ""
 
-#: src/map_page.py:704
+#: src/map_page.py:747 src/offline_map_ui.py:226
 #, python-format
 msgid "Map of %s"
 msgstr ""
@@ -3765,6 +3779,90 @@ msgstr ""
 
 #: src/notes_page.py:320
 msgid "Note deleted"
+msgstr ""
+
+#: src/offline_map_ui.py:49
+msgid "No offline tile here"
+msgstr ""
+
+#: src/offline_map_ui.py:71
+msgid "Map for offline use"
+msgstr ""
+
+#: src/offline_map_ui.py:81
+msgid ""
+"Before leaving: the map of the country of the reportage, downloaded from "
+"Geofabrik (OpenStreetMap) and made on this computer by tilemaker. It is then "
+"shown when there is no network, or when you ask for it."
+msgstr ""
+
+#: src/offline_map_ui.py:86
+msgid "For this reportage"
+msgstr ""
+
+#: src/offline_map_ui.py:87
+msgid "Looking at Geofabrik’s regions…"
+msgstr ""
+
+#: src/offline_map_ui.py:91
+msgid "Another region"
+msgstr ""
+
+#: src/offline_map_ui.py:92
+msgid "Country or region"
+msgstr ""
+
+#: src/offline_map_ui.py:100
+msgid "Maps on this computer"
+msgstr ""
+
+#: src/offline_map_ui.py:112
+msgid ""
+"tilemaker makes the map on this computer: install it first (sudo apt install "
+"tilemaker)."
+msgstr ""
+
+#: src/offline_map_ui.py:144
+msgid "Not reachable"
+msgstr ""
+
+#: src/offline_map_ui.py:152
+msgid "Nothing to suggest"
+msgstr ""
+
+#: src/offline_map_ui.py:153
+msgid ""
+"Add places, pins or a track to the project, or look for the country below"
+msgstr ""
+
+#: src/offline_map_ui.py:176
+msgid "Make it again"
+msgstr ""
+
+#: src/offline_map_ui.py:176
+msgid "Download"
+msgstr ""
+
+#: src/offline_map_ui.py:187
+msgid "Install tilemaker first: sudo apt install tilemaker"
+msgstr ""
+
+#: src/offline_map_ui.py:227
+msgid "Downloading"
+msgstr ""
+
+#: src/offline_map_ui.py:238 src/offline_map_ui.py:244
+msgid "Making the map"
+msgstr ""
+
+#: src/offline_map_ui.py:258
+#, python-format
+msgid "The map could not be made: %s"
+msgstr ""
+
+#: src/offline_map_ui.py:259
+#, python-format
+msgid "Map of %s ready for offline use"
 msgstr ""
 
 #: src/opening.py:42

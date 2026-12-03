@@ -78,6 +78,8 @@ carnet_sources = [
   'media.py',
   'media_page.py',
   'notes_page.py',
+  'offline_map_ui.py',
+  'offline_maps.py',
   'opening.py',
   'paper_edit.py',
   'paper_edit_window.py',

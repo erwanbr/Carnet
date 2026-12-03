@@ -1888,4 +1888,34 @@ ok(_pv.identity(pdir_) is None, 'provenance: a certificate removed')
 from carnet import delivery as _dl3
 nm_ = [d.name for d in _dl3.delivery_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o1', captured_at='2026-12-01T10:00:00'), Path('/x/DSC_1.NEF')), (_Media(None, 1, 'photo', 'b.JPG', 'b.JPG', 1, 'b', uuid='o2', captured_at='2026-12-01T11:00:00'), Path('/x/DSC_2.JPG'))])]
 ok(nm_ == ['01_DSC_1.nef', '02_DSC_2.jpg'] and _ag.agency_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o3'), Path('/x/DSC_1.NEF'))], 'Sahel')[0].name == 'sahel_DSC_1.nef', 'unretouched: a RAW delivered keeps its extension')
+# offline maps: Geofabrik's regions, the reportage's country, the tiles
+from carnet import offline_maps as _om
+idx_ = {'features': [
+    {'properties': {'id': 'africa', 'name': 'Africa', 'urls': {'pbf': 'https://x/africa.pbf'}}, 'geometry': {'type': 'Polygon', 'coordinates': [[[-20, -35], [55, -35], [55, 38], [-20, 38], [-20, -35]]]}},
+    {'properties': {'id': 'niger', 'name': 'Niger', 'parent': 'africa', 'iso3166-1:alpha2': ['NE'], 'urls': {'pbf': 'https://x/niger.pbf'}}, 'geometry': {'type': 'MultiPolygon', 'coordinates': [[[[0, 11], [16, 11], [16, 23.5], [0, 23.5], [0, 11]]]]}},
+    {'properties': {'id': 'burkina-faso', 'name': 'Burkina Faso', 'parent': 'africa', 'iso3166-1:alpha2': ['BF'], 'urls': {'pbf': 'https://x/bf.pbf'}}, 'geometry': {'type': 'Polygon', 'coordinates': [[[-5.5, 9.4], [1.9, 9.4], [1.9, 15.1], [-5.5, 15.1], [-5.5, 9.4]]]}},
+    {'properties': {'id': 'nowhere', 'name': 'No pbf', 'urls': {}}}]}
+ex_ = _om.parse_index(idx_)
+ok([e.id for e in ex_] == ['africa', 'niger', 'burkina-faso'] and ex_[1].countries == ['NE'] and ex_[1].contains(2.1, 13.5) and not ex_[1].contains(-3, 12), 'offline maps: Geofabrik\'s regions and their outlines')
+ok([e.id for e in _om.suggest(ex_, [(2.11, 13.51), (8.0, 17.0), (-1.5, 12.4)])] == ['niger', 'burkina-faso'], 'offline maps: the smallest regions holding the pins and tracks')
+ok([e.id for e in _om.suggest(ex_, [], {'NE'})] == ['niger'] and _om.suggest(ex_, [(100, 0)]) == [], 'offline maps: else the countries of the places')
+md_ = Path(tempfile.mkdtemp())
+mb_ = md_ / 'maps' / 'niger.mbtiles'; mb_.parent.mkdir()
+_c = sqlite3.connect(mb_); _c.execute('CREATE TABLE tiles (zoom_level INT, tile_column INT, tile_row INT, tile_data BLOB)'); _c.execute('CREATE TABLE metadata (name TEXT, value TEXT)')
+import gzip as _gz
+_c.execute('INSERT INTO tiles VALUES (6, 32, ?, ?)', ((1 << 6) - 1 - 30, _gz.compress(b'mvt-bytes'))); _c.execute("INSERT INTO metadata VALUES ('bounds', '0,11,16,23.5'), ('name', 'Niger')"); _c.commit(); _c.close()
+tl_ = _om.Tiles(mb_)
+ok(tl_.tile(6, 32, 30) == b'mvt-bytes' and tl_.tile(6, 32, 31) is None and tl_.bounds() == (0.0, 11.0, 16.0, 23.5) and _om.installed(md_) == [mb_], 'offline maps: tiles read (TMS rows, unzipped)')
+ok(json.loads(_om.style())['sources']['carnet']['tiles'] and any(l['source-layer'] == 'roads' for l in json.loads(_om.style())['layers'] if 'source-layer' in l), 'offline maps: a style of Carnet\'s schema')
+src_pbf = md_ / 'niger.osm.pbf'; src_pbf.write_bytes(b'osm data')
+got_pbf = _om.download(_om.Extract('niger', 'Niger', url=src_pbf.as_uri()), md_ / 'maps' / 'source' / 'niger.osm.pbf')
+ok(got_pbf.read_bytes() == b'osm data' and not list((md_ / 'maps' / 'source').glob('.*')), 'offline maps: the region\'s data downloaded whole')
+fake_t = md_ / 'fake-tilemaker'
+fake_t.write_text('#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in --output) shift; out="$1";; --process) shift; cp "$1" "$(dirname "$0")/p.lua";; esac; shift; done\nprintf tiles > "$out"\n'); fake_t.chmod(0o755)
+os.environ['CARNET_TILEMAKER'] = str(fake_t)
+try:
+    built_ = _om.build(got_pbf, _om.map_file(md_, 'Burkina Faso'), 'Burkina Faso')
+    ok(built_.name == 'burkina-faso.mbtiles' and built_.read_bytes() == b'tiles' and 'node_function' in (md_ / 'p.lua').read_text(), 'offline maps: tilemaker run with Carnet\'s schema')
+finally:
+    del os.environ['CARNET_TILEMAKER']
 print('ALL OK')

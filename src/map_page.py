@@ -29,13 +29,15 @@ import gi
 gi.require_version('Shumate', '1.0')
 gi.require_version('Graphene', '1.0')
 
-from gi.repository import (Adw, Gdk, GLib, Graphene, Gtk,  # noqa: E402
-                           Pango, Shumate)
+from gi.repository import (Adw, Gdk, Gio, GLib, Graphene,  # noqa: E402
+                           Gtk, Pango, Shumate)
 
-from . import geo  # noqa: E402
+from . import geo, offline_maps  # noqa: E402
 from .dates import format_date  # noqa: E402
 from .db import Pin  # noqa: E402
 from .files_store import add_file  # noqa: E402
+from .offline_map_ui import OfflineMapDialog  # noqa: E402
+from .offline_map_ui import renderer as offline_renderer  # noqa: E402
 from .widgets import (RecordDialog, clear_box, heading,  # noqa: E402
                       plain_row, section_separators, sectioned_model)
 
@@ -135,6 +137,20 @@ class MapPage(Gtk.Box):
               'with the tracks of the phone, and write their position into '
               'the files'))
         self.locate.connect('clicked', lambda _b: self._locate_dialog())
+        # The map of the country, made on this computer, without network.
+        self.offline_toggle = button(
+            'airplane-mode-symbolic', _('Offline map'),
+            _('Show the map made on this computer (no network used)'),
+            True)
+        self.offline_toggle.set_active(
+            self.db.get_setting('map_offline') == '1')
+        self.offline_toggle.connect('toggled', self._on_offline_toggled)
+        offline_map = button('folder-download-symbolic',
+                             _('Map for offline use…'))
+        offline_map.connect('clicked', lambda _b: OfflineMapDialog(
+            self).present(self.get_root()))
+        self._offline_renderer = None
+        self._offline_files: list = []
         self.summary = Gtk.Label(xalign=0, wrap=True,
                                  css_classes=['dim-label', 'caption'])
         self.lists = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
@@ -154,7 +170,8 @@ class MapPage(Gtk.Box):
             self.summary.set_ellipsize(Pango.EllipsizeMode.END)
             titles.append(self.summary)
             bar.append(titles)
-            for widget in (self.add_pin, import_track, self.locate, expand):
+            for widget in (self.add_pin, import_track, self.locate,
+                           self.offline_toggle, offline_map, expand):
                 bar.append(widget)
             self.map.set_size_request(-1, 280)
             self.map.set_vexpand(True)
@@ -165,7 +182,8 @@ class MapPage(Gtk.Box):
             self.refresh()
             return
         buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        for widget in (self.add_pin, import_track, self.locate):
+        for widget in (self.add_pin, import_track, self.locate,
+                       self.offline_toggle, offline_map):
             buttons.append(widget)
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
                        margin_top=18, margin_bottom=18, margin_start=18,
@@ -195,10 +213,35 @@ class MapPage(Gtk.Box):
 
     # -- content --------------------------------------------------------
 
+    def _on_offline_toggled(self, button) -> None:
+        self.db.set_setting('map_offline',
+                            '1' if button.get_active() else '0')
+        self.refresh()
+
+    def _offline(self):
+        """The renderer of the maps made on this computer, if any."""
+        data_dir = self.window.get_application().transcriber.data_dir
+        files = offline_maps.installed(data_dir)
+        if files != self._offline_files:
+            self._offline_files = files
+            self._offline_renderer = offline_renderer(data_dir)
+        return self._offline_renderer
+
     def refresh(self) -> None:
-        online = self.db.get_setting('map_tiles', '1') == '1'
-        self.map.set_map_source(self._source if online else None)
-        self.offline.set_revealed(not online)
+        # Online tiles when allowed and reachable, unless the offline map
+        # is asked for; the offline map when there is one, else nothing.
+        allowed = self.db.get_setting('map_tiles', '1') == '1'
+        reachable = Gio.NetworkMonitor.get_default() \
+            .get_network_available()
+        offline = self._offline()
+        self.offline_toggle.set_visible(offline is not None)
+        wanted = offline is not None and (
+            self.offline_toggle.get_active() or not allowed
+            or not reachable)
+        source = offline if wanted else (self._source if allowed else None)
+        if source is not self.map.get_map_source():
+            self.map.set_map_source(source)
+        self.offline.set_revealed(source is None)
         self._fill_photos()
         self._fill_pins()
         self._fill_tracks()
