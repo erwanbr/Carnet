@@ -313,13 +313,18 @@ class ExportCard(Gtk.Box):
             self.card_rows[key].set_sensitive(bool(ready))
         folder = self._folder()
         if not chosen:
-            text = _('No photo chosen yet (light table)')
+            text = _('No photo of the reportage chosen yet (light '
+                     'table)')
         elif folder is None:
-            text = ngettext('%d photo chosen · no folder of developed '
-                            'photos', '%d photos chosen · no folder of '
-                            'developed photos', len(chosen)) % len(chosen)
+            text = ngettext('%d photo chosen in the reportage · no folder '
+                            'of developed photos', '%d photos chosen in the '
+                            'reportage · no folder of developed photos',
+                            len(chosen)) % len(chosen)
         else:
-            text = _('%(ready)d of %(chosen)d developed') % {
+            text = ngettext('%(chosen)d photo chosen in the reportage, '
+                            '%(ready)d developed',
+                            '%(chosen)d photos chosen in the reportage, '
+                            '%(ready)d developed', len(chosen)) % {
                 'ready': len(ready), 'chosen': len(chosen)}
         self.card_rows['deliver'].set_subtitle(text)
 

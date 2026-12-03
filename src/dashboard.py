@@ -156,20 +156,6 @@ class DashboardPage(Gtk.ScrolledWindow):
                 wrap.append(chip)
             body.append(wrap)
 
-        # How many people, not who: a project may have dozens.
-        count = len(self.db.project_people(project.id))
-        if count:
-            people = Gtk.Button(
-                css_classes=['flat'], halign=Gtk.Align.START,
-                tooltip_text=_('People'),
-                child=Adw.ButtonContent(
-                    icon_name='system-users-symbolic',
-                    label=ngettext('%d person', '%d people', count)
-                    % count))
-            people.connect('clicked', lambda _b: self.window.stack.
-                           set_visible_child_name('people'))
-            body.append(people)
-
         edit = Gtk.Button(label=_('Edit Project…'), halign=Gtk.Align.START,
                           action_name='win.edit-project',
                           margin_top=4)
@@ -198,6 +184,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         self._build_day_panel(day, [i for i in self._items if i.day == iso])
         self._build_todo(iso)
         self._build_coming(iso)
+        self.map.set_day(iso)           # the media of that day
 
     def _build_day_panel(self, day: date, items: list[AgendaItem]) -> None:
         panel = self.day_panel

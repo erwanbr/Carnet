@@ -117,3 +117,17 @@ def default_day(start_iso: str | None, end_iso: str | None,
     if start is None or start <= today <= (end or today):
         return today
     return start
+
+
+def day_label(day: str | None, start_iso: str | None,
+              end_iso: str | None) -> str:
+    """'Day 3 · 2 Dec' within the reportage, '2 Dec' outside, 'No Date'."""
+    if not day:
+        return _('No Date')
+    when = date.fromisoformat(day)
+    label = format_date(when, with_year=when.year != date.today().year)
+    number = day_number(day, start_iso)
+    if number is not None and (not end_iso or day <= end_iso):
+        label = _('Day %(number)d · %(date)s') % {
+            'number': number, 'date': label}
+    return label

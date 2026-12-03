@@ -15,7 +15,6 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
-from .richtext import MARKDOWN, to_plain
 from .activity import ActivityButton
 from .backup import BackupError, export_backup, import_backup
 from .border import choose_vault
@@ -28,8 +27,8 @@ from .search import Searchable, parse_query, term_for
 from .searchfield import SearchField
 from .widgets import status_badge
 
-MIN_TILE = 160
-MAX_TILE = 400
+MIN_TILE = 320
+MAX_TILE = 800
 DEFAULT_TILE = MIN_TILE
 COVER_RATIO = 0.55            # cover height relative to the tile width
 TEXT_WIDTH_CHARS = 20         # keeps wrapped labels from widening tiles
@@ -85,8 +84,8 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         self._tokens: list[tuple[str, str]] = []
 
         settings = self.get_application().settings
-        self._tile_size = (settings.get_int('tile-size')
-                           if settings else DEFAULT_TILE)
+        self._tile_size = max(MIN_TILE, min(MAX_TILE, (
+            settings.get_int('tile-size') if settings else DEFAULT_TILE)))
         self._list_mode = (settings.get_boolean('list-view')
                            if settings else False)
 
@@ -321,10 +320,6 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         if side.get_first_child() is not None:
             title_line.append(side)
         body.append(title_line)
-        summary = to_plain(project.summary, MARKDOWN).strip()
-        if summary:
-            body.append(self._label(summary,
-                                    ['caption', 'dim-label'], lines=2))
         if project.places:
             places = self._places_box(project)
             places.set_margin_top(8)
@@ -362,9 +357,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
                        hexpand=True, valign=Gtk.Align.CENTER)
         text.append(title_line)
         period = format_period(project.start_date, project.end_date)
-        subtitle = ' · '.join(
-            t for t in (period, to_plain(project.summary,
-                                         MARKDOWN).strip()) if t)
+        subtitle = period
         if subtitle:
             text.append(Gtk.Label(
                 label=subtitle, xalign=0, ellipsize=Pango.EllipsizeMode.END,

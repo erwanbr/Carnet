@@ -2,8 +2,8 @@
 <schemalist gettext-domain="carnet">
   <schema id="io.github.erwanbr.Carnet" path="/io/github/erwanbr/Carnet/">
     <key name="tile-size" type="i">
-      <range min="160" max="400"/>
-      <default>160</default>
+      <range min="320" max="800"/>
+      <default>320</default>
       <summary>Tile size</summary>
       <description>Width in pixels of the project tiles in the project manager.</description>
     </key>

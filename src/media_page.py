@@ -25,7 +25,7 @@ from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from .calendar_view import MonthCalendar
-from .dates import day_number, format_date, format_day
+from .dates import day_label, day_number, format_date, format_day
 from .db import AUDIO, LABELS, PHOTO, VIDEO, Media
 from .import_dialog import ImportDialog, ProgressDialog
 from .importer import removable_sources
@@ -341,17 +341,7 @@ class MediaPage(Gtk.Stack):
                                        len(self._items)))
         project = self.project
         for day in sorted(counts):
-            if not day:
-                label = _('No Date')
-            else:
-                when = date.fromisoformat(day)
-                label = format_date(when, with_year=when.year
-                                    != date.today().year)
-                number = day_number(day, project.start_date)
-                if number is not None and (not project.end_date
-                                           or day <= project.end_date):
-                    label = _('Day %(number)d · %(date)s') % {
-                        'number': number, 'date': label}
+            label = day_label(day, project.start_date, project.end_date)
             self.days.append(self._day_row(day, label, counts[day]))
         self.calendar.set_period(
             date.fromisoformat(project.start_date)
@@ -783,12 +773,11 @@ class MediaPage(Gtk.Stack):
 
     def open_light_table(self) -> None:
         """The light table, with the RAW photos shown (see table_items)."""
-        model = self.selection.get_model()
-        items = [model.get_item(i) for i in range(model.get_n_items())]
-        if not table_items(items):
+        # The whole reportage, opened on the day shown here.
+        if not table_items(self._items):
             self.window.toast(_('No photos to edit here'))
             return
-        LightTable(self, items).present()
+        LightTable(self, self._items, self._day).present()
 
     # -- metadata in the files --------------------------------------------
 
@@ -929,6 +918,8 @@ class MediaPanel(Gtk.ScrolledWindow):
 
     def refresh_if_showing(self, items: list[MediaItem]) -> None:
         """Items changed elsewhere (the light table): show them again."""
+        if getattr(self, '_saving_here', False):
+            return
         if not self._save_source and any(i in self._items for i in items):
             self._loading = True
             self.show(self._items)
@@ -1112,6 +1103,10 @@ class MediaPanel(Gtk.ScrolledWindow):
                                     else _('Add people'),
                                     sorted(page.people_names().values(),
                                            key=fold))
+        # Leaving People saves the name being typed (see _save_single).
+        leave = Gtk.EventControllerFocus()
+        leave.connect('leave', lambda _c: self._on_changed())
+        self.people.add_controller(leave)
         # The kinds of shots of photos, videos or sounds; for a selection
         # mixing them, all of those.
         self._category_keys = categories_for(
@@ -1184,18 +1179,44 @@ class MediaPanel(Gtk.ScrolledWindow):
         media.caption = self.caption.get_text().strip()
         media.place = self._place_text()
         media.tags = _split(self.tags.get_text())
-        media.people = self.page.person_ids(_split(self.people.get_text()))
+        media.people = self.page.person_ids(self._finished_people())
         media.category = self._category() or ''
         media.rating = self._rating
         index = self.label_row.get_selected()
         media.label = LABELS[index - 1] if index > 0 else ''
-        self.page.save([item])
+        # Saved here: the panel stays as it is (rebuilding it would close
+        # the suggestions being chosen).
+        self._saving_here = True
+        try:
+            self.page.save([item])
+        finally:
+            self._saving_here = False
         return GLib.SOURCE_REMOVE
 
+    def _finished_people(self) -> list[str]:
+        """The names of People, but the one still being typed: a pause
+        while typing "Amad" must not make a person of it."""
+        text = self.people.get_text()
+        names = _split(text)
+        typing = not getattr(self, '_flushing', False) and (
+            self.people.get_focus_child() is not None
+            or self.people.has_focus())
+        if typing and names and not text.rstrip().endswith(','):
+            known = {fold(n) for n in self.page.people_names().values()}
+            if fold(names[-1]) not in known:
+                names = names[:-1]
+        return names
+
     def flush(self) -> None:
+        """Save now, whatever is being typed (another media is shown,
+        the window closes…)."""
         if self._save_source:
             GLib.source_remove(self._save_source)
-            self._save_single()
+            self._flushing = True
+            try:
+                self._save_single()
+            finally:
+                self._flushing = False
 
     def _apply_many(self) -> None:
         tags = _split(self.tags.get_text())

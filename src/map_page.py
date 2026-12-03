@@ -90,6 +90,7 @@ class MapPage(Gtk.Box):
                          else Gtk.Orientation.HORIZONTAL, **kwargs)
         self.window = window
         self.compact = compact
+        self.day: str | None = None     # only the media of that day
         self._adding = False
         self._fitted = False
         self._tracks: list[tuple[object, geo.Track]] = []
@@ -200,12 +201,15 @@ class MapPage(Gtk.Box):
         self._fill_pins()
         self._fill_tracks()
         located = len(self._photo_items)
-        self.summary.set_label(
-            ngettext('%d located media', '%d located media', located)
-            % located + ' · ' + ngettext('%d pin', '%d pins',
-                                         len(self._pins)) % len(self._pins)
-            + ' · ' + ngettext('%d track', '%d tracks', len(self._tracks))
-            % len(self._tracks))
+        media = (ngettext('%d located media that day',
+                          '%d located media that day', located)
+                 if self.day else ngettext('%d located media',
+                                           '%d located media', located))
+        pins = ngettext('%d pin', '%d pins', len(self._pins)) \
+            % len(self._pins)
+        tracks = ngettext('%d track', '%d tracks', len(self._tracks)) \
+            % len(self._tracks)
+        self.summary.set_label(f'{media % located} · {pins} · {tracks}')
         self.locate.set_sensitive(bool(self._tracks))
         self._fill_lists()
 
@@ -215,7 +219,8 @@ class MapPage(Gtk.Box):
         self._photo_items = [
             item for item in self.window.media._items
             if item.media.latitude is not None
-            and item.media.longitude is not None]
+            and item.media.longitude is not None
+            and (self.day is None or item.media.day == self.day)]
         for item in self._photo_items:
             picture = SquareThumb(44, item.texture)
             frame = Gtk.Box(css_classes=['map-photo'],
@@ -270,6 +275,11 @@ class MapPage(Gtk.Box):
                 track = geo.read_gpx(path)
             except ValueError:
                 continue
+            if self.day is not None:     # the part of that day
+                track = geo.Track(track.name, [
+                    point for point in track.points
+                    if point[0].astimezone().date().isoformat()
+                    == self.day], track.waypoints)
             if not track.points:
                 continue
             colour = Gdk.RGBA()
@@ -283,6 +293,17 @@ class MapPage(Gtk.Box):
             self.map.insert_overlay_layer_behind(layer, self.photo_layer)
             self._path_layers.append(layer)
             self._tracks.append((stored, track))
+
+    def set_day(self, day: str | None) -> None:
+        """Show only the media (and track) of a day, and go there."""
+        if day == self.day:
+            return
+        self.day = day
+        self.refresh()
+        if self.get_mapped():
+            self._fit(self._coordinates())
+        else:
+            self._fitted = False
 
     def _fill_lists(self) -> None:
         clear_box(self.lists)

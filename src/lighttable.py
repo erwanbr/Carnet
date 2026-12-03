@@ -30,10 +30,15 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 from . import exif, images
 from .db import LABELS, PHOTO, REJECTED
+from .dates import day_label
 from .media import is_raw
 
 LOUPE_SIDE = 2560
-SIZES = (180, 220, 270, 330, 400)
+# Print widths; the last step fills the window (one print at a time).
+SIZES = (180, 220, 270, 330, 400, 520, 680, 900)
+FILL = len(SIZES)
+SHARP_FROM = 520        # beyond, the RAW's own JPEG replaces the thumbnail
+SHARP_SIDE = 1800
 KEY_LABELS = {Gdk.KEY_6: 'red', Gdk.KEY_7: 'yellow', Gdk.KEY_8: 'green',
               Gdk.KEY_9: 'blue', Gdk.KEY_v: 'purple', Gdk.KEY_V: 'purple'}
 KEY_RATINGS = {getattr(Gdk, f'KEY_{n}'): n for n in range(6)}
@@ -41,11 +46,18 @@ KEY_RATINGS.update({getattr(Gdk, f'KEY_KP_{n}'): n for n in range(6)})
 
 
 def table_items(items: list) -> list:
-    """What goes on the table: the RAW photos (the photos, on a day shot
-    in JPEG only); never videos nor sounds."""
-    photos = [i for i in items if i.media.kind == PHOTO]
-    raws = [i for i in photos if is_raw(i.media.rel_path)]
-    return raws or photos
+    """What goes on the table: the RAW photos of each day (all its photos
+    on a day shot in JPEG only); never videos nor sounds."""
+    by_day: dict = {}
+    for item in items:
+        if item.media.kind == PHOTO:
+            by_day.setdefault(item.media.day, []).append(item)
+    found = []
+    for day in sorted(by_day, key=lambda d: d or '~'):
+        photos = by_day[day]
+        raws = [i for i in photos if is_raw(i.media.rel_path)]
+        found += raws or photos
+    return found
 
 
 def label_name(label: str) -> str:
@@ -62,7 +74,7 @@ def stars_text(rating: int) -> str:
 class LightTable(Adw.Window):
     """The prints of the media page's current selection of media."""
 
-    def __init__(self, page, items: list):
+    def __init__(self, page, items: list, day: str | None = None):
         super().__init__(title=_('Light Table'), default_width=1400,
                          default_height=900, transient_for=page.window,
                          application=page.window.get_application(),
@@ -77,9 +89,10 @@ class LightTable(Adw.Window):
         self._hide_rejected = False
         self._loupe_item = None
 
+        self._prints = table_items(items)
+        self._sharp: dict[str, Gdk.Texture] = {}
+        self._loading_sharp: set[str] = set()
         self.store = Gio.ListStore()
-        for item in table_items(items):
-            self.store.append(item)
         self.filter = Gtk.CustomFilter.new(self._matches)
         filtered = Gtk.FilterListModel(model=self.store, filter=self.filter)
         filtered.connect('items-changed', lambda *_a: self._update_title())
@@ -112,6 +125,18 @@ class LightTable(Adw.Window):
         header = Adw.HeaderBar(css_classes=['lighttable-header'])
         self.window_title = Adw.WindowTitle(title=_('Light Table'))
         header.set_title_widget(self.window_title)
+        # The whole reportage, or one of its days.
+        project = page.project
+        self._days = sorted({i.media.day for i in self._prints},
+                            key=lambda d: d or '~')
+        self.day_menu = Gtk.DropDown.new_from_strings(
+            [_('Whole Reportage')] + [
+                day_label(d, project.start_date, project.end_date)
+                for d in self._days])
+        self.day_menu.set_tooltip_text(_('Day (Page Up, Page Down)'))
+        self.day_menu.connect('notify::selected',
+                              lambda *_a: self._show_day())
+        header.pack_start(self.day_menu)
         stars = Adw.ToggleGroup()
         for name, label in (('0', _('All')), ('1', '★ 1+'), ('3', '★ 3+'),
                             ('5', '★ 5')):
@@ -142,7 +167,9 @@ class LightTable(Adw.Window):
                 label=_('1–5 stars · 0 none · X reject\n'
                         '6 red · 7 yellow · 8 green · 9 blue · V purple\n'
                         'Space loupe · ← → in the loupe · F full screen\n'
-                        '+ − print size · Esc leave'),
+                        '+ − print size, up to one filling the screen\n'
+                        'Page Up, Page Down: the previous, next day\n'
+                        'Esc leave'),
                 margin_top=12, margin_bottom=12, margin_start=12,
                 margin_end=12)))
         for widget in (fullscreen, bigger, smaller, help_button):
@@ -156,6 +183,19 @@ class LightTable(Adw.Window):
             propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect('key-pressed', self._on_key)
         self.add_controller(keys)
+        self.day_menu.set_selected(self._days.index(day) + 1
+                                   if day in self._days else 0)
+        self._show_day()
+        self.connect('notify::default-width', lambda *_a: self._redraw())
+        self.connect('notify::fullscreened', lambda *_a: self._redraw())
+
+    def _show_day(self) -> None:
+        index = self.day_menu.get_selected()
+        day = self._days[index - 1] if index > 0 else None
+        self.store.remove_all()
+        for item in self._prints:
+            if index == 0 or item.media.day == day:
+                self.store.append(item)
         self._update_title()
         if self.selection.get_n_items():
             self.selection.select_item(0, True)
@@ -257,9 +297,14 @@ class LightTable(Adw.Window):
             return
         media = item.media
         picture, sticker, cross, kind, paper, number, stars = cell.parts
-        size = SIZES[self._size_index]
+        size = self._print_size()
         paper.set_size_request(size, round(size * 0.72))
-        picture.set_paintable(item.texture)
+        picture.set_paintable(self._sharp.get(item.media.uuid)
+                              if size >= SHARP_FROM and
+                              item.media.uuid in self._sharp
+                              else item.texture)
+        if size >= SHARP_FROM:
+            self._load_sharp(item)
         sticker.set_css_classes(['sticker', media.label] if media.label
                                 else ['sticker'])
         sticker.set_visible(bool(media.label))
@@ -274,11 +319,63 @@ class LightTable(Adw.Window):
                         stars_text(media.rating) if media.rating > 0
                         else _('Rejected'))
 
+    def _print_size(self) -> int:
+        """The width of a print; the last step fills the view."""
+        if self._size_index < FILL:
+            return SIZES[self._size_index]
+        width = self.get_width() or 1400
+        height = self.get_height() or 900
+        return max(SIZES[-1], min(width - 90, int((height - 170) / 0.72)))
+
     def _zoom(self, step: int) -> None:
-        self._size_index = max(0, min(len(SIZES) - 1,
-                                      self._size_index + step))
+        self._size_index = max(0, min(FILL, self._size_index + step))
+        self._redraw()
+        position = self._first_selected()
+        if position is not None:        # keep the chosen print in view
+            self.grid.scroll_to(position, Gtk.ListScrollFlags.NONE, None)
+
+    def _first_selected(self) -> int | None:
+        bitset = self.selection.get_selection()
+        return bitset.get_nth(0) if bitset.get_size() else None
+
+    def _redraw(self) -> None:
         for cell in list(self._cells):
             self._draw(cell)
+
+    def _load_sharp(self, item) -> None:
+        """For big prints, the picture at a size fit for them."""
+        uuid = item.media.uuid
+        path = item.path
+        if uuid in self._sharp or uuid in self._loading_sharp or \
+                path is None or not path.exists():
+            return
+        self._loading_sharp.add(uuid)
+
+        def work() -> None:
+            try:
+                if is_raw(path.name):
+                    preview = exif.raw_preview(path)
+                    pixbuf = images.load_scaled_bytes(
+                        preview, SHARP_SIDE, exif.orientation(path)) \
+                        if preview else None
+                else:
+                    pixbuf = images.load_scaled(str(path), SHARP_SIDE)
+            except (GLib.Error, OSError, ValueError):
+                pixbuf = None
+            GLib.idle_add(self._sharp_loaded, uuid, pixbuf)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _sharp_loaded(self, uuid: str, pixbuf) -> bool:
+        self._loading_sharp.discard(uuid)
+        if pixbuf is not None:
+            if len(self._sharp) > 40:           # keep memory in check
+                self._sharp.pop(next(iter(self._sharp)))
+            self._sharp[uuid] = Gdk.Texture.new_for_pixbuf(pixbuf)
+            for cell in list(self._cells):
+                if cell.item is not None and cell.item.media.uuid == uuid:
+                    self._draw(cell)
+        return GLib.SOURCE_REMOVE
 
     def _toggle_fullscreen(self) -> None:
         if self.is_fullscreen():
@@ -349,6 +446,11 @@ class LightTable(Adw.Window):
             self._zoom(1)
         elif keyval in (Gdk.KEY_minus, Gdk.KEY_KP_Subtract):
             self._zoom(-1)
+        elif keyval in (Gdk.KEY_Page_Up, Gdk.KEY_Page_Down):
+            step = -1 if keyval == Gdk.KEY_Page_Up else 1
+            count = len(self._days) + 1         # with the whole reportage
+            self.day_menu.set_selected(
+                (self.day_menu.get_selected() + step) % count)
         elif self._loupe_item is not None and keyval in (Gdk.KEY_Left,
                                                          Gdk.KEY_Right):
             self._step_loupe(-1 if keyval == Gdk.KEY_Left else 1)
