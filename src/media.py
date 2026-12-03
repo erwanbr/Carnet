@@ -771,3 +771,35 @@ def waveform_peaks(samples, columns: int) -> list[float]:
         peaks.append(max(max(chunk), -min(chunk)))
     loudest = max(peaks) or 1
     return [peak / loudest for peak in peaks]
+
+
+# -- caption shortcuts ------------------------------------------------------
+
+CODE = re.compile(r'=([\w\-]+)=')
+
+
+def caption_codes(db) -> dict[str, str]:
+    """The shortcuts of this computer: 'pm' -> 'Prime Minister'
+    (Preferences › Metadata), typed =pm= in a caption."""
+    import json
+    try:
+        data = json.loads(db.get_setting('caption_codes', '{}'))
+    except ValueError:
+        return {}
+    return {str(k).casefold(): str(v) for k, v in data.items()} \
+        if isinstance(data, dict) else {}
+
+
+def set_caption_codes(db, codes: dict[str, str]) -> None:
+    import json
+    db.set_setting('caption_codes', json.dumps(
+        {k.casefold(): v for k, v in codes.items() if k and v},
+        ensure_ascii=False, sort_keys=True))
+
+
+def expand_codes(text: str, codes: dict[str, str]) -> str:
+    """=pm= becomes 'Prime Minister'; an unknown code stays as typed."""
+    if '=' not in text or not codes:
+        return text
+    return CODE.sub(lambda m: codes.get(m.group(1).casefold(), m.group(0)),
+                    text)

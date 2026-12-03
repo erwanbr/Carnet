@@ -24,6 +24,7 @@ from . import transcription, translation
 from .transcript_window import language_name
 from .db import AUDIO, PHOTO, VIDEO
 from .media import (TemplateError, author_name, base_directory,
+                    caption_codes, set_caption_codes,
                     check_template, default_kind_root, project_slug,
                     template_default)
 from .lock_window import DELAYS, PasswordDialog
@@ -191,7 +192,85 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self.db.set_setting('sidecar_style', styles[r.get_selected()])))
         files.add(style_row)
         page.add(files)
+        page.add(self._captions_group())
         return page
+
+    def _captions_group(self) -> Adw.PreferencesGroup:
+        """How delivered photos are captioned, and caption shortcuts."""
+        group = Adw.PreferencesGroup(
+            title=_('Captions'),
+            description=_('Fields: {caption} {place} {city} {country} '
+                          '{date} {people} {author} {agency} {credit} '
+                          '{title}; in capitals ({CITY}) for capitals. '
+                          'Shortcuts are typed between = signs: =pm=.'))
+        template = Adw.EntryRow(title=_('Caption of the delivered photos'),
+                                show_apply_button=True)
+        template.set_text(self.db.get_setting('caption_template'))
+        template.set_tooltip_text(_('For example: {CITY}, {country} — '
+                                    '{date}: {caption} ({credit})'))
+        template.connect('apply', lambda r: self.db.set_setting(
+            'caption_template', r.get_text().strip()))
+        group.add(template)
+        self.codes_row = Adw.ExpanderRow(title=_('Shortcuts'))
+        add = Gtk.Button(icon_name='list-add-symbolic',
+                         tooltip_text=_('Add a shortcut'),
+                         valign=Gtk.Align.CENTER, css_classes=['flat'])
+        add.connect('clicked', lambda _b: self._add_code())
+        self.codes_row.add_suffix(add)
+        group.add(self.codes_row)
+        self._code_rows: list[Gtk.Widget] = []
+        self._show_codes()
+        return group
+
+    def _show_codes(self) -> None:
+        for row in self._code_rows:
+            self.codes_row.remove(row)
+        self._code_rows = []
+        codes = caption_codes(self.db)
+        self.codes_row.set_subtitle(
+            ngettext('%d shortcut', '%d shortcuts', len(codes))
+            % len(codes) if codes else _('None yet'))
+        for code, text in sorted(codes.items()):
+            row = Adw.ActionRow(title=f'={code}=', subtitle=text,
+                                use_markup=False)
+            remove = Gtk.Button(icon_name='user-trash-symbolic',
+                                tooltip_text=_('Remove'),
+                                valign=Gtk.Align.CENTER,
+                                css_classes=['flat'])
+            remove.connect('clicked',
+                           lambda _b, c=code: self._set_code(c, ''))
+            row.add_suffix(remove)
+            self.codes_row.add_row(row)
+            self._code_rows.append(row)
+
+    def _set_code(self, code: str, text: str) -> None:
+        codes = caption_codes(self.db)
+        codes.pop(code, None)
+        if code and text:
+            codes[code] = text
+        set_caption_codes(self.db, codes)
+        self._show_codes()
+
+    def _add_code(self) -> None:
+        dialog = Adw.AlertDialog(heading=_('Add a shortcut'))
+        box = Adw.PreferencesGroup()
+        code = Adw.EntryRow(title=_('Code (pm)'))
+        text = Adw.EntryRow(title=_('Becomes (Prime Minister)'))
+        box.add(code)
+        box.add(text)
+        dialog.set_extra_child(box)
+        dialog.add_response('cancel', _('Cancel'))
+        dialog.add_response('add', _('Add'))
+        dialog.set_response_appearance('add',
+                                       Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('add')
+
+        def answered(_dialog, response: str) -> None:
+            key = code.get_text().strip().strip('=').casefold()
+            if response == 'add' and key and text.get_text().strip():
+                self._set_code(key, text.get_text().strip())
+        dialog.connect('response', answered)
+        dialog.present(self)
 
     def _transcription_page(self) -> Adw.PreferencesPage:
         page = Adw.PreferencesPage(

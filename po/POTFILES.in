@@ -4,6 +4,8 @@ data/io.github.erwanbr.Carnet.desktop.in
 data/io.github.erwanbr.Carnet.gschema.xml
 data/io.github.erwanbr.Carnet.metainfo.xml.in
 src/activity.py
+src/agency_prefs.py
+src/agency_send.py
 src/application.py
 src/border.py
 src/budget.py

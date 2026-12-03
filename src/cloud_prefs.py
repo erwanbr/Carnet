@@ -30,6 +30,7 @@ from uuid import uuid4
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import cloud, cloud_sync
+from .agency_prefs import AgenciesGroup
 from .cloud import MINIMUM_PASSPHRASE, CloudError, Destination
 from .cloud_service import (LIMITS, forget_passphrase, lookup_passphrase,
                             store_passphrase)
@@ -321,6 +322,7 @@ class CloudPrefs:
             self.app, self._added).present(self.dialog))
         self.servers.set_header_suffix(add)
         page.add(self.servers)
+        page.add(AgenciesGroup(self.dialog))
         page.add(self._sync_group())
         page.add(self._options_group())
         self.show()

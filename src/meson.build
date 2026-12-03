@@ -29,6 +29,9 @@ configure_file(
 carnet_sources = [
   '__init__.py',
   'activity.py',
+  'agency.py',
+  'agency_prefs.py',
+  'agency_send.py',
   'application.py',
   'backup.py',
   'border.py',

@@ -34,8 +34,9 @@ from pathlib import Path
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import delivery
+from .agency_send import SendDialog
 from .backup import export_backup
-from .dates import format_month
+from .dates import format_date, format_month
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
 from .media import author_name, developed_folder
@@ -94,6 +95,9 @@ class ExportCard(Gtk.Box):
         for key, icon, title, action in (
                 ('deliver', 'document-send-symbolic',
                  _('Deliver the photos…'), self._deliver),
+                ('agency', 'network-transmit-symbolic',
+                 _('Send to an agency…'),
+                 lambda: SendDialog(self).present(self.window)),
                 ('pitch', 'x-office-document-symbolic',
                  _('Offer to an editor…'),
                  lambda: PitchDialog(self).present(self.window)),
@@ -352,7 +356,7 @@ class ExportCard(Gtk.Box):
                     or media.caption)
                 row.add_row(child)
                 self._expanded.append((row, child))
-        for key in ('deliver', 'pitch'):
+        for key in ('deliver', 'agency', 'pitch'):
             self.card_rows[key].set_sensitive(bool(ready))
         # What each action makes; why it cannot, when it cannot.
         if ready:
@@ -368,7 +372,8 @@ class ExportCard(Gtk.Box):
             deliver = pitch = _('None of the chosen photos is developed '
                                 'yet')
         # No subtitle (the column is narrow): why it cannot, as a tip.
-        for key, why in (('deliver', deliver), ('pitch', pitch)):
+        for key, why in (('deliver', deliver), ('agency', deliver),
+                         ('pitch', pitch)):
             self.card_rows[key].set_tooltip_text(None if ready else why)
 
     def deliverable(self) -> list[tuple[Media, Path]]:
@@ -411,30 +416,9 @@ class ExportCard(Gtk.Box):
         target = Path(chosen.get_path())
         if not as_zip:
             target = target / (_('%s – photos') % self.project.title)
-        items = delivery.delivery_names(self.deliverable())
-        people = self.window.media.people_names()
-        author = author_name(self.db)
-        rights = self.db.get_setting('copyright')
-        agency = self.db.get_setting('agency_name')
-        credit = f'{author} / {agency}' if author and agency \
-            else (author or agency or rights)
-        headers = {'file': _('File'), 'caption': _('Caption'),
-                   'date': _('Date'), 'place': _('Place'),
-                   'people': _('People'), 'credit': _('Credit'),
-                   'latitude': _('Latitude'), 'longitude': _('Longitude'),
-                   'original': _('Original file')}
-        text = delivery.captions_csv(items, people, credit, headers)
+        items, text, fields = self.prepare(
+            delivery.delivery_names(self.deliverable()))
         title = self.project.title
-        fields = {item.name: fields_for(item.media, title, people, author,
-                                        rights) for item in items}
-        for item in items:
-            value = fields[item.name]
-            value.rating, value.label = 0, ''   # the photographer's own
-            value.headline = item.media.caption.split('.')[0][:120] \
-                if item.media.caption else title
-            value.credit = credit
-            value.source = agency or author
-            value.city, value.country = split_place(item.media.place)
         stop = threading.Event()
         task = self.app.activity.add(_('Delivering %s') % title, stop.set)
 
@@ -461,6 +445,57 @@ class ExportCard(Gtk.Box):
             GLib.idle_add(self._delivered, task, made, len(items), error)
 
         threading.Thread(target=work, daemon=True).start()
+
+    def prepare(self, items: list[delivery.Delivered]
+                ) -> tuple[list[delivery.Delivered], str, dict]:
+        """The photos with their caption as delivered (Preferences ›
+        Metadata › Captions), the CSV of the captions, and the fields
+        written into each copy (by name)."""
+        people = self.window.media.people_names()
+        author = author_name(self.db)
+        rights = self.db.get_setting('copyright')
+        agency = self.db.get_setting('agency_name')
+        credit = f'{author} / {agency}' if author and agency \
+            else (author or agency or rights)
+        title = self.project.title
+        template = self.db.get_setting('caption_template')
+        headlines = {}
+        captioned = []
+        for item in items:
+            media = item.media
+            headlines[item.name] = media.caption.split('.')[0][:120] \
+                if media.caption else title
+            city, country = split_place(media.place)
+            day = media.captured_at[:10]
+            values = {
+                'caption': media.caption, 'place': media.place,
+                'city': city, 'country': country,
+                'date': format_date(date.fromisoformat(day))
+                if len(day) == 10 else '',
+                'people': ', '.join(people[p] for p in media.people
+                                    if p in people),
+                'author': author, 'agency': agency, 'credit': credit,
+                'title': title}
+            media = dataclasses.replace(
+                media, caption=delivery.caption_text(template, media,
+                                                     values))
+            captioned.append(dataclasses.replace(item, media=media))
+        headers = {'file': _('File'), 'caption': _('Caption'),
+                   'date': _('Date'), 'place': _('Place'),
+                   'people': _('People'), 'credit': _('Credit'),
+                   'latitude': _('Latitude'), 'longitude': _('Longitude'),
+                   'original': _('Original file')}
+        text = delivery.captions_csv(captioned, people, credit, headers)
+        fields = {item.name: fields_for(item.media, title, people, author,
+                                        rights) for item in captioned}
+        for item in captioned:
+            value = fields[item.name]
+            value.rating, value.label = 0, ''   # the photographer's own
+            value.headline = headlines[item.name]
+            value.credit = credit
+            value.source = agency or author
+            value.city, value.country = split_place(item.media.place)
+        return captioned, text, fields
 
     def _delivered(self, task, made: Path | None, count: int,
                    error: str) -> bool:

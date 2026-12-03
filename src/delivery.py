@@ -266,13 +266,74 @@ def captions_csv(delivered: list[Delivered], people: dict[int, str],
     return out.getvalue()
 
 
+def resized_copy(source: Path, target: Path, longest: int) -> bool:
+    """A smaller JPEG of `source` (`longest` pixels on its long side),
+    keeping its metadata (EXIF, IPTC, XMP) when GExiv2 is installed.
+    False when the photo is small enough already (nothing written)."""
+    import gi
+    gi.require_version('GdkPixbuf', '2.0')
+    from gi.repository import GdkPixbuf
+    pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(source))
+    pixbuf = pixbuf.apply_embedded_orientation() or pixbuf
+    width, height = pixbuf.get_width(), pixbuf.get_height()
+    if max(width, height) <= longest:
+        return False
+    scale = longest / max(width, height)
+    small = pixbuf.scale_simple(max(1, round(width * scale)),
+                                max(1, round(height * scale)),
+                                GdkPixbuf.InterpType.HYPER)
+    small.savev(str(target), 'jpeg', ['quality'], ['90'])
+    from .xmp import gexiv2
+    module = gexiv2()
+    if module is not None:
+        try:
+            metadata = module.Metadata()
+            metadata.open_path(str(source))
+            metadata.try_set_orientation(module.Orientation.NORMAL)
+            metadata.try_set_metadata_pixel_width(small.get_width())
+            metadata.try_set_metadata_pixel_height(small.get_height())
+            metadata.save_file(str(target))
+        except Exception:               # noqa: BLE001 the pixels matter
+            pass
+    return True
+
+
+CAPTION_FIELDS = ('caption', 'place', 'city', 'country', 'date', 'people',
+                  'author', 'agency', 'credit', 'title')
+
+
+def caption_text(template: str, media: Media, values: dict[str, str]
+                 ) -> str:
+    """The caption as an agency wants it, from a template such as
+    '{CITY}, {country} — {date}: {caption} ({credit})' (a field in
+    capitals is written in capitals). Empty template: the caption.
+    Spaces and punctuation left by empty fields are tidied."""
+    if not template.strip():
+        return media.caption
+
+    def field_value(match: re.Match) -> str:
+        name = match.group(1)
+        value = values.get(name.lower(), '')
+        return value.upper() if name.isupper() else value
+
+    text = re.sub(r'\{(\w+)\}', field_value, template)
+    text = re.sub(r'\(\s*\)', '', text)
+    text = re.sub(r'\s+([,.:;)])', r'\1', text)
+    text = re.sub(r'[,:;—–-](\s*[,:;—–-])+',
+                  lambda m: m.group(0)[-1], text)
+    text = re.sub(r'\s{2,}', ' ', text).strip()
+    return text.strip(' ,:;—–-')
+
+
 def deliver(delivered: list[Delivered], target: Path, csv_text: str,
             write: Callable[[Delivered, Path], None],
             as_zip: bool = False,
-            progress: Callable[[int], None] = lambda _n: None) -> Path:
+            progress: Callable[[int], None] = lambda _n: None,
+            longest: int = 0) -> Path:
     """Copy the photos into the folder `target` (or a zip of that name),
-    `write(item, copy)` putting the metadata in each copy. Returns what
-    was made. The developed JPEGs are never modified."""
+    `write(item, copy)` putting the metadata in each copy; with
+    `longest`, larger photos are made smaller. Returns what was made.
+    The developed JPEGs are never modified."""
     if as_zip:
         # Built aside, so that nothing of the user's is ever removed.
         work = Path(tempfile.mkdtemp(dir=target.parent, prefix='.carnet-'))
@@ -283,7 +344,8 @@ def deliver(delivered: list[Delivered], target: Path, csv_text: str,
     made = []
     for done, item in enumerate(delivered, start=1):
         copy = folder / item.name
-        shutil.copyfile(item.source, copy)
+        if not longest or not resized_copy(item.source, copy, longest):
+            shutil.copyfile(item.source, copy)
         write(item, copy)
         made.append(copy)
         progress(done)

@@ -1613,4 +1613,38 @@ ok(all(len(l) <= 42 for l in lines_) and all(len(b.split('\n')) <= 4 for b in bl
 cues_ = _st.cues([(1000, 13000, long_)])
 ok(len(cues_) > 1 and cues_[0][0] == 1000 and cues_[-1][1] == 13000 and all(a[1] <= b[0] for a, b in zip(cues_, cues_[1:])), 'subtitles: a long sentence shared between subtitles, its time divided')
 ok(len(blocks_) == len(cues_) + 2 and blocks_[-1].endswith('Oui.') and srt_.endswith('\n') and _st.srt([]) == '', 'subtitles: empty sentences left out, numbered in order')
+# sending to an agency: captions, shortcuts, smaller photos, resuming
+from carnet import agency as _ag, delivery as _dl2
+from carnet.media import expand_codes, caption_codes, set_caption_codes
+cap_m = _Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='cap1', caption='Un orpailleur remonte du puits.')
+vals_ = {'caption': cap_m.caption, 'city': 'Kalsaka', 'country': 'Burkina Faso', 'date': '3 Dec 2026', 'credit': 'Erwan Briand / Collectif'}
+ok(_dl2.caption_text('{CITY}, {country} — {date}: {caption} ({credit})', cap_m, vals_) == 'KALSAKA, Burkina Faso — 3 Dec 2026: Un orpailleur remonte du puits. (Erwan Briand / Collectif)', 'captions: the agency\'s template, capitals where asked')
+got_cap = _dl2.caption_text('{CITY}, {country} — {date}: {caption} ({credit})', cap_m, {'caption': cap_m.caption, 'city': 'Kalsaka'})
+ok('()' not in got_cap and ', —' not in got_cap and got_cap == 'KALSAKA: Un orpailleur remonte du puits.', f'captions: empty fields leave no stray punctuation ({got_cap})')
+ok(_dl2.caption_text('', cap_m, vals_) == cap_m.caption, 'captions: no template, the caption')
+cdb_ = Database(tmp / 'codes' / 'carnet.db'); set_caption_codes(cdb_, {'PM': 'Prime Minister', 'x': ''})
+ok(caption_codes(cdb_) == {'pm': 'Prime Minister'} and expand_codes('The =pm= and =Pm= said =unknown=', caption_codes(cdb_)) == 'The Prime Minister and Prime Minister said =unknown=', 'captions: shortcuts typed between = signs')
+import gi as _gi; _gi.require_version('GdkPixbuf', '2.0'); from gi.repository import GdkPixbuf as _Pb
+big_ = Path(tempfile.mkdtemp()) / 'big.jpg'
+_pb = _Pb.Pixbuf.new(_Pb.Colorspace.RGB, False, 8, 4000, 3000); _pb.fill(0x80a0c0ff); _pb.savev(str(big_), 'jpeg', ['quality'], ['90'])
+from carnet import xmp as _xmp2
+_md = _xmp2.gexiv2().Metadata(); _md.open_path(str(big_)); _md.try_set_tag_string('Exif.Image.Model', 'NIKON Z 6'); _md.save_file(str(big_))
+small_ = big_.with_name('small.jpg')
+ok(_dl2.resized_copy(big_, small_, 1600) and _Pb.Pixbuf.get_file_info(str(small_))[1:] == (1600, 1200) and not _dl2.resized_copy(small_, big_.with_name('s2.jpg'), 3000) and not big_.with_name('s2.jpg').exists(), 'agency: photos made smaller, never larger')
+_md2 = _xmp2.gexiv2().Metadata(); _md2.open_path(str(small_))
+ok(_md2.try_get_tag_string('Exif.Image.Model') == 'NIKON Z 6' and _md2.try_get_metadata_pixel_width() == 1600, 'agency: the smaller copy keeps the camera\'s metadata')
+ag_dir = Path(tempfile.mkdtemp()) / 'ftp'
+ag_ = _ag.Agency('a1', 'Agence', ag_dir.as_uri(), 1600)
+_ag.save_agencies(cdb_, [ag_, _ag.Agency('a2', 'X', 'ftp://h/', 1234)])
+ok([(a.id, a.longest) for a in _ag.load_agencies(cdb_)] == [('a1', 1600), ('a2', 0)], 'agency: kept in this computer\'s settings')
+names_ = _ag.agency_names([(cap_m, Path('/x/DSC_2.jpg')), (cap_m, Path('/x/DSC_1.jpg')), (cap_m, Path('/y/DSC_1.jpg'))], 'Sahel, la route de l’or')
+ok([d.name for d in names_] == ['sahel-la-route-de-lor_DSC_1.jpg', 'sahel-la-route-de-lor_DSC_2.jpg'], 'agency: names that do not change from one sending to the next')
+f1_ = Path(tempfile.mkdtemp()) / 'one.jpg'; f1_.write_bytes(b'1' * 5000); f2_ = f1_.with_name('two.jpg'); f2_.write_bytes(b'2' * 7000)
+rep_ = _ag.send(ag_, [('sahel_one.jpg', f1_), ('sahel_two.jpg', f2_)])
+ok(rep_.sent == ['sahel_one.jpg', 'sahel_two.jpg'] and not rep_.failed and (ag_dir / 'sahel_two.jpg').read_bytes() == f2_.read_bytes() and not list(ag_dir.glob('.*')), 'agency: photos arrive whole, no part file left')
+sig_ = _ag.signature('2026-12-03T10:00:00.000Z', f1_, 1600)
+_ag.remember(cdb_, ag_, 'puuid', {'sahel_one.jpg': sig_})
+ok(_ag.sent(cdb_, ag_, 'puuid') == {'sahel_one.jpg': sig_} and _ag.signature('2026-12-03T10:00:00.000Z', f1_, 3000) != sig_, 'agency: what was sent remembered, a new size sends again')
+gone_ = _ag.send(_ag.Agency('a3', 'Off', 'sftp://nowhere.invalid/x', 0), [('a.jpg', f1_)])
+ok(gone_.sent == [] and gone_.failed, 'agency: an unreachable server stops the sending, nothing marked sent')
 print('ALL OK')

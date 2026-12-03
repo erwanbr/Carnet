@@ -30,7 +30,8 @@ from .db import AUDIO, LABELS, PHOTO, VIDEO, Media
 from .import_dialog import ImportDialog, ProgressDialog
 from .folder_watch import Changes, look, others_files, places
 from .importer import make_media, removable_sources
-from .media import (CATEGORIES, Cancelled, author_name, categories_for,
+from .media import (CATEGORIES, Cancelled, author_name, caption_codes,
+                    categories_for, expand_codes,
                     category_label, checksum, developed_folder,
                     duration_text, find_media, looks_like_card,
                     source_file)
@@ -1075,6 +1076,15 @@ def _tooltip(media: Media) -> str:
     return '\n'.join(parts)
 
 
+def _expand_in(row: Adw.EntryRow, codes: dict[str, str]) -> None:
+    """Replace a caption shortcut just typed, the cursor after it."""
+    text = row.get_text()
+    expanded = expand_codes(text, codes)
+    if expanded != text:
+        row.set_text(expanded)
+        row.set_position(-1)
+
+
 class MediaPanel(Gtk.ScrolledWindow):
     """The selected media: a preview, what is known, and what to add.
 
@@ -1286,6 +1296,9 @@ class MediaPanel(Gtk.ScrolledWindow):
         db, project = page.db, page.project
         group = Adw.PreferencesGroup()
         self.caption = Adw.EntryRow(title=_('Caption'))
+        # Shortcuts: =pm= becomes "Prime Minister" as soon as typed.
+        codes = caption_codes(db)
+        self.caption.connect('changed', lambda row: _expand_in(row, codes))
         self.place = TokenEntryRow(_('Place'), unique_names([
             *db.media_place_names(project.id), *project.places,
             *db.place_names(), *world_places()]))
