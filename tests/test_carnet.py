@@ -1579,4 +1579,26 @@ bare_ = xw / 'B.NEF'; bare_.write_bytes(b'r'); (xw / 'B.xmp').write_text('<x:xmp
 bm_ = _Media(None, 1, 'photo', 'B.NEF', 'B.NEF', 1, 'b', uuid='xw2', tags=['gardé'], caption='Gardée')
 got_ = xmp_watch.look([(bm_, bare_)], {})
 ok(len(got_) == 1 and got_[0].values == {'rating': 3}, 'xmp watch: what a sidecar does not hold is left as it is')
+# anonymity: kept, synchronised, backed up, left out of deliveries
+from carnet import delivery as _dl
+adb = Database(tmp / 'anon_a' / 'carnet.db'); bdb = Database(tmp / 'anon_b' / 'carnet.db')
+ap_ = adb.save_project(Project(None, 'Anonymes'))
+anon_id = adb.save_person(None, 'Source protégée', anonymous=True)
+plain_id = adb.save_person(None, 'Fixeur')
+adb.add_to_project(ap_.id, anon_id); adb.add_to_project(ap_.id, plain_id)
+ok(adb.anonymous_people() == {anon_id} and [bool(r['anonymous']) for r in adb.project_people(ap_.id)] == [False, True], 'anonymity: kept with the person')
+adb.save_person(anon_id, 'Source protégée', notes='vue à Agadez')
+ok(adb.anonymous_people() == {anon_id}, 'anonymity: kept when the person is edited without saying')
+an_shared = Path(tempfile.mkdtemp())
+sync.synchronize(adb, an_shared); sync.synchronize(bdb, an_shared)
+ok({r['name'] for r in bdb.list_people() if r['anonymous']} == {'Source protégée'}, 'anonymity: synchronised')
+bdb.upsert_person([r['uuid'] for r in bdb.list_people() if r['name'] == 'Source protégée'][0], 'Source protégée', updated_at='2099-01-01T00:00:00.000Z')
+ok({r['name'] for r in bdb.list_people() if r['anonymous']} == {'Source protégée'}, 'anonymity: a machine that does not know it does not undo it')
+an_zip = Path(tempfile.mkdtemp()) / 'b.zip'; backup.export_backup(adb, an_zip)
+cdb = Database(tmp / 'anon_c' / 'carnet.db'); backup.import_backup(cdb, an_zip)
+ok({r['name'] for r in cdb.list_people() if r['anonymous']} == {'Source protégée'}, 'anonymity: in backups')
+pm_ = _Media(None, ap_.id, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='an1', rating=4); pm_.people = [anon_id]
+pf_ = _Media(None, ap_.id, 'photo', 'b.NEF', 'b.NEF', 1, 'b', uuid='an2', rating=4); pf_.people = [plain_id]
+sel_ = _dl.Selection(3, (), frozenset(adb.anonymous_people()))
+ok(not sel_.wants(pm_) and sel_.wants(pf_) and _dl.Selection(3).wants(pm_), 'anonymity: left out of deliveries unless one decides otherwise')
 print('ALL OK')

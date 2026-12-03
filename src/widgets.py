@@ -13,7 +13,7 @@ from datetime import date
 from gettext import gettext as _
 from pathlib import Path
 
-from gi.repository import Adw, Gio, GLib, GObject, Graphene, Gsk, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Graphene, Gsk, Gtk, Pango
 
 from .dates import format_date
 from .db import AUDIO, FINISHED, IN_PROGRESS, PHOTO, UPCOMING, VIDEO
@@ -486,3 +486,30 @@ def section_separators() -> Gtk.SignalListItemFactory:
     factory.connect('bind', lambda _f, header: header.get_child().set_visible(
         header.get_start() > 0))
     return factory
+
+
+def anonymity_mark() -> Gtk.Image:
+    """The danger sign on a media showing someone who asked for
+    anonymity (hidden until shown)."""
+    return Gtk.Image(icon_name='dialog-warning-symbolic',
+                     halign=Gtk.Align.START, valign=Gtk.Align.START,
+                     margin_top=6, margin_start=6, visible=False,
+                     css_classes=['anonymity-mark'],
+                     tooltip_text=_('Someone in it asked for anonymity'))
+
+
+def anonymity_banner(text: str) -> Gtk.Box:
+    """A red panel saying who asked for anonymity."""
+    box = Gtk.Box(spacing=10, css_classes=['anonymity-banner'])
+    box.append(Gtk.Image(icon_name='dialog-warning-symbolic',
+                         valign=Gtk.Align.START))
+    box.append(Gtk.Label(label=text, xalign=0, wrap=True, hexpand=True,
+                         wrap_mode=Pango.WrapMode.WORD_CHAR))
+    return box
+
+
+def anonymity_sign() -> Gtk.Image:
+    """The danger sign of a person who asked for anonymity."""
+    return Gtk.Image(icon_name='dialog-warning-symbolic',
+                     valign=Gtk.Align.CENTER, css_classes=['error'],
+                     tooltip_text=_('Asked for anonymity'))

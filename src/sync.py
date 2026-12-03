@@ -202,7 +202,8 @@ def build_state(db: Database) -> tuple[dict, list, list]:
         'version': VERSION,
         'people': [{'uuid': row['uuid'], 'name': row['name'],
                     'role': row['role'], 'contact': row['contact'],
-                    'notes': row['notes'], 'updated_at': row['updated_at']}
+                    'notes': row['notes'], 'updated_at': row['updated_at'],
+                    'anonymous': bool(row['anonymous'])}
                    for row in db.list_people()],
         'projects': [],
         'records': {kind: [] for kind in RECORDS},
@@ -348,6 +349,12 @@ def _read_state(device_dir: Path) -> dict | None:
     return data
 
 
+def _flag(data: dict, key: str) -> bool | None:
+    """A yes/no of another machine; None when it does not know it yet
+    (an older Carnet): the local value is kept."""
+    return bool(data[key]) if key in data else None
+
+
 def _dicts(value) -> list[dict]:
     return [item for item in value if isinstance(item, dict)] \
         if isinstance(value, list) else []
@@ -458,11 +465,13 @@ class _Merger:
                 ours = {k: ours[k] for k in ('uuid', 'name', 'role',
                                              'contact', 'notes',
                                              'updated_at')}
+                ours['anonymous'] = bool(mine['anonymous'])
             if ours is None or _newer(data, ours):
                 self.people[uuid] = self.db.upsert_person(
                     uuid, _text(data.get('name')), _text(data.get('role')),
                     _text(data.get('contact')), _text(data.get('notes')),
-                    _text(data.get('updated_at')))
+                    _text(data.get('updated_at')),
+                    _flag(data, 'anonymous'))
                 self.report.changed.add(('', 'people'))
             else:
                 self.people[uuid] = mine['id']

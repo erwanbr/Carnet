@@ -122,7 +122,8 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
                    if everything or row['name'].casefold() in used_places],
         'people': [{'uuid': row['uuid'], 'name': row['name'],
                     'role': row['role'], 'contact': row['contact'],
-                    'notes': row['notes']}
+                    'notes': row['notes'],
+                    'anonymous': bool(row['anonymous'])}
                    for row in people_by_id.values()
                    if everything or row['id'] in used_people],
         'media': [],  # media are inside their project, see 'projects'
@@ -323,7 +324,9 @@ def import_backup(db: Database, source: str | Path, *,
             people[entry['uuid']] = db.upsert_person(
                 entry['uuid'], _text(entry.get('name')),
                 _text(entry.get('role')), _text(entry.get('contact')),
-                _text(entry.get('notes')))
+                _text(entry.get('notes')),
+                anonymous=None if 'anonymous' not in entry
+                else bool(entry['anonymous']))
 
         for entry in data.get('projects', []):
             if not isinstance(entry, dict) or not _text(entry.get('title')):

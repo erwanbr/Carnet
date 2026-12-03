@@ -40,7 +40,7 @@ from .textutils import fold, unique_names
 from .thumbnails import make_thumbnail, media_info, thumbnail_file
 from .tokenentry import TokenEntryRow
 from .transcript_window import open_transcript
-from .widgets import clear_box, confirm
+from .widgets import anonymity_banner, anonymity_mark, clear_box, confirm
 from .lighttable import LightTable, label_name, table_items
 from .xmp import BOTH, fields_for, write as write_xmp
 from . import xmp_watch
@@ -321,6 +321,7 @@ class MediaPage(Gtk.Stack):
         paths = self.db.media_paths(media)
         self._people = {row['id']: row['name']
                         for row in self.db.project_people(project.id)}
+        self._anonymous = self.db.anonymous_people()
         self._items = [MediaItem(m, self.db.locate(m, root, paths))
                        for m in media]
         self.store.splice(0, self.store.get_n_items(), self._items)
@@ -685,7 +686,9 @@ class MediaPage(Gtk.Stack):
         # whatever its shape.
         band = Gtk.Box(valign=Gtk.Align.END, height_request=5,
                        visible=False, css_classes=['label-band'])
-        for widget in (icon, band, badge, badge_icon, missing):
+        # Someone in it asked for anonymity: a danger sign.
+        danger = anonymity_mark()
+        for widget in (icon, band, badge, badge_icon, missing, danger):
             overlay.add_overlay(widget)
         name = Gtk.Label(ellipsize=Pango.EllipsizeMode.MIDDLE,
                          max_width_chars=18,
@@ -698,6 +701,7 @@ class MediaPage(Gtk.Stack):
         cell.parts = (picture, icon, badge, badge_icon, badge_text, missing,
                       name, overlay)
         cell.band = band
+        cell.danger = danger
         cell.handlers = []
         list_item.set_child(cell)
 
@@ -740,6 +744,7 @@ class MediaPage(Gtk.Stack):
             badge_text.set_label(' '.join(text))
             badge.set_visible(bool(text))
             missing.set_visible(not item.available)
+            cell.danger.set_visible(bool(self.protected_names(media)))
             if item.available:
                 overlay.remove_css_class('unavailable')
             else:
@@ -920,6 +925,12 @@ class MediaPage(Gtk.Stack):
 
     def people_names(self) -> dict[int, str]:
         return dict(self._people)
+
+    def protected_names(self, media: Media) -> list[str]:
+        """Who, in this media, asked for anonymity."""
+        hidden = getattr(self, '_anonymous', set())
+        return [self._people.get(p, '?') for p in media.people
+                if p in hidden]
 
     def person_ids(self, names: list[str]) -> list[int]:
         """Ids of people by name; new names become people of the project.
@@ -1140,6 +1151,14 @@ class MediaPanel(Gtk.ScrolledWindow):
                                   wrap=True, selectable=True,
                                   wrap_mode=Pango.WrapMode.WORD_CHAR,
                                   css_classes=['heading']))
+        protected = self.page.protected_names(media)
+        if protected:
+            self.box.append(anonymity_banner(ngettext(
+                '%s asked for anonymity: do not publish a recognisable '
+                'face or the name',
+                '%s asked for anonymity: do not publish recognisable faces '
+                'or their names', len(protected))
+                % ', '.join(protected)))
         if not item.available:
             warning = Gtk.Label(
                 label=_('Not on this computer: imported on another one, or '
@@ -1232,6 +1251,13 @@ class MediaPanel(Gtk.ScrolledWindow):
             label=_('Tags and people are added to each media; the other '
                     'fields replace theirs when filled.'),
             xalign=0, wrap=True, css_classes=['dim-label', 'caption']))
+        protected = [item for item in items
+                     if self.page.protected_names(item.media)]
+        if protected:
+            self.box.append(anonymity_banner(ngettext(
+                '%d of them shows someone who asked for anonymity',
+                '%d of them show someone who asked for anonymity',
+                len(protected)) % len(protected)))
         self._build_fields(single=False)
         self._set_stars(0)
         self._loading = False

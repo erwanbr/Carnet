@@ -22,6 +22,7 @@ activity button.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import sys
 import threading
@@ -44,6 +45,7 @@ from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, to_markdown
 from .richtext import load as load_blocks
 from .xmp import fields_for, split_place, strip_sorting
+from .widgets import anonymity_sign
 from .xmp import write as write_xmp
 
 JPEG = {'.jpg', '.jpeg'}
@@ -158,14 +160,25 @@ class ExportCard(Gtk.Box):
         for row in (self.stars_row, self.label_row):
             row.connect('notify::selected', lambda *_a: self._on_choice())
             group.add(row)
+        # People who asked for anonymity: their photos stay home unless
+        # one decides otherwise (a blurred face, a consent given since).
+        self.anonymous_row = Adw.SwitchRow(
+            title=_('Leave out the people who asked for anonymity'),
+            active=True)
+        self.anonymous_row.add_prefix(anonymity_sign())
+        self.anonymous_row.connect('notify::active',
+                                   lambda *_a: self._on_choice())
+        group.add(self.anonymous_row)
         group.add(self.chosen_row)
         return group
 
     def _selection(self) -> delivery.Selection:
         stars = self.stars_row.get_selected()
         label = self.label_row.get_selected()
+        left_out = frozenset(self.db.anonymous_people()) \
+            if self.anonymous_row.get_active() else frozenset()
         return delivery.Selection(
-            stars, (LABELS[label - 1],) if label else ())
+            stars, (LABELS[label - 1],) if label else (), left_out)
 
     def _on_choice(self) -> None:
         if getattr(self, '_loading', False):
@@ -174,6 +187,8 @@ class ExportCard(Gtk.Box):
                             str(self.stars_row.get_selected()))
         self.db.set_setting(self._key('deliver_label'),
                             str(self.label_row.get_selected()))
+        self.db.set_setting(self._key('deliver_anonymous'),
+                            '0' if self.anonymous_row.get_active() else '1')
         self._show()
 
     def chosen(self) -> list[tuple[Media, Path | None]]:
@@ -247,6 +262,8 @@ class ExportCard(Gtk.Box):
         label = self.db.get_setting(self._key('deliver_label'), '0')
         self.stars_row.set_selected(int(stars) if stars.isdigit() else 3)
         self.label_row.set_selected(int(label) if label.isdigit() else 0)
+        self.anonymous_row.set_active(
+            self.db.get_setting(self._key('deliver_anonymous'), '0') != '1')
         self._loading = False
         self._find()
 
@@ -302,9 +319,18 @@ class ExportCard(Gtk.Box):
 
     def _show(self) -> None:
         chosen = self.chosen()
-        self.chosen_row.set_subtitle(ngettext(
-            '%d photo chosen', '%d photos chosen', len(chosen))
-            % len(chosen))
+        text = ngettext('%d photo chosen', '%d photos chosen',
+                        len(chosen)) % len(chosen)
+        selection = self._selection()
+        if selection.left_out:
+            kept = dataclasses.replace(selection, left_out=frozenset())
+            out = sum(1 for m in self.db.media(self.project.id)
+                      if kept.wants(m) and not selection.wants(m))
+            if out:
+                text += ' · ' + ngettext(
+                    '%d left out for anonymity',
+                    '%d left out for anonymity', out) % out
+        self.chosen_row.set_subtitle(text)
         for row, child in self._expanded:
             row.remove(child)
         self._expanded = []

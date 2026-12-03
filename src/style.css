@@ -424,3 +424,18 @@ gridview.lighttable-grid > child:selected .print {
 #track-2 { background-color: #2ec27e; }
 #track-3 { background-color: #e66100; }
 #track-4 { background-color: #9141ac; }
+
+/* Someone in the media asked for anonymity. */
+.anonymity-mark {
+  color: var(--destructive-fg-color);
+  background-color: var(--destructive-bg-color);
+  border-radius: 999px;
+  padding: 4px;
+}
+.anonymity-banner {
+  color: var(--destructive-fg-color);
+  background-color: var(--destructive-bg-color);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-weight: bold;
+}

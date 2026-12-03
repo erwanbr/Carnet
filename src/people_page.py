@@ -20,7 +20,7 @@ from gettext import ngettext
 from gi.repository import Adw, Gtk
 
 from .textutils import fold
-from .widgets import RecordDialog, clear_box, plain_row
+from .widgets import RecordDialog, anonymity_sign, clear_box, plain_row
 
 
 class PeoplePage(Gtk.Stack):
@@ -92,6 +92,8 @@ class PeoplePage(Gtk.Stack):
         row.person = person
         row.add_prefix(Adw.Avatar(size=40, text=person['name'],
                                   show_initials=True))
+        if person['anonymous']:
+            row.add_suffix(anonymity_sign())
         if count:
             show = Gtk.Button(
                 label=ngettext('%d media', '%d media', count) % count,
@@ -138,7 +140,8 @@ class PeoplePage(Gtk.Stack):
             person_id = same[0]['id'] if same else None
         global_role = values.get('global_role', '')
         person_id = db.save_person(person_id, values['name'], global_role,
-                                   values['contact'], values['notes'])
+                                   values['contact'], values['notes'],
+                                   values['anonymous'])
         db.add_to_project(project.id, person_id, values['role'])
         self.window.people_changed()
 
@@ -169,6 +172,18 @@ class PersonDialog(RecordDialog):
         for row in (self.name, self.role, self.contact, self.notes):
             group.add(row)
         self.content.append(group)
+        # Shared by every project: someone protected stays protected.
+        self.anonymous = Adw.SwitchRow(
+            title=_('Asked for anonymity'),
+            subtitle=_('A warning shows on the photos and videos where '
+                       'this person appears; they are left out of '
+                       'deliveries'))
+        self.anonymous.add_prefix(anonymity_sign())
+        protection = Adw.PreferencesGroup()
+        protection.add(self.anonymous)
+        self.content.append(protection)
+        if stored is not None:
+            self.anonymous.set_active(bool(stored['anonymous']))
         if editing:
             self.name.set_text(person['name'])
             self.role.set_text(person['role'])
@@ -190,4 +205,5 @@ class PersonDialog(RecordDialog):
             'global_role': self._stored['role'] if self._stored else '',
             'contact': self.contact.get_text().strip(),
             'notes': self.notes.get_text().strip(),
+            'anonymous': self.anonymous.get_active(),
         }

@@ -32,6 +32,7 @@ from . import exif, images
 from .db import LABELS, PHOTO, REJECTED
 from .dates import day_label
 from .media import is_raw
+from .widgets import anonymity_mark
 
 LOUPE_SIDE = 2560
 # Print widths; the last step fills the window (one print at a time).
@@ -254,7 +255,8 @@ class LightTable(Adw.Window):
                          css_classes=['media-kind'])
         paper = Gtk.Overlay(child=picture, css_classes=['print'],
                             overflow=Gtk.Overflow.HIDDEN)
-        for widget in (sticker, cross, kind):
+        danger = anonymity_mark()
+        for widget in (sticker, cross, kind, danger):
             paper.add_overlay(widget)
         number = Gtk.Label(xalign=0, hexpand=True,
                            ellipsize=Pango.EllipsizeMode.MIDDLE,
@@ -269,6 +271,7 @@ class LightTable(Adw.Window):
         cell.append(paper)
         cell.append(legend)
         cell.parts = (picture, sticker, cross, kind, paper, number, stars)
+        cell.danger = danger
         cell.handlers = []
         cell.item = None
         list_item.set_child(cell)
@@ -313,6 +316,7 @@ class LightTable(Adw.Window):
                                 else ['sticker'])
         sticker.set_visible(bool(media.label))
         cross.set_visible(media.rating == REJECTED)
+        cell.danger.set_visible(bool(self.page.protected_names(media)))
         kind.set_visible(media.kind != PHOTO)
         if media.rating == REJECTED:
             paper.add_css_class('rejected')

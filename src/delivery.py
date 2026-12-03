@@ -67,13 +67,17 @@ class Exported:
 class Selection:
     """Which photos are delivered: at least `stars`, and one of the
     `labels` if any are given (neither: every photo but the rejected
-    ones)."""
+    ones). Photos showing one of the `left_out` people (who asked for
+    anonymity) are not."""
 
     stars: int = 0
     labels: tuple[str, ...] = ()
+    left_out: frozenset[int] = frozenset()
 
     def wants(self, media: Media) -> bool:
         if media.kind != PHOTO or media.rating == REJECTED:
+            return False
+        if self.left_out.intersection(media.people):
             return False
         if self.stars and media.rating < self.stars:
             return False
