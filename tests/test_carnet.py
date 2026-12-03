@@ -1718,6 +1718,7 @@ gdb_ = Database(tmp / 'guard' / 'carnet.db'); gdb_.set_setting('guard_address', 
 sent_ = []
 fake_ = lambda address, title, message: sent_.append((address, title, message))
 ok(_ck.guard(gdb_, ckd_, None, 'home', fake_) == [] and not sent_, 'check-in: nothing said while it is not due')
+said_ = _ck.read(ckd_, None, 'laptop')         # this server's own
 late_ = _ck.parse(said_.until) + _td(hours=1)
 _ck.seen(ckd_, None, 'laptop', 'Portable')
 before_ = _ck.read(ckd_, None, 'laptop')
