@@ -1427,4 +1427,24 @@ psh = Path(tempfile.mkdtemp()); sync.synchronize(pa2, psh); sync.synchronize(pb2
 ok([p.category for p in pb2.pins(pb2.find_project_by_uuid(pp2.uuid).id)] == ['danger'], 'pins: their category synchronised')
 pz2 = tmp / 'pins.zip'; backup.export_backup(pa2, pz2); pc2 = Database(tmp / 'pins_c' / 'carnet.db'); backup.import_backup(pc2, pz2)
 ok([p.category for p in pc2.pins(pc2.find_project_by_uuid(pp2.uuid).id)] == ['danger'], 'pins: their category in backups')
+# the mirror with nothing to do: the laptop sends there by default, the
+# computer that has the mirror never copies it onto itself
+from carnet.cloud_service import CloudService as _CS
+lap_ = Database(tmp / 'mlap' / 'carnet.db'); home2 = Database(tmp / 'mhome' / 'carnet.db')
+mirror2 = Path(tempfile.mkdtemp())
+for d_ in (lap_, home2):
+    cl.save_destinations(d_, [cl.Destination('nas', 'Maison', 'sftp://maison/x', False)])
+    d_.set_setting('sync_destination', 'nas')
+class _A2: pass
+la_ = _A2(); la_.db = lap_; ho_ = _A2(); ho_.db = home2
+slap, shome = _CS(la_), _CS(ho_)
+shome.set_mirror_folder(shome.destinations()[0], str(mirror2))
+mp_ = lap_.save_project(Project(None, 'Kherson'))
+ok(slap.settings(mp_).destination == 'nas' and shome.settings(mp_).destination == '', 'mirror: projects of the laptop go to it by default, not those of the computer that has it')
+hp_ = home2.save_project(Project(None, 'Kherson', uuid=mp_.uuid))
+inside_ = mirror2 / 'Carnet' / hp_.uuid / 'media' / 'P'; inside_.mkdir(parents=True); (inside_ / 'a.jpg').write_bytes(b'x' * 10)
+home2.set_media_root(hp_.uuid, str(mirror2 / 'Carnet' / hp_.uuid / 'media'))
+home2.save_media(_Media(None, hp_.id, 'photo', 'P/a.jpg', 'a.jpg', 10, 'k', '', '2026-12-02T10:00:00'))
+st_ = shome.settings(hp_); st_.destination = 'nas'
+ok([i.key for i in shome.items(hp_, st_, None)] == [], 'mirror: the media already in it are not sent onto themselves')
 print('ALL OK')

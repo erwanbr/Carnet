@@ -536,6 +536,7 @@ CATEGORIES = {
     'event': N_('Event'),
     'detail': N_('Detail'),
     'landscape': N_('Landscape'),
+    'cityscape': N_('Cityscape'),
     'illustration': N_('Illustration'),
     'behind': N_('Behind the Scenes'),
     'interview': N_('Interview'),
@@ -555,8 +556,8 @@ CATEGORIES = {
 # reporter's own, set in the Preferences, come before Archive and Other).
 KIND_CATEGORIES = {
     PHOTO: ('portrait', 'reportage', 'street', 'event', 'detail',
-            'ambience', 'landscape', 'illustration', 'behind', 'archive',
-            'other'),
+            'ambience', 'landscape', 'cityscape', 'illustration', 'behind',
+            'archive', 'other'),
     VIDEO: ('interview', 'reportage', 'broll', 'sequence', 'standup',
             'event', 'ambience', 'drone', 'illustration', 'archive',
             'other'),

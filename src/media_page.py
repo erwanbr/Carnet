@@ -525,7 +525,11 @@ class MediaPage(Gtk.Stack):
         overlay = Gtk.Overlay(child=picture, overflow=Gtk.Overflow.HIDDEN,
                               width_request=168, height_request=120,
                               css_classes=['media-thumb'])
-        for widget in (icon, badge, badge_icon, missing):
+        # The colour label: a band over the bottom of the picture, seen
+        # whatever its shape.
+        band = Gtk.Box(valign=Gtk.Align.END, height_request=5,
+                       visible=False, css_classes=['label-band'])
+        for widget in (icon, band, badge, badge_icon, missing):
             overlay.add_overlay(widget)
         name = Gtk.Label(ellipsize=Pango.EllipsizeMode.MIDDLE,
                          max_width_chars=18,
@@ -537,6 +541,7 @@ class MediaPage(Gtk.Stack):
         cell.append(name)
         cell.parts = (picture, icon, badge, badge_icon, badge_text, missing,
                       name, overlay)
+        cell.band = band
         cell.handlers = []
         list_item.set_child(cell)
 
@@ -567,10 +572,9 @@ class MediaPage(Gtk.Stack):
                 text.append('★' * media.rating)
             elif media.rating < 0:
                 text.append('✕')
-            if media.label:
-                overlay.set_name(f'label-{media.label}')
-            else:
-                overlay.set_name('')
+            cell.band.set_visible(bool(media.label))
+            cell.band.set_css_classes(['label-band', f'band-{media.label}']
+                                      if media.label else ['label-band'])
             if media.rating < 0:
                 overlay.add_css_class('rejected')
             else:

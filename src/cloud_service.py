@@ -139,11 +139,26 @@ class CloudService(GObject.Object):
         except ValueError:
             data = {}
         data = data if isinstance(data, dict) else {}
+        destination = data.get('destination')
+        if destination is None:             # never chosen for this project
+            destination = self.default_destination()
         found = ProjectCloud(
-            str(data.get('destination') or ''), bool(data.get('auto', True)),
+            str(destination or ''), bool(data.get('auto', True)),
             data.get('photos') if data.get('photos') in PHOTOS else 'all',
             bool(data.get('videos', True)))
         return found
+
+    def default_destination(self) -> str:
+        """The server every project uses unless told otherwise: the mirror
+        the computers synchronise through, so that the media imported here
+        reach the other computer with nothing to do; none on the computer
+        that has that mirror itself."""
+        uid = self.db.get_setting('sync_destination')
+        destination = self.destination(uid) if uid else None
+        if destination is None or destination.encrypt or \
+                self.mirror_folder(destination):
+            return ''
+        return destination.id
 
     def set_settings(self, project: Project, settings: ProjectCloud) -> None:
         self.db.set_setting(f'cloud:{project.uuid}', json.dumps(
@@ -182,6 +197,12 @@ class CloudService(GObject.Object):
         media = db.media(project.id)
         root = db.media_root(project.uuid)
         paths = db.media_paths(media)
+        # Media already in the mirror (on the computer that has it) are
+        # never sent onto themselves.
+        destination = self.destination(settings.destination)
+        local = self.mirror_folder(destination) if destination and \
+            not destination.encrypt else ''
+        mirror = (Path(local) / cloud.ROOT).resolve() if local else None
         stars = db.get_setting(f'deliver_stars:{project.uuid}', '3')
         label = db.get_setting(f'deliver_label:{project.uuid}', '0')
         chosen = Selection(
@@ -205,6 +226,8 @@ class CloudService(GObject.Object):
                 continue
             path = db.locate(item, root, paths)
             if path is None or not path.is_file():
+                continue
+            if mirror is not None and mirror in path.resolve().parents:
                 continue
             relative = f'media/{item.rel_path}'
             found.append(Item(item.uuid, path, relative, kind,

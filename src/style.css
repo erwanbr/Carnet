@@ -284,11 +284,12 @@ picture.media-preview.letterbox {
 }
 
 /* Colour labels on the media grid: a band at the bottom of the frame. */
-#label-red { box-shadow: inset 0 -4px #e01b24; }
-#label-yellow { box-shadow: inset 0 -4px #f6d32d; }
-#label-green { box-shadow: inset 0 -4px #33d17a; }
-#label-blue { box-shadow: inset 0 -4px #3584e4; }
-#label-purple { box-shadow: inset 0 -4px #9141ac; }
+/* The colour label of a media in the grid: a band over its bottom. */
+.label-band.band-red { background-color: #e01b24; }
+.label-band.band-yellow { background-color: #f6d32d; }
+.label-band.band-green { background-color: #33d17a; }
+.label-band.band-blue { background-color: #3584e4; }
+.label-band.band-purple { background-color: #9141ac; }
 
 .media-thumb.rejected picture {
   opacity: 0.35;
