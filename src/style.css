@@ -439,3 +439,11 @@ gridview.lighttable-grid > child:selected .print {
   padding: 10px 12px;
   font-weight: bold;
 }
+
+/* A document to look at before leaving (not yet failing). */
+.document-notice {
+  color: var(--warning-fg-color);
+  background-color: var(--warning-bg-color);
+  border-radius: 12px;
+  padding: 10px 12px;
+}

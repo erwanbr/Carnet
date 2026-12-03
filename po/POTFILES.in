@@ -18,6 +18,8 @@ src/cloud_restore.py
 src/cloud_service.py
 src/cloud_sync.py
 src/dashboard.py
+src/documents.py
+src/documents_ui.py
 src/datepicker.py
 src/dates.py
 src/export_page.py

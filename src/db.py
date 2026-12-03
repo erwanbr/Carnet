@@ -55,7 +55,8 @@ REJECTED = -1                       # the rating of a rejected media
 # Table -> kind of record, as remembered in `deletions`.
 KINDS = {'agenda': 'agenda', 'transactions': 'transaction', 'notes': 'note',
          'folders': 'folder', 'files': 'file', 'media': 'media',
-         'pins': 'pin', 'transcripts': 'transcript'}
+         'pins': 'pin', 'transcripts': 'transcript',
+         'documents': 'document'}
 
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
@@ -376,6 +377,32 @@ MIGRATIONS = [
     """
     ALTER TABLE people ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0;
     """,
+    # Travel documents and when they expire: those of a reportage (visa,
+    # accreditation), and the reporter's own (passport, insurance…).
+    """
+    CREATE TABLE documents (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        number TEXT NOT NULL DEFAULT '',
+        expires TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE personal_documents (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        kind TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        number TEXT NOT NULL DEFAULT '',
+        expires TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    """,
 ]
 
 
@@ -615,6 +642,36 @@ class Pin:
     uuid: str = ''
     updated_at: str = ''
     category: str = ''          # map_page.PIN_CATEGORIES ('' a place)
+
+
+@dataclass
+class Document:
+    """A travel document of a reportage (visa, accreditation…)."""
+
+    id: int | None
+    project_id: int
+    kind: str = ''              # documents.KINDS
+    title: str = ''
+    number: str = ''
+    expires: str = ''           # ISO date, '' if it does not
+    notes: str = ''
+    uuid: str = ''
+    updated_at: str = ''
+
+
+@dataclass
+class PersonalDocument:
+    """One of the reporter's own documents (passport, insurance…),
+    shared by every reportage."""
+
+    id: int | None
+    kind: str = ''
+    title: str = ''
+    number: str = ''
+    expires: str = ''
+    notes: str = ''
+    uuid: str = ''
+    updated_at: str = ''
 
 
 @dataclass
@@ -1513,7 +1570,7 @@ class Database:
             (project_id,))]
         with self.conn:
             tables = ['agenda', 'transactions', 'notes', 'files', 'folders',
-                      'pins', 'transcripts']
+                      'pins', 'transcripts', 'documents']
             if with_media:
                 tables.append('media')
             for table in tables:
@@ -1755,6 +1812,71 @@ class Database:
 
     def pins(self, project_id: int) -> list[Pin]:
         return self._records(Pin, 'pins', project_id, 'title, id')
+
+    # -- travel documents -------------------------------------------------
+
+    def save_document(self, document: Document,
+                      touch: bool = True) -> Document:
+        document.title = document.title.strip()
+        with self.conn:
+            self._save_record('documents', document, touch)
+        return document
+
+    def delete_document(self, document_id: int,
+                        deleted_at: str | None = None) -> None:
+        self._delete_record('documents', document_id, deleted_at)
+
+    def documents(self, project_id: int) -> list[Document]:
+        return self._records(Document, 'documents', project_id,
+                             "expires = '', expires, title, id")
+
+    def personal_documents(self) -> list[PersonalDocument]:
+        names = ['id', *_columns(PersonalDocument)]
+        return [PersonalDocument(**{n: row[n] for n in names})
+                for row in self.conn.execute(
+                    'SELECT * FROM personal_documents '
+                    "ORDER BY expires = '', expires, title, id")]
+
+    def save_personal_document(self, document: PersonalDocument,
+                               stamp: bool = True) -> PersonalDocument:
+        """Insert or update (by uuid when it comes from elsewhere)."""
+        document.title = document.title.strip()
+        if not document.uuid:
+            document.uuid = uuid4().hex
+        if stamp or not document.updated_at:
+            document.updated_at = now_iso()
+        columns = _columns(PersonalDocument)
+        values = [getattr(document, name) for name in columns]
+        with self.conn:
+            if document.id is None:
+                row = self.conn.execute(
+                    'SELECT id FROM personal_documents WHERE uuid = ?',
+                    (document.uuid,)).fetchone()
+                document.id = row['id'] if row else None
+            if document.id is None:
+                document.id = self.conn.execute(
+                    f'INSERT INTO personal_documents ({", ".join(columns)}) '
+                    f'VALUES ({", ".join("?" * len(columns))})',
+                    values).lastrowid
+            else:
+                self.conn.execute(
+                    'UPDATE personal_documents SET '
+                    + ', '.join(f'{n} = ?' for n in columns)
+                    + ' WHERE id = ?', values + [document.id])
+        return document
+
+    def delete_personal_document(self, document_id: int,
+                                 deleted_at: str | None = None) -> None:
+        with self.conn:
+            row = self.conn.execute(
+                'SELECT uuid FROM personal_documents WHERE id = ?',
+                (document_id,)).fetchone()
+            if row is not None:
+                self._bury('personal_document', row['uuid'], '',
+                           deleted_at)
+                self.conn.execute(
+                    'DELETE FROM personal_documents WHERE id = ?',
+                    (document_id,))
 
     # -- transcripts ------------------------------------------------------
 

@@ -23,6 +23,7 @@ from .gnome_calendar import EVENTS, TASKS, CalendarError
 from . import transcription, translation
 from .transcript_window import language_name
 from .db import AUDIO, PHOTO, VIDEO
+from .documents_ui import PersonalDocumentsGroup
 from .media import (TemplateError, author_name, base_directory,
                     caption_codes, set_caption_codes,
                     check_template, default_kind_root, project_slug,
@@ -51,6 +52,11 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.add(self._transcription_page())
         self.privacy_page_widget = self._privacy_page()
         self.add(self.privacy_page_widget)
+        # The reporter's own safety: documents (more to come).
+        safety = Adw.PreferencesPage(title=_('Safety'),
+                                     icon_name='security-high-symbolic')
+        safety.add(PersonalDocumentsGroup(self))
+        self.add(safety)
         # Copies on a server, mirror of the media, and synchronisation
         # between computers: one page.
         self.cloud_prefs = CloudPrefs(self)

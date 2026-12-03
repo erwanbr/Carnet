@@ -28,8 +28,9 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
-                 MEDIA_KINDS, TASK, AgendaItem, Database, Folder, Media,
-                 Note, Pin, Project, StoredFile, Transaction,
+                 MEDIA_KINDS, TASK, AgendaItem, Database, Document, Folder,
+                 Media, Note, PersonalDocument, Pin, Project, StoredFile,
+                 Transaction,
                  Transcript, transcript_uuid)
 from .media import source_key
 from .richtext import MARKDOWN, PLAIN
@@ -40,7 +41,7 @@ DATA_FILE = 'carnet.json'
 COVERS_DIR = 'covers'
 FILES_DIR = 'files'
 CONTENT_KEYS = ('agenda', 'transactions', 'notes', 'folders', 'files',
-                'media', 'pins', 'transcripts')
+                'media', 'pins', 'transcripts', 'documents')
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp')
 MAX_COVER_BYTES = 20 * 1024 * 1024
 
@@ -127,6 +128,10 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
                    for row in people_by_id.values()
                    if everything or row['id'] in used_people],
         'media': [],  # media are inside their project, see 'projects'
+        # The reporter's own documents: in a backup of everything only.
+        'personal_documents': [_document_entry(d)
+                               for d in db.personal_documents()]
+        if everything else [],
     }
     return data, files
 
@@ -165,6 +170,7 @@ def _project_content(db: Database, project: Project,
                   'longitude': pin.longitude, 'title': pin.title,
                   'notes': pin.notes, 'category': pin.category}
                  for pin in db.pins(project.id)],
+        'documents': [_document_entry(d) for d in db.documents(project.id)],
         'transcripts': [{
             'media_uuid': said.media_uuid, 'language': said.language,
             'model': said.model, 'segments': said.parts(),
@@ -198,6 +204,21 @@ def _media_entry(item: Media, people_uuids: dict[int, str]) -> dict:
     entry['people'] = [people_uuids[pid] for pid in item.people
                        if pid in people_uuids]
     return entry
+
+
+def _document_entry(document) -> dict:
+    return {'uuid': document.uuid, 'kind': document.kind,
+            'title': document.title, 'number': document.number,
+            'expires': document.expires, 'notes': document.notes,
+            'updated_at': document.updated_at}
+
+
+def _document_values(item: dict) -> dict:
+    return {'kind': _text(item.get('kind'))[:40],
+            'title': _text(item.get('title')),
+            'number': _text(item.get('number')),
+            'expires': _clean_date(item.get('expires')) or '',
+            'notes': _text(item.get('notes'))}
 
 
 def export_backup(db: Database, dest: str | Path,
@@ -328,6 +349,19 @@ def import_backup(db: Database, source: str | Path, *,
                 anonymous=None if 'anonymous' not in entry
                 else bool(entry['anonymous']))
 
+        mine = {d.uuid: d for d in db.personal_documents()}
+        for item in data.get('personal_documents', []):
+            if not isinstance(item, dict) or not _text(item.get('uuid')):
+                continue
+            local = mine.get(_text(item['uuid']))
+            if local is not None and local.updated_at >= _text(
+                    item.get('updated_at')):
+                continue                # the one here is as recent
+            db.save_personal_document(PersonalDocument(
+                local.id if local else None, **_document_values(item),
+                uuid=_text(item['uuid']),
+                updated_at=_text(item.get('updated_at'))), stamp=False)
+
         for entry in data.get('projects', []):
             if not isinstance(entry, dict) or not _text(entry.get('title')):
                 raise BackupError('a project in the backup has no title')
@@ -455,6 +489,12 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
                             _text(item.get('notes')), uuid(item, 'pins'),
                             category=_text(item.get('category'))[:40]),
                         touch=False)
+
+    for item in _entries(entry, 'documents'):
+        db.save_document(Document(None, pid, **_document_values(item),
+                                  uuid=uuid(item, 'documents'),
+                                  updated_at=_text(item.get('updated_at'))),
+                         touch=False)
 
     for item in _entries(entry, 'transcripts'):
         media_uuid = _text(item.get('media_uuid'))

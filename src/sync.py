@@ -43,8 +43,8 @@ from uuid import uuid4
 
 from .backup import _clean_date, _names, _text, _time
 from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS, TASK,
-                 AgendaItem,
-                 Database, Folder, Media, Note, Pin, Project, StoredFile,
+                 AgendaItem, Database, Document, Folder, Media, Note,
+                 PersonalDocument, Pin, Project, StoredFile,
                  Transcript, transcript_uuid,
                  Transaction, now_iso, observe_time, safe_filename)
 from .richtext import MARKDOWN, PLAIN
@@ -67,6 +67,7 @@ RECORDS = {
     'media': (Media, 'media'),
     'pin': (Pin, 'pins'),
     'transcript': (Transcript, 'transcripts'),
+    'document': (Document, 'documents'),
 }
 # Fields that belong to this machine only, never sent.
 LOCAL_FIELDS = {'id', 'project_id', 'stored_name', 'parent_id', 'folder_id'}
@@ -190,6 +191,20 @@ def _record_data(record, project_uuid: str, folders: dict[int, str],
     return data
 
 
+def _document_fields(data: dict) -> dict:
+    """What a document of another machine says, cleaned."""
+    return {'kind': _text(data.get('kind'))[:40],
+            'title': _text(data.get('title')),
+            'number': _text(data.get('number')),
+            'expires': _clean_date(data.get('expires')) or '',
+            'notes': _text(data.get('notes'))}
+
+
+def _personal_data(document) -> dict:
+    return {f.name: getattr(document, f.name) for f in fields(document)
+            if f.name != 'id'}
+
+
 def build_state(db: Database) -> tuple[dict, list, list]:
     """This machine's state, with the files and covers to share.
 
@@ -207,6 +222,8 @@ def build_state(db: Database) -> tuple[dict, list, list]:
                    for row in db.list_people()],
         'projects': [],
         'records': {kind: [] for kind in RECORDS},
+        'personal_documents': [_personal_data(d)
+                               for d in db.personal_documents()],
         'deletions': [{'uuid': row['uuid'], 'kind': row['kind'],
                        'project': row['project_uuid'],
                        'deleted_at': row['deleted_at']}
@@ -246,6 +263,7 @@ def build_state(db: Database) -> tuple[dict, list, list]:
             'media': db.media(project.id),
             'pin': db.pins(project.id),
             'transcript': db.transcripts(project.id),
+            'document': db.documents(project.id),
         }
         for kind, records in lists.items():
             for record in records:
@@ -419,8 +437,9 @@ class _Merger:
         records = self.state.get('records')
         records = records if isinstance(records, dict) else {}
         self._folders(_dicts(records.get('folder')))
+        self._personal_documents()
         for kind in ('agenda', 'transaction', 'note', 'file', 'media',
-                     'pin', 'transcript'):
+                     'pin', 'transcript', 'document'):
             for data in _dicts(records.get(kind)):
                 try:
                     self._record(kind, data)
@@ -477,6 +496,26 @@ class _Merger:
                 self.people[uuid] = mine['id']
         for row in self.db.list_people():
             self.people.setdefault(row['uuid'], row['id'])
+
+    def _personal_documents(self) -> None:
+        """The reporter's own documents, shared by every reportage."""
+        mine = {d.uuid: d for d in self.db.personal_documents()}
+        for data in _dicts(self.state.get('personal_documents')):
+            uuid = _text(data.get('uuid'))
+            when = _text(data.get('updated_at'))
+            if not uuid or not when:
+                continue
+            observe_time(when)
+            if self.db.deleted_at(uuid) >= when:
+                continue
+            local = mine.get(uuid)
+            if local is not None and not _newer(
+                    data, _personal_data(local)):
+                continue
+            self.db.save_personal_document(PersonalDocument(
+                local.id if local else None, **_document_fields(data),
+                uuid=uuid, updated_at=when), stamp=False)
+            self.report.changed.add(('', 'personal_document'))
 
     def _projects(self) -> None:
         for data in _dicts(self.state.get('projects')):
@@ -609,7 +648,8 @@ class _Merger:
                 'transaction': self.db.save_transaction,
                 'note': self.db.save_note, 'folder': self.db.save_folder,
                 'file': self.db.save_file, 'pin': self.db.save_pin,
-                'transcript': self.db.save_transcript}.get(kind)
+                'transcript': self.db.save_transcript,
+                'document': self.db.save_document}.get(kind)
         if kind == 'media':
             self.db.save_media(record, touch=False)
         else:
@@ -680,6 +720,9 @@ class _Merger:
             return Pin(record_id, pid, lat, lon, _text(data.get('title')),
                        _text(data.get('notes')), uuid, updated,
                        _text(data.get('category'))[:40])
+        if kind == 'document':
+            return Document(record_id, pid, **_document_fields(data),
+                            uuid=uuid, updated_at=updated)
         if kind == 'transcript':
             media_uuid = _text(data.get('media_uuid'))
             if uuid != transcript_uuid(media_uuid):
@@ -803,6 +846,15 @@ class _Merger:
                     if local is None:
                         self._bury(kind, uuid, uuid, when)
                 continue
+            if kind == 'personal_document':
+                mine = {d.uuid: d for d in self.db.personal_documents()}
+                local = mine.get(uuid)
+                if local is None:
+                    self._bury(kind, uuid, '', when)
+                elif local.updated_at <= when:
+                    self.db.delete_personal_document(local.id, when)
+                    self.report.changed.add(('', 'personal_document'))
+                continue
             if kind not in RECORDS:
                 continue
             cls, table = RECORDS[kind]
@@ -819,7 +871,8 @@ class _Merger:
                       'folder': self.db.delete_folder,
                       'file': self.db.delete_file,
                       'pin': self.db.delete_pin,
-                      'transcript': self.db.delete_transcript}.get(kind)
+                      'transcript': self.db.delete_transcript,
+                      'document': self.db.delete_document}.get(kind)
             if kind == 'media':
                 self.db.forget_media([local.id], when)
             else:

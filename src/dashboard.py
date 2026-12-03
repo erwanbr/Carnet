@@ -23,6 +23,7 @@ from .datepicker import DateRow
 from .dates import (day_number, default_day, format_date, format_day,
                     format_period, parse_time)
 from .db import EVENT, TASK, AgendaItem
+from .documents_ui import DocumentsCard
 from .widgets import (RecordDialog, SplitColumns, clear_box, heading,
                       mark_invalid, plain_row, status_badge)
 
@@ -60,6 +61,12 @@ class DashboardPage(Gtk.ScrolledWindow):
         # Deliveries, the PDF for an editor, the other exports.
         self.exports = ExportCard(window)
         side.append(self.exports)
+        # Visa, accreditation, one's passport: what would fail.
+        self.alerts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                              spacing=6, margin_top=24, margin_start=24,
+                              margin_end=24, visible=False)
+        self.documents = DocumentsCard(window, self.alerts)
+        side.append(self.documents)
 
         self.day_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                                  spacing=12, css_classes=['card',
@@ -83,7 +90,10 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.columns = SplitColumns(side, main, 0.30, 24, margin_top=24,
                                     margin_bottom=24, margin_start=24,
                                     margin_end=24)
-        self.set_child(Adw.Clamp(maximum_size=1200, child=self.columns))
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        page.append(self.alerts)        # documents that would fail
+        page.append(self.columns)
+        self.set_child(Adw.Clamp(maximum_size=1200, child=page))
 
         self.refresh()
         self.calendar.select(default_day(self.project.start_date,
@@ -108,6 +118,8 @@ class DashboardPage(Gtk.ScrolledWindow):
     def refresh(self) -> None:
         """Rebuild everything from the database."""
         self._build_info()
+        if hasattr(self, 'documents'):
+            self.documents.refresh()
         project = self.project
         self.calendar.set_period(
             date.fromisoformat(project.start_date)
