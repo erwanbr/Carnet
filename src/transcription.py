@@ -138,9 +138,11 @@ def _run(command: list[str], cancel: threading.Event | None,
     Its standard output goes to `output` (or nowhere)."""
     sink = open(output, 'wb') if output is not None else subprocess.DEVNULL
     try:
-        process = subprocess.Popen(command, stdout=sink,
-                                   stderr=subprocess.PIPE, text=True,
-                                   errors='replace')
+        # Never the terminal: a program that would wait for typing
+        # (llama.cpp's conversation mode) would wait for ever.
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                                   stdout=sink, stderr=subprocess.PIPE,
+                                   text=True, errors='replace')
     except OSError as error:
         raise TranscriptionError(f'{command[0]}: {error}') from error
     finally:

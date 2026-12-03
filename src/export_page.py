@@ -8,13 +8,13 @@
 
 - The delivery of the chosen photos, as developed in a RAW editor (see
   `delivery`): which photos, where the editor exports them, which are
-  developed and which are still to develop, then a folder or a zip with
+  developed and which are still to develop, then a folder with
   their captions written in and a CSV.
 - A PDF to offer the reportage to an editor (see `pitch`).
 - The exports found elsewhere: expense report, backup, border mode.
 
 The card has one line per export; their settings (which photos, where
-the developed ones are, zip or folder, the PDF's summary and contact)
+the developed ones are, the PDF's summary and contact)
 are in a dialog. The folder of developed photos is remembered per
 project and computer. Long work runs in a thread and shows in the
 activity button.
@@ -73,7 +73,6 @@ class ExportCard(Gtk.Box):
                                             'symbolic')
         self.settings.add(self._selection_group())
         self.settings.add(self._developed_group())
-        self.settings.add(self._delivery_group())
         self._build_card()
         self.connect('map', lambda _w: self.refresh())
 
@@ -88,33 +87,42 @@ class ExportCard(Gtk.Box):
         tune.connect('clicked', lambda _b: self.open_settings())
         top.append(tune)
         self.append(top)
-        actions = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
-                              css_classes=['navigation-sidebar'],
-                              margin_bottom=6)
         self.card_rows = {}
-        for key, icon, title, action in (
-                ('deliver', 'document-send-symbolic',
-                 _('Deliver the photos…'), self._deliver),
-                ('agency', 'network-transmit-symbolic',
-                 _('Send to an agency…'),
-                 lambda: SendDialog(self).present(self.window)),
-                ('pitch', 'x-office-document-symbolic',
-                 _('Offer to an editor…'),
-                 lambda: PitchDialog(self).present(self.window)),
-                ('report', 'carnet-wallet-symbolic', _('Expense report…'),
-                 lambda: self.window.budget._export_report()),
-                ('backup', 'document-save-symbolic',
-                 _('Backup of this project…'), self._backup),
-                ('border', 'channel-secure-symbolic', _('Border mode…'),
-                 lambda: self.window.activate_action('win.border'))):
-            row = Adw.ActionRow(title=title, activatable=True)
-            row.add_prefix(Gtk.Image(icon_name=icon))
-            row.connect('activated', lambda _r, a=action: a())
-            actions.append(row)
-            self.card_rows[key] = row
+        # What reaches the others (photos, a PDF), then the rest.
+        for heading_text, entries in (
+                (None, (
+                    ('deliver', 'document-send-symbolic',
+                     _('Deliver the photos…'), self._deliver),
+                    ('agency', 'network-transmit-symbolic',
+                     _('Send to an agency…'),
+                     lambda: SendDialog(self).present(self.window)),
+                    ('pitch', 'x-office-document-symbolic',
+                     _('Offer to an editor…'),
+                     lambda: PitchDialog(self).present(self.window)))),
+                (_('More'), (
+                    ('report', 'carnet-wallet-symbolic',
+                     _('Expense report…'),
+                     lambda: self.window.budget._export_report()),
+                    ('backup', 'document-save-symbolic',
+                     _('Backup of this project…'), self._backup),
+                    ('border', 'channel-secure-symbolic', _('Border mode…'),
+                     lambda: self.window.activate_action('win.border'))))):
+            if heading_text:
+                self.append(Gtk.Label(label=heading_text, xalign=0,
+                                      margin_start=14, margin_top=4,
+                                      css_classes=['heading']))
+            actions = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
+                                  css_classes=['navigation-sidebar'],
+                                  margin_bottom=6)
+            for key, icon, title, action in entries:
+                row = Adw.ActionRow(title=title, activatable=True)
+                row.add_prefix(Gtk.Image(icon_name=icon))
+                row.connect('activated', lambda _r, a=action: a())
+                actions.append(row)
+                self.card_rows[key] = row
+            self.append(actions)
         self.card_rows['border'].set_subtitle(
             _('Encrypt and hide it before a checkpoint'))
-        self.append(actions)
 
     def open_settings(self) -> None:
         dialog = Adw.PreferencesDialog(title=_('Delivery settings'),
@@ -360,7 +368,7 @@ class ExportCard(Gtk.Box):
             self.card_rows[key].set_sensitive(bool(ready))
         # What each action makes; why it cannot, when it cannot.
         if ready:
-            deliver = _('Developed photos, captioned, in a folder or a zip, '
+            deliver = _('Developed photos, captioned, in a folder, '
                         'with a table of captions (CSV)')
             pitch = _('A PDF presenting the reportage, to offer it')
         elif not chosen:
@@ -382,40 +390,17 @@ class ExportCard(Gtk.Box):
 
     # -- delivery ---------------------------------------------------------
 
-    def _delivery_group(self) -> Adw.PreferencesGroup:
-        group = Adw.PreferencesGroup(
-            title=_('Delivery'),
-            description=_('Copies of the developed photos, numbered in '
-                          'the order they were taken, with their caption, '
-                          'place, people, credit and position written in, '
-                          'and their captions in a table (CSV). The '
-                          'exported files are left as they are.'))
-        self.zip_row = Adw.SwitchRow(title=_('As one zip file'),
-                                     subtitle=_('To send it or put it '
-                                                'online'))
-        group.add(self.zip_row)
-        return group
-
     def _deliver(self) -> None:
-        name = _('%s – photos') % self.project.title
-        if self.zip_row.get_active():
-            dialog = Gtk.FileDialog(title=_('Deliver the photos'),
-                                    initial_name=f'{name}.zip')
-            dialog.save(self.window, None, self._on_target)
-        else:
-            dialog = Gtk.FileDialog(title=_('Folder to deliver into'))
-            dialog.select_folder(self.window, None, self._on_target)
+        dialog = Gtk.FileDialog(title=_('Folder to deliver into'))
+        dialog.select_folder(self.window, None, self._on_target)
 
     def _on_target(self, dialog, result) -> None:
-        as_zip = self.zip_row.get_active()
         try:
-            chosen = (dialog.save_finish(result) if as_zip
-                      else dialog.select_folder_finish(result))
+            chosen = dialog.select_folder_finish(result)
         except GLib.Error:
             return
-        target = Path(chosen.get_path())
-        if not as_zip:
-            target = target / (_('%s – photos') % self.project.title)
+        name = _('%s – photos') % self.project.title
+        target = Path(chosen.get_path()) / name
         items, text, fields = self.prepare(
             delivery.delivery_names(self.deliverable()))
         title = self.project.title
@@ -436,7 +421,7 @@ class ExportCard(Gtk.Box):
             made, error = None, ''
             try:
                 made = delivery.deliver(
-                    items, target, text, write, as_zip,
+                    items, target, text, write, False,
                     lambda n: GLib.idle_add(task.update, n / len(items)))
             except InterruptedError:
                 error = _('Stopped')

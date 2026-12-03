@@ -165,7 +165,7 @@ class PersonDialog(RecordDialog):
         self._person = person
         self._stored = stored
         self.name = Adw.EntryRow(title=_('Name'))
-        self.role = Adw.EntryRow(title=_('Role in this project'))
+        self.role = Adw.EntryRow(title=_('Description'))
         self.contact = Adw.EntryRow(title=_('Contact (phone, email…)'))
         self.notes = Adw.EntryRow(title=_('Notes'))
         group = Adw.PreferencesGroup()

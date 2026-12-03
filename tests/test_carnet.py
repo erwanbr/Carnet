@@ -1682,4 +1682,7 @@ fp_ = fdb.find_project_by_uuid(dp_.uuid)
 ok([d.kind for d in fdb.personal_documents()] == ['press_card'] and [d.kind for d in fdb.documents(fp_.id)] == ['accreditation'], 'documents: in backups')
 dz2_ = Path(tempfile.mkdtemp()) / 'one.zip'; backup.export_backup(ddb, dz2_, [dp_.id])
 ok(json.loads(zipfile.ZipFile(dz2_).read('carnet.json'))['personal_documents'] == [], 'documents: one\'s own stay out of the backup of a project')
+# translation: llama.cpp's end mark is not part of the last line
+from carnet import translation as _tr
+ok(_tr.parse_answer('1. Bonjour.\n2. Comment allez-vous ? [end of text]', 2) == ['Bonjour.', 'Comment allez-vous ?'], 'translation: llama.cpp\'s end mark left out')
 print('ALL OK')

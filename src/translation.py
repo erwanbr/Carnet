@@ -99,6 +99,7 @@ def prompt(lines: list[str], source: str, target: str) -> str:
 def parse_answer(text: str, count: int) -> list[str | None]:
     """The translated lines by number (None where one is missing)."""
     text = text.rpartition('<start_of_turn>model')[2]
+    text = text.replace('[end of text]', '')     # llama.cpp's own mark
     found: list[str | None] = [None] * count
     for line in text.splitlines():
         match = _NUMBERED.match(line.replace('<end_of_turn>', ''))
@@ -137,8 +138,9 @@ def translate(texts: list[str], source: str, target: str, model: Path,
                        '-n', str(min(4096, budget)), '-c', '8192',
                        '--temp', '0.1', '-t', str(threads),
                        '--no-display-prompt', '--no-warmup']
-            if Path(llama).name == 'llama-cli':
-                command.append('-no-cnv')
+            # Gemma has a chat template: without this, both programs
+            # start a conversation and wait for the next question.
+            command.append('-no-cnv')
             _run(command, cancel, output=answer)
             translated = parse_answer(
                 answer.read_text(encoding='utf-8', errors='replace'),
