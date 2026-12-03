@@ -12,7 +12,7 @@ from gettext import gettext as _
 
 from gi.repository import Adw, GLib, Gtk
 
-from .search_index import MARK_END, MARK_START, Hit, SearchIndex
+from .search_index import Hit, SearchIndex, snippet_markup
 
 ICONS = {'project': 'folder-documents-symbolic',
          'note': 'document-edit-symbolic',
@@ -29,11 +29,6 @@ def kind_label(kind: str) -> str:
             'agenda': _('Agenda'), 'transaction': _('Budget'),
             'file': _('File'), 'media': _('Media'),
             'person': _('Person')}[kind]
-
-
-def _markup(snippet: str) -> str:
-    text = GLib.markup_escape_text(snippet.replace('\n', ' '))
-    return text.replace(MARK_START, '<b>').replace(MARK_END, '</b>')
 
 
 class SearchDialog(Adw.Dialog):
@@ -97,7 +92,7 @@ class SearchDialog(Adw.Dialog):
             where = f'{where} · {hit.project_title}'
         row = Adw.ActionRow(title=GLib.markup_escape_text(
             hit.title or '—'), activatable=True, subtitle_lines=2)
-        snippet = _markup(hit.snippet).strip()
+        snippet = snippet_markup(hit.snippet).strip()
         row.set_subtitle(f'{GLib.markup_escape_text(where)}'
                          + (f' — {snippet}' if snippet else ''))
         row.add_prefix(Gtk.Image(icon_name=ICONS[hit.kind]))

@@ -1347,4 +1347,6 @@ ok([d.id for d in cl.load_destinations(cal_db)] == ['d1', 'd3'] and cl.load_dest
 from carnet.cloud_service import Summary
 sm_ = Summary(10, 1000, 7, 600, 1)
 ok(sm_.todo_files == 3 and sm_.todo_bytes == 400 and sm_.fraction == 0.6 and Summary(0, 0, 0, 0).fraction == 1.0 and Summary(1, 0, 0, 0).fraction == 0.0, 'cloud: what is here, what the server has, what is left')
+from carnet.search_index import snippet_markup
+ok(snippet_markup('…règle, \x02ignorez\x03-la & <b>') == '…règle, <b>ignorez</b>-la &amp; &lt;b&gt;', 'search: matched words in bold, the rest escaped')
 print('ALL OK')

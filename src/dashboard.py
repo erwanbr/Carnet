@@ -157,6 +157,13 @@ class DashboardPage(Gtk.ScrolledWindow):
             text=project.summary,
             placeholder_text=_('What is this project about?'))
         self.summary.connect('changed', self._on_summary_changed)
+        # Leaving it, its start shows again and nothing stays selected.
+        leave = Gtk.EventControllerFocus()
+        leave.connect('leave', lambda _c: (
+            self.summary.select_region(0, 0),
+            self.summary.set_position(0)))
+        self.summary.add_controller(leave)
+        self.summary.set_position(0)
         body.append(self.summary)
 
         people = self.db.project_people(project.id)

@@ -26,8 +26,10 @@ from pathlib import Path
 import gi
 
 gi.require_version('Shumate', '1.0')
+gi.require_version('Graphene', '1.0')
 
-from gi.repository import Adw, Gdk, GLib, Gtk, Pango, Shumate  # noqa: E402
+from gi.repository import (Adw, Gdk, GLib, Graphene, Gtk,  # noqa: E402
+                           Pango, Shumate)
 
 from . import geo  # noqa: E402
 from .dates import format_date  # noqa: E402
@@ -41,6 +43,39 @@ TRACK_COLOURS = ('#e01b24', '#3584e4', '#2ec27e', '#e66100', '#9141ac')
 
 def tracks_folder() -> str:
     return _('GPS Tracks')
+
+
+class SquareThumb(Gtk.Widget):
+    """A thumbnail of a fixed size, cropped to a square (a Gtk.Picture
+    asks for the whole size of its image)."""
+
+    __gtype_name__ = 'CarnetSquareThumb'
+
+    def __init__(self, size: int, paintable: Gdk.Paintable | None = None):
+        super().__init__(overflow=Gtk.Overflow.HIDDEN)
+        self.size = size
+        self.paintable = paintable
+
+    def set_paintable(self, paintable: Gdk.Paintable | None) -> None:
+        self.paintable = paintable
+        self.queue_draw()
+
+    def do_measure(self, _orientation, _for_size):
+        return self.size, self.size, -1, -1
+
+    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
+        paintable = self.paintable
+        if paintable is None:
+            return
+        width = paintable.get_intrinsic_width() or self.size
+        height = paintable.get_intrinsic_height() or self.size
+        scale = max(self.size / width, self.size / height)
+        snapshot.save()
+        snapshot.translate(Graphene.Point().init(
+            (self.size - width * scale) / 2,
+            (self.size - height * scale) / 2))
+        paintable.snapshot(snapshot, width * scale, height * scale)
+        snapshot.restore()
 
 
 class MapPage(Gtk.Box):
@@ -182,9 +217,7 @@ class MapPage(Gtk.Box):
             if item.media.latitude is not None
             and item.media.longitude is not None]
         for item in self._photo_items:
-            picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER,
-                                  width_request=44, height_request=44,
-                                  paintable=item.texture)
+            picture = SquareThumb(44, item.texture)
             frame = Gtk.Box(css_classes=['map-photo'],
                             tooltip_text=Path(item.media.rel_path).name)
             frame.append(picture)

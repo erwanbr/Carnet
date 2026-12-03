@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from gi.repository import GLib
+
 from .db import Database
 from .richtext import to_plain
 
@@ -122,3 +124,18 @@ class SearchIndex:
         return [Hit(row['kind'], row['uuid'], row['project'],
                     titles.get(row['project'], ''), row['title'],
                     row['snippet']) for row in rows]
+
+
+def snippet_markup(snippet: str) -> str:
+    """Pango markup with the matched words in bold. (The markers are
+    put back after escaping: escaping turns them into entities.)"""
+    text = snippet.replace('\n', ' ')
+    parts = []
+    for index, piece in enumerate(text.split(MARK_START)):
+        if index == 0:
+            parts.append(GLib.markup_escape_text(piece))
+            continue
+        bold, _sep, rest = piece.partition(MARK_END)
+        parts.append(f'<b>{GLib.markup_escape_text(bold)}</b>'
+                     f'{GLib.markup_escape_text(rest)}')
+    return ''.join(parts)
