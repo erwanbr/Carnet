@@ -14,6 +14,7 @@ once their checksum matches the source. This module does not import GTK.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import string
@@ -530,38 +531,69 @@ def project_slug(title: str) -> str:
 # rename one.
 CATEGORIES = {
     'portrait': N_('Portrait'),
-    'illustration': N_('Illustration'),
-    'street': N_('Street'),
     'reportage': N_('Reportage'),
-    'landscape': N_('Landscape'),
+    'street': N_('Street'),
     'event': N_('Event'),
+    'detail': N_('Detail'),
+    'landscape': N_('Landscape'),
+    'illustration': N_('Illustration'),
+    'behind': N_('Behind the Scenes'),
     'interview': N_('Interview'),
+    'broll': N_('B-roll'),
+    'sequence': N_('Sequence'),
+    'standup': N_('Stand-up'),
+    'drone': N_('Drone'),
     'recording': N_('Field Recording'),
     'ambience': N_('Ambience'),
+    'roomtone': N_('Room Tone'),
     'voiceover': N_('Voice-over'),
+    'music': N_('Music'),
     'archive': N_('Archive'),
     'other': N_('Other'),
 }
-# The kinds of shots offered for each kind of media, in this order.
+# The categories offered for each kind of media, in this order (the
+# reporter's own, set in the Preferences, come before Archive and Other).
 KIND_CATEGORIES = {
-    PHOTO: ('portrait', 'illustration', 'street', 'reportage', 'landscape',
-            'event', 'archive', 'other'),
-    VIDEO: ('interview', 'illustration', 'reportage', 'event', 'ambience',
-            'archive', 'other'),
-    AUDIO: ('recording', 'ambience', 'interview', 'voiceover', 'archive',
+    PHOTO: ('portrait', 'reportage', 'street', 'event', 'detail',
+            'ambience', 'landscape', 'illustration', 'behind', 'archive',
             'other'),
+    VIDEO: ('interview', 'reportage', 'broll', 'sequence', 'standup',
+            'event', 'ambience', 'drone', 'illustration', 'archive',
+            'other'),
+    AUDIO: ('interview', 'recording', 'ambience', 'roomtone', 'voiceover',
+            'music', 'archive', 'other'),
 }
 
 
-def categories_for(kinds) -> list[str]:
-    """The kinds of shots that fit media of these kinds (all of them)."""
-    kinds = set(kinds)
-    if len(kinds) == 1:
-        return list(KIND_CATEGORIES[kinds.pop()])
+def custom_categories(db) -> dict[str, list[str]]:
+    """The reporter's own categories, by kind of media (this computer's
+    setting 'custom_categories')."""
+    try:
+        data = json.loads(db.get_setting('custom_categories', '{}'))
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {kind: [str(n) for n in names if str(n).strip()]
+            for kind, names in data.items()
+            if kind in KIND_CATEGORIES and isinstance(names, list)}
+
+
+def categories_for(kinds, custom: dict[str, list[str]] | None = None,
+                   ) -> list[str]:
+    """The categories that fit media of these kinds (all of them), the
+    reporter's own included."""
     keys = []
     for kind in (PHOTO, VIDEO, AUDIO):
-        if kind in kinds:
-            keys += [k for k in KIND_CATEGORIES[kind] if k not in keys]
+        if kind not in set(kinds):
+            continue
+        builtin = list(KIND_CATEGORIES[kind])
+        own = [n for n in (custom or {}).get(kind, [])
+               if n not in builtin]
+        before = builtin.index('archive')
+        for key in builtin[:before] + own + builtin[before:]:
+            if key not in keys:
+                keys.append(key)
     return keys
 
 

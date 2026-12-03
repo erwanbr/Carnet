@@ -388,12 +388,20 @@ gridview.lighttable-grid > child:selected .print {
 }
 
 /* Pins by category. */
+
 .pin-important image { color: #e01b24; }
-.pin-visit image { color: #1c71d8; }
-.pin-meeting image { color: #26a269; }
 .pin-danger image { color: #e66100; }
+.pin-visit image { color: #e5a50a; }
+.pin-meeting image { color: #26a269; }
+.pin-waypoint image { color: #1c71d8; }
+.pin-checkpoint image { color: #a51d2d; }
+.pin-administration image { color: #3d3846; }
+.pin-military image { color: #4f5b23; }
+.pin-monument image { color: #865e3c; }
+.pin-infrastructure image { color: #5e5c64; }
 .pin-lodging image { color: #813d9c; }
-.pin-place image { color: #c01c28; }
+.pin-restaurant image { color: #c64600; }
+.pin-other image { color: #c01c28; }
 
 .map-pin-label {
   padding: 1px 6px;

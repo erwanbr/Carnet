@@ -28,7 +28,7 @@ import gi
 gi.require_version('Shumate', '1.0')
 gi.require_version('Graphene', '1.0')
 
-from gi.repository import (Adw, Gdk, GLib, Graphene, Gtk,  # noqa: E402
+from gi.repository import (Adw, Gdk, Gio, GLib, Graphene, Gtk,  # noqa: E402
                            Pango, Shumate)
 
 from . import geo  # noqa: E402
@@ -243,7 +243,7 @@ class MapPage(Gtk.Box):
         for pin in self._pins:
             key, _label, icon = pin_category(pin.category)
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                          css_classes=['map-pin', f'pin-{key or "place"}'])
+                          css_classes=['map-pin', f'pin-{key}'])
             box.append(Gtk.Image(icon_name=icon, pixel_size=28))
             if pin.title:
                 box.append(Gtk.Label(label=pin.title,
@@ -317,7 +317,7 @@ class MapPage(Gtk.Box):
                     t for t in (label if key else '', pin.notes) if t),
                     activatable=True)
                 mark = Gtk.Box(valign=Gtk.Align.CENTER, css_classes=[
-                    'map-pin', f'pin-{key or "place"}'])
+                    'map-pin', f'pin-{key}'])
                 mark.append(Gtk.Image(icon_name=icon))
                 row.add_prefix(mark)
                 row.connect('activated', lambda _r, p=pin: self._go_to(
@@ -491,13 +491,23 @@ def N_(message: str) -> str:  # noqa: N802
 
 # key, name, icon; the colour comes from the style sheet (.pin-<key>).
 PIN_CATEGORIES = (
-    ('', N_('Place'), 'mark-location-symbolic'),
     ('important', N_('Important'), 'emblem-important-symbolic'),
-    ('visit', N_('To Visit'), 'find-location-symbolic'),
+    ('danger', N_('Danger'), 'dialog-warning-symbolic'),
+    ('visit', N_('To Visit'), 'starred-symbolic'),
     ('meeting', N_('Meeting Point'), 'system-users-symbolic'),
-    ('danger', N_('Danger, Checkpoint'), 'dialog-warning-symbolic'),
+    ('waypoint', N_('Waypoint'), 'emoji-travel-symbolic'),
+    ('checkpoint', N_('Checkpoint'), 'action-unavailable-symbolic'),
+    ('administration', N_('Administration'), 'x-office-document-symbolic'),
+    ('military', N_('Military'), 'security-high-symbolic'),
+    ('monument', N_('Monument'), 'emoji-flags-symbolic'),
+    ('infrastructure', N_('Infrastructure'),
+     'applications-engineering-symbolic'),
     ('lodging', N_('Lodging'), 'user-home-symbolic'),
+    ('restaurant', N_('Restaurant, Bar'), 'emoji-food-symbolic'),
+    ('other', N_('Other'), 'mark-location-symbolic'),
 )
+# How many categories each part of the menu holds (separated by lines).
+PIN_SECTIONS = (3, 3, 7)
 
 
 def pin_category(key: str) -> tuple[str, str, str]:
@@ -505,7 +515,30 @@ def pin_category(key: str) -> tuple[str, str, str]:
     for found, label, icon in PIN_CATEGORIES:
         if found == key:
             return found, _(label), icon
-    return '', _('Place'), 'mark-location-symbolic'
+    return 'other', _('Other'), 'mark-location-symbolic'
+
+
+def _sections_model() -> Gtk.FlattenListModel:
+    """The categories' names in parts (a flattened list knows its
+    sections, which the menu separates)."""
+    parts = Gio.ListStore(item_type=Gio.ListModel)
+    start = 0
+    for size in PIN_SECTIONS:
+        parts.append(Gtk.StringList.new(
+            [_(label) for _k, label, _i in
+             PIN_CATEGORIES[start:start + size]]))
+        start += size
+    return Gtk.FlattenListModel(model=parts)
+
+
+def _separators() -> Gtk.SignalListItemFactory:
+    """A line before each part of the menu but the first."""
+    factory = Gtk.SignalListItemFactory()
+    factory.connect('setup', lambda _f, header: header.set_child(
+        Gtk.Separator()))
+    factory.connect('bind', lambda _f, header: header.get_child().set_visible(
+        header.get_start() > 0))
+    return factory
 
 
 class PinDialog(RecordDialog):
@@ -519,12 +552,13 @@ class PinDialog(RecordDialog):
                          else None)
         self._pin = pin
         self.title_row = Adw.EntryRow(title=_('Name'), text=pin.title)
-        self.category_row = Adw.ComboRow(
-            title=_('Category'), model=Gtk.StringList.new(
-                [_(label) for _k, label, _i in PIN_CATEGORIES]))
+        self.category_row = Adw.ComboRow(title=_('Category'),
+                                         model=_sections_model(),
+                                         header_factory=_separators())
         keys = [key for key, _l, _i in PIN_CATEGORIES]
-        self.category_row.set_selected(keys.index(pin.category)
-                                       if pin.category in keys else 0)
+        self.category_row.set_selected(
+            keys.index(pin.category) if pin.category in keys
+            else keys.index('other'))
         self.notes_row = Adw.EntryRow(title=_('Notes'), text=pin.notes)
         group = Adw.PreferencesGroup(
             description=f'{pin.latitude:.5f}, {pin.longitude:.5f}')

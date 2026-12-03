@@ -76,11 +76,11 @@ class DashboardPage(Gtk.ScrolledWindow):
         for widget in (self.day_panel, self.todo, self.coming, self.map):
             main.append(widget)
 
-        # A quarter for the project, the rest for the day; in a narrow
+        # 30 % for the project, 70 % for the day; in a narrow
         # window, one above the other.
         side.set_size_request(-1, -1)
         self.side, self.main = side, main
-        self.columns = SplitColumns(side, main, 0.25, 24, margin_top=24,
+        self.columns = SplitColumns(side, main, 0.30, 24, margin_top=24,
                                     margin_bottom=24, margin_start=24,
                                     margin_end=24)
         self.set_child(Adw.Clamp(maximum_size=1200, child=self.columns))

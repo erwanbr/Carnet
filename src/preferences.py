@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from datetime import datetime
 from gettext import gettext as _
@@ -27,7 +28,7 @@ from .transcript_window import language_name
 from .dates import format_date
 from .db import AUDIO, PHOTO, VIDEO
 from .media import (TemplateError, base_directory, check_template,
-                    template_default)
+                    custom_categories, template_default)
 from . import cloud_sync
 from .sync import device_id, device_name, host_name, list_devices
 from .lock_window import DELAYS, PasswordDialog
@@ -96,6 +97,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._show_backup()
 
     def _on_closed(self, _dialog) -> None:
+        self._save_categories()
         for service, handler in self._handlers:
             service.disconnect(handler)
         self._save_name()
@@ -138,9 +140,39 @@ class PreferencesDialog(Adw.PreferencesDialog):
         defaults.add(self.default_currency)
         page.add(defaults)
 
+        page.add(self._categories_group())
         page.add(self._open_with_group())
         page.add(self._calendar_group())
         return page
+
+    def _categories_group(self) -> Adw.PreferencesGroup:
+        """The reporter's own categories, beside Carnet's."""
+        group = Adw.PreferencesGroup(
+            title=_('Media Categories'),
+            description=_('Your own categories, offered with Carnet’s '
+                          '(comma separated).'))
+        own = custom_categories(self.db)
+        self._category_rows = {}
+        for kind, title in ((PHOTO, _('Photos')), (VIDEO, _('Videos')),
+                            (AUDIO, _('Sounds'))):
+            row = Adw.EntryRow(title=title, show_apply_button=True)
+            row.set_text(', '.join(own.get(kind, [])))
+            row.connect('apply', lambda _r: self._save_categories())
+            group.add(row)
+            self._category_rows[kind] = row
+        return group
+
+    def _save_categories(self) -> None:
+        data = {}
+        for kind, row in self._category_rows.items():
+            names = []
+            for name in row.get_text().split(','):
+                name = ' '.join(name.split())
+                if name and name not in names:
+                    names.append(name)
+            data[kind] = names
+        self.db.set_setting('custom_categories',
+                            json.dumps(data, ensure_ascii=False))
 
     def _author_page(self) -> Adw.PreferencesPage:
         """Who signs the photos, and what goes into the files."""

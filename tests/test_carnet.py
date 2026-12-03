@@ -668,7 +668,11 @@ infos = {'CLIP0001.MOV': {'duration': 60, 'width': 1920, 'height': 1080, 'record
 got = {f.name: (f.captured_at, f.meta.get('camera', ''), f.meta.get('duration', 0)) for f in med.scan(rec, read_info=lambda p: infos.get(p.name, {'duration': 3.5}))}
 ok(got == {'ZOOM0001.WAV': ('2026-11-30T07:12:00', 'ZOOM H6', 3.5), 'ZOOM0002.WAV': ('2026-12-01T18:30:00', '', 3.5), 'CLIP0001.MOV': ('2026-11-30T07:10:00', '', 60)}, f'scan dates every file as recorded ({got})')
 ok(all(not v[0].startswith(date.today().isoformat()) for v in got.values()), 'never the day of the import')
-ok(med.categories_for(['photo'])[:4] == ['portrait', 'illustration', 'street', 'reportage'] and med.categories_for(['audio'])[:2] == ['recording', 'ambience'] and 'interview' in med.categories_for(['video']) and set(med.categories_for(['photo', 'audio'])) == set(med.KIND_CATEGORIES['photo']) | set(med.KIND_CATEGORIES['audio']), 'kinds of shots for each kind of media')
+ok(med.categories_for(['photo'])[:4] == ['portrait', 'reportage', 'street', 'event'] and med.categories_for(['audio'])[:3] == ['interview', 'recording', 'ambience'] and 'broll' in med.categories_for(['video']) and set(med.categories_for(['photo', 'audio'])) == set(med.KIND_CATEGORIES['photo']) | set(med.KIND_CATEGORIES['audio']), 'categories for each kind of media')
+ok(med.categories_for(['photo'], {'photo': ['Manifestation', 'portrait'], 'audio': ['Prière']})[-4:] == ['behind', 'Manifestation', 'archive', 'other'] and 'Prière' not in med.categories_for(['photo'], {'audio': ['Prière']}), 'own categories, before Archive and Other, for their kind only')
+ok(med.category_label('Manifestation') == 'Manifestation', 'an own category is shown by its name')
+old_keys = {'portrait', 'illustration', 'street', 'reportage', 'landscape', 'event', 'interview', 'recording', 'ambience', 'voiceover', 'archive', 'other'}
+ok(old_keys <= set(med.CATEGORIES), 'no earlier category was removed')
 ok(med.category_label('recording') == 'Field Recording' and med.category_label('unknown') == 'unknown', 'shot labels')
 results.clear(); saved.clear()
 job = importer.ImportJob(med.scan(rec, read_info=lambda p: infos.get(p.name, {'duration': 3.5})), job_root, templates, mp, thumbs, {}, lambda p: None, saved.append, finished)

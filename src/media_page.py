@@ -30,7 +30,8 @@ from .db import AUDIO, LABELS, PHOTO, VIDEO, Media
 from .import_dialog import ImportDialog, ProgressDialog
 from .importer import removable_sources
 from .media import (CATEGORIES, Cancelled, categories_for, category_label,
-                    checksum, duration_text, find_media, looks_like_card)
+                    checksum, custom_categories, duration_text, find_media,
+                    looks_like_card)
 from .opening import kind_of_media, open_media
 from .places import world_places
 from .textutils import fold, unique_names
@@ -1137,10 +1138,11 @@ class MediaPanel(Gtk.ScrolledWindow):
         leave = Gtk.EventControllerFocus()
         leave.connect('leave', lambda _c: self._on_changed())
         self.people.add_controller(leave)
-        # The kinds of shots of photos, videos or sounds; for a selection
-        # mixing them, all of those.
+        # The categories of photos, videos or sounds (the reporter's own
+        # included); for a selection mixing them, all of those.
         self._category_keys = categories_for(
-            item.media.kind for item in self._items)
+            [item.media.kind for item in self._items],
+            custom_categories(db))
         current = {item.media.category for item in self._items}
         self._category_keys += [k for k in sorted(current)
                                 if k and k not in self._category_keys]
