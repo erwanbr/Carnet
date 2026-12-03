@@ -459,7 +459,7 @@ class ExportCard(Gtk.Box):
         """How the PDF is laid out (this computer's setting, by project).
         """
         layout = {'page': PORTRAIT, 'cover': FULL, 'captions': UNDER,
-                  'sheet': False, 'month': True}
+                  'sheet': False, 'month': True, 'cover_file': ''}
         try:
             saved = json.loads(self.db.get_setting(
                 f'pitch_layout:{self.project.uuid}') or '{}')
@@ -474,8 +474,8 @@ class ExportCard(Gtk.Box):
                             json.dumps(layout))
 
     def _subtitle(self, month: bool) -> str:
-        """Where, and at most the month: an editor need not know the
-        days spent there."""
+        """The months of the reportage, never its days nor its places:
+        an editor need not know them."""
         project = self.project
         when = ''
         day = project.start_date or project.end_date
@@ -488,8 +488,7 @@ class ExportCard(Gtk.Box):
                 start = format_month(first) if first.year != last.year \
                     else first.strftime('%B').capitalize()
                 when = f'{start} – {format_month(last)}'
-        return ' · '.join(part for part in (', '.join(project.places), when)
-                          if part)
+        return when
 
     def pitch(self, title: str) -> None:
         """Ask where, then make the PDF (title and text: PitchDialog)."""
@@ -523,10 +522,17 @@ class ExportCard(Gtk.Box):
             photos.append(photo)
         title = getattr(self, '_pitch_title', project.title)
         layout = self.pitch_layout()
-        cover = Path(project.cover_path) if project.cover_path else None
+        # The cover photo chosen on the disk, not among the pages; else
+        # the first photo of the selection.
+        cover = Path(layout['cover_file']) if layout['cover_file'] \
+            else None
+        if cover is not None and cover.is_file():
+            photos = [p for p in photos if not _same_file(p.path, cover)]
+        else:
+            cover = None
         pitch = Pitch(
             title, self._subtitle(layout['month']), project.summary,
-            cover if cover and cover.is_file() else None, photos, author,
+            cover, photos, author,
             self.db.get_setting('pitch_email').strip(),
             {'Captions': _('Captions'), 'Contact Sheet': _('Contact Sheet'),
              # Translators: under the title of the PDF; %s is the author.
@@ -581,6 +587,13 @@ class ExportCard(Gtk.Box):
         self.window.toast(_('Project saved'))
 
 
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return a.samefile(b)
+    except OSError:
+        return False
+
+
 class PitchDialog(Adw.Dialog):
     """Offer to an Editor: the title and text of the PDF, then make it.
 
@@ -621,39 +634,43 @@ class PitchDialog(Adw.Dialog):
         text.add(bar)
         text.add(frame)
         page.add(text)
-        more = Adw.PreferencesGroup(title=_('Layout'))
         layout = card.pitch_layout()
         self.layout = layout
-        choices = (
-            ('page', _('Pages'), ((PORTRAIT, _('Portrait')),
-                                  (LANDSCAPE, _('Landscape')))),
-            ('cover', _('Cover Photo'), ((FULL, _('Whole Page')),
-                                         (HALF, _('Top Half')))),
-            ('captions', _('Captions'), ((UNDER, _('Under the Photos')),
-                                         (PAGE, _('On a Page at the End')))))
-        for key, title, options in choices:
-            row = Adw.ComboRow(title=title, model=Gtk.StringList.new(
-                [label for _v, label in options]))
-            values = [value for value, _l in options]
-            row.set_selected(values.index(layout[key])
-                             if layout[key] in values else 0)
-            row.connect('notify::selected', self._on_choice, key, values)
-            more.add(row)
-        for key, title, subtitle in (
-                ('sheet', _('Contact Sheet'),
-                 _('Every photo, small and numbered, at the end')),
-                ('month', _('Month on the Cover'),
-                 _('Never the days'))):
-            row = Adw.SwitchRow(title=title, subtitle=subtitle,
-                                active=bool(layout[key]))
-            row.connect('notify::active', self._on_switch, key)
-            more.add(row)
+        front = Adw.PreferencesGroup(title=_('Cover'))
+        self.cover_row = Adw.ActionRow(title=_('Photo'))
+        self.cover_clear = Gtk.Button(
+            icon_name='edit-clear-symbolic', valign=Gtk.Align.CENTER,
+            css_classes=['flat'],
+            tooltip_text=_('One of the Chosen Photos'))
+        self.cover_clear.connect('clicked', lambda _b: self._set_cover(''))
+        choose = Gtk.Button(icon_name='folder-open-symbolic',
+                            valign=Gtk.Align.CENTER, css_classes=['flat'],
+                            tooltip_text=_('Choose a Photo'))
+        choose.connect('clicked', lambda _b: self._choose_cover())
+        self.cover_row.add_suffix(self.cover_clear)
+        self.cover_row.add_suffix(choose)
+        front.add(self.cover_row)
+        front.add(self._combo('cover', _('Size'), (
+            (FULL, _('Whole Page')), (HALF, _('Top Half')))))
+        front.add(self._switch('month', _('Month on the Cover'),
+                               _('Never the days nor the places')))
+        page.add(front)
+        self._show_cover()
+        inside = Adw.PreferencesGroup(title=_('Pages'))
+        inside.add(self._combo('page', _('Orientation'), (
+            (PORTRAIT, _('Portrait')), (LANDSCAPE, _('Landscape')))))
+        inside.add(self._combo('captions', _('Captions'), (
+            (UNDER, _('Under the Photos')),
+            (PAGE, _('On a Page at the End')))))
+        inside.add(self._switch(
+            'sheet', _('Contact Sheet'),
+            _('Every photo, small and numbered, at the end')))
         count = len({m.uuid for m, _p in card.deliverable()})
-        more.add(Adw.ActionRow(
+        inside.add(Adw.ActionRow(
             title=_('Photos'), css_classes=['property'],
             subtitle=ngettext('%d developed photo', '%d developed photos',
                               count) % count))
-        page.add(more)
+        page.add(inside)
         create = Gtk.Button(label=_('Create the PDF…'),
                             halign=Gtk.Align.CENTER, margin_top=6,
                             margin_bottom=18,
@@ -666,6 +683,55 @@ class PitchDialog(Adw.Dialog):
         view.add_top_bar(Adw.HeaderBar())
         self.set_child(view)
         self.connect('closed', lambda _d: self._save())
+
+    def _combo(self, key: str, title: str,
+               options: tuple[tuple[str, str], ...]) -> Adw.ComboRow:
+        row = Adw.ComboRow(title=title, model=Gtk.StringList.new(
+            [label for _v, label in options]))
+        values = [value for value, _l in options]
+        row.set_selected(values.index(self.layout[key])
+                         if self.layout[key] in values else 0)
+        row.connect('notify::selected', self._on_choice, key, values)
+        return row
+
+    def _switch(self, key: str, title: str,
+                subtitle: str) -> Adw.SwitchRow:
+        row = Adw.SwitchRow(title=title, subtitle=subtitle,
+                            active=bool(self.layout[key]))
+        row.connect('notify::active', self._on_switch, key)
+        return row
+
+    def _show_cover(self) -> None:
+        path = self.layout['cover_file']
+        here = bool(path) and Path(path).is_file()
+        self.cover_row.set_subtitle(
+            Path(path).name if here else _('One of the chosen photos'))
+        self.cover_clear.set_visible(bool(path))
+
+    def _set_cover(self, path: str) -> None:
+        self.layout['cover_file'] = path
+        self.card.set_pitch_layout(self.layout)
+        self._show_cover()
+
+    def _choose_cover(self) -> None:
+        images = Gtk.FileFilter(name=_('Images'))
+        images.add_mime_type('image/jpeg')
+        images.add_mime_type('image/png')
+        images.add_mime_type('image/tiff')
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(images)
+        dialog = Gtk.FileDialog(title=_('Cover Photo'), filters=filters)
+        current = self.layout['cover_file']
+        if current and Path(current).parent.is_dir():
+            dialog.set_initial_folder(
+                Gio.File.new_for_path(str(Path(current).parent)))
+
+        def chosen(source, result) -> None:
+            try:
+                self._set_cover(source.open_finish(result).get_path())
+            except GLib.Error:
+                return
+        dialog.open(self.get_root(), None, chosen)
 
     def _on_choice(self, row: Adw.ComboRow, _param, key: str,
                    values: list[str]) -> None:

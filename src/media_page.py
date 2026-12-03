@@ -210,7 +210,6 @@ class MediaPage(Gtk.Stack):
                                     label=_('Import…')))
         import_small.connect('clicked', lambda _btn: self.import_media())
         menu = Gio.Menu()
-        menu.append(_('Media Folder on This Computer…'), 'media.root')
         menu.append(_('Link Media…'), 'media.link')
         # Written as the media are described (Preferences › Author); by
         # hand only when that is off.
@@ -219,8 +218,7 @@ class MediaPage(Gtk.Stack):
         more = Gtk.MenuButton(icon_name='view-more-symbolic', menu_model=menu,
                               tooltip_text=_('More'))
         group = Gio.SimpleActionGroup()
-        for name, callback in (('root', self.choose_root),
-                               ('link', self.link_media),
+        for name, callback in (('link', self.link_media),
                                ('write', lambda: self.write_metadata(
                                    list(self._items)))):
             action = Gio.SimpleAction(name=name)
@@ -825,22 +823,6 @@ class MediaPage(Gtk.Stack):
             cloud.soon()            # off to the server, as it comes
 
     # -- where the files are ----------------------------------------------
-
-    def choose_root(self) -> None:
-        dialog = Gtk.FileDialog(
-            title=_('Media Folder of This Project on This Computer'))
-        root = self.db.media_root(self.project.uuid)
-        if root and Path(root).is_dir():
-            dialog.set_initial_folder(Gio.File.new_for_path(root))
-        dialog.select_folder(self.window, None, self._on_root_chosen)
-
-    def _on_root_chosen(self, dialog, result) -> None:
-        try:
-            folder = dialog.select_folder_finish(result)
-        except GLib.Error:
-            return
-        self.db.set_media_root(self.project.uuid, folder.get_path())
-        self.refresh()
 
     def link_media(self) -> None:
         dialog = Gtk.FileDialog(title=_('Where Are the Media Now?'))

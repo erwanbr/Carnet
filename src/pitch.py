@@ -6,8 +6,8 @@
 
 """A PDF to offer a reportage to an editor.
 
-A cover (the cover photo over the whole page or its top half, the title,
-where and, at most, the month), the text (its first paragraph as a lead),
+A cover (a photo over the whole page or its top half, the title and,
+at most, the months), the text (its first paragraph as a lead),
 then the photos, numbered: one a page, two lengthwise one above the other
 on an upright page, two upright side by side on a lengthwise page. Their
 captions are under them or gathered on a page of their own; a contact
@@ -55,7 +55,7 @@ class Pitch:
     """What goes into the PDF (all texts already translated)."""
 
     title: str
-    subtitle: str = ''          # places, month
+    subtitle: str = ''          # the months, at most
     summary: str = ''           # Markdown of Carnet's rich text
     cover: Path | None = None
     photos: list[Photo] = field(default_factory=list)
