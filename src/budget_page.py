@@ -45,7 +45,7 @@ class BudgetPage(Gtk.Stack):
         self._lines: list[Transaction] = []
 
         empty = Adw.StatusPage(
-            icon_name='carnet-wallet-symbolic', title=_('No Expenses Yet'),
+            icon_name='carnet-wallet-symbolic', title=_('No expenses yet'),
             description=_('Record what the reportage costs and earns: '
                           'transport, food, lodging, sales…'))
         buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
@@ -80,7 +80,7 @@ class BudgetPage(Gtk.Stack):
         rates.connect('clicked', lambda _btn: self.edit_rates())
         report = Gtk.Button(
             child=Adw.ButtonContent(icon_name='mail-attachment-symbolic',
-                                    label=_('Expense Report…')),
+                                    label=_('Expense report…')),
             tooltip_text=_('The budget and its receipts, in a zip file'),
             css_classes=['flat'])
         report.connect('clicked', lambda _btn: self._export_report())
@@ -93,7 +93,7 @@ class BudgetPage(Gtk.Stack):
         self.categories = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                                   spacing=12)
         ledger_header = Gtk.Box(spacing=12)
-        ledger_header.append(heading(_('All Lines'), hexpand=True))
+        ledger_header.append(heading(_('All lines'), hexpand=True))
         ledger_header.append(self.filter)
         self.ledger = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
                                   css_classes=['boxed-list'])
@@ -119,7 +119,7 @@ class BudgetPage(Gtk.Stack):
         return self.window.db
 
     def _add_button(self, kind: str, pill: bool = False) -> Gtk.Button:
-        label = _('Add Expense') if kind == EXPENSE else _('Add Income')
+        label = _('Add expense') if kind == EXPENSE else _('Add income')
         icon = 'list-remove-symbolic' if kind == EXPENSE \
             else 'list-add-symbolic'
         button = Gtk.Button(child=Adw.ButtonContent(icon_name=icon,
@@ -152,7 +152,7 @@ class BudgetPage(Gtk.Stack):
         foreign = [t for t in all_totals if t.currency != self.reference]
         if foreign:
             self.totals.append(self._result_card(all_totals))
-            self.totals.append(heading(_('By Currency'), margin_top=6))
+            self.totals.append(heading(_('By currency'), margin_top=6))
         for totals in all_totals:
             self.totals.append(self._totals_card(totals))
         for totals in all_totals:
@@ -180,7 +180,7 @@ class BudgetPage(Gtk.Stack):
         top.append(Gtk.Label(
             label=_('Result in %s') % reference, xalign=0, hexpand=True,
             css_classes=['heading']))
-        change = Gtk.Button(label=_('Exchange Rates…'),
+        change = Gtk.Button(label=_('Exchange rates…'),
                             css_classes=['flat'])
         change.connect('clicked', lambda _btn: self.edit_rates())
         top.append(change)
@@ -244,7 +244,7 @@ class BudgetPage(Gtk.Stack):
                        reverse=True)
         if not spent:
             return None
-        title = _('Spending by Category')
+        title = _('Spending by category')
         if several:
             title = f'{title} ({totals.currency})'
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -289,7 +289,7 @@ class BudgetPage(Gtk.Stack):
         when = date.fromisoformat(line.day) if line.day else None
         row.add_prefix(Gtk.Label(
             label=format_date(when, with_year=when.year != date.today().year)
-            if when else _('No Date'), xalign=0, width_chars=11,
+            if when else _('No date'), xalign=0, width_chars=11,
             css_classes=['dim-label', 'numeric']))
         sign = '−' if line.kind == EXPENSE else '+'
         amount = Gtk.Label(
@@ -393,7 +393,7 @@ class BudgetPage(Gtk.Stack):
 
     def _export_report(self) -> None:
         title = self.window.project.title
-        dialog = Gtk.FileDialog(title=_('Expense Report'),
+        dialog = Gtk.FileDialog(title=_('Expense report'),
                                 initial_name=_('%s – expense report.zip')
                                 % title)
         dialog.save(self.window, None, self._on_report_chosen)
@@ -428,7 +428,7 @@ class BudgetPage(Gtk.Stack):
 
     def _export(self) -> None:
         title = self.window.project.title
-        dialog = Gtk.FileDialog(title=_('Export the Budget'),
+        dialog = Gtk.FileDialog(title=_('Export the budget'),
                                 initial_name=f'{title} – budget.csv')
         dialog.save(self.window, None, self._on_export_chosen)
 
@@ -460,7 +460,7 @@ class TransactionDialog(RecordDialog):
         self._project_id = project_id
         self._receipts = receipts
         self._receipt = line.receipt if editing else ''
-        super().__init__(_('Edit Line') if editing else _('New Line'),
+        super().__init__(_('Edit line') if editing else _('New line'),
                          editing, on_save, lambda: on_delete(line))
 
         self.kind = Adw.ToggleGroup(halign=Gtk.Align.CENTER)
@@ -489,7 +489,7 @@ class TransactionDialog(RecordDialog):
                                     lambda _b: self._set_receipt(''))
         attach = Gtk.Button(icon_name='mail-attachment-symbolic',
                             valign=Gtk.Align.CENTER,
-                            tooltip_text=_('Attach a Photo or a Document…'),
+                            tooltip_text=_('Attach a photo or a document…'),
                             css_classes=['flat'])
         attach.connect('clicked', lambda _b: self._attach())
         for button in (self.receipt_open, self.receipt_remove, attach):
@@ -654,13 +654,13 @@ class RatesDialog(Adw.Dialog):
             description=_('The budget is added up in this currency. Lines in '
                           'other currencies are converted at the rates '
                           'below.'))
-        self.reference = currency_row(_('Reference Currency'))
+        self.reference = currency_row(_('Reference currency'))
         self.reference.set_text(reference)
         self.reference.connect('changed', lambda _r: self._on_reference())
         group.add(self.reference)
         page.add(group)
-        self.rates_group = Adw.PreferencesGroup(title=_('Exchange Rates'))
-        self.fetch = Gtk.Button(label=_('Get Today’s Rates'),
+        self.rates_group = Adw.PreferencesGroup(title=_('Exchange rates'))
+        self.fetch = Gtk.Button(label=_('Get today’s rates'),
                                 css_classes=['flat'],
                                 tooltip_text=_('From %s; only the reference '
                                                'currency is sent')

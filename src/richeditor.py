@@ -625,11 +625,11 @@ class FormatBar(Gtk.Box):
               _('Strikethrough (Ctrl+Shift+X)')),
              (HIGHLIGHT, None, 'A', _('Highlight (Ctrl+Shift+H)'))),
             ((BULLET, 'view-list-bullet-symbolic', None,
-              _('Bulleted List (type “- ”)')),
+              _('Bulleted list (type “- ”)')),
              (NUMBER, 'view-list-ordered-symbolic', None,
-              _('Numbered List (type “1. ”)')),
+              _('Numbered list (type “1. ”)')),
              (CHECK, 'checkbox-checked-symbolic', None,
-              _('Check List (type “[] ”)'))),
+              _('Check list (type “[] ”)'))),
         )
         for group in groups:
             box = Gtk.Box(css_classes=['linked'])
@@ -651,7 +651,7 @@ class FormatBar(Gtk.Box):
             self.append(box)
         clear = Gtk.Button(icon_name='edit-clear-all-symbolic',
                            focus_on_click=False, css_classes=['flat'],
-                           tooltip_text=_('Clear Styles (Ctrl+\\)'))
+                           tooltip_text=_('Clear styles (Ctrl+\\)'))
         clear.connect('clicked', lambda _btn: self._clear())
         self.append(clear)
         view.connect('styles-changed', lambda _view: self.sync())

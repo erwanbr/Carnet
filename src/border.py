@@ -73,7 +73,7 @@ class BorderDialog(Adw.Dialog):
     """Put the project of a window away, in an encrypted vault."""
 
     def __init__(self, window):
-        super().__init__(title=_('Border Mode'), content_width=520,
+        super().__init__(title=_('Border mode'), content_width=520,
                          content_height=720)
         self.window = window
         db, project = window.db, window.project
@@ -85,7 +85,7 @@ class BorderDialog(Adw.Dialog):
                                show_end_title_buttons=False)
         cancel = Gtk.Button(label=_('Cancel'))
         cancel.connect('clicked', lambda _b: self.close())
-        self.go = Gtk.Button(label=_('Put Away'), sensitive=False,
+        self.go = Gtk.Button(label=_('Put away'), sensitive=False,
                              css_classes=['destructive-action'])
         self.go.connect('clicked', lambda _b: self._start())
         header.pack_start(cancel)
@@ -95,7 +95,7 @@ class BorderDialog(Adw.Dialog):
         page.add(Adw.PreferencesGroup(description=_(
             'Before a border or a checkpoint: “%s” is written into one '
             'encrypted file, checked, then removed from this computer. With '
-            'the file and its passphrase, “Open a Border Vault…” in the '
+            'the file and its passphrase, “Open a border vault…” in the '
             'project list brings it back.') % project.title))
         secret = Adw.PreferencesGroup(
             title=_('Passphrase'),
@@ -103,15 +103,15 @@ class BorderDialog(Adw.Dialog):
                           'Without it the vault cannot be opened: nobody can '
                           'find it again.') % MINIMUM_PASSPHRASE)
         self.first = Adw.PasswordEntryRow(title=_('Passphrase'))
-        self.again = Adw.PasswordEntryRow(title=_('Passphrase Again'))
+        self.again = Adw.PasswordEntryRow(title=_('Passphrase again'))
         for row in (self.first, self.again):
             row.connect('changed', lambda _r: self._validate())
             secret.add(row)
         page.add(secret)
 
-        what = Adw.PreferencesGroup(title=_('What Goes'))
+        what = Adw.PreferencesGroup(title=_('What goes'))
         self.media_row = Adw.SwitchRow(
-            title=_('The Photos and Videos Too'),
+            title=_('The photos and videos too'),
             subtitle=ngettext(
                 '%(count)d file on this computer (%(size)s), with its XMP',
                 '%(count)d files on this computer (%(size)s), with their '
@@ -121,7 +121,7 @@ class BorderDialog(Adw.Dialog):
             active=bool(self._files), sensitive=bool(self._files))
         what.add(self.media_row)
         self.place_row = Adw.ActionRow(
-            title=_('Vault Saved In'), subtitle=self._folder,
+            title=_('Vault saved in'), subtitle=self._folder,
             activatable=True, use_markup=False)
         self.place_row.add_suffix(Gtk.Image(icon_name='folder-open-symbolic'))
         self.place_row.connect('activated', lambda _r: self._choose_place())
@@ -140,7 +140,7 @@ class BorderDialog(Adw.Dialog):
                 'synchronise, this project included: Carnet empties it and '
                 'pauses automatic synchronisation. Switch it on again once '
                 'past the border (Preferences › Cloud).'))
-        group = Adw.PreferencesGroup(title=_('Good to Know'))
+        group = Adw.PreferencesGroup(title=_('Good to know'))
         for text in warnings:
             group.add(Gtk.Label(label=text, wrap=True, xalign=0,
                                 margin_bottom=8,
@@ -158,7 +158,7 @@ class BorderDialog(Adw.Dialog):
                               and first == self.again.get_text())
 
     def _choose_place(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Vault Saved In'))
+        dialog = Gtk.FileDialog(title=_('Vault saved in'))
         dialog.select_folder(self.window, None, self._on_place)
 
     def _on_place(self, dialog, result) -> None:
@@ -184,7 +184,7 @@ class BorderDialog(Adw.Dialog):
         self.close()
         window.get_application().flush_windows()
         total = 2 * sum(p.stat().st_size for p, _n in files) + 1
-        working = Working(_('Putting the Project Away'), total)
+        working = Working(_('Putting the project away'), total)
         working.present(window)
         path = db.path
 
@@ -268,7 +268,7 @@ class OpenVaultDialog(Adw.Dialog):
 
     def __init__(self, manager, source: Path,
                  on_done: Callable[[str], None]):
-        super().__init__(title=_('Open a Border Vault'), content_width=460)
+        super().__init__(title=_('Open a border vault'), content_width=460)
         self.manager = manager
         self.source = source
         self._on_done = on_done
@@ -301,7 +301,7 @@ class OpenVaultDialog(Adw.Dialog):
         passphrase = self.passphrase.get_text()
         self.close()
         app = self.manager.get_application()
-        working = Working(_('Bringing the Project Back'),
+        working = Working(_('Bringing the project back'),
                           self.source.stat().st_size)
         working.present(self.manager)
         db_path = app.db.path
@@ -365,9 +365,9 @@ class OpenVaultDialog(Adw.Dialog):
 
 
 def choose_vault(manager, on_done: Callable[[str], None]) -> None:
-    vaults = Gtk.FileFilter(name=_('Border Vaults'))
+    vaults = Gtk.FileFilter(name=_('Border vaults'))
     vaults.add_pattern(f'*{SUFFIX}')
-    dialog = Gtk.FileDialog(title=_('Open a Border Vault'),
+    dialog = Gtk.FileDialog(title=_('Open a border vault'),
                             default_filter=vaults)
 
     def chosen(source, result) -> None:

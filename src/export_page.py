@@ -80,7 +80,7 @@ class ExportCard(Gtk.Box):
         top.append(Gtk.Label(label=_('Actions'), xalign=0, hexpand=True,
                              css_classes=['heading']))
         tune = Gtk.Button(icon_name='emblem-system-symbolic',
-                          tooltip_text=_('Delivery Settings'),
+                          tooltip_text=_('Delivery settings'),
                           css_classes=['flat'])
         tune.connect('clicked', lambda _b: self.open_settings())
         top.append(tune)
@@ -91,15 +91,15 @@ class ExportCard(Gtk.Box):
         self.card_rows = {}
         for key, icon, title, action in (
                 ('deliver', 'document-send-symbolic',
-                 _('Deliver the Photos…'), self._deliver),
+                 _('Deliver the photos…'), self._deliver),
                 ('pitch', 'x-office-document-symbolic',
-                 _('Offer to an Editor…'),
+                 _('Offer to an editor…'),
                  lambda: PitchDialog(self).present(self.window)),
-                ('report', 'carnet-wallet-symbolic', _('Expense Report…'),
+                ('report', 'carnet-wallet-symbolic', _('Expense report…'),
                  lambda: self.window.budget._export_report()),
                 ('backup', 'document-save-symbolic',
-                 _('Backup of This Project…'), self._backup),
-                ('border', 'channel-secure-symbolic', _('Border Mode…'),
+                 _('Backup of this project…'), self._backup),
+                ('border', 'channel-secure-symbolic', _('Border mode…'),
                  lambda: self.window.activate_action('win.border'))):
             row = Adw.ActionRow(title=title, activatable=True)
             row.add_prefix(Gtk.Image(icon_name=icon))
@@ -111,7 +111,7 @@ class ExportCard(Gtk.Box):
         self.append(actions)
 
     def open_settings(self) -> None:
-        dialog = Adw.PreferencesDialog(title=_('Delivery Settings'),
+        dialog = Adw.PreferencesDialog(title=_('Delivery settings'),
                                        search_enabled=False)
         dialog.add(self.settings)
         # The page outlives the dialog: it is taken back when it closes.
@@ -138,20 +138,20 @@ class ExportCard(Gtk.Box):
 
     def _selection_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(
-            title=_('Chosen Photos'),
+            title=_('Chosen photos'),
             description=_('Rate the photos and give them colour labels on '
-                          'the light table (Media › Light Table); the '
+                          'the light table (Media › Light table); the '
                           'rejected ones are never delivered.'))
         self.stars_row = Adw.ComboRow(
             title=_('Rating'), model=Gtk.StringList.new(
-                [_('Any')] + [_('%s or More') % ('★' * n)
+                [_('Any')] + [_('%s or more') % ('★' * n)
                               for n in range(1, 6)]))
         self.label_row = Adw.ComboRow(
-            title=_('And Colour Label'), model=Gtk.StringList.new(
+            title=_('And colour label'), model=Gtk.StringList.new(
                 [_('None')] + [label_name(label) for label in LABELS]))
         self.chosen_row = Adw.ActionRow(title=_('Photos'),
                                         css_classes=['property'])
-        table = Gtk.Button(label=_('Light Table'), valign=Gtk.Align.CENTER)
+        table = Gtk.Button(label=_('Light table'), valign=Gtk.Align.CENTER)
         table.connect('clicked', lambda _b: self.window.media.
                       open_light_table())
         self.chosen_row.add_suffix(table)
@@ -189,29 +189,29 @@ class ExportCard(Gtk.Box):
 
     def _developed_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(
-            title=_('Developed Photos'),
+            title=_('Developed photos'),
             description=_('The folder where darktable, Lightroom, '
                           'RapidRaw… export the JPEGs (by default the one '
                           'of Preferences › General). Carnet finds the '
                           'one of each chosen RAW by its name and the '
                           'time it was taken.'))
-        self.folder_row = Adw.ActionRow(title=_('Export Folder'),
+        self.folder_row = Adw.ActionRow(title=_('Export folder'),
                                         subtitle_selectable=True)
         self.folder_reset = Gtk.Button(
             icon_name='edit-undo-symbolic', valign=Gtk.Align.CENTER,
             css_classes=['flat'],
-            tooltip_text=_('Use the Folder of Every Project'))
+            tooltip_text=_('Use the folder of every project'))
         self.folder_reset.connect('clicked', lambda _b: self._reset_folder())
         self.folder_row.add_suffix(self.folder_reset)
         choose = Gtk.Button(icon_name='folder-open-symbolic',
-                            tooltip_text=_('Choose the Folder'),
+                            tooltip_text=_('Choose the folder'),
                             valign=Gtk.Align.CENTER, css_classes=['flat'])
         choose.connect('clicked', lambda _b: self._choose_folder())
         self.folder_row.add_suffix(choose)
         group.add(self.folder_row)
         self.found_row = Adw.ExpanderRow(title=_('Developed'))
         group.add(self.found_row)
-        self.missing_row = Adw.ExpanderRow(title=_('Still to Develop'))
+        self.missing_row = Adw.ExpanderRow(title=_('Still to develop'))
         group.add(self.missing_row)
         self._expanded: list[tuple[Adw.ExpanderRow, Gtk.Widget]] = []
         return group
@@ -225,7 +225,7 @@ class ExportCard(Gtk.Box):
         self.refresh()
 
     def _choose_folder(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Folder of Developed Photos'))
+        dialog = Gtk.FileDialog(title=_('Folder of developed photos'))
         folder = self._folder()
         if folder is not None:
             dialog.set_initial_folder(Gio.File.new_for_path(str(folder)))
@@ -359,7 +359,7 @@ class ExportCard(Gtk.Box):
                           'place, people, credit and position written in, '
                           'and their captions in a table (CSV). The '
                           'exported files are left as they are.'))
-        self.zip_row = Adw.SwitchRow(title=_('As One Zip File'),
+        self.zip_row = Adw.SwitchRow(title=_('As one zip file'),
                                      subtitle=_('To send it or put it '
                                                 'online'))
         group.add(self.zip_row)
@@ -368,11 +368,11 @@ class ExportCard(Gtk.Box):
     def _deliver(self) -> None:
         name = _('%s – photos') % self.project.title
         if self.zip_row.get_active():
-            dialog = Gtk.FileDialog(title=_('Deliver the Photos'),
+            dialog = Gtk.FileDialog(title=_('Deliver the photos'),
                                     initial_name=f'{name}.zip')
             dialog.save(self.window, None, self._on_target)
         else:
-            dialog = Gtk.FileDialog(title=_('Folder to Deliver Into'))
+            dialog = Gtk.FileDialog(title=_('Folder to deliver into'))
             dialog.select_folder(self.window, None, self._on_target)
 
     def _on_target(self, dialog, result) -> None:
@@ -396,7 +396,7 @@ class ExportCard(Gtk.Box):
                    'date': _('Date'), 'place': _('Place'),
                    'people': _('People'), 'credit': _('Credit'),
                    'latitude': _('Latitude'), 'longitude': _('Longitude'),
-                   'original': _('Original File')}
+                   'original': _('Original file')}
         text = delivery.captions_csv(items, people, credit, headers)
         title = self.project.title
         fields = {item.name: fields_for(item.media, title, people, author,
@@ -493,7 +493,7 @@ class ExportCard(Gtk.Box):
     def pitch(self, title: str) -> None:
         """Ask where, then make the PDF (title and text: PitchDialog)."""
         self._pitch_title = title.strip() or self.project.title
-        dialog = Gtk.FileDialog(title=_('Offer to an Editor'),
+        dialog = Gtk.FileDialog(title=_('Offer to an editor'),
                                 initial_name=f'{title or self.project.title}'
                                 '.pdf'.replace('/', '-'))
         dialog.save(self.window, None, self._on_pitch_target)
@@ -534,7 +534,7 @@ class ExportCard(Gtk.Box):
             title, self._subtitle(layout['month']), project.summary,
             cover, photos, author,
             self.db.get_setting('pitch_email').strip(),
-            {'Captions': _('Captions'), 'Contact Sheet': _('Contact Sheet'),
+            {'Captions': _('Captions'), 'Contact Sheet': _('Contact sheet'),
              # Translators: under the title of the PDF; %s is the author.
              'byline': _('Photographs and text by %s')},
             page=layout['page'], cover_style=layout['cover'],
@@ -569,7 +569,7 @@ class ExportCard(Gtk.Box):
 
     def _backup(self) -> None:
         dialog = Gtk.FileDialog(
-            title=_('Backup of This Project'),
+            title=_('Backup of this project'),
             initial_name=_('%s – Carnet backup.zip') % self.project.title)
         dialog.save(self.window, None, self._on_backup)
 
@@ -603,7 +603,7 @@ class PitchDialog(Adw.Dialog):
     """
 
     def __init__(self, card: ExportCard):
-        super().__init__(title=_('Offer to an Editor'), content_width=640,
+        super().__init__(title=_('Offer to an editor'), content_width=640,
                          content_height=720)
         self.card = card
         project = card.project
@@ -641,18 +641,18 @@ class PitchDialog(Adw.Dialog):
         self.cover_clear = Gtk.Button(
             icon_name='edit-clear-symbolic', valign=Gtk.Align.CENTER,
             css_classes=['flat'],
-            tooltip_text=_('One of the Chosen Photos'))
+            tooltip_text=_('One of the chosen photos'))
         self.cover_clear.connect('clicked', lambda _b: self._set_cover(''))
         choose = Gtk.Button(icon_name='folder-open-symbolic',
                             valign=Gtk.Align.CENTER, css_classes=['flat'],
-                            tooltip_text=_('Choose a Photo'))
+                            tooltip_text=_('Choose a photo'))
         choose.connect('clicked', lambda _b: self._choose_cover())
         self.cover_row.add_suffix(self.cover_clear)
         self.cover_row.add_suffix(choose)
         front.add(self.cover_row)
         front.add(self._combo('cover', _('Size'), (
-            (FULL, _('Whole Page')), (HALF, _('Top Half')))))
-        front.add(self._switch('month', _('Month on the Cover'),
+            (FULL, _('Whole page')), (HALF, _('Top half')))))
+        front.add(self._switch('month', _('Month on the cover'),
                                _('Never the days nor the places')))
         page.add(front)
         self._show_cover()
@@ -660,10 +660,10 @@ class PitchDialog(Adw.Dialog):
         inside.add(self._combo('page', _('Orientation'), (
             (PORTRAIT, _('Portrait')), (LANDSCAPE, _('Landscape')))))
         inside.add(self._combo('captions', _('Captions'), (
-            (UNDER, _('Under the Photos')),
-            (PAGE, _('On a Page at the End')))))
+            (UNDER, _('Under the photos')),
+            (PAGE, _('On a page at the end')))))
         inside.add(self._switch(
-            'sheet', _('Contact Sheet'),
+            'sheet', _('Contact sheet'),
             _('Every photo, small and numbered, at the end')))
         count = len({m.uuid for m, _p in card.deliverable()})
         inside.add(Adw.ActionRow(
@@ -720,7 +720,7 @@ class PitchDialog(Adw.Dialog):
         images.add_mime_type('image/tiff')
         filters = Gio.ListStore.new(Gtk.FileFilter)
         filters.append(images)
-        dialog = Gtk.FileDialog(title=_('Cover Photo'), filters=filters)
+        dialog = Gtk.FileDialog(title=_('Cover photo'), filters=filters)
         current = self.layout['cover_file']
         if current and Path(current).parent.is_dir():
             dialog.set_initial_folder(

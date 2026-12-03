@@ -83,11 +83,11 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page = Adw.PreferencesPage(title=_('General'),
                                    icon_name='preferences-system-symbolic')
         defaults = Adw.PreferencesGroup(
-            title=_('Media of New Projects'),
+            title=_('Media of new projects'),
             description=_('Where they are sorted; each project can change '
-                          'it (Edit Project…).'))
+                          'it (Edit project…).'))
         self.base_row = Adw.ActionRow(
-            title=_('Base Directory'), use_markup=False,
+            title=_('Base directory'), use_markup=False,
             activatable=True, subtitle_selectable=True)
         self.base_row.add_suffix(Gtk.Image(icon_name='folder-open-symbolic'))
         self.base_row.connect('activated', lambda _row: self._choose_base())
@@ -97,9 +97,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
         # Apart from the Base Directory: where each kind goes.
         defaults = Adw.PreferencesGroup()
         self.default_templates = {}
-        for kind, title in ((PHOTO, _('Photos Go To')),
-                            (VIDEO, _('Videos Go To')),
-                            (AUDIO, _('Sounds Go To'))):
+        for kind, title in ((PHOTO, _('Photos go to')),
+                            (VIDEO, _('Videos go to')),
+                            (AUDIO, _('Sounds go to'))):
             # A folder of its own (a photo library…), else the project's.
             row = Adw.EntryRow(title=title, show_apply_button=True)
             folder = FolderRow(
@@ -120,7 +120,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(self._watch_group())
 
         budget = Adw.PreferencesGroup(title=_('Budget'))
-        self.default_currency = currency_row(_('Currency of New Projects'))
+        self.default_currency = currency_row(_('Currency of new projects'))
         self.default_currency.set_show_apply_button(True)
         self.default_currency.set_text(
             self.db.get_setting('default_currency') or DEFAULT_CURRENCY)
@@ -144,14 +144,14 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.author_row.connect('apply', lambda r: self.db.set_setting(
             'author_name', r.get_text().strip()))
         author.add(self.author_row)
-        self.rights_row = Adw.EntryRow(title=_('Copyright Notice'),
+        self.rights_row = Adw.EntryRow(title=_('Copyright notice'),
                                        show_apply_button=True)
         self.rights_row.set_text(self.db.get_setting('copyright'))
         self.rights_row.connect('apply', lambda r: self.db.set_setting(
             'copyright', r.get_text().strip()))
         author.add(self.rights_row)
         self.agency_row = Adw.EntryRow(
-            title=_('Agency or Collective (Credit Line: Author / Agency)'),
+            title=_('Agency or collective (credit line: author / agency)'),
             show_apply_button=True)
         self.agency_row.set_text(self.db.get_setting('agency_name'))
         self.agency_row.connect('apply', lambda r: self.db.set_setting(
@@ -164,10 +164,10 @@ class PreferencesDialog(Adw.PreferencesDialog):
                           'modified: their metadata go into a small XMP '
                           'file beside them.'))
         for key, title, subtitle, default in (
-                ('write_metadata_auto', _('Write It With the Media'),
+                ('write_metadata_auto', _('Write it with the media'),
                  _('As soon as you change a caption, tags, place, people '
                    'or a rating'), '1'),
-                ('write_inside', _('Inside JPEG Files'),
+                ('write_inside', _('Inside JPEG files'),
                  _('As agencies expect. Off: in an XMP file beside the '
                    'JPEG, which stays as it was'), '1')):
             row = Adw.SwitchRow(title=title, subtitle=subtitle)
@@ -177,7 +177,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
             files.add(row)
         styles = (BOTH, ADOBE, DARKTABLE)
         style_row = Adw.ComboRow(
-            title=_('Name of the XMP Files'),
+            title=_('Name of the XMP files'),
             subtitle=_('Programs name these files differently; Both suits '
                        'them all'),
             model=Gtk.StringList.new([_('Both'), 'DSC_0042.xmp',
@@ -204,7 +204,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         """Where the models are kept (they weigh hundreds of MB)."""
         group = Adw.PreferencesGroup(title=_('Models'))
         self.models_row = Adw.ActionRow(
-            title=_('Folder of the Models'), use_markup=False,
+            title=_('Folder of the models'), use_markup=False,
             activatable=True, subtitle_selectable=True)
         self.models_row.add_suffix(Gtk.Image(
             icon_name='folder-open-symbolic'))
@@ -215,7 +215,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         return group
 
     def _choose_models_folder(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Folder of the Models'))
+        dialog = Gtk.FileDialog(title=_('Folder of the models'))
         current = self.app.transcriber.models_folder
         if current.is_dir():
             dialog.set_initial_folder(Gio.File.new_for_path(str(current)))
@@ -258,7 +258,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self.model_row.set_selected(names.index(service.model_name))
         self.model_row.connect('notify::selected', self._on_model)
         group.add(self.model_row)
-        self.download_row = Adw.ActionRow(title=_('Model File'))
+        self.download_row = Adw.ActionRow(title=_('Model file'))
         self.download_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
                                             width_request=120,
                                             visible=False)
@@ -269,7 +269,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         group.add(self.download_row)
         languages = transcription.LANGUAGES
         language_row = Adw.ComboRow(
-            title=_('Language of the Interviews'),
+            title=_('Language of the interviews'),
             model=Gtk.StringList.new([language_name(c) for c in languages]))
         language_row.set_selected(languages.index(service.language))
         language_row.connect('notify::selected', lambda r, _p: (
@@ -283,7 +283,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         """llama.cpp's model and the language transcripts go into."""
         service = self.app.transcriber
         group = Adw.PreferencesGroup(
-            title=_('Translation of Transcripts'),
+            title=_('Translation of transcripts'),
             description=_('A transcript in another language can be read '
                           'translated, beside the original. llama.cpp '
                           'translates it on this computer; its model is '
@@ -296,7 +296,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         codes = sorted(translation.NAMES,
                        key=lambda c: language_name(c).casefold())
         target = Adw.ComboRow(
-            title=_('Translate Into'),
+            title=_('Translate into'),
             model=Gtk.StringList.new([language_name(c) for c in codes]))
         current = service.reader_language
         if current in codes:
@@ -404,11 +404,11 @@ class PreferencesDialog(Adw.PreferencesDialog):
                                model=Gtk.StringList.new([_('Loading…')]))
             group.add(row)
             self._calendar_rows[kind] = row
-        reminders = [('', _('No Reminder')), ('0', _('When It Starts')),
-                     ('15', _('15 Minutes Before')),
-                     ('30', _('30 Minutes Before')),
-                     ('60', _('1 Hour Before')), ('120', _('2 Hours Before')),
-                     ('1440', _('1 Day Before'))]
+        reminders = [('', _('No reminder')), ('0', _('When it starts')),
+                     ('15', _('15 minutes before')),
+                     ('30', _('30 minutes before')),
+                     ('60', _('1 hour before')), ('120', _('2 hours before')),
+                     ('1440', _('1 day before'))]
         values = [value for value, _label in reminders]
         reminder_row = Adw.ComboRow(
             title=_('Reminder'),
@@ -428,7 +428,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
                                      start_icon_name='list-add-symbolic')
         self.own_row.connect('activated', lambda _r: self._own_calendar())
         group.add(self.own_row)
-        self.calendar_name = Adw.EntryRow(title=_('Calendar Name'),
+        self.calendar_name = Adw.EntryRow(title=_('Calendar name'),
                                           show_apply_button=True,
                                           visible=False)
         self.calendar_name.connect('apply',
@@ -439,12 +439,12 @@ class PreferencesDialog(Adw.PreferencesDialog):
             dialog=Gtk.ColorDialog(with_alpha=False))
         self._color_handler = self.calendar_color.connect(
             'notify::rgba', lambda *_a: self._apply_appearance())
-        self.color_row = Adw.ActionRow(title=_('Calendar Colour'),
+        self.color_row = Adw.ActionRow(title=_('Calendar colour'),
                                        visible=False)
         self.color_row.add_suffix(self.calendar_color)
         group.add(self.color_row)
         self.calendar_status = Adw.ActionRow(
-            title=_('Last Copy'), css_classes=['property'],
+            title=_('Last copy'), css_classes=['property'],
             subtitle=_('Never'), visible=False)
         group.add(self.calendar_status)
         self.online_note = Gtk.Label(
@@ -490,16 +490,16 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._calendar_handlers = []
         self._found_calendars = found
         for kind, row in self._calendar_rows.items():
-            choices = [('', _('Do Not Copy'))]
+            choices = [('', _('Do not copy'))]
             for calendar in found.get(kind, []):
                 label = (f'{calendar.name} — {calendar.account}'
                          if calendar.account else
-                         _('%s — This Computer') % calendar.name)
+                         _('%s — this computer') % calendar.name)
                 choices.append((calendar.uid, label))
             current = service.target(kind)
             ids = [uid for uid, _label in choices]
             if current and current not in ids:
-                choices.append((current, _('A Calendar That Is Gone')))
+                choices.append((current, _('A calendar that is gone')))
                 ids.append(current)
             row.set_model(Gtk.StringList.new(
                 [label for _uid, label in choices]))
@@ -539,10 +539,10 @@ class PreferencesDialog(Adw.PreferencesDialog):
             return
         self.own_row.set_visible(True)
         self.own_row.set_title(
-            _('Use the Calendar “%(name)s” of %(account)s')
+            _('Use the calendar “%(name)s” of %(account)s')
             % {'name': named.name, 'account': named.account
-               or _('This Computer')} if named is not None
-            else _('Create a “Carnet” Calendar on This Computer'))
+               or _('This computer')} if named is not None
+            else _('Create a “Carnet” calendar on this computer'))
 
     def _own_calendar(self) -> None:
         """Use the calendar named Carnet, or create one here."""
@@ -591,7 +591,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         created = sum(r.created for r in service.last_report.values())
         modified = sum(r.modified for r in service.last_report.values())
         removed = sum(r.removed for r in service.last_report.values())
-        self.calendar_status.set_title(_('Last Copy'))
+        self.calendar_status.set_title(_('Last copy'))
         self.calendar_status.set_subtitle(
             _('%(new)d added, %(changed)d changed, %(gone)d removed')
             % {'new': created, 'changed': modified, 'gone': removed})
@@ -599,13 +599,13 @@ class PreferencesDialog(Adw.PreferencesDialog):
     def _open_with_group(self) -> Adw.PreferencesGroup:
         """One application per kind of media (Media › Open)."""
         self._open_rows = []
-        group = Adw.PreferencesGroup(title=_('Open Media With'))
+        group = Adw.PreferencesGroup(title=_('Open media with'))
         for kind in KINDS:
             default = default_application(kind)
-            choices = [('', _('Default Application (%s)')
+            choices = [('', _('Default application (%s)')
                         % default.get_name() if default
-                        else _('Default Application')),
-                       (ASK, _('Ask Every Time'))]
+                        else _('Default application')),
+                       (ASK, _('Ask every time'))]
             choices += [(info.get_id(), info.get_name())
                         for info in applications(kind)]
             # After a line, every other application (RapidRAW does not
@@ -632,15 +632,15 @@ class PreferencesDialog(Adw.PreferencesDialog):
         """Whether files added by hand to the media folders are imported
         (`folder_watch`)."""
         group = Adw.PreferencesGroup(
-            title=_('Media Folders'),
+            title=_('Media folders'),
             description=_('Moved files are always followed, and missing '
                           'ones shown.'))
         watch = Adw.SwitchRow(
-            title=_('Import Files Added by Hand'),
+            title=_('Import files added by hand'),
             subtitle=_('Photos, videos and sounds copied into a '
                        "project's folders become its media"))
         others = Adw.SwitchRow(
-            title=_("Leave Other Projects' Files"),
+            title=_("Leave other projects' files"),
             subtitle=_('In a folder shared by every project (a photo '
                        'library), a media of another project is not '
                        'taken'))
@@ -657,18 +657,18 @@ class PreferencesDialog(Adw.PreferencesDialog):
     def _developed_group(self) -> Adw.PreferencesGroup:
         """Where darktable, Lightroom, RapidRaw… export the JPEGs: Carnet
         looks there for the developed version of each RAW."""
-        group = Adw.PreferencesGroup(title=_('Developed Photos'))
+        group = Adw.PreferencesGroup(title=_('Developed photos'))
         self.developed_row = Adw.ActionRow(
-            title=_('Folder of the Exported JPEGs'),
+            title=_('Folder of the exported JPEGs'),
             subtitle_selectable=True)
         self.developed_clear = Gtk.Button(
             icon_name='edit-clear-symbolic', valign=Gtk.Align.CENTER,
-            tooltip_text=_('No Folder'), css_classes=['flat'])
+            tooltip_text=_('No folder'), css_classes=['flat'])
         self.developed_clear.connect(
             'clicked', lambda _b: self._set_developed(''))
         choose = Gtk.Button(icon_name='folder-open-symbolic',
                             valign=Gtk.Align.CENTER, css_classes=['flat'],
-                            tooltip_text=_('Choose the Folder'))
+                            tooltip_text=_('Choose the folder'))
         choose.connect('clicked', lambda _b: self._choose_developed())
         self.developed_row.add_suffix(self.developed_clear)
         self.developed_row.add_suffix(choose)
@@ -686,7 +686,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._show_developed()
 
     def _choose_developed(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Folder of the Exported JPEGs'))
+        dialog = Gtk.FileDialog(title=_('Folder of the exported JPEGs'))
         current = self.db.get_setting('developed_folder')
         if current and Path(current).is_dir():
             dialog.set_initial_folder(Gio.File.new_for_path(current))
@@ -709,7 +709,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._show_base()
 
     def _choose_base(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Media Folders Go In'))
+        dialog = Gtk.FileDialog(title=_('Media folders go in'))
         dialog.select_folder(self.get_root(), None, self._on_base_chosen)
 
     def _on_base_chosen(self, dialog, result) -> None:
@@ -744,17 +744,17 @@ class PreferencesDialog(Adw.PreferencesDialog):
             title=_('Password'),
             description=_('Asked at start-up and when Carnet locks '
                           '(Ctrl+L).'))
-        self.lock_row = Adw.SwitchRow(title=_('Lock Carnet With a Password'))
+        self.lock_row = Adw.SwitchRow(title=_('Lock Carnet with a password'))
         self.lock_row.set_active(self.app.guard.enabled)
         self.lock_row.connect('notify::active', self._on_lock_switch)
         group.add(self.lock_row)
-        self.change_row = Adw.ButtonRow(title=_('Change the Password…'))
+        self.change_row = Adw.ButtonRow(title=_('Change the password…'))
         self.change_row.connect('activated', lambda _r: self._password())
         group.add(self.change_row)
         labels = [_('Never') if minutes == 0 else
                   ngettext('After %d minute', 'After %d minutes', minutes)
                   % minutes for minutes in DELAYS]
-        self.after_row = Adw.ComboRow(title=_('Lock When Not Used'),
+        self.after_row = Adw.ComboRow(title=_('Lock when not used'),
                                       model=Gtk.StringList.new(labels))
         current = self.db.get_setting('lock_after', '0')
         self.after_row.set_selected(
@@ -765,7 +765,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 self.after_row.get_selected()]))))
         group.add(self.after_row)
         self.screen_row = Adw.SwitchRow(
-            title=_('Lock With the Screen'),
+            title=_('Lock with the screen'),
             subtitle=_('When the computer’s screen locks'))
         self.screen_row.set_active(
             self.db.get_setting('lock_with_screen', '1') == '1')
@@ -775,7 +775,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         group.add(self.screen_row)
         page.add(group)
         tiles = Adw.SwitchRow(
-            title=_('Load Map Tiles From the Internet'),
+            title=_('Load map tiles from the internet'),
             subtitle=_('OpenStreetMap sees which areas you look at'))
         tiles.set_active(self.db.get_setting('map_tiles', '1') == '1')
         tiles.connect('notify::active', lambda r, _p: (

@@ -31,23 +31,23 @@ class PeoplePage(Gtk.Stack):
         self.window = window
 
         add = Gtk.Button(child=Adw.ButtonContent(
-            icon_name='contact-new-symbolic', label=_('Add a Person…')),
+            icon_name='contact-new-symbolic', label=_('Add a person…')),
             css_classes=['suggested-action', 'pill'],
             halign=Gtk.Align.CENTER)
         add.connect('clicked', lambda _btn: self.edit(None))
         self.add_named(Adw.StatusPage(
-            icon_name='system-users-symbolic', title=_('Nobody Yet'),
+            icon_name='system-users-symbolic', title=_('Nobody yet'),
             description=_('The people you interview, your fixer, your '
                           'driver… Link them to the photos and videos they '
                           'appear in.'),
             child=add), 'empty')
 
         self.search = Gtk.SearchEntry(hexpand=True,
-                                      placeholder_text=_('Search People'))
+                                      placeholder_text=_('Search people'))
         self.search.connect('search-changed',
                             lambda _e: self.list.invalidate_filter())
         add_small = Gtk.Button(child=Adw.ButtonContent(
-            icon_name='contact-new-symbolic', label=_('Add a Person…')),
+            icon_name='contact-new-symbolic', label=_('Add a person…')),
             css_classes=['suggested-action'])
         add_small.connect('clicked', lambda _btn: self.edit(None))
         toolbar = Gtk.Box(spacing=6)
@@ -155,14 +155,14 @@ class PersonDialog(RecordDialog):
     def __init__(self, person, stored, on_save: Callable[[dict], None],
                  on_remove: Callable[[object], None]):
         editing = person is not None
-        super().__init__(_('Edit Person') if editing else _('New Person'),
+        super().__init__(_('Edit person') if editing else _('New person'),
                          editing, on_save,
                          (lambda: on_remove(person)) if editing else None,
-                         delete_label=_('Remove From the Project'))
+                         delete_label=_('Remove from the project'))
         self._person = person
         self._stored = stored
         self.name = Adw.EntryRow(title=_('Name'))
-        self.role = Adw.EntryRow(title=_('Role in This Project'))
+        self.role = Adw.EntryRow(title=_('Role in this project'))
         self.contact = Adw.EntryRow(title=_('Contact (phone, email…)'))
         self.notes = Adw.EntryRow(title=_('Notes'))
         group = Adw.PreferencesGroup()

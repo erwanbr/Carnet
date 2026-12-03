@@ -45,10 +45,10 @@ MACRO_REGIONS = (
     N_('Micronesia'), N_('Polynesia'), N_('Australia and New Zealand'),
     # Regions used in reporting
     N_('Middle East'), N_('Maghreb'), N_('Sahel'), N_('Sahara'),
-    N_('Horn of Africa'), N_('Great Lakes Region'), N_('Levant'),
-    N_('Gulf States'), N_('Caucasus'), N_('Balkans'),
-    N_('Baltic States'), N_('Scandinavia'), N_('Central Europe'),
-    N_('Indian Subcontinent'), N_('Indochina'), N_('Amazon Basin'),
+    N_('Horn of Africa'), N_('Great Lakes region'), N_('Levant'),
+    N_('Gulf states'), N_('Caucasus'), N_('Balkans'),
+    N_('Baltic states'), N_('Scandinavia'), N_('Central Europe'),
+    N_('Indian subcontinent'), N_('Indochina'), N_('Amazon basin'),
 )
 
 

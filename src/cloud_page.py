@@ -66,7 +66,7 @@ class CloudPage(Adw.Bin):
 
     def _settings_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(
-            title=_('Copy on a Server'),
+            title=_('Copy on a server'),
             description=_('So that the disk you carry is not the only copy: '
                           'the project’s data first, then the interviews, '
                           'the chosen photos (Export settings), the other '
@@ -80,13 +80,13 @@ class CloudPage(Adw.Bin):
         self.none_row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
         group.add(self.none_row)
         self.auto_row = Adw.SwitchRow(
-            title=_('Send Automatically'),
+            title=_('Send automatically'),
             subtitle=_('After each import, and whenever the network '
                        'allows'))
         group.add(self.auto_row)
         self.photos_row = Adw.ComboRow(title=_('Photos'),
                                        model=Gtk.StringList.new([
-                                           _('All'), _('Chosen Only'),
+                                           _('All'), _('Chosen only'),
                                            _('None')]))
         group.add(self.photos_row)
         self.videos_row = Adw.SwitchRow(title=_('Videos'),
@@ -130,10 +130,10 @@ class CloudPage(Adw.Bin):
 
     def _state_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup()
-        self.local_row = Adw.ActionRow(title=_('On This Computer'),
+        self.local_row = Adw.ActionRow(title=_('On this computer'),
                                        css_classes=['property'])
         self.local_row.add_prefix(Gtk.Image(icon_name='computer-symbolic'))
-        self.sent_row = Adw.ActionRow(title=_('On the Server'),
+        self.sent_row = Adw.ActionRow(title=_('On the server'),
                                       css_classes=['property'])
         self.sent_row.add_prefix(Gtk.Image(
             icon_name='network-server-symbolic'))
@@ -146,25 +146,25 @@ class CloudPage(Adw.Bin):
                                  width_chars=5, xalign=1)
         self.sent_row.add_suffix(self.level)
         self.sent_row.add_suffix(self.percent)
-        self.todo_row = Adw.ActionRow(title=_('Still to Send'),
+        self.todo_row = Adw.ActionRow(title=_('Still to send'),
                                       css_classes=['property'])
         self.todo_row.add_prefix(Gtk.Image(icon_name='send-to-symbolic'))
         self.bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
                                    width_request=140, visible=False)
         self.todo_row.add_suffix(self.bar)
-        self.last_row = Adw.ActionRow(title=_('Last Sent'),
+        self.last_row = Adw.ActionRow(title=_('Last sent'),
                                       css_classes=['property'])
         self.error_row = Adw.ActionRow(title=_('Problem'),
                                        css_classes=['property', 'error'],
                                        subtitle_selectable=True)
-        self.failed_row = Adw.ExpanderRow(title=_('Not Sent'))
+        self.failed_row = Adw.ExpanderRow(title=_('Not sent'))
         self._failed: list[Gtk.Widget] = []
         for row in (self.local_row, self.sent_row, self.todo_row,
                     self.last_row, self.error_row, self.failed_row):
             group.add(row)
         buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER,
                           margin_top=18)
-        self.send_button = Gtk.Button(label=_('Send Now'),
+        self.send_button = Gtk.Button(label=_('Send now'),
                                       css_classes=['suggested-action',
                                                    'pill'])
         self.send_button.connect('clicked', lambda _b: self._send())
@@ -291,9 +291,9 @@ class CloudPage(Adw.Bin):
                             '%d files are not on the server yet',
                             todo) % todo
             detail = waiting or (
-                _('They are sent automatically, or with “Send Now”.')
+                _('They are sent automatically, or with “Send now”.')
                 if self.auto_row.get_active()
-                else _('Send them with “Send Now”.'))
+                else _('Send them with “Send now”.'))
         else:
             style, text = 'success', _('Up to date: everything is on the '
                                        'server')

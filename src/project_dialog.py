@@ -47,7 +47,7 @@ class ProjectDialog(Adw.Dialog):
                  project: Project | None = None, **kwargs):
         editing = project is not None
         super().__init__(
-            title=_('Edit Project') if editing else _('New Project'),
+            title=_('Edit project') if editing else _('New project'),
             content_width=480, **kwargs)
         self._db = db
         self._on_save = on_save
@@ -57,7 +57,7 @@ class ProjectDialog(Adw.Dialog):
         self._saved = False
 
         self.cover = CoverArt(height=170, css_classes=['card'])
-        choose = Gtk.Button(label=_('Choose Cover Image…'))
+        choose = Gtk.Button(label=_('Choose cover image…'))
         choose.connect('clicked', lambda _btn: self._choose_cover())
         self.remove_button = Gtk.Button(label=_('Remove'))
         self.remove_button.connect('clicked',
@@ -88,7 +88,7 @@ class ProjectDialog(Adw.Dialog):
             description=_('Fields of the names: {date} {time} {name} {ext} '
                           '{camera} {reportage_day} {project} {counter}'))
         self.root_row = Adw.ActionRow(
-            title=_('Media Folder on This Computer'), use_markup=False,
+            title=_('Media folder on this computer'), use_markup=False,
             activatable=True, subtitle_selectable=True)
         self.root_row.add_suffix(Gtk.Image(icon_name='folder-open-symbolic'))
         self.root_row.connect('activated', lambda _row: self._choose_root())
@@ -98,9 +98,9 @@ class ProjectDialog(Adw.Dialog):
         self._previews = []
         own = db.own_kind_roots(project.uuid) if editing else {
             kind: default_kind_root(db, kind) for kind in MEDIA_KINDS}
-        for kind, title in ((PHOTO, _('Photos Go To')),
-                            (VIDEO, _('Videos Go To')),
-                            (AUDIO, _('Sounds Go To'))):
+        for kind, title in ((PHOTO, _('Photos go to')),
+                            (VIDEO, _('Videos go to')),
+                            (AUDIO, _('Sounds go to'))):
             # A folder of this computer for that kind (a photo library…),
             # else the media folder above.
             row = Adw.EntryRow(title=title)
@@ -186,7 +186,7 @@ class ProjectDialog(Adw.Dialog):
     def _choose_cover(self) -> None:
         images = Gtk.FileFilter(name=_('Images'))
         images.add_mime_type('image/*')
-        dialog = Gtk.FileDialog(title=_('Cover Image'),
+        dialog = Gtk.FileDialog(title=_('Cover image'),
                                 default_filter=images)
         dialog.open(self.get_root(), None, self._on_cover_chosen)
 
@@ -224,7 +224,7 @@ class ProjectDialog(Adw.Dialog):
     # -- validation and saving --------------------------------------------
 
     def _choose_root(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Media Folder on This Computer'))
+        dialog = Gtk.FileDialog(title=_('Media folder on this computer'))
         current = self._root_shown()
         if current and Path(current).is_dir():
             dialog.set_initial_folder(Gio.File.new_for_path(current))

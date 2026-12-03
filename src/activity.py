@@ -77,7 +77,7 @@ class ActivityButton(Gtk.MenuButton):
 
     def __init__(self, center: ActivityCenter, **kwargs):
         super().__init__(visible=False, css_classes=['flat'],
-                         tooltip_text=_('Work in Progress'), **kwargs)
+                         tooltip_text=_('Work in progress'), **kwargs)
         self.center = center
         self.set_child(Adw.Spinner())
         self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
@@ -85,7 +85,7 @@ class ActivityButton(Gtk.MenuButton):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                       margin_top=6, margin_bottom=6, margin_start=6,
                       margin_end=6, width_request=340)
-        box.append(Gtk.Label(label=_('Work in Progress'), xalign=0,
+        box.append(Gtk.Label(label=_('Work in progress'), xalign=0,
                              css_classes=['heading'], margin_start=6))
         box.append(self.list)
         box.append(Gtk.Label(

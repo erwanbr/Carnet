@@ -764,7 +764,7 @@ class _Merger:
         mine, other = self._text_of(ours), self._text_of(theirs)
         if not base or mine == other or base in (mine, other):
             return
-        title = local.title.strip() or _('Untitled Note')
+        title = local.title.strip() or _('Untitled note')
         copy = Note(None, local.project_id, local.day,
                     _('%(title)s (conflict, %(device)s)') % {
                         'title': title, 'device': self.own_name},

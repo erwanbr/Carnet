@@ -30,7 +30,7 @@ class LockWindow(Adw.ApplicationWindow):
     """Asks for the password; `on_unlock` runs once it is right."""
 
     def __init__(self, app, on_unlock: Callable[[], None]):
-        super().__init__(application=app, title=_('Carnet Is Locked'),
+        super().__init__(application=app, title=_('Carnet is locked'),
                          default_width=440, default_height=560)
         self._on_unlock = on_unlock
         self._unlocked = False
@@ -54,7 +54,7 @@ class LockWindow(Adw.ApplicationWindow):
         for widget in (group, self.error, unlock):
             box.append(widget)
         page = Adw.StatusPage(icon_name='system-lock-screen-symbolic',
-                              title=_('Carnet Is Locked'),
+                              title=_('Carnet is locked'),
                               description=_('Type your password to see '
                                             'your reportages.'),
                               child=Adw.Clamp(maximum_size=320, child=box))
@@ -108,9 +108,9 @@ class PasswordDialog(Adw.Dialog):
 
     def __init__(self, current: str, on_done: Callable[[str], None],
                  remove: bool = False):
-        title = (_('Remove the Password') if remove else
-                 _('Change the Password') if current else
-                 _('Choose a Password'))
+        title = (_('Remove the password') if remove else
+                 _('Change the password') if current else
+                 _('Choose a password'))
         super().__init__(title=title, content_width=420)
         self._current = current
         self._remove = remove
@@ -131,9 +131,9 @@ class PasswordDialog(Adw.Dialog):
         group = Adw.PreferencesGroup(description=None if remove else _(
             'At least %d characters. There is no way to find a forgotten '
             'password: write it down somewhere safe.') % MINIMUM_LENGTH)
-        self.old = Adw.PasswordEntryRow(title=_('Current Password'))
-        self.new = Adw.PasswordEntryRow(title=_('New Password'))
-        self.again = Adw.PasswordEntryRow(title=_('New Password Again'))
+        self.old = Adw.PasswordEntryRow(title=_('Current password'))
+        self.new = Adw.PasswordEntryRow(title=_('New password'))
+        self.again = Adw.PasswordEntryRow(title=_('New password again'))
         rows = []
         if current:
             rows.append(self.old)

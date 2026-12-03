@@ -41,10 +41,10 @@ EXPENSE_CATEGORIES = {
     'lodging': N_('Lodging'),
     'rental': N_('Rental'),
     'equipment': N_('Equipment'),
-    'supplies': N_('Shopping & Supplies'),
-    'fixer': N_('Fixer & Translation'),
-    'communication': N_('Phone & Internet'),
-    'fees': N_('Fees & Visas'),
+    'supplies': N_('Shopping & supplies'),
+    'fixer': N_('Fixer & translation'),
+    'communication': N_('Phone & internet'),
+    'fees': N_('Fees & visas'),
     'other': N_('Other'),
 }
 INCOME_CATEGORIES = {

@@ -54,7 +54,7 @@ class SearchField(Gtk.Box):
         self._clear_button = Gtk.Button(
             icon_name='edit-clear-symbolic', visible=False,
             css_classes=['flat', 'circular', 'search-clear'],
-            tooltip_text=_('Clear the Search'), focus_on_click=False)
+            tooltip_text=_('Clear the search'), focus_on_click=False)
         self._clear_button.connect('clicked', lambda _btn: self.clear())
         self.append(self._clear_button)
 
@@ -103,7 +103,7 @@ class SearchField(Gtk.Box):
         chip = Gtk.Button(child=content, focus_on_click=False,
                           css_classes=['search-chip', family],
                           cursor=Gdk.Cursor.new_from_name('pointer'),
-                          tooltip_text=_('Remove from the Search'))
+                          tooltip_text=_('Remove from the search'))
         chip.connect('clicked', self._on_chip_clicked, term)
         return chip
 

@@ -35,7 +35,7 @@ class SearchDialog(Adw.Dialog):
     """Type, see what matches, pick one: Carnet opens it."""
 
     def __init__(self, app, **kwargs):
-        super().__init__(title=_('Search Everywhere'), content_width=640,
+        super().__init__(title=_('Search everywhere'), content_width=640,
                          content_height=620, **kwargs)
         self.app = app
         self.index = SearchIndex(app.db)
@@ -50,7 +50,7 @@ class SearchDialog(Adw.Dialog):
                                 valign=Gtk.Align.START)
         self.list.connect('row-activated', self._on_row)
         self.status = Adw.StatusPage(icon_name='edit-find-symbolic',
-                                     title=_('Search Every Project'),
+                                     title=_('Search every project'),
                                      vexpand=True)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                       margin_top=12, margin_bottom=12, margin_start=12,
@@ -81,8 +81,8 @@ class SearchDialog(Adw.Dialog):
             self.list.append(self._row(hit))
         self.scroll.set_visible(bool(hits))
         self.status.set_visible(not hits)
-        self.status.set_title(_('No Results') if text
-                              else _('Search Every Project'))
+        self.status.set_title(_('No results') if text
+                              else _('Search every project'))
         return GLib.SOURCE_REMOVE
 
     @staticmethod

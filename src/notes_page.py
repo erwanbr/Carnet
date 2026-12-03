@@ -28,7 +28,7 @@ def note_title(note: Note) -> str:
     if note.title.strip():
         return note.title.strip()
     first = note_text(note).strip().partition('\n')[0]
-    return first or _('Untitled Note')
+    return first or _('Untitled note')
 
 
 def note_text(note: Note) -> str:
@@ -49,22 +49,22 @@ class NotesPage(Gtk.Stack):
 
         new_button = Gtk.Button(
             child=Adw.ButtonContent(icon_name='document-new-symbolic',
-                                    label=_('New Note')),
+                                    label=_('New note')),
             css_classes=['suggested-action', 'pill'],
             halign=Gtk.Align.CENTER)
         new_button.connect('clicked', lambda _btn: self.new_note())
         self.add_named(Adw.StatusPage(
-            icon_name='document-edit-symbolic', title=_('No Notes Yet'),
+            icon_name='document-edit-symbolic', title=_('No notes yet'),
             description=_('Write down what you see and hear, day by day.'),
             child=new_button), 'empty')
 
         # Sidebar: search, new note, and the list.
         self.search = Gtk.SearchEntry(hexpand=True,
-                                      placeholder_text=_('Search Notes'))
+                                      placeholder_text=_('Search notes'))
         self.search.connect('search-changed',
                             lambda _entry: self.list.invalidate_filter())
         add = Gtk.Button(icon_name='document-new-symbolic',
-                         tooltip_text=_('New Note'))
+                         tooltip_text=_('New note'))
         add.connect('clicked', lambda _btn: self.new_note())
         top = Gtk.Box(spacing=6, margin_top=12, margin_bottom=6,
                       margin_start=12, margin_end=12)
@@ -82,13 +82,13 @@ class NotesPage(Gtk.Stack):
 
         # Editor: day, title, text.
         self.day_button = DateButton(allow_none=True,
-                                     tooltip_text=_('Day of the Note'))
+                                     tooltip_text=_('Day of the note'))
         self.day_button.connect('changed', self._on_day_changed)
         self.day_label = Gtk.Label(css_classes=['dim-label'])
         self.edited_label = Gtk.Label(hexpand=True, xalign=1,
                                       css_classes=['dim-label', 'caption'])
         delete = Gtk.Button(icon_name='user-trash-symbolic',
-                            tooltip_text=_('Delete Note'),
+                            tooltip_text=_('Delete note'),
                             css_classes=['flat'])
         delete.connect('clicked', lambda _btn: self._delete())
         bar = Gtk.Box(spacing=12)
@@ -192,7 +192,7 @@ class NotesPage(Gtk.Stack):
 
     def _day_text(self, iso: str | None) -> str:
         if not iso:
-            return _('No Date')
+            return _('No date')
         day = date.fromisoformat(iso)
         text = format_date(day, with_year=day.year != date.today().year)
         number = day_number(day, self.project.start_date)

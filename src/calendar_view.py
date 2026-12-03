@@ -50,11 +50,11 @@ class MonthCalendar(Gtk.Box):
         self._dates: list[date] = []
 
         previous = Gtk.Button(icon_name='go-previous-symbolic',
-                              tooltip_text=_('Previous Month'),
+                              tooltip_text=_('Previous month'),
                               css_classes=['flat', 'circular'])
         previous.connect('clicked', lambda _btn: self._shift(-1))
         following = Gtk.Button(icon_name='go-next-symbolic',
-                               tooltip_text=_('Next Month'),
+                               tooltip_text=_('Next month'),
                                css_classes=['flat', 'circular'])
         following.connect('clicked', lambda _btn: self._shift(1))
         self.title = Gtk.Label(hexpand=True, css_classes=['heading'])

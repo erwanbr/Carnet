@@ -6,19 +6,19 @@
         <property name="title" translatable="yes">Shortcuts</property>
         <child>
           <object class="AdwShortcutsItem">
-            <property name="title" translatable="yes" context="shortcut window">New Project</property>
+            <property name="title" translatable="yes" context="shortcut window">New project</property>
             <property name="action-name">app.new-project</property>
           </object>
         </child>
         <child>
           <object class="AdwShortcutsItem">
-            <property name="title" translatable="yes" context="shortcut window">Search Projects</property>
+            <property name="title" translatable="yes" context="shortcut window">Search projects</property>
             <property name="accelerator">&lt;Control&gt;f</property>
           </object>
         </child>
         <child>
           <object class="AdwShortcutsItem">
-            <property name="title" translatable="yes" context="shortcut window">All Projects</property>
+            <property name="title" translatable="yes" context="shortcut window">All projects</property>
             <property name="action-name">app.projects</property>
           </object>
         </child>
@@ -36,7 +36,7 @@
         </child>
         <child>
           <object class="AdwShortcutsItem">
-            <property name="title" translatable="yes" context="shortcut window">Search Everywhere</property>
+            <property name="title" translatable="yes" context="shortcut window">Search everywhere</property>
             <property name="action-name">app.search</property>
           </object>
         </child>
@@ -48,7 +48,7 @@
         </child>
         <child>
           <object class="AdwShortcutsItem">
-            <property name="title" translatable="yes" context="shortcut window">Show Shortcuts</property>
+            <property name="title" translatable="yes" context="shortcut window">Show shortcuts</property>
             <property name="action-name">app.shortcuts</property>
           </object>
         </child>

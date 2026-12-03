@@ -155,7 +155,7 @@ class DashboardPage(Gtk.ScrolledWindow):
                 wrap.append(chip)
             body.append(wrap)
 
-        edit = Gtk.Button(label=_('Edit Project…'), halign=Gtk.Align.START,
+        edit = Gtk.Button(label=_('Edit project…'), halign=Gtk.Align.START,
                           action_name='win.edit-project',
                           margin_top=4)
         body.append(edit)
@@ -212,13 +212,13 @@ class DashboardPage(Gtk.ScrolledWindow):
 
         add_event = Gtk.Button(
             child=Adw.ButtonContent(icon_name='x-office-calendar-symbolic',
-                                    label=_('New Event')),
+                                    label=_('New event')),
             css_classes=['suggested-action'] if is_today else [])
         add_event.connect('clicked',
                           lambda _btn: self._open_dialog(None, EVENT))
         add_task = Gtk.Button(
             child=Adw.ButtonContent(icon_name='checkbox-checked-symbolic',
-                                    label=_('New Task')))
+                                    label=_('New task')))
         add_task.connect('clicked',
                          lambda _btn: self._open_dialog(None, TASK))
         buttons = Gtk.Box(spacing=6, valign=Gtk.Align.START)
@@ -244,7 +244,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         done = [t for t in tasks if t.done]
         if not tasks:
             return
-        self.todo.append(heading(_('To Do')))
+        self.todo.append(heading(_('To do')))
         if open_tasks:
             self.todo.append(self._item_list(open_tasks, show_day=True))
         if done:
@@ -259,7 +259,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         events = [i for i in self._items
                   if i.kind == EVENT and i.day and i.day > iso][:COMING_UP]
         if events:
-            self.coming.append(heading(_('Coming Up')))
+            self.coming.append(heading(_('Coming up')))
             self.coming.append(self._item_list(events, show_day=True))
 
     def _item_list(self, items: list[AgendaItem], show_day: bool,
@@ -348,9 +348,9 @@ class AgendaDialog(RecordDialog):
         self._item = item
         self._project_id = project_id
         if editing:
-            title = _('Edit Event') if kind == EVENT else _('Edit Task')
+            title = _('Edit event') if kind == EVENT else _('Edit task')
         else:
-            title = _('New Event') if kind == EVENT else _('New Task')
+            title = _('New event') if kind == EVENT else _('New task')
         super().__init__(title, editing, on_save,
                          lambda: on_delete(item))
 

@@ -71,13 +71,13 @@ class FilesPage(Gtk.Box):
         self.path_box = Gtk.Box(spacing=2, hexpand=True,
                                 overflow=Gtk.Overflow.HIDDEN)
         self.search = Gtk.SearchEntry(
-            placeholder_text=_('Search Files and Tags'), width_chars=14)
+            placeholder_text=_('Search files and tags'), width_chars=14)
         self.search.connect('search-changed', lambda _entry: self._fill())
         new_folder = Gtk.Button(icon_name='folder-new-symbolic',
-                                tooltip_text=_('New Folder'))
+                                tooltip_text=_('New folder'))
         new_folder.connect('clicked', lambda _btn: self._new_folder())
         add = Gtk.Button(child=Adw.ButtonContent(
-            icon_name='list-add-symbolic', label=_('Add Files…')),
+            icon_name='list-add-symbolic', label=_('Add files…')),
             css_classes=['suggested-action'])
         add.connect('clicked', lambda _btn: self._choose_files())
         toolbar = Gtk.Box(spacing=6)
@@ -89,7 +89,7 @@ class FilesPage(Gtk.Box):
                                 valign=Gtk.Align.START)
         self.empty = Adw.StatusPage(
             icon_name='folder-symbolic', vexpand=True,
-            title=_('No Files Yet'),
+            title=_('No files yet'),
             description=_('Contracts, accreditations, tickets, maps…'
                           ' Drop files here or add them.'))
         self.progress = Gtk.Label(css_classes=['dim-label'], visible=False)
@@ -193,16 +193,16 @@ class FilesPage(Gtk.Box):
         self.list.set_visible(bool(folders or files))
         self.empty.set_visible(not (folders or files))
         if needle:
-            self.empty.set_title(_('No Results'))
+            self.empty.set_title(_('No results'))
             self.empty.set_description(
                 _('No file name or tag matches the search.'))
         elif self._folder_id is None:
-            self.empty.set_title(_('No Files Yet'))
+            self.empty.set_title(_('No files yet'))
             self.empty.set_description(
                 _('Contracts, accreditations, tickets, maps… Drop files '
                   'here or add them.'))
         else:
-            self.empty.set_title(_('Empty Folder'))
+            self.empty.set_title(_('Empty folder'))
             self.empty.set_description(_('Drop files here or add them.'))
 
     def _menu_button(self, items: list[tuple[str, Callable[[], None]]],
@@ -267,8 +267,8 @@ class FilesPage(Gtk.Box):
             row.add_suffix(tags)
         row.add_suffix(self._menu_button([
             (_('Open'), lambda: self._open(stored)),
-            (_('Rename, Tags and Folder…'), lambda: self._edit(stored)),
-            (_('Save a Copy…'), lambda: self._save_copy(stored)),
+            (_('Rename, tags and folder…'), lambda: self._edit(stored)),
+            (_('Save a copy…'), lambda: self._save_copy(stored)),
             (_('Delete'), lambda: self._delete_file(stored)),
         ]))
         row.connect('activated', lambda _row: self._open(stored))
@@ -277,7 +277,7 @@ class FilesPage(Gtk.Box):
     # -- folders ----------------------------------------------------------
 
     def _new_folder(self) -> None:
-        ask_name(self.window, _('New Folder'), _('Create'),
+        ask_name(self.window, _('New folder'), _('Create'),
                  self._create_folder)
 
     def _create_folder(self, name: str) -> None:
@@ -290,7 +290,7 @@ class FilesPage(Gtk.Box):
             folder.name = name
             self.db.save_folder(folder)
             self.refresh()
-        ask_name(self.window, _('Rename Folder'), _('Rename'), rename,
+        ask_name(self.window, _('Rename folder'), _('Rename'), rename,
                  folder.name)
 
     def _delete_folder(self, folder: Folder) -> None:
@@ -312,7 +312,7 @@ class FilesPage(Gtk.Box):
     # -- adding files -----------------------------------------------------
 
     def _choose_files(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Add Files'))
+        dialog = Gtk.FileDialog(title=_('Add files'))
         dialog.open_multiple(self.window, None, self._on_files_chosen)
 
     def _on_files_chosen(self, dialog: Gtk.FileDialog, result) -> None:
@@ -402,7 +402,7 @@ class FilesPage(Gtk.Box):
         self.refresh()
 
     def _save_copy(self, stored: StoredFile) -> None:
-        dialog = Gtk.FileDialog(title=_('Save a Copy'),
+        dialog = Gtk.FileDialog(title=_('Save a copy'),
                                 initial_name=stored.name)
         dialog.save(self.window, None,
                     lambda d, result: self._on_copy_target(d, result, stored))

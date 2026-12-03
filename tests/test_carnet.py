@@ -288,7 +288,7 @@ ok([pa(x) for x in ('12', '12.5', '12,50', '1 234,56', '1,234.56', '1.234,56', '
    [1200, 1250, 1250, 123456, 123456, 123456, 123400, 300, 123400, 5], 'amounts typed in many ways')
 ok([pa(x) for x in ('', 'abc', '-5', '1e3', ',')] == [None] * 5, 'invalid amounts refused')
 ok(budget.format_amount(123456, 'EUR', point=',', thousands=' ') == '1 234,56 €' and budget.format_amount(2500000, 'XOF', point=',', thousands=' ') == '25 000 FCFA' and budget.format_amount(-150, 'CHF', point='.', thousands=',') == '-1.50 CHF', 'amounts formatted with symbol, no cents for FCFA')
-ok(budget.category_label(dbm.EXPENSE, 'fixer') == 'Fixer & Translation' and budget.category_label(dbm.INCOME, 'zzz') == 'zzz', 'category labels')
+ok(budget.category_label(dbm.EXPENSE, 'fixer') == 'Fixer & translation' and budget.category_label(dbm.INCOME, 'zzz') == 'zzz', 'category labels')
 ok(budget.is_currency('EUR') and not budget.is_currency('EU') and not budget.is_currency('eur'), 'currency codes')
 csv_path = tmp / 'budget.csv'
 ok(budget.export_csv(f.transactions(rep.id), csv_path) == 4, 'CSV export count')
@@ -678,7 +678,7 @@ ok(all(not v[0].startswith(date.today().isoformat()) for v in got.values()), 'ne
 ok(med.categories_for(['photo'])[:4] == ['portrait', 'reportage', 'street', 'event'] and med.categories_for(['audio'])[:3] == ['interview', 'recording', 'ambience'] and 'broll' in med.categories_for(['video']) and set(med.categories_for(['photo', 'audio'])) == set(med.KIND_CATEGORIES['photo']) | set(med.KIND_CATEGORIES['audio']), 'categories for each kind of media')
 old_keys = {'portrait', 'illustration', 'street', 'reportage', 'landscape', 'event', 'interview', 'recording', 'ambience', 'voiceover', 'archive', 'other'}
 ok(old_keys <= set(med.CATEGORIES), 'no earlier category was removed')
-ok(med.category_label('recording') == 'Field Recording' and med.category_label('unknown') == 'unknown', 'shot labels')
+ok(med.category_label('recording') == 'Field recording' and med.category_label('unknown') == 'unknown', 'shot labels')
 results.clear(); saved.clear()
 job = importer.ImportJob(med.scan(rec, read_info=lambda p: infos.get(p.name, {'duration': 3.5})), job_root, templates, mp, thumbs, {}, lambda p: None, saved.append, finished)
 job.start(); loop = GLib.MainLoop(); GLib.timeout_add_seconds(60, loop.quit); loop.run()

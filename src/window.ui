@@ -28,7 +28,7 @@
             <child type="start">
               <object class="GtkButton">
                 <property name="icon-name">go-previous-symbolic</property>
-                <property name="tooltip-text" translatable="yes">All Projects</property>
+                <property name="tooltip-text" translatable="yes">All projects</property>
                 <property name="action-name">app.projects</property>
               </object>
             </child>
@@ -36,14 +36,14 @@
               <object class="GtkMenuButton">
                 <property name="primary">True</property>
                 <property name="icon-name">open-menu-symbolic</property>
-                <property name="tooltip-text" translatable="yes">Main Menu</property>
+                <property name="tooltip-text" translatable="yes">Main menu</property>
                 <property name="menu-model">primary_menu</property>
               </object>
             </child>
             <child type="end">
               <object class="GtkButton">
                 <property name="icon-name">system-search-symbolic</property>
-                <property name="tooltip-text" translatable="yes">Search Everywhere (Ctrl+Shift+F)</property>
+                <property name="tooltip-text" translatable="yes">Search everywhere (Ctrl+Shift+F)</property>
                 <property name="action-name">app.search</property>
               </object>
             </child>
@@ -76,17 +76,17 @@
   <menu id="primary_menu">
     <section>
       <item>
-        <attribute name="label" translatable="yes">_Edit Project…</attribute>
+        <attribute name="label" translatable="yes">_Edit project…</attribute>
         <attribute name="action">win.edit-project</attribute>
       </item>
       <item>
-        <attribute name="label" translatable="yes">_All Projects</attribute>
+        <attribute name="label" translatable="yes">_All projects</attribute>
         <attribute name="action">app.projects</attribute>
       </item>
     </section>
     <section>
       <item>
-        <attribute name="label" translatable="yes">_Border Mode…</attribute>
+        <attribute name="label" translatable="yes">_Border mode…</attribute>
         <attribute name="action">win.border</attribute>
       </item>
     </section>
@@ -96,7 +96,7 @@
         <attribute name="action">app.preferences</attribute>
       </item>
       <item>
-        <attribute name="label" translatable="yes">_Keyboard Shortcuts</attribute>
+        <attribute name="label" translatable="yes">_Keyboard shortcuts</attribute>
         <attribute name="action">app.shortcuts</attribute>
       </item>
       <item>

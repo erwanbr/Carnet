@@ -133,12 +133,12 @@ class MediaPage(Gtk.Stack):
                             spacing=12, halign=Gtk.Align.CENTER)
         import_button = Gtk.Button(
             child=Adw.ButtonContent(icon_name='media-flash-symbolic',
-                                    label=_('Import Media…')),
+                                    label=_('Import media…')),
             css_classes=['suggested-action', 'pill'])
         import_button.connect('clicked', lambda _btn: self.import_media())
         empty_box.append(import_button)
         self.empty = Adw.StatusPage(
-            icon_name='camera-photo-symbolic', title=_('No Media Yet'),
+            icon_name='camera-photo-symbolic', title=_('No media yet'),
             description=_('Insert a memory card to import the photos, videos '
                           'and sounds of the reportage. Every file is '
                           'checked after its copy, and nothing is ever '
@@ -156,7 +156,7 @@ class MediaPage(Gtk.Stack):
         self.card_banner = Adw.Banner(button_label=_('Import'))
         self.card_banner.connect('button-clicked',
                                  lambda _b: self.import_media(self._card))
-        self.missing_banner = Adw.Banner(button_label=_('Link Media…'))
+        self.missing_banner = Adw.Banner(button_label=_('Link media…'))
         self.missing_banner.connect('button-clicked',
                                     lambda _b: self.link_media())
 
@@ -170,7 +170,7 @@ class MediaPage(Gtk.Stack):
         # The light table first: sorting the photos is the main work here.
         light_table = Gtk.Button(
             child=Adw.ButtonContent(icon_name='view-grid-symbolic',
-                                    label=_('Light Table')),
+                                    label=_('Light table')),
             tooltip_text=_('Sort the photos of the reportage, like prints '
                            'on a light box: stars, colours, rejects'),
             css_classes=['suggested-action', 'pill'], margin_top=12,
@@ -189,15 +189,15 @@ class MediaPage(Gtk.Stack):
                                              'places, people…'))
         self.search.connect('search-changed', lambda _e: self._refilter())
         self.kind_filter = Gtk.DropDown.new_from_strings(
-            [_('All Media'), _('Photos'), _('Videos'), _('Sounds')])
+            [_('All media'), _('Photos'), _('Videos'), _('Sounds')])
         self.kind_filter.connect('notify::selected',
                                  lambda *_a: self._refilter())
         self.camera_filter = Gtk.DropDown.new_from_strings(
-            [_('All Cameras')])
+            [_('All cameras')])
         self.camera_filter.connect('notify::selected',
                                    lambda *_a: self._refilter())
         self.category_filter = Gtk.DropDown.new_from_strings(
-            [_('All Categories')])
+            [_('All categories')])
         self._categories: list[str] = []
         self._categories_shown: list[str] = []
         self.category_filter.connect('notify::selected',
@@ -210,11 +210,11 @@ class MediaPage(Gtk.Stack):
                                     label=_('Import…')))
         import_small.connect('clicked', lambda _btn: self.import_media())
         menu = Gio.Menu()
-        menu.append(_('Link Media…'), 'media.link')
+        menu.append(_('Link media…'), 'media.link')
         # Written as the media are described (Preferences › Author); by
         # hand only when that is off.
         if self.db.get_setting('write_metadata_auto', '1') != '1':
-            menu.append(_('Write Metadata of All Media'), 'media.write')
+            menu.append(_('Write metadata of all media'), 'media.write')
         more = Gtk.MenuButton(icon_name='view-more-symbolic', menu_model=menu,
                               tooltip_text=_('More'))
         group = Gio.SimpleActionGroup()
@@ -258,7 +258,7 @@ class MediaPage(Gtk.Stack):
                                  css_classes=['media-grid'])
         self.grid.connect('activate', self._on_activate)
         self.no_match = Adw.StatusPage(
-            icon_name='edit-find-symbolic', title=_('No Media Here'),
+            icon_name='edit-find-symbolic', title=_('No media here'),
             description=_('Nothing matches this day and these filters.'),
             vexpand=True, visible=False)
         grid_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -470,7 +470,7 @@ class MediaPage(Gtk.Stack):
         counts: dict[str, int] = {}
         for item in self._items:
             counts[item.media.day] = counts.get(item.media.day, 0) + 1
-        self.days.append(self._day_row(None, _('All Media'),
+        self.days.append(self._day_row(None, _('All media'),
                                        len(self._items)))
         project = self.project
         for day in sorted(counts):
@@ -511,7 +511,7 @@ class MediaPage(Gtk.Stack):
                                if item.media.camera)
         self._cameras = sorted(cameras, key=fold)
         self.camera_filter.set_model(Gtk.StringList.new(
-            [_('All Cameras'), *self._cameras]))
+            [_('All cameras'), *self._cameras]))
         self.camera_filter.set_visible(len(self._cameras) > 1)
         # The categories given to media of the project, in their order.
         used = {item.media.category for item in self._items
@@ -522,7 +522,7 @@ class MediaPage(Gtk.Stack):
         previous = self._categories_shown[chosen - 1] \
             if 0 < chosen <= len(self._categories_shown) else None
         self.category_filter.set_model(Gtk.StringList.new(
-            [_('All Categories'),
+            [_('All categories'),
              *[category_label(k) for k in self._categories]]))
         self.category_filter.set_selected(
             1 + self._categories.index(previous)
@@ -612,7 +612,7 @@ class MediaPage(Gtk.Stack):
                 title = _('Day %(number)d · %(date)s') % {'number': number,
                                                           'date': title}
         else:
-            title = _('All Media')
+            title = _('All media')
         self.title.set_label(title)
         self._update_count()
 
@@ -836,7 +836,7 @@ class MediaPage(Gtk.Stack):
     # -- where the files are ----------------------------------------------
 
     def link_media(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Where Are the Media Now?'))
+        dialog = Gtk.FileDialog(title=_('Where are the media now?'))
         dialog.select_folder(self.window, None, self._on_link_folder)
 
     def _on_link_folder(self, dialog, result) -> None:
@@ -1003,8 +1003,8 @@ class MediaPage(Gtk.Stack):
             self.refresh()
             self.window.toast(_('Media removed from the project'))
         confirm(self.window,
-                ngettext('Remove %d Media From the Project?',
-                         'Remove %d Media From the Project?',
+                ngettext('Remove %d media from the project?',
+                         'Remove %d media from the project?',
                          len(items)) % len(items),
                 _('Their tags, captions and links to people are lost. The '
                   'files themselves are not deleted.'),
@@ -1109,14 +1109,14 @@ class MediaPanel(Gtk.ScrolledWindow):
         if not item.available:
             warning = Gtk.Label(
                 label=_('Not on this computer: imported on another one, or '
-                        'moved. Use “Link Media…” to find it again.'),
+                        'moved. Use “Link media…” to find it again.'),
                 xalign=0, wrap=True, css_classes=['warning', 'caption'])
             self.box.append(warning)
         buttons = Gtk.Box(spacing=6)
         open_button = Gtk.Button(label=_('Open'), sensitive=item.available)
         open_button.connect('clicked', lambda _b: self.page.open_item(item))
         folder_button = Gtk.Button(icon_name='folder-open-symbolic',
-                                   tooltip_text=_('Show in Folder'),
+                                   tooltip_text=_('Show in folder'),
                                    sensitive=item.available)
         folder_button.connect('clicked',
                               lambda _b: self.page.show_in_folder(item))
@@ -1149,7 +1149,7 @@ class MediaPanel(Gtk.ScrolledWindow):
                                 f'{media.latitude:.5f}, {media.longitude:.5f}')
             map_button = Gtk.Button(icon_name='mark-location-symbolic',
                                     valign=Gtk.Align.CENTER,
-                                    tooltip_text=_('Show on a Map'),
+                                    tooltip_text=_('Show on a map'),
                                     css_classes=['flat'])
             map_button.connect('clicked', lambda _b: Gtk.UriLauncher.new(
                 'https://www.openstreetmap.org/?mlat='
@@ -1191,7 +1191,7 @@ class MediaPanel(Gtk.ScrolledWindow):
 
     def _build_many(self, items: list[MediaItem]) -> None:
         self.box.append(Gtk.Label(
-            label=ngettext('%d Media Selected', '%d Media Selected',
+            label=ngettext('%d media selected', '%d media selected',
                            len(items)) % len(items),
             xalign=0, css_classes=['title-3']))
         self.box.append(Gtk.Label(
@@ -1201,8 +1201,8 @@ class MediaPanel(Gtk.ScrolledWindow):
         self._build_fields(single=False)
         self._set_stars(0)
         self._loading = False
-        apply = Gtk.Button(label=ngettext('Apply to %d Media',
-                                          'Apply to %d Media',
+        apply = Gtk.Button(label=ngettext('Apply to %d media',
+                                          'Apply to %d media',
                                           len(items)) % len(items),
                            css_classes=['suggested-action', 'pill'],
                            halign=Gtk.Align.CENTER)
@@ -1211,7 +1211,7 @@ class MediaPanel(Gtk.ScrolledWindow):
         self._add_forget_button()
 
     def _add_forget_button(self) -> None:
-        forget = Gtk.Button(label=_('Remove From the Project…'),
+        forget = Gtk.Button(label=_('Remove from the project…'),
                             halign=Gtk.Align.CENTER, margin_top=12,
                             css_classes=['flat', 'destructive-action'])
         forget.connect('clicked',
@@ -1253,7 +1253,7 @@ class MediaPanel(Gtk.ScrolledWindow):
                 ['—' if single else _('Unchanged'),
                  *[category_label(key) for key in self._category_keys]]))
         self.label_row = Adw.ComboRow(
-            title=_('Colour Label'), use_markup=False,
+            title=_('Colour label'), use_markup=False,
             model=Gtk.StringList.new(
                 ['—' if single else _('Unchanged'),
                  *[label_name(name) for name in LABELS]]))
@@ -1405,7 +1405,7 @@ def _details(media: Media, item: MediaItem) -> list[tuple[str, str]]:
     size.append(GLib.format_size(media.size))
     rows.append((_('Size'), ' · '.join(size)))
     if media.original_name != Path(media.rel_path).name:
-        rows.append((_('Original Name'), media.original_name))
+        rows.append((_('Original name'), media.original_name))
     rows.append((_('File'), str(item.path) if item.path
                  else media.rel_path))
     return rows

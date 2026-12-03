@@ -108,40 +108,40 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
     def _build_header(self) -> Adw.HeaderBar:
         header = Adw.HeaderBar()
 
-        new_button = Gtk.Button(label=_('New Reportage'),
+        new_button = Gtk.Button(label=_('New reportage'),
                                 css_classes=['suggested-action'])
         new_button.connect('clicked', lambda _btn: self.on_new_project())
         header.pack_start(new_button)
         header.pack_start(Gtk.Button(
             icon_name='document-save-symbolic', action_name='win.export-all',
-            tooltip_text=_('Export a Backup…')))
+            tooltip_text=_('Export a backup…')))
         header.pack_start(Gtk.Button(
             icon_name='document-open-symbolic', action_name='win.import',
-            tooltip_text=_('Import a Backup…')))
+            tooltip_text=_('Import a backup…')))
 
         menu = Gio.Menu()
-        menu.append(_('Open a _Border Vault…'), 'win.open-vault')
-        menu.append(_('_Restore From a Server…'), 'win.restore-cloud')
+        menu.append(_('Open a _border vault…'), 'win.open-vault')
+        menu.append(_('_Restore from a server…'), 'win.restore-cloud')
         menu.append(_('_Preferences'), 'app.preferences')
-        menu.append(_('_Keyboard Shortcuts'), 'app.shortcuts')
+        menu.append(_('_Keyboard shortcuts'), 'app.shortcuts')
         menu.append(_('_About Carnet'), 'app.about')
         header.pack_end(Gtk.MenuButton(
             icon_name='open-menu-symbolic', menu_model=menu, primary=True,
-            tooltip_text=_('Main Menu')))
+            tooltip_text=_('Main menu')))
         header.pack_end(Gtk.Button(
             icon_name='preferences-system-symbolic',
             action_name='app.preferences', tooltip_text=_('Preferences')))
         header.pack_end(Gtk.Button(
             icon_name='system-search-symbolic', action_name='app.search',
-            tooltip_text=_('Search Everywhere (Ctrl+Shift+F)')))
+            tooltip_text=_('Search everywhere (Ctrl+Shift+F)')))
         app = self.get_application()
         if getattr(app, 'activity', None) is not None:
             header.pack_end(ActivityButton(app.activity))
 
         grid_button = Gtk.ToggleButton(icon_name='view-grid-symbolic',
-                                       tooltip_text=_('Grid View'))
+                                       tooltip_text=_('Grid view'))
         self.list_button = Gtk.ToggleButton(
-            icon_name='view-list-symbolic', tooltip_text=_('List View'),
+            icon_name='view-list-symbolic', tooltip_text=_('List view'),
             group=grid_button)
         grid_button.set_active(not self._list_mode)
         self.list_button.set_active(self._list_mode)
@@ -156,7 +156,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         self.size_scale.set_draw_value(False)
         self.size_scale.set_size_request(120, -1)
         self.size_scale.set_valign(Gtk.Align.CENTER)
-        self.size_scale.set_tooltip_text(_('Tile Size'))
+        self.size_scale.set_tooltip_text(_('Tile size'))
         self.size_scale.set_value(self._tile_size)
         self.size_scale.set_sensitive(not self._list_mode)
         self.size_scale.connect('value-changed', self._on_size_changed)
@@ -176,7 +176,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
                          margin_start=12, margin_end=12)
         footer.append(self.search)
         footer.append(Gtk.Label(
-            label=_('Carnet — A fieldwork management app for '
+            label=_('Carnet — a fieldwork management app for '
                     'photojournalists and videographers on the go!'),
             css_classes=['caption', 'dim-label'], wrap=True,
             justify=Gtk.Justification.CENTER))
@@ -199,7 +199,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         self.listbox.connect('row-activated', self._on_item_activated)
 
         no_results = Adw.StatusPage(
-            icon_name='system-search-symbolic', title=_('No Results'),
+            icon_name='system-search-symbolic', title=_('No results'),
             description=_('No project matches this search.'))
 
         self.stack = Gtk.Stack()
@@ -267,7 +267,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         content.append(Gtk.Image(icon_name='list-add-symbolic',
                                  pixel_size=48, vexpand=True,
                                  valign=Gtk.Align.END, margin_top=24))
-        content.append(Gtk.Label(label=_('New Reportage'),
+        content.append(Gtk.Label(label=_('New reportage'),
                                  css_classes=['title-4'], vexpand=True,
                                  valign=Gtk.Align.START, margin_bottom=24))
         card = TileBox(content, css_classes=['card', 'activatable'])
@@ -277,7 +277,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         return tile
 
     def _make_new_row(self) -> Adw.ActionRow:
-        row = Adw.ActionRow(title=_('New Reportage'),
+        row = Adw.ActionRow(title=_('New reportage'),
                             subtitle=_('Start a new project'),
                             activatable=True)
         row.add_prefix(Gtk.Image(icon_name='list-add-symbolic',
@@ -438,7 +438,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         menu.append_section(None, danger_section)
         return Gtk.MenuButton(
             icon_name='view-more-symbolic', menu_model=menu,
-            tooltip_text=_('Project Options'), **props)
+            tooltip_text=_('Project options'), **props)
 
     # -- search, view mode and tile size ----------------------------------
 
@@ -572,7 +572,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
             name = f'carnet-backup-{today}.zip'
         else:
             name = f'carnet-project-{project_ids[0]}-{today}.zip'
-        dialog = Gtk.FileDialog(title=_('Export a Backup'),
+        dialog = Gtk.FileDialog(title=_('Export a backup'),
                                 initial_name=name)
         dialog.save(self, None, self._on_export_chosen, project_ids)
 
@@ -597,7 +597,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         archives = Gtk.FileFilter(name=_('Carnet backups'))
         archives.add_pattern('*.zip')
         archives.add_mime_type('application/zip')
-        dialog = Gtk.FileDialog(title=_('Import a Backup'),
+        dialog = Gtk.FileDialog(title=_('Import a backup'),
                                 default_filter=archives)
         dialog.open(self, None, self._on_import_chosen)
 

@@ -39,7 +39,7 @@ KINDS = {
 
 
 def kind_title(kind: str) -> str:
-    return {PHOTO: _('Photos (JPEG…)'), RAW: _('RAW Photos'),
+    return {PHOTO: _('Photos (JPEG…)'), RAW: _('RAW photos'),
             VIDEO: _('Videos'), AUDIO: _('Sounds')}[kind]
 
 

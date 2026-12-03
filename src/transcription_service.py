@@ -244,7 +244,7 @@ class TranscriptionService(GObject.Object):
         return GLib.SOURCE_REMOVE
 
     def _notify(self, media: Media) -> None:
-        notification = Gio.Notification.new(_('Transcript Ready'))
+        notification = Gio.Notification.new(_('Transcript ready'))
         notification.set_body(Path(media.rel_path).name)
         notification.set_icon(Gio.ThemedIcon.new('audio-x-generic-symbolic'))
         self.app.send_notification(f'transcript-{media.uuid}', notification)
@@ -290,8 +290,8 @@ class TranscriptionService(GObject.Object):
         self.downloads.pop(model.name, None)
         task.finish()
         notification = Gio.Notification.new(
-            _('Model Downloaded') if not error
-            else _('The Download Stopped'))
+            _('Model downloaded') if not error
+            else _('The download stopped'))
         notification.set_body(f'{model.title}{": " + error if error else ""}')
         self.app.send_notification(f'model-{model.name}', notification)
         self.download_error = error

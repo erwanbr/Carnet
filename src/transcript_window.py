@@ -27,7 +27,7 @@ from .transcription import LANGUAGES, timestamp
 
 
 def language_name(code: str) -> str:
-    names = {'auto': _('Detect the Language'), 'fr': _('French'),
+    names = {'auto': _('Detect the language'), 'fr': _('French'),
              'en': _('English'), 'es': _('Spanish'), 'de': _('German'),
              'it': _('Italian'), 'pt': _('Portuguese'), 'ar': _('Arabic'),
              'uk': _('Ukrainian'), 'ru': _('Russian'), 'nl': _('Dutch'),
@@ -72,12 +72,12 @@ class TranscriptWindow(Adw.Window):
 
         header = Adw.HeaderBar()
         self.copy_button = Gtk.Button(icon_name='edit-copy-symbolic',
-                                      tooltip_text=_('Copy the Transcript'))
+                                      tooltip_text=_('Copy the transcript'))
         self.copy_button.connect('clicked', lambda _b: self._copy_all())
         header.pack_end(self.copy_button)
         self.again_button = Gtk.Button(
             icon_name='view-refresh-symbolic',
-            tooltip_text=_('Transcribe Again'))
+            tooltip_text=_('Transcribe again'))
         self.again_button.connect('clicked', lambda _b: self._show_start())
         header.pack_end(self.again_button)
         # Original version / translated into the reader's language.
@@ -92,7 +92,7 @@ class TranscriptWindow(Adw.Window):
                               lambda *_a: self._show())
         header.pack_start(self.versions)
         self.search = Gtk.SearchEntry(placeholder_text=_('Search the '
-                                                         'Transcript'))
+                                                         'transcript'))
         self.search.connect('search-changed', lambda _e: self._filter())
         header.set_title_widget(self.search)
 
@@ -147,7 +147,7 @@ class TranscriptWindow(Adw.Window):
     def _start_page(self) -> Gtk.Widget:
         self.status = Adw.StatusPage(
             icon_name='audio-input-microphone-symbolic',
-            title=_('No Transcript Yet'),
+            title=_('No transcript yet'),
             description=_('The interview is transcribed on this computer: '
                           'nothing is sent anywhere. It takes a while, '
                           'from a quarter to the whole length of the '
@@ -172,7 +172,7 @@ class TranscriptWindow(Adw.Window):
     def _translate_page(self) -> Gtk.Widget:
         self.translate_status = Adw.StatusPage(
             icon_name='preferences-desktop-locale-symbolic',
-            title=_('Not Translated Yet'))
+            title=_('Not translated yet'))
         self.translate_button = Gtk.Button(
             label=_('Translate'), halign=Gtk.Align.CENTER,
             css_classes=['suggested-action', 'pill'])
@@ -248,7 +248,7 @@ class TranscriptWindow(Adw.Window):
         missing = self.service.ready()
         if self.path is None or not self.path.is_file():
             missing = _('The recording is not on this computer: link it '
-                        'first (Media › Link Media…).')
+                        'first (Media › Link media…).')
         self.start_button.set_sensitive(not missing)
         if missing:
             self.status.set_description(missing)
@@ -290,7 +290,7 @@ class TranscriptWindow(Adw.Window):
                                   wrap_mode=Pango.WrapMode.WORD_CHAR))
             quote = Gtk.Button(icon_name='carnet-quote-symbolic',
                                valign=Gtk.Align.START,
-                               tooltip_text=_('Quote in the Notes'),
+                               tooltip_text=_('Quote in the notes'),
                                css_classes=['flat'])
             quote.connect('clicked', lambda _b, s=start, t=text:
                           self._quote(s, t))
@@ -359,7 +359,7 @@ class TranscriptWindow(Adw.Window):
         window = self.page.window
         if window.project.id == self.media.project_id:
             window.notes.refresh()
-        self.toasts.add_toast(Adw.Toast(title=_('Quoted in the Notes')))
+        self.toasts.add_toast(Adw.Toast(title=_('Quoted in the notes')))
 
     def _copy_all(self) -> None:
         lines = [f'[{timestamp(start)}] {text}'

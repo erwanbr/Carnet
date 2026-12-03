@@ -123,14 +123,14 @@ class MapPage(Gtk.Box):
             return kind(child=Adw.ButtonContent(icon_name=icon, label=label),
                         tooltip_text=tip or None)
 
-        self.add_pin = button('mark-location-symbolic', _('Add a Pin'),
-                              _('Add a Pin, then click on the map'), True)
+        self.add_pin = button('mark-location-symbolic', _('Add a pin'),
+                              _('Add a pin, then click on the map'), True)
         self.add_pin.connect('toggled', self._on_add_toggled)
         import_track = button('document-open-symbolic',
-                              _('Import a GPS Track…'))
+                              _('Import a GPS track…'))
         import_track.connect('clicked', lambda _b: self._choose_gpx())
         self.locate = button(
-            'find-location-symbolic', _('Locate the Media…'),
+            'find-location-symbolic', _('Locate the media…'),
             _('Place the photos, videos and sounds recorded without GPS, '
               'with the tracks of the phone, and write their position into '
               'the files'))
@@ -141,7 +141,7 @@ class MapPage(Gtk.Box):
                              spacing=12)
         if compact:
             expand = Gtk.Button(icon_name='view-fullscreen-symbolic',
-                                tooltip_text=_('The Whole Map'),
+                                tooltip_text=_('The whole map'),
                                 css_classes=['flat'])
             expand.connect('clicked', lambda _b: self._expand())
             bar = Gtk.Box(spacing=2, margin_start=12, margin_end=6,
@@ -264,8 +264,9 @@ class MapPage(Gtk.Box):
             self.map.remove_overlay_layer(layer)
         self._path_layers = []
         self._tracks = []
-        folder_name = tracks_folder()
-        folders = {f.id: f.name for f in self.db.folders(self.project.id)}
+        folder_name = tracks_folder().casefold()
+        folders = {f.id: f.name.casefold()
+                   for f in self.db.folders(self.project.id)}
         for stored in self.db.files(self.project.id):
             if folders.get(stored.folder_id) != folder_name and \
                     not stored.name.lower().endswith('.gpx'):
@@ -428,10 +429,10 @@ class MapPage(Gtk.Box):
     # -- tracks ---------------------------------------------------------
 
     def _choose_gpx(self) -> None:
-        tracks = Gtk.FileFilter(name=_('GPS Tracks (GPX)'))
+        tracks = Gtk.FileFilter(name=_('GPS tracks (GPX)'))
         tracks.add_pattern('*.gpx')
         tracks.add_pattern('*.GPX')
-        dialog = Gtk.FileDialog(title=_('Import a GPS Track'),
+        dialog = Gtk.FileDialog(title=_('Import a GPS track'),
                                 default_filter=tracks)
         dialog.open(self.get_root(), None, self._on_gpx_chosen)
 
@@ -444,8 +445,9 @@ class MapPage(Gtk.Box):
 
     def _stored_tracks(self) -> list[tuple[object, geo.Track]]:
         """The project's GPS tracks (files) and what they hold."""
-        folder_name = tracks_folder()
-        folders = {f.id: f.name for f in self.db.folders(self.project.id)}
+        folder_name = tracks_folder().casefold()
+        folders = {f.id: f.name.casefold()
+                   for f in self.db.folders(self.project.id)}
         found = []
         for stored in self.db.files(self.project.id):
             if folders.get(stored.folder_id) != folder_name and \
@@ -549,8 +551,8 @@ def N_(message: str) -> str:  # noqa: N802
 PIN_CATEGORIES = (
     ('important', N_('Important'), 'emblem-important-symbolic'),
     ('danger', N_('Danger'), 'dialog-warning-symbolic'),
-    ('visit', N_('To Visit'), 'starred-symbolic'),
-    ('meeting', N_('Meeting Point'), 'system-users-symbolic'),
+    ('visit', N_('To visit'), 'starred-symbolic'),
+    ('meeting', N_('Meeting point'), 'system-users-symbolic'),
     ('waypoint', N_('Waypoint'), 'emoji-travel-symbolic'),
     ('checkpoint', N_('Checkpoint'), 'action-unavailable-symbolic'),
     ('administration', N_('Administration'), 'x-office-document-symbolic'),
@@ -559,7 +561,7 @@ PIN_CATEGORIES = (
     ('infrastructure', N_('Infrastructure'),
      'applications-engineering-symbolic'),
     ('lodging', N_('Lodging'), 'user-home-symbolic'),
-    ('restaurant', N_('Restaurant, Bar'), 'emoji-food-symbolic'),
+    ('restaurant', N_('Restaurant, bar'), 'emoji-food-symbolic'),
     ('other', N_('Other'), 'mark-location-symbolic'),
 )
 # How many categories each part of the menu holds (separated by lines).
@@ -580,7 +582,7 @@ class PinDialog(RecordDialog):
     def __init__(self, pin: Pin, on_save: Callable[[Pin], None],
                  on_delete: Callable[[Pin], None] | None):
         editing = pin.id is not None
-        super().__init__(_('Pin') if editing else _('New Pin'), editing,
+        super().__init__(_('Pin') if editing else _('New pin'), editing,
                          on_save, (lambda: on_delete(pin)) if on_delete
                          else None)
         self._pin = pin
@@ -623,7 +625,7 @@ class LocateDialog(RecordDialog):
     """Place the photos without position with the GPS tracks."""
 
     def __init__(self, page: MapPage, tracks: list[geo.Track]):
-        super().__init__(_('Locate the Media'), False,
+        super().__init__(_('Locate the media'), False,
                          lambda found: page.apply_locations(found))
         self.save_button.set_label(_('Locate'))
         self._page = page
@@ -633,16 +635,16 @@ class LocateDialog(RecordDialog):
                                           or date.today().isoformat())
         self._offsets = list(range(-12 * 60, 14 * 60 + 1, 30))
         self.zone = Adw.ComboRow(
-            title=_('Camera Time Zone'),
+            title=_('Camera time zone'),
             subtitle=_('The time its clock was set to'),
             model=Gtk.StringList.new([_utc(m) for m in self._offsets]))
         self.zone.set_selected(min(range(len(self._offsets)), key=lambda i:
                                    abs(self._offsets[i] - offset)))
         self.error = Adw.SpinRow.new_with_range(-180, 180, 1)
-        self.error.set_title(_('Camera Clock Ahead By (Minutes)'))
+        self.error.set_title(_('Camera clock ahead by (minutes)'))
         self.error.set_subtitle(_('Negative if it was late'))
         self.replace = Adw.SwitchRow(
-            title=_('Also Media Already Located'),
+            title=_('Also media already located'),
             subtitle=_('By their own GPS, or before'))
         group = Adw.PreferencesGroup(description=_(
             'Each photo, video and sound is placed where the phone was when '

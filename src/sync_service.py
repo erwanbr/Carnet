@@ -46,7 +46,7 @@ def adopt_shared_folder(db: Database) -> None:
     folder = db.get_setting('sync_folder')
     if not folder or db.get_setting('sync_destination'):
         return
-    destination = Destination(uuid4().hex, _('Shared Folder'),
+    destination = Destination(uuid4().hex, _('Shared folder'),
                               Path(folder).as_uri(), False)
     cloud.save_destinations(db, cloud.load_destinations(db)
                             + [destination])

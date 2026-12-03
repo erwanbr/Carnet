@@ -70,7 +70,7 @@ class ImportDialog(Adw.Dialog):
 
     def __init__(self, window, on_start: Callable, source: Path | None = None,
                  **kwargs):
-        super().__init__(title=_('Import Media'), content_width=580,
+        super().__init__(title=_('Import media'), content_width=580,
                          content_height=720, **kwargs)
         self.window = window
         self._on_start = on_start
@@ -102,7 +102,7 @@ class ImportDialog(Adw.Dialog):
         for name, folder in cards:
             self._add_source_row(name, folder)
         self.other_row = Adw.ActionRow(
-            title=_('Another Folder…'), activatable=True,
+            title=_('Another folder…'), activatable=True,
             subtitle=_('A card reader that is not detected, a folder of '
                        'files…'))
         self.other_check = self._radio()
@@ -118,7 +118,7 @@ class ImportDialog(Adw.Dialog):
             title=_('To'),
             description=_('The media folder of this project on this '
                           'computer. Another computer can use its own.'))
-        self.root_row = Adw.ActionRow(title=_('Media Folder'),
+        self.root_row = Adw.ActionRow(title=_('Media folder'),
                                       use_markup=False, activatable=True,
                                       subtitle_selectable=True)
         self.root_row.add_suffix(Gtk.Image(icon_name='folder-open-symbolic'))
@@ -136,7 +136,7 @@ class ImportDialog(Adw.Dialog):
         page.add(self.destination)
 
         # What.
-        self.days = Adw.PreferencesGroup(title=_('Days to Import'))
+        self.days = Adw.PreferencesGroup(title=_('Days to import'))
         self.summary = Gtk.Label(xalign=0, wrap=True,
                                  css_classes=['dim-label'])
         self.days_box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
@@ -151,7 +151,7 @@ class ImportDialog(Adw.Dialog):
 
         # How.
         naming = Adw.PreferencesGroup(
-            title=_('Folders and Names'),
+            title=_('Folders and names'),
             description=_('Fields: ') + ' '.join(f'{{{f}}}' for f in FIELDS)
             + '\n' + _('Dates accept formats, as {date:%Y/%m}.'))
         self.templates: dict[str, Adw.EntryRow] = {}
@@ -173,7 +173,7 @@ class ImportDialog(Adw.Dialog):
 
         options = Adw.PreferencesGroup()
         self.eject_row = Adw.SwitchRow(
-            title=_('Eject the Card When Done'),
+            title=_('Eject the card when done'),
             subtitle=_('Only if everything was copied and checked'))
         options.add(self.eject_row)
         page.add(options)
@@ -215,7 +215,7 @@ class ImportDialog(Adw.Dialog):
         self.sources.add(row)
 
     def _choose_source(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Import From'))
+        dialog = Gtk.FileDialog(title=_('Import from'))
         dialog.select_folder(self.window, None, self._on_source_chosen)
 
     def _on_source_chosen(self, dialog, result) -> None:
@@ -320,7 +320,7 @@ class ImportDialog(Adw.Dialog):
             self.root_row.add_css_class('error')
 
     def _choose_root(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Media Folder'))
+        dialog = Gtk.FileDialog(title=_('Media folder'))
         if self._root and Path(self._root).is_dir():
             dialog.set_initial_folder(Gio.File.new_for_path(self._root))
         dialog.select_folder(self.window, None, self._on_root_chosen)
@@ -379,7 +379,7 @@ class ImportDialog(Adw.Dialog):
             self.example.set_label('\n'.join(lines))
         if chosen:
             self.import_button.set_label(
-                ngettext('Import %d File', 'Import %d Files', len(chosen))
+                ngettext('Import %d file', 'Import %d files', len(chosen))
                 % len(chosen))
         else:
             self.import_button.set_label(_('Import'))
@@ -437,8 +437,8 @@ class ProgressDialog(Adw.Dialog):
                                 halign=Gtk.Align.CENTER)
         self.title = Gtk.Label(css_classes=['title-2'], wrap=True,
                                justify=Gtk.Justification.CENTER,
-                               label=ngettext('Importing %d File',
-                                              'Importing %d Files',
+                               label=ngettext('Importing %d file',
+                                              'Importing %d files',
                                               len(files)) % len(files))
         self.bar = Gtk.ProgressBar(show_text=True)
         self.counts = Gtk.Label(css_classes=['numeric'])
@@ -448,7 +448,7 @@ class ProgressDialog(Adw.Dialog):
                                             'numeric'])
         self.details = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER,
                                  visible=False)
-        self.errors = Gtk.Expander(label=_('Files Not Imported'),
+        self.errors = Gtk.Expander(label=_('Files not imported'),
                                    visible=False)
         self.button = Gtk.Button(label=_('Stop'), halign=Gtk.Align.CENTER,
                                  css_classes=['pill'])
@@ -508,14 +508,14 @@ class ProgressDialog(Adw.Dialog):
                 '%d files were already in the media folder.',
                 result.already_there) % result.already_there)
         if result.cancelled:
-            heading, icon = _('Import Stopped'), 'process-stop-symbolic'
+            heading, icon = _('Import stopped'), 'process-stop-symbolic'
         elif result.errors:
-            heading, icon = _('Import Incomplete'), 'dialog-warning-symbolic'
+            heading, icon = _('Import incomplete'), 'dialog-warning-symbolic'
             lines.append(ngettext('%d file could not be imported.',
                                   '%d files could not be imported.',
                                   len(result.errors)) % len(result.errors))
         else:
-            heading, icon = _('Import Complete'), 'object-select-symbolic'
+            heading, icon = _('Import complete'), 'object-select-symbolic'
         self._finish(heading, icon, lines, result)
         if (self._mount is not None and not result.cancelled
                 and not result.errors):

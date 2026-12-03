@@ -34,7 +34,7 @@ class RestoreDialog(Adw.Dialog):
     """Choose a server, a project on it, and where its media go."""
 
     def __init__(self, manager, on_done):
-        super().__init__(title=_('Restore From a Server'),
+        super().__init__(title=_('Restore from a server'),
                          content_width=500, content_height=640)
         self.manager = manager
         self.app = manager.get_application()
@@ -52,7 +52,7 @@ class RestoreDialog(Adw.Dialog):
         group.add(self.server_row)
         self.pass_row = Adw.PasswordEntryRow(title=_('Passphrase'))
         group.add(self.pass_row)
-        look = Adw.ButtonRow(title=_('Look at What It Holds'),
+        look = Adw.ButtonRow(title=_('Look at what it holds'),
                              start_icon_name='system-search-symbolic')
         look.connect('activated', lambda _r: self._look())
         group.add(look)
@@ -61,7 +61,7 @@ class RestoreDialog(Adw.Dialog):
         self.choice = Adw.ComboRow(title=_('Project'), sensitive=False,
                                    model=Gtk.StringList.new(['—']))
         self.projects.add(self.choice)
-        self.media_row = Adw.SwitchRow(title=_('Bring the Media Back'),
+        self.media_row = Adw.SwitchRow(title=_('Bring the media back'),
                                        active=True)
         if any(default_kind_roots(self.app.db).values()):
             self.media_row.set_subtitle(_(
@@ -80,7 +80,7 @@ class RestoreDialog(Adw.Dialog):
         page.add(self.projects)
         self.status = Gtk.Label(wrap=True, xalign=0, css_classes=['caption'],
                                 margin_start=12, margin_end=12)
-        self.button = Gtk.Button(label=_('Bring It Back'), sensitive=False,
+        self.button = Gtk.Button(label=_('Bring it back'), sensitive=False,
                                  halign=Gtk.Align.CENTER, margin_bottom=18,
                                  css_classes=['suggested-action', 'pill'])
         self.button.connect('clicked', lambda _b: self._restore())
@@ -151,7 +151,7 @@ class RestoreDialog(Adw.Dialog):
         return GLib.SOURCE_REMOVE
 
     def _choose(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Folder for the Media'))
+        dialog = Gtk.FileDialog(title=_('Folder for the media'))
 
         def chosen(source, result) -> None:
             try:

@@ -20,9 +20,11 @@ from .db import Database, Folder, Project, StoredFile
 
 
 def folder_named(db: Database, project: Project, name: str) -> int:
-    """The id of a top folder of the project, made if missing."""
+    """The id of a top folder of the project, made if missing (whatever
+    the case of its name: "GPS Tracks" is "GPS tracks")."""
     for folder in db.folders(project.id):
-        if folder.parent_id is None and folder.name == name:
+        if folder.parent_id is None and \
+                folder.name.casefold() == name.casefold():
             return folder.id
     return db.save_folder(Folder(None, project.id, None, name)).id
 

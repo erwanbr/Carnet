@@ -97,7 +97,7 @@ class DateButton(Gtk.MenuButton):
                       margin_start=6, margin_end=6)
         box.append(self.calendar)
         if allow_none:
-            clear = Gtk.Button(label=_('No Date'))
+            clear = Gtk.Button(label=_('No date'))
             clear.connect('clicked', lambda _btn: self._pick(None))
             box.append(clear)
         self.set_popover(Gtk.Popover(child=box))
@@ -116,7 +116,7 @@ class DateButton(Gtk.MenuButton):
             self._updating = False
         content = Adw.ButtonContent(icon_name='x-office-calendar-symbolic',
                                     label=(format_date(value) if value
-                                           else _('No Date')))
+                                           else _('No date')))
         self.set_child(content)
 
     def _pick(self, value: date | None) -> None:
@@ -237,8 +237,8 @@ class RecordDialog(Adw.Dialog):
 
 
 def kind_folder_title(kind: str) -> str:
-    return {PHOTO: _('Photos Folder'), VIDEO: _('Videos Folder'),
-            AUDIO: _('Sounds Folder')}[kind]
+    return {PHOTO: _('Photos folder'), VIDEO: _('Videos folder'),
+            AUDIO: _('Sounds folder')}[kind]
 
 
 class FolderRow(Adw.ActionRow):
@@ -258,7 +258,7 @@ class FolderRow(Adw.ActionRow):
         self.clear.connect('clicked', lambda _b: self.set_path(''))
         choose = Gtk.Button(icon_name='folder-open-symbolic',
                             valign=Gtk.Align.CENTER, css_classes=['flat'],
-                            tooltip_text=_('Choose a Folder'))
+                            tooltip_text=_('Choose a folder'))
         choose.connect('clicked', lambda _b: self._choose())
         self.add_suffix(self.clear)
         self.add_suffix(choose)

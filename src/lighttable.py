@@ -79,7 +79,7 @@ class LightTable(Adw.Window):
     """The prints of the media page's current selection of media."""
 
     def __init__(self, page, items: list, day: str | None = None):
-        super().__init__(title=_('Light Table'), default_width=1400,
+        super().__init__(title=_('Light table'), default_width=1400,
                          default_height=900, transient_for=page.window,
                          application=page.window.get_application(),
                          css_classes=['lighttable-window'])
@@ -127,14 +127,14 @@ class LightTable(Adw.Window):
         overlay.add_overlay(loupe)
 
         header = Adw.HeaderBar(css_classes=['lighttable-header'])
-        self.window_title = Adw.WindowTitle(title=_('Light Table'))
+        self.window_title = Adw.WindowTitle(title=_('Light table'))
         header.set_title_widget(self.window_title)
         # The whole reportage, or one of its days.
         project = page.project
         self._days = sorted({i.media.day for i in self._prints},
                             key=lambda d: d or '~')
         self.day_menu = Gtk.DropDown.new_from_strings(
-            [_('Whole Reportage')] + [
+            [_('Whole reportage')] + [
                 day_label(d, project.start_date, project.end_date)
                 for d in self._days])
         self.day_menu.set_tooltip_text(_('Day (Page Up, Page Down)'))
@@ -148,22 +148,22 @@ class LightTable(Adw.Window):
         stars.set_active_name('0')
         stars.connect('notify::active-name', self._on_stars_filter)
         labels = Gtk.DropDown.new_from_strings(
-            [_('Any Colour'), *[label_name(n) for n in LABELS]])
+            [_('Any colour'), *[label_name(n) for n in LABELS]])
         labels.connect('notify::selected', self._on_label_filter)
         reject = Gtk.ToggleButton(icon_name='view-conceal-symbolic',
-                                  tooltip_text=_('Hide Rejected'))
+                                  tooltip_text=_('Hide rejected'))
         reject.connect('toggled', self._on_reject_filter)
         header.pack_start(stars)
         header.pack_start(labels)
         header.pack_start(reject)
         fullscreen = Gtk.Button(icon_name='view-fullscreen-symbolic',
-                                tooltip_text=_('Full Screen (F)'))
+                                tooltip_text=_('Full screen (F)'))
         fullscreen.connect('clicked', lambda _b: self._toggle_fullscreen())
         smaller = Gtk.Button(icon_name='zoom-out-symbolic',
-                             tooltip_text=_('Smaller Prints (-)'))
+                             tooltip_text=_('Smaller prints (-)'))
         smaller.connect('clicked', lambda _b: self._zoom(-1))
         bigger = Gtk.Button(icon_name='zoom-in-symbolic',
-                            tooltip_text=_('Bigger Prints (+)'))
+                            tooltip_text=_('Bigger prints (+)'))
         bigger.connect('clicked', lambda _b: self._zoom(1))
         help_button = Gtk.MenuButton(
             icon_name='help-about-symbolic', tooltip_text=_('Keys'),

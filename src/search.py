@@ -25,7 +25,7 @@ _PREFIXES = {'#': 'tag', '@': 'place'}
 def status_label(status: str) -> str:
     """The translated name of a project status ('' when undated)."""
     labels = {
-        IN_PROGRESS: _('In Progress'),
+        IN_PROGRESS: _('In progress'),
         UPCOMING: _('Upcoming'),
         FINISHED: _('Finished'),
     }
