@@ -186,6 +186,9 @@ def _project_content(db: Database, project: Project,
             'media_uuid': said.media_uuid, 'language': said.language,
             'model': said.model, 'segments': said.parts(),
             'translation': said.translated(),
+            'speakers': {'labels': said.speaker_labels(),
+                         'names': said.speaker_names()}
+            if said.speaker_labels() is not None else None,
             'updated_at': said.updated_at,
         } for said in db.transcripts(project.id)],
     }
@@ -557,6 +560,16 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
                                  [_text(t) for t in translation[1]])
             if said.translated() is None:
                 said.translation = ''
+        speakers = item.get('speakers')
+        if isinstance(speakers, dict) and \
+                isinstance(speakers.get('labels'), list):
+            names = speakers.get('names')
+            said.set_speakers(
+                [n for n in speakers['labels'] if isinstance(n, int)],
+                {int(k): _text(v) for k, v in names.items()
+                 if str(k).isdigit()} if isinstance(names, dict) else {})
+            if said.speaker_labels() is None:
+                said.speakers = ''
         db.save_transcript(said, touch=False)
 
     for item in _entries(entry, 'files'):

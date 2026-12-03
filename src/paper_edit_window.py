@@ -41,10 +41,11 @@ def current_sequence(db, project, create: bool = True) -> Sequence | None:
 
 
 def add_sentence(db, project, media, start: int, end: int,
-                 text: str) -> Sequence:
+                 text: str, who: str = '') -> Sequence:
     sequence = current_sequence(db, project)
     sequence.set_parts(paper_edit.add(sequence.parts(),
-                                      Clip(media.uuid, start, end, text)))
+                                      Clip(media.uuid, start, end, text,
+                                           who)))
     db.save_sequence(sequence)
     return sequence
 
@@ -190,8 +191,8 @@ class PaperEditWindow(Adw.Window):
         for index, clip in enumerate(clips):
             item = items.get(clip.media)
             name = Path(item.media.rel_path).name if item else '?'
-            who = ', '.join(names[p] for p in item.media.people
-                            if p in names) if item else ''
+            who = clip.who or (', '.join(names[p] for p in item.media.people
+                                         if p in names) if item else '')
             row = Adw.ActionRow(
                 title=f'« {" ".join(clip.text.split())} »',
                 subtitle=f'{index + 1:02d} · {_clock(at)} · '

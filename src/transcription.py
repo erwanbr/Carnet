@@ -42,7 +42,7 @@ class Model:
     title: str
     size: int           # bytes, about
     url: str = ''       # where to download it (MODEL_URL by default)
-    magic: bytes = GGML_MAGIC
+    magic: bytes = GGML_MAGIC   # how the file starts (b'': not checked)
 
 
 MODELS = (
@@ -81,7 +81,7 @@ def model_path(folder: Path, name: str = DEFAULT_MODEL,
     path = Path(folder) / Path(name).name
     try:
         with open(path, 'rb') as handle:
-            return path if handle.read(4) == magic else None
+            return path if handle.read(len(magic)) == magic else None
     except OSError:
         return None
 
@@ -119,7 +119,8 @@ def download_model(folder: Path, model: Model,
         if total and done != total:
             raise TranscriptionError('the download is incomplete')
         with open(partial, 'rb') as handle:
-            if handle.read(4) != model.magic:
+            if model.magic and \
+                    handle.read(len(model.magic)) != model.magic:
                 raise TranscriptionError('this is not the expected model')
         os.replace(partial, target)
     except OSError as error:
@@ -133,7 +134,7 @@ def download_model(folder: Path, model: Model,
 
 def _run(command: list[str], cancel: threading.Event | None,
          line: Callable[[str], None] = lambda _l: None,
-         output: Path | None = None) -> None:
+         output: Path | None = None, env: dict | None = None) -> None:
     """Run a program, stopped if `cancel` is set; raise on failure.
     Its standard output goes to `output` (or nowhere)."""
     sink = open(output, 'wb') if output is not None else subprocess.DEVNULL
@@ -142,7 +143,7 @@ def _run(command: list[str], cancel: threading.Event | None,
         # (llama.cpp's conversation mode) would wait for ever.
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                                    stdout=sink, stderr=subprocess.PIPE,
-                                   text=True, errors='replace')
+                                   text=True, errors='replace', env=env)
     except OSError as error:
         raise TranscriptionError(f'{command[0]}: {error}') from error
     finally:

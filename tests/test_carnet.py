@@ -1795,4 +1795,40 @@ if _sh.which('ffmpeg'):
     _sp.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', '-ar', '48000', '-write_bext', '1', '-metadata', 'time_reference=1728000000', str(tcd_ / 'bwf.wav')], check=True, stdin=_sp.DEVNULL)
     vt_ = _pe.probe(tcd_ / 'tc.mov', True); at_ = _pe.probe(tcd_ / 'bwf.wav', False)
     ok(vt_.rate == _Fr(25) and abs(vt_.start - (10 * 3600 + 20 * 60 + 30 + 12 / 25)) < 1e-6 and at_.start == 36000.0, f"paper edit: start timecodes read from a video and a recorder's WAV ({vt_.start}, {at_.start})")
+# who speaks: sherpa-onnx's turns given to the sentences
+from carnet import speakers as _spk
+from carnet.db import Transcript as _Tr
+out_ = 'Started\n0.000 -- 4.200 speaker_01\n4.500 -- 9.000 speaker_00\nbad line\n9.000 -- 12.000 speaker_01\nDuration : 12.0 s\n'
+turns_ = _spk.parse_turns(out_)
+ok(turns_ == [(0, 4200, 1), (4500, 9000, 0), (9000, 12000, 1)], 'speakers: sherpa-onnx\'s turns read')
+segs_ = [(0, 4000, 'Bonjour.'), (4100, 8000, 'Oui, merci.'), (8500, 11500, 'Nous creusons.'), (20000, 21000, '…')]
+ok(_spk.assign(segs_, turns_) == [0, 1, 0, -1], 'speakers: each sentence to who speaks the longest, numbered in the order they speak')
+mf_ = Path(tempfile.mkdtemp())
+ok([m.name for m in _spk.missing(mf_)][1:] == [_spk.SEGMENTATION.name, _spk.EMBEDDING.name], 'speakers: what is still to download')
+tr_ = _Tr(None, 1, 'mu'); tr_.set_parts(segs_); tr_.set_speakers([0, 1, 0, -1], {1: 'Amadou'})
+ok(tr_.speaker_of(0) == 'Speaker 1' and tr_.speaker_of(1) == 'Amadou' and tr_.speaker_of(3) == '' and tr_.speaker_labels() == [0, 1, 0, -1], 'speakers: names given, others numbered')
+tr_.set_parts(segs_[:2])
+ok(tr_.speaker_labels() is None and tr_.speaker_of(0) == '', 'speakers: forgotten when the transcript changes')
+if _sh.which('ffmpeg'):
+    fake_ = mf_ / 'fake-diarize'
+    fake_.write_text('#!/bin/sh\nprintf "0.0 -- 4.2 speaker_03\\n4.5 -- 9.0 speaker_07\\n"\n'); fake_.chmod(0o755)
+    (mf_ / 'sherpa-onnx' / 'sherpa-onnx-pyannote-segmentation-3-0').mkdir(parents=True)
+    (mf_ / 'sherpa-onnx' / 'sherpa-onnx-pyannote-segmentation-3-0' / 'model.onnx').write_bytes(b'x')
+    (mf_ / _spk.EMBEDDING.name).write_bytes(b'x' * 1_000_001)
+    snd_ = mf_ / 'i.wav'; _sp.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', str(snd_)], check=True, stdin=_sp.DEVNULL)
+    os.environ['CARNET_DIARIZE'] = str(fake_)
+    try:
+        ok(_spk.missing(mf_) == [] and _spk.diarize(snd_, mf_) == [(0, 4200, 3), (4500, 9000, 7)], 'speakers: the program run on the sound, its turns read')
+    finally:
+        del os.environ['CARNET_DIARIZE']
+sdb2 = Database(tmp / 'spk_a' / 'carnet.db'); tdb2 = Database(tmp / 'spk_b' / 'carnet.db')
+sp2_ = sdb2.save_project(Project(None, 'Voix'))
+sm2_ = _Media(None, sp2_.id, 'audio', 'a.wav', 'a.wav', 1, 'a', uuid='vox1'); sdb2.save_media([sm2_])
+st2_ = _Tr(None, sp2_.id, 'vox1', 'fr', uuid=transcript_uuid('vox1')); st2_.set_parts(segs_); st2_.set_speakers([0, 1, 0, -1], {0: 'Fatima'}); sdb2.save_transcript(st2_)
+sh2_ = Path(tempfile.mkdtemp()); sync.synchronize(sdb2, sh2_); sync.synchronize(tdb2, sh2_)
+ok(tdb2.transcript('vox1').speaker_of(2) == 'Fatima', 'speakers: synchronised with the transcript')
+z2_ = Path(tempfile.mkdtemp()) / 's.zip'; backup.export_backup(sdb2, z2_)
+udb2 = Database(tmp / 'spk_c' / 'carnet.db'); backup.import_backup(udb2, z2_)
+ok(udb2.transcript('vox1').speaker_labels() == [0, 1, 0, -1] and udb2.transcript('vox1').speaker_of(0) == 'Fatima', 'speakers: in backups')
+ok(_pe.add([_Clip('m', 0, 1000, 'a', 'Fatima')], _Clip('m', 1100, 2000, 'b', 'Amadou'))[1].who == 'Amadou' and '* COMMENT: Fatima: a' in _pe.edl('t', [_Clip('m', 0, 1000, 'a', 'Fatima')], {'m': _pe.Source(None, 'm.wav', False)}, _Fr(25)), 'paper edit: a change of speaker starts a new clip, named in the EDL')
 print('ALL OK')

@@ -81,6 +81,12 @@ class TranscriptWindow(Adw.Window):
             tooltip_text=_('Export subtitles (SRT)…'))
         self.srt_button.connect('clicked', lambda _b: self._export_srt())
         header.pack_end(self.srt_button)
+        self.speakers_button = Gtk.Button(
+            icon_name='system-users-symbolic',
+            tooltip_text=_('Who speaks? Recognise the speakers'))
+        self.speakers_button.connect('clicked',
+                                     lambda _b: self._find_speakers())
+        header.pack_end(self.speakers_button)
         self.again_button = Gtk.Button(
             icon_name='view-refresh-symbolic',
             tooltip_text=_('Transcribe again'))
@@ -220,8 +226,10 @@ class TranscriptWindow(Adw.Window):
             self.versions.get_active_name() == 'translated'
         has_text = said is not None and job is None
         if job is not None:
-            self.working.set_title(_('Translating…') if job.translating
-                                   else _('Transcribing…'))
+            self.working.set_title(
+                _('Translating…') if job.translating
+                else _('Recognising the speakers…')
+                if job.finding_speakers else _('Transcribing…'))
             self.bar.set_fraction(job.fraction)
             self.bar.set_text(_('Waiting') if job.fraction == 0 else None)
             self.stack.set_visible_child_name('working')
@@ -248,6 +256,7 @@ class TranscriptWindow(Adw.Window):
             self._show_start()
         self.copy_button.set_visible(has_text)
         self.srt_button.set_visible(has_text)
+        self.speakers_button.set_visible(has_text)
         self.again_button.set_visible(has_text)
         self.search.set_visible(has_text)
 
@@ -284,7 +293,9 @@ class TranscriptWindow(Adw.Window):
     def _fill(self, parts: list[tuple[int, int, str]]) -> None:
         self.list.remove_all()
         self._rows = []
-        for start, end, text in parts:
+        said = self.app.db.transcript(self.media.uuid)
+        labels = said.speaker_labels() if said is not None else None
+        for index, (start, end, text) in enumerate(parts):
             row = Gtk.ListBoxRow()
             line = Gtk.Box(spacing=12, margin_start=12, margin_end=6,
                            margin_top=6, margin_bottom=6)
@@ -292,22 +303,29 @@ class TranscriptWindow(Adw.Window):
                                   width_chars=7, xalign=1,
                                   css_classes=['dim-label', 'numeric',
                                                'caption']))
-            line.append(Gtk.Label(label=text, xalign=0, hexpand=True,
-                                  wrap=True, selectable=False,
-                                  wrap_mode=Pango.WrapMode.WORD_CHAR))
+            words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                            spacing=2, hexpand=True)
+            if labels is not None and labels[index] >= 0 and \
+                    (index == 0 or labels[index - 1] != labels[index]):
+                words.append(self._speaker_chip(said, labels[index]))
+            words.append(Gtk.Label(label=text, xalign=0, hexpand=True,
+                                   wrap=True, selectable=False,
+                                   wrap_mode=Pango.WrapMode.WORD_CHAR))
+            line.append(words)
             quote = Gtk.Button(icon_name='carnet-quote-symbolic',
                                valign=Gtk.Align.START,
                                tooltip_text=_('Quote in the notes'),
                                css_classes=['flat'])
-            quote.connect('clicked', lambda _b, s=start, t=text:
-                          self._quote(s, t))
+            quote.connect('clicked', lambda _b, s=start, t=text, i=index:
+                          self._quote(s, t, i))
             line.append(quote)
             edit = Gtk.Button(icon_name='list-add-symbolic',
                               valign=Gtk.Align.START,
                               tooltip_text=_('Add to the paper edit'),
                               css_classes=['flat'])
-            edit.connect('clicked', lambda _b, s=start, e=end, t=text:
-                         self._add_to_edit(s, e, t))
+            edit.connect('clicked',
+                         lambda _b, s=start, e=end, t=text, i=index:
+                         self._add_to_edit(s, e, t, i))
             line.append(edit)
             row.set_child(line)
             self.list.append(row)
@@ -348,19 +366,72 @@ class TranscriptWindow(Adw.Window):
 
     # -- quotes -----------------------------------------------------------
 
-    def _who(self) -> str:
+    def _who(self, index: int = -1) -> str:
+        """Who says a sentence: its speaker if recognised, else the
+        people of the media."""
+        said = self.app.db.transcript(self.media.uuid)
+        speaker = said.speaker_of(index) if said is not None else ''
+        if speaker:
+            return speaker
         names = self.page.people_names()
         people = [names[p] for p in self.media.people if p in names]
         return ', '.join(people) or Path(self.media.rel_path).name
 
-    def _quote(self, start: int, text: str) -> None:
+    # -- speakers ---------------------------------------------------------
+
+    def _find_speakers(self) -> None:
+        said = self.app.db.transcript(self.media.uuid)
+        missing = self.service.speakers_ready()
+        if not missing and (self.path is None or not self.path.is_file()):
+            missing = _('The recording is not on this computer: link it '
+                        'first (Link media… on the banner of Media).')
+        if missing or said is None:
+            self.toasts.add_toast(Adw.Toast(title=missing, timeout=0))
+            return
+        self.service.find_speakers(self.media, self.path, said)
+        self._show()
+
+    def _speaker_chip(self, said, label: int) -> Gtk.MenuButton:
+        """The name of who speaks; a click gives them a name."""
+        name = said.speaker_names().get(label) or \
+            _('Speaker %d') % (label + 1)
+        chip = Gtk.MenuButton(label=name, halign=Gtk.Align.START,
+                              css_classes=['flat', 'speaker-chip',
+                                           f'speaker-{label % 6}'])
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+                      margin_top=6, margin_bottom=6, margin_start=6,
+                      margin_end=6)
+        popover = Gtk.Popover(child=box)
+        for person in sorted(self.page.people_names().values()):
+            button = Gtk.Button(label=person, css_classes=['flat'])
+            button.connect('clicked', lambda _b, n=person: (
+                popover.popdown(), self._name_speaker(label, n)))
+            box.append(button)
+        entry = Gtk.Entry(placeholder_text=_('Another name'))
+        entry.connect('activate', lambda e: (
+            popover.popdown(), self._name_speaker(label, e.get_text())))
+        box.append(entry)
+        chip.set_popover(popover)
+        return chip
+
+    def _name_speaker(self, label: int, name: str) -> None:
+        said = self.app.db.transcript(self.media.uuid)
+        if said is None:
+            return
+        names = said.speaker_names()
+        names[label] = name.strip()
+        said.set_speakers(said.speaker_labels(), names)
+        self.app.db.save_transcript(said)
+        self._show()
+
+    def _quote(self, start: int, text: str, index: int = -1) -> None:
         """Add the sentence to the note of quotes of this recording."""
         db = self.app.db
         day = self.media.captured_at[:10] or None
         title = _('Quotes — %s') % Path(self.media.rel_path).name
         note = next((n for n in db.notes(self.media.project_id)
                      if n.title == title and n.day == day), None)
-        quote = quote_markdown(text, self._who(), start,
+        quote = quote_markdown(text, self._who(index), start,
                                self._shown_from)
         if note is None:
             note = Note(None, self.media.project_id, day, title, quote,
@@ -375,14 +446,17 @@ class TranscriptWindow(Adw.Window):
             window.notes.refresh()
         self.toasts.add_toast(Adw.Toast(title=_('Quoted in the notes')))
 
-    def _add_to_edit(self, start: int, end: int, text: str) -> None:
+    def _add_to_edit(self, start: int, end: int, text: str,
+                     index: int = -1) -> None:
         """The sentence, at the end of the current paper edit."""
         from .paper_edit_window import add_sentence
         project = self.page.project
         if project.id != self.media.project_id:
             return
+        said = self.app.db.transcript(self.media.uuid)
+        who = said.speaker_of(index) if said is not None else ''
         sequence = add_sentence(self.app.db, project, self.media, start,
-                                end, text)
+                                end, text, who)
         self.page.paper_edit_changed()
         toast = Adw.Toast(title=_('Added to “%(title)s” (%(count)d)') % {
             'title': sequence.title, 'count': len(sequence.parts())},

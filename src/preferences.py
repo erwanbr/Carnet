@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import shutil
 import threading
 from gettext import gettext as _
 from gettext import ngettext
@@ -20,7 +21,7 @@ from .budget_page import currency_row
 from .cloud_prefs import CloudPrefs
 from . import gnome_calendar
 from .gnome_calendar import EVENTS, TASKS, CalendarError
-from . import transcription, translation
+from . import speakers, transcription, translation
 from .transcript_window import language_name
 from .db import AUDIO, PHOTO, VIDEO
 from .checkin_ui import CheckinGroup, GuardGroup
@@ -291,6 +292,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(self._models_group())         # where, before downloading
         page.add(self._transcription_group())
         page.add(self._translation_group())
+        page.add(self._speakers_group())
         return page
 
     def _models_group(self) -> Adw.PreferencesGroup:
@@ -471,6 +473,74 @@ class PreferencesDialog(Adw.PreferencesDialog):
     def _show_models(self) -> None:
         self._show_model()
         self._show_translation_model()
+        self._show_speakers()
+
+    def _speakers_group(self) -> Adw.PreferencesGroup:
+        """sherpa-onnx and its models, downloaded into the models'
+        folder: who speaks when, in an interview."""
+        group = Adw.PreferencesGroup(
+            title=_('Speakers'),
+            description=_('Who speaks each sentence of an interview, '
+                          'recognised on this computer by sherpa-onnx '
+                          '(k2-fsa, on GitHub) and its two models, '
+                          'downloaded once into the folder of the '
+                          'models.'))
+        self.speakers_row = Adw.ActionRow(title='sherpa-onnx',
+                                          subtitle_lines=3)
+        self.speakers_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
+                                            width_request=120,
+                                            visible=False)
+        self.speakers_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.speakers_button.connect('clicked',
+                                     lambda _b: self._on_speakers())
+        self.speakers_row.add_suffix(self.speakers_bar)
+        self.speakers_row.add_suffix(self.speakers_button)
+        group.add(self.speakers_row)
+        self._show_speakers()
+        return group
+
+    def _show_speakers(self) -> None:
+        if not hasattr(self, 'speakers_row'):
+            return
+        service = self.app.transcriber
+        folder = service.models_folder
+        lacking = speakers.missing(folder)
+        going = [m for m in speakers.parts() if m.name in service.downloads]
+        self.speakers_bar.set_visible(bool(going))
+        if going:
+            fractions = [service.downloads[m.name][0] for m in going]
+            self.speakers_bar.set_fraction(sum(fractions) / len(fractions))
+            self.speakers_row.set_subtitle(_('Downloading… it goes on '
+                                             'when this window is closed'))
+            self.speakers_button.set_label(_('Stop'))
+        elif lacking:
+            size = sum(m.size for m in lacking)
+            self.speakers_row.set_subtitle(_('Not downloaded'))
+            self.speakers_button.set_label(_('Download (%s)')
+                                           % GLib.format_size(size))
+        else:
+            found = speakers.program(folder)
+            self.speakers_row.set_subtitle(str(found or folder))
+            self.speakers_button.set_label(_('Remove'))
+        self.speakers_button.set_visible(
+            bool(going or lacking or speakers.program(folder) and str(
+                speakers.program(folder)).startswith(str(folder))))
+
+    def _on_speakers(self) -> None:
+        service = self.app.transcriber
+        folder = service.models_folder
+        going = [m for m in speakers.parts() if m.name in service.downloads]
+        lacking = speakers.missing(folder)
+        if going:
+            for model in going:
+                service.downloads[model.name][1].set()
+        elif lacking:
+            for model in lacking:
+                service.download(model)
+        else:
+            shutil.rmtree(folder / speakers.FOLDER, ignore_errors=True)
+            (folder / speakers.EMBEDDING.name).unlink(missing_ok=True)
+        self._show_speakers()
 
     def _on_download(self, _button) -> None:
         self._toggle_download(self._chosen_model())

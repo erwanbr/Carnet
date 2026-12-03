@@ -421,6 +421,10 @@ MIGRATIONS = [
         updated_at TEXT NOT NULL DEFAULT ''
     );
     """,
+    # Who speaks each sentence of a transcript, and their names.
+    """
+    ALTER TABLE transcripts ADD COLUMN speakers TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 
@@ -702,6 +706,7 @@ class Clip:
     start: int                  # ms
     end: int                    # ms
     text: str = ''              # what is said (as it was shown)
+    who: str = ''               # who says it (a speaker), if known
 
 
 @dataclass
@@ -726,7 +731,8 @@ class Sequence:
         for item in data if isinstance(data, list) else []:
             try:
                 clip = Clip(str(item['media']), int(item['start']),
-                            int(item['end']), str(item.get('text', '')))
+                            int(item['end']), str(item.get('text', '')),
+                            str(item.get('who', '')))
             except (KeyError, TypeError, ValueError):
                 continue
             if clip.media and 0 <= clip.start < clip.end:
@@ -757,6 +763,9 @@ class Transcript:
     updated_at: str = ''
     # JSON {"language": "fr", "texts": [one per segment]}, or ''
     translation: str = ''
+    # JSON {"labels": [speaker per segment, -1 unknown], "names":
+    # {"0": "Amadou Issa"}}, or ''
+    speakers: str = ''
 
     def parts(self) -> list[tuple[int, int, str]]:
         """The segments, those that are not well formed left out."""
@@ -802,6 +811,50 @@ class Transcript:
         self.translation = json.dumps(
             {'language': language, 'texts': list(texts)},
             ensure_ascii=False) if texts else ''
+
+    def speaker_labels(self) -> list[int] | None:
+        """The speaker of each segment (-1: unknown), if they were
+        recognised and still match the segments."""
+        try:
+            data = json.loads(self.speakers) if self.speakers else {}
+        except ValueError:
+            return None
+        labels = data.get('labels') if isinstance(data, dict) else None
+        if not isinstance(labels, list) or \
+                len(labels) != len(self.parts()) or \
+                not all(isinstance(n, int) for n in labels):
+            return None
+        return labels
+
+    def speaker_names(self) -> dict[int, str]:
+        """The names given to the speakers."""
+        try:
+            data = json.loads(self.speakers) if self.speakers else {}
+            names = data.get('names', {}) if isinstance(data, dict) else {}
+            return {int(k): str(v) for k, v in names.items() if v}
+        except (ValueError, AttributeError, TypeError):
+            return {}
+
+    def set_speakers(self, labels: list[int] | None,
+                     names: dict[int, str] | None = None) -> None:
+        if labels is None:
+            self.speakers = ''
+            return
+        self.speakers = json.dumps(
+            {'labels': list(labels),
+             'names': {str(k): v for k, v in (names or {}).items() if v}},
+            ensure_ascii=False)
+
+    def speaker_of(self, index: int) -> str:
+        """Who says segment `index`: a name, 'Speaker 2', or ''."""
+        labels = self.speaker_labels()
+        if labels is None or not 0 <= index < len(labels) or \
+                labels[index] < 0:
+            return ''
+        label = labels[index]
+        from gettext import gettext as _
+        return self.speaker_names().get(label) or \
+            _('Speaker %d') % (label + 1)
 
 
 def transcript_uuid(media_uuid: str) -> str:

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-03 16:30+0100\n"
+"POT-Creation-Date: 2026-12-03 16:43+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -71,7 +71,7 @@ msgid "It goes on when its window is closed."
 msgstr ""
 
 #: src/activity.py:126 src/cloud_page.py:171 src/import_dialog.py:435
-#: src/preferences.py:449 src/transcript_window.py:205
+#: src/preferences.py:451 src/preferences.py:515 src/transcript_window.py:211
 msgid "Stop"
 msgstr ""
 
@@ -173,8 +173,9 @@ msgid "Add the FTP server your agency or newsroom gave you with +"
 msgstr ""
 
 #: src/agency_prefs.py:208 src/cloud_prefs.py:453 src/cloud_prefs.py:597
-#: src/lock_window.py:123 src/media_page.py:1081 src/paper_edit_window.py:219
-#: src/preferences.py:249 src/preferences.py:452 src/project_dialog.py:59
+#: src/lock_window.py:123 src/media_page.py:1081 src/paper_edit_window.py:220
+#: src/preferences.py:250 src/preferences.py:454 src/preferences.py:524
+#: src/project_dialog.py:59
 msgid "Remove"
 msgstr ""
 
@@ -182,7 +183,7 @@ msgstr ""
 msgid "Send to an agency"
 msgstr ""
 
-#: src/agency_send.py:46 src/preferences.py:244
+#: src/agency_send.py:46 src/preferences.py:245
 msgid "None yet"
 msgstr ""
 
@@ -268,7 +269,7 @@ msgstr ""
 
 #: src/border.py:86 src/border.py:336 src/budget_page.py:644
 #: src/import_dialog.py:85 src/lock_window.py:121 src/manager_window.py:536
-#: src/preferences.py:274 src/project_dialog.py:107 src/widgets.py:136
+#: src/preferences.py:275 src/project_dialog.py:107 src/widgets.py:136
 #: src/widgets.py:152 src/widgets.py:190
 msgid "Cancel"
 msgstr ""
@@ -1047,7 +1048,7 @@ msgid ""
 "%(conflicts)d, waiting files: %(waiting)d"
 msgstr ""
 
-#: src/cli.py:211 src/preferences.py:892
+#: src/cli.py:211 src/preferences.py:962
 msgid "Carnet no longer asks for a password"
 msgstr ""
 
@@ -1235,8 +1236,8 @@ msgstr ""
 msgid "Sending: %(done)s of %(total)s"
 msgstr ""
 
-#: src/cloud_page.py:245 src/cloud_prefs.py:494 src/preferences.py:533
-#: src/preferences.py:827
+#: src/cloud_page.py:245 src/cloud_prefs.py:494 src/preferences.py:603
+#: src/preferences.py:897
 msgid "Never"
 msgstr ""
 
@@ -1696,7 +1697,7 @@ msgid "Task"
 msgstr ""
 
 #: src/dashboard.py:377 src/export_page.py:658 src/notes_page.py:99
-#: src/paper_edit_window.py:92 src/project_dialog.py:66
+#: src/paper_edit_window.py:93 src/project_dialog.py:66
 msgid "Title"
 msgstr ""
 
@@ -1722,6 +1723,11 @@ msgstr ""
 
 #: src/dashboard.py:439
 msgid "An event needs a day"
+msgstr ""
+
+#: src/db.py:857 src/transcript_window.py:397
+#, python-format
+msgid "Speaker %d"
 msgstr ""
 
 #: src/documents.py:34
@@ -2020,7 +2026,7 @@ msgstr ""
 msgid "Use the folder of every project"
 msgstr ""
 
-#: src/export_page.py:234 src/preferences.py:745
+#: src/export_page.py:234 src/preferences.py:815
 msgid "Choose the folder"
 msgstr ""
 
@@ -2036,7 +2042,7 @@ msgstr ""
 msgid "Folder of developed photos"
 msgstr ""
 
-#: src/export_page.py:286 src/preferences.py:754
+#: src/export_page.py:286 src/preferences.py:824
 msgid "None chosen"
 msgstr ""
 
@@ -2112,8 +2118,8 @@ msgstr ""
 msgid "Delivering %s"
 msgstr ""
 
-#: src/export_page.py:427 src/transcription_service.py:190
-#: src/transcription_service.py:206 src/transcription_service.py:274
+#: src/export_page.py:427 src/transcription_service.py:217
+#: src/transcription_service.py:237 src/transcription_service.py:317
 msgid "Stopped"
 msgstr ""
 
@@ -2158,7 +2164,7 @@ msgid_plural "%d photos delivered"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/export_page.py:493 src/transcript_window.py:389
+#: src/export_page.py:493 src/transcript_window.py:463
 msgid "Show"
 msgstr ""
 
@@ -2166,7 +2172,7 @@ msgstr ""
 msgid "Offer to an editor"
 msgstr ""
 
-#: src/export_page.py:583 src/export_page.py:708 src/preferences.py:213
+#: src/export_page.py:583 src/export_page.py:708 src/preferences.py:214
 msgid "Captions"
 msgstr ""
 
@@ -2768,7 +2774,7 @@ msgstr[1] ""
 msgid "Carnet is locked"
 msgstr ""
 
-#: src/lock_window.py:43 src/preferences.py:817
+#: src/lock_window.py:43 src/preferences.py:887
 msgid "Password"
 msgstr ""
 
@@ -3014,7 +3020,7 @@ msgstr ""
 msgid "The whole map"
 msgstr ""
 
-#: src/map_page.py:151 src/preferences.py:857
+#: src/map_page.py:151 src/preferences.py:927
 msgid "Map"
 msgstr ""
 
@@ -3272,7 +3278,7 @@ msgstr ""
 msgid "The template gives an empty name"
 msgstr ""
 
-#: src/media.py:541 src/preferences.py:125 src/preferences.py:128
+#: src/media.py:541 src/preferences.py:126 src/preferences.py:129
 msgid "Reportage"
 msgstr ""
 
@@ -3366,8 +3372,8 @@ msgid ""
 msgstr ""
 
 #: src/media_page.py:186 src/paper_edit_window.py:37
-#: src/paper_edit_window.py:59 src/paper_edit_window.py:69
-#: src/paper_edit_window.py:141 src/paper_edit_window.py:279
+#: src/paper_edit_window.py:60 src/paper_edit_window.py:70
+#: src/paper_edit_window.py:142 src/paper_edit_window.py:280
 msgid "Paper edit"
 msgstr ""
 
@@ -3580,8 +3586,8 @@ msgstr ""
 msgid "Transcribe…"
 msgstr ""
 
-#: src/media_page.py:1267 src/transcript_window.py:198
-#: src/transcript_window.py:224
+#: src/media_page.py:1267 src/transcript_window.py:204
+#: src/transcript_window.py:232
 msgid "Transcribing…"
 msgstr ""
 
@@ -3655,7 +3661,7 @@ msgstr ""
 msgid "Camera"
 msgstr ""
 
-#: src/notes_page.py:31 src/sync.py:858
+#: src/notes_page.py:31 src/sync.py:861
 msgid "Untitled note"
 msgstr ""
 
@@ -3704,82 +3710,82 @@ msgstr ""
 msgid "RAW photos"
 msgstr ""
 
-#: src/paper_edit_window.py:73
+#: src/paper_edit_window.py:74
 msgid "New paper edit"
 msgstr ""
 
-#: src/paper_edit_window.py:77
+#: src/paper_edit_window.py:78
 msgid "EDL (Resolve, Premiere)…"
 msgstr ""
 
-#: src/paper_edit_window.py:78
+#: src/paper_edit_window.py:79
 msgid "XML Final Cut 7 (Premiere, Resolve)…"
 msgstr ""
 
-#: src/paper_edit_window.py:80
+#: src/paper_edit_window.py:81
 msgid "Script (text)…"
 msgstr ""
 
-#: src/paper_edit_window.py:82
+#: src/paper_edit_window.py:83
 msgid "Export"
 msgstr ""
 
-#: src/paper_edit_window.py:96
+#: src/paper_edit_window.py:97
 msgid "Frame rate of the sequence"
 msgstr ""
 
-#: src/paper_edit_window.py:99
+#: src/paper_edit_window.py:100
 msgid "Duration"
 msgstr ""
 
-#: src/paper_edit_window.py:103
+#: src/paper_edit_window.py:104
 msgid "Delete this paper edit"
 msgstr ""
 
-#: src/paper_edit_window.py:112
+#: src/paper_edit_window.py:113
 msgid "No sentence yet"
 msgstr ""
 
-#: src/paper_edit_window.py:113
+#: src/paper_edit_window.py:114
 msgid ""
 "In the transcript of an interview, add the sentences you want with +: they "
 "come here, in order. A sentence that follows the last one lengthens it."
 msgstr ""
 
-#: src/paper_edit_window.py:162
+#: src/paper_edit_window.py:163
 #, python-format
 msgid "Paper edit %d"
 msgstr ""
 
-#: src/paper_edit_window.py:203
+#: src/paper_edit_window.py:204
 msgid "Listen"
 msgstr ""
 
-#: src/paper_edit_window.py:209
+#: src/paper_edit_window.py:210
 msgid "Earlier"
 msgstr ""
 
-#: src/paper_edit_window.py:210
+#: src/paper_edit_window.py:211
 msgid "Later"
 msgstr ""
 
-#: src/paper_edit_window.py:227
+#: src/paper_edit_window.py:228
 #, python-format
 msgid "%(count)d sentence · %(time)s"
 msgid_plural "%(count)d sentences · %(time)s"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/paper_edit_window.py:281
+#: src/paper_edit_window.py:282
 msgid "Export the paper edit"
 msgstr ""
 
-#: src/paper_edit_window.py:329
+#: src/paper_edit_window.py:330
 #, python-format
 msgid "Not written: %s"
 msgstr ""
 
-#: src/paper_edit_window.py:330
+#: src/paper_edit_window.py:331
 #, python-format
 msgid "Paper edit saved as %s"
 msgstr ""
@@ -4021,120 +4027,120 @@ msgid "Amazon basin"
 msgstr "Bassin amazonien"
 
 #. The reporter's own safety: documents (more to come).
-#: src/preferences.py:57
+#: src/preferences.py:58
 msgid "Safety"
 msgstr ""
 
-#: src/preferences.py:93
+#: src/preferences.py:94
 msgid "General"
 msgstr ""
 
-#: src/preferences.py:96 src/search_dialog.py:30 src/window.py:65
+#: src/preferences.py:97 src/search_dialog.py:30 src/window.py:65
 msgid "Media"
 msgstr ""
 
-#: src/preferences.py:97
+#: src/preferences.py:98
 msgid ""
 "Where they are sorted when imported. A project keeps the folders it was "
 "created with."
 msgstr ""
 
-#: src/preferences.py:100
+#: src/preferences.py:101
 msgid "Base directory"
 msgstr ""
 
-#: src/preferences.py:110
+#: src/preferences.py:111
 msgid "Photos go to"
 msgstr ""
 
-#: src/preferences.py:111
+#: src/preferences.py:112
 msgid "Videos go to"
 msgstr ""
 
-#: src/preferences.py:112
+#: src/preferences.py:113
 msgid "Sounds go to"
 msgstr ""
 
-#: src/preferences.py:117
+#: src/preferences.py:118
 msgid "In the project's folder"
 msgstr ""
 
-#: src/preferences.py:136 src/project_dialog.py:84 src/search_dialog.py:29
+#: src/preferences.py:137 src/project_dialog.py:84 src/search_dialog.py:29
 #: src/window.py:66
 msgid "Budget"
 msgstr ""
 
-#: src/preferences.py:137
+#: src/preferences.py:138
 msgid "Currency of new projects"
 msgstr ""
 
-#: src/preferences.py:151
+#: src/preferences.py:152
 msgid "Metadata"
 msgstr ""
 
-#: src/preferences.py:153 src/preferences.py:154
+#: src/preferences.py:154 src/preferences.py:155
 msgid "Author"
 msgstr ""
 
-#: src/preferences.py:160
+#: src/preferences.py:161
 msgid "Copyright notice"
 msgstr ""
 
-#: src/preferences.py:167
+#: src/preferences.py:168
 msgid "Agency or collective (credit line: author / agency)"
 msgstr ""
 
-#: src/preferences.py:175
+#: src/preferences.py:176
 msgid "IPTC/XMP"
 msgstr ""
 
-#: src/preferences.py:176
+#: src/preferences.py:177
 msgid ""
 "RAW files, videos and sounds are never modified: their metadata go into a "
 "small XMP file beside them."
 msgstr ""
 
-#: src/preferences.py:180
+#: src/preferences.py:181
 msgid "Write it with the media"
 msgstr ""
 
-#: src/preferences.py:181
+#: src/preferences.py:182
 msgid "As soon as you change a caption, tags, place, people or a rating"
 msgstr ""
 
-#: src/preferences.py:183
+#: src/preferences.py:184
 msgid "Inside JPEG files"
 msgstr ""
 
-#: src/preferences.py:184
+#: src/preferences.py:185
 msgid ""
 "As agencies expect. Off: in an XMP file beside the JPEG, which stays as it "
 "was"
 msgstr ""
 
-#: src/preferences.py:193
+#: src/preferences.py:194
 msgid "XMP files"
 msgstr ""
 
-#: src/preferences.py:194
+#: src/preferences.py:195
 msgid "Each program uses its own format"
 msgstr ""
 
 #. Lightroom and RapidRAW read DSC_0042.xmp, darktable
 #. DSC_0042.NEF.xmp.
-#: src/preferences.py:197
+#: src/preferences.py:198
 msgid "Both"
 msgstr ""
 
-#: src/preferences.py:197
+#: src/preferences.py:198
 msgid "Lightroom style"
 msgstr ""
 
-#: src/preferences.py:198
+#: src/preferences.py:199
 msgid "darktable style"
 msgstr ""
 
-#: src/preferences.py:214
+#: src/preferences.py:215
 #, python-brace-format
 msgid ""
 "Fields: {caption} {place} {city} {country} {date} {people} {author} {agency} "
@@ -4142,332 +4148,343 @@ msgid ""
 "between = signs: =pm=."
 msgstr ""
 
-#: src/preferences.py:218
+#: src/preferences.py:219
 msgid "Caption of the delivered photos"
 msgstr ""
 
-#: src/preferences.py:221
+#: src/preferences.py:222
 #, python-brace-format
 msgid "For example: {CITY}, {country} — {date}: {caption} ({credit})"
 msgstr ""
 
-#: src/preferences.py:226 src/shortcuts-dialog.ui:6
+#: src/preferences.py:227 src/shortcuts-dialog.ui:6
 msgid "Shortcuts"
 msgstr ""
 
-#: src/preferences.py:228 src/preferences.py:267
+#: src/preferences.py:229 src/preferences.py:268
 msgid "Add a shortcut"
 msgstr ""
 
-#: src/preferences.py:243
+#: src/preferences.py:244
 #, python-format
 msgid "%d shortcut"
 msgid_plural "%d shortcuts"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.py:269
+#: src/preferences.py:270
 msgid "Code (pm)"
 msgstr ""
 
-#: src/preferences.py:270
+#: src/preferences.py:271
 msgid "Becomes (Prime Minister)"
 msgstr ""
 
-#: src/preferences.py:275 src/widgets.py:193
+#: src/preferences.py:276 src/widgets.py:193
 msgid "Add"
 msgstr ""
 
-#: src/preferences.py:289 src/preferences.py:333
+#: src/preferences.py:290 src/preferences.py:335
 msgid "Transcription"
 msgstr ""
 
-#: src/preferences.py:298
+#: src/preferences.py:300
 msgid "Models"
 msgstr ""
 
-#: src/preferences.py:300 src/preferences.py:311
+#: src/preferences.py:302 src/preferences.py:313
 msgid "Folder of the models"
 msgstr ""
 
-#: src/preferences.py:334
+#: src/preferences.py:336
 msgid ""
 "Interviews are transcribed on this computer by whisper.cpp; nothing is sent "
 "anywhere. The model is downloaded once, from Hugging Face."
 msgstr ""
 
-#: src/preferences.py:340
+#: src/preferences.py:342
 msgid "Not installed: install the package whisper.cpp-tools"
 msgstr ""
 
-#: src/preferences.py:344
+#: src/preferences.py:346
 msgid "Model"
 msgstr ""
 
-#: src/preferences.py:345
+#: src/preferences.py:347
 msgid "Larger models are more accurate, and slower"
 msgstr ""
 
-#: src/preferences.py:354
+#: src/preferences.py:356
 msgid "Model file"
 msgstr ""
 
-#: src/preferences.py:365
+#: src/preferences.py:367
 msgid "Language of the interviews"
 msgstr ""
 
-#: src/preferences.py:379
+#: src/preferences.py:381
 msgid "Translation of transcripts"
 msgstr ""
 
-#: src/preferences.py:380
+#: src/preferences.py:382
 msgid ""
 "A transcript in another language can be read translated, beside the "
 "original. llama.cpp translates it on this computer; its model is downloaded "
 "once, from Hugging Face."
 msgstr ""
 
-#: src/preferences.py:387
+#: src/preferences.py:389
 msgid "Not installed: install the package llama.cpp-tools"
 msgstr ""
 
-#: src/preferences.py:392
+#: src/preferences.py:394
 msgid "Translate into"
 msgstr ""
 
-#: src/preferences.py:403
+#: src/preferences.py:405
 #, python-format
 msgid "Model: %s"
 msgstr ""
 
-#: src/preferences.py:447
+#: src/preferences.py:449 src/preferences.py:513
 msgid "Downloading… it goes on when this window is closed"
 msgstr ""
 
-#: src/preferences.py:454
+#: src/preferences.py:456 src/preferences.py:518
 msgid "Not downloaded"
 msgstr ""
 
-#: src/preferences.py:455
+#: src/preferences.py:457 src/preferences.py:519
 #, python-format
 msgid "Download (%s)"
 msgstr ""
 
 #: src/preferences.py:482
+msgid "Speakers"
+msgstr ""
+
+#: src/preferences.py:483
+msgid ""
+"Who speaks each sentence of an interview, recognised on this computer by "
+"sherpa-onnx (k2-fsa, on GitHub) and its two models, downloaded once into the "
+"folder of the models."
+msgstr ""
+
+#: src/preferences.py:552
 msgid "GNOME Calendar"
 msgstr ""
 
-#: src/preferences.py:485
+#: src/preferences.py:555
 msgid "Events"
 msgstr ""
 
-#: src/preferences.py:485
+#: src/preferences.py:555
 msgid "Tasks"
 msgstr ""
 
-#: src/preferences.py:489
+#: src/preferences.py:559
 msgid "Loading…"
 msgstr ""
 
-#: src/preferences.py:492
+#: src/preferences.py:562
 msgid "No reminder"
 msgstr ""
 
-#: src/preferences.py:492
+#: src/preferences.py:562
 msgid "When it starts"
 msgstr ""
 
-#: src/preferences.py:493
+#: src/preferences.py:563
 msgid "15 minutes before"
 msgstr ""
 
-#: src/preferences.py:494
+#: src/preferences.py:564
 msgid "30 minutes before"
 msgstr ""
 
-#: src/preferences.py:495
+#: src/preferences.py:565
 msgid "1 hour before"
 msgstr ""
 
-#: src/preferences.py:495
+#: src/preferences.py:565
 msgid "2 hours before"
 msgstr ""
 
-#: src/preferences.py:496
+#: src/preferences.py:566
 msgid "1 day before"
 msgstr ""
 
-#: src/preferences.py:499
+#: src/preferences.py:569
 msgid "Reminder"
 msgstr ""
 
-#: src/preferences.py:500
+#: src/preferences.py:570
 msgid "Before events; those of a whole day: at 18:00 the day before"
 msgstr ""
 
-#: src/preferences.py:516
+#: src/preferences.py:586
 msgid "Calendar name"
 msgstr ""
 
-#: src/preferences.py:527
+#: src/preferences.py:597
 msgid "Calendar colour"
 msgstr ""
 
-#: src/preferences.py:532 src/preferences.py:669
+#: src/preferences.py:602 src/preferences.py:739
 msgid "Last copy"
 msgstr ""
 
-#: src/preferences.py:537
+#: src/preferences.py:607
 msgid ""
 "To copy the agenda into GNOME’s calendars (those of the online accounts "
 "included), install Evolution Data Server’s introspection data: the packages "
 "gir1.2-ecal-2.0, gir1.2-edataserver-1.2 and gir1.2-ical-3.0."
 msgstr ""
 
-#: src/preferences.py:543
+#: src/preferences.py:613
 msgid "Unavailable"
 msgstr ""
 
-#: src/preferences.py:568
+#: src/preferences.py:638
 msgid "Do not copy"
 msgstr ""
 
-#: src/preferences.py:572
+#: src/preferences.py:642
 #, python-format
 msgid "%s — this computer"
 msgstr ""
 
-#: src/preferences.py:577
+#: src/preferences.py:647
 msgid "A calendar that is gone"
 msgstr ""
 
-#: src/preferences.py:588 src/preferences.py:663
+#: src/preferences.py:658 src/preferences.py:733
 msgid "Error"
 msgstr ""
 
-#: src/preferences.py:617
+#: src/preferences.py:687
 #, python-format
 msgid "Use the calendar “%(name)s” of %(account)s"
 msgstr ""
 
-#: src/preferences.py:619
+#: src/preferences.py:689
 msgid "This computer"
 msgstr ""
 
-#: src/preferences.py:620
+#: src/preferences.py:690
 msgid "Create a “Carnet” calendar on this computer"
 msgstr ""
 
-#: src/preferences.py:671
+#: src/preferences.py:741
 #, python-format
 msgid "%(new)d added, %(changed)d changed, %(gone)d removed"
 msgstr ""
 
-#: src/preferences.py:677
+#: src/preferences.py:747
 msgid "Open media with"
 msgstr ""
 
-#: src/preferences.py:680
+#: src/preferences.py:750
 #, python-format
 msgid "Default application (%s)"
 msgstr ""
 
-#: src/preferences.py:682
+#: src/preferences.py:752
 msgid "Default application"
 msgstr ""
 
-#: src/preferences.py:683
+#: src/preferences.py:753
 msgid "Ask every time"
 msgstr ""
 
-#: src/preferences.py:710
+#: src/preferences.py:780
 msgid "Media folders"
 msgstr ""
 
-#: src/preferences.py:711
+#: src/preferences.py:781
 msgid "Moved files are always followed, and missing ones shown."
 msgstr ""
 
-#: src/preferences.py:714
+#: src/preferences.py:784
 msgid "Import files added by hand"
 msgstr ""
 
-#: src/preferences.py:715
+#: src/preferences.py:785
 msgid ""
 "Photos, videos and sounds copied into a project's folders become its media"
 msgstr ""
 
-#: src/preferences.py:718
+#: src/preferences.py:788
 msgid "Leave other projects' files"
 msgstr ""
 
-#: src/preferences.py:719
+#: src/preferences.py:789
 msgid ""
 "In a folder shared by every project (a photo library), a media of another "
 "project is not taken"
 msgstr ""
 
-#: src/preferences.py:736 src/preferences.py:762
+#: src/preferences.py:806 src/preferences.py:832
 msgid "Folder of the exported JPEGs"
 msgstr ""
 
-#: src/preferences.py:740
+#: src/preferences.py:810
 msgid "No folder"
 msgstr ""
 
-#: src/preferences.py:776
+#: src/preferences.py:846
 #, python-format
 msgid "%s/<project title>"
 msgstr ""
 
-#: src/preferences.py:785
+#: src/preferences.py:855
 msgid "Media folders go in"
 msgstr ""
 
-#: src/preferences.py:814
+#: src/preferences.py:884
 msgid "Privacy"
 msgstr ""
 
-#: src/preferences.py:818
+#: src/preferences.py:888
 msgid "Asked at start-up and when Carnet locks (Ctrl+L)."
 msgstr ""
 
-#: src/preferences.py:820
+#: src/preferences.py:890
 msgid "Lock Carnet with a password"
 msgstr ""
 
-#: src/preferences.py:824
+#: src/preferences.py:894
 msgid "Change the password…"
 msgstr ""
 
-#: src/preferences.py:828
+#: src/preferences.py:898
 #, python-format
 msgid "After %d minute"
 msgid_plural "After %d minutes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.py:830
+#: src/preferences.py:900
 msgid "Lock when not used"
 msgstr ""
 
-#: src/preferences.py:841
+#: src/preferences.py:911
 msgid "Lock with the screen"
 msgstr ""
 
-#: src/preferences.py:842
+#: src/preferences.py:912
 msgid "When the computer’s screen locks"
 msgstr ""
 
-#: src/preferences.py:851
+#: src/preferences.py:921
 msgid "Load map tiles from the internet"
 msgstr ""
 
-#: src/preferences.py:852
+#: src/preferences.py:922
 msgid "OpenStreetMap sees which areas you look at"
 msgstr ""
 
-#: src/preferences.py:891
+#: src/preferences.py:961
 msgid "Carnet now asks for its password"
 msgstr ""
 
@@ -4658,7 +4675,7 @@ msgid ""
 "The shared folder must not hold Carnet’s own data folder, nor be inside it"
 msgstr ""
 
-#: src/sync.py:860
+#: src/sync.py:863
 #, python-format
 msgid "%(title)s (conflict, %(device)s)"
 msgstr ""
@@ -4779,161 +4796,182 @@ msgid "Export subtitles (SRT)…"
 msgstr ""
 
 #: src/transcript_window.py:86
+msgid "Who speaks? Recognise the speakers"
+msgstr ""
+
+#: src/transcript_window.py:92
 msgid "Transcribe again"
 msgstr ""
 
-#: src/transcript_window.py:93
+#: src/transcript_window.py:99
 msgid "Original"
 msgstr ""
 
-#: src/transcript_window.py:100
+#: src/transcript_window.py:106
 msgid "Search the transcript"
 msgstr ""
 
-#: src/transcript_window.py:120
+#: src/transcript_window.py:126
 msgid "The recording is not on this computer"
 msgstr ""
 
-#: src/transcript_window.py:127
+#: src/transcript_window.py:133
 msgid "No sentence matches"
 msgstr ""
 
-#: src/transcript_window.py:156
+#: src/transcript_window.py:162
 msgid "No transcript yet"
 msgstr ""
 
-#: src/transcript_window.py:157
+#: src/transcript_window.py:163
 msgid ""
 "The interview is transcribed on this computer: nothing is sent anywhere. It "
 "takes a while, from a quarter to the whole length of the recording."
 msgstr ""
 
-#: src/transcript_window.py:165
+#: src/transcript_window.py:171
 msgid "Language"
 msgstr ""
 
-#: src/transcript_window.py:171
+#: src/transcript_window.py:177
 msgid "Transcribe"
 msgstr ""
 
-#: src/transcript_window.py:181
+#: src/transcript_window.py:187
 msgid "Not translated yet"
 msgstr ""
 
-#: src/transcript_window.py:183
+#: src/transcript_window.py:189
 msgid "Translate"
 msgstr ""
 
-#: src/transcript_window.py:199
+#: src/transcript_window.py:205
 msgid ""
 "You can close this window and keep working: Carnet will tell you when it is "
 "done."
 msgstr ""
 
-#: src/transcript_window.py:223
+#: src/transcript_window.py:230
 msgid "Translating…"
 msgstr ""
 
-#: src/transcript_window.py:226 src/transcript_window.py:272
-#: src/transcription_service.py:168
+#: src/transcript_window.py:231
+msgid "Recognising the speakers…"
+msgstr ""
+
+#: src/transcript_window.py:234 src/transcript_window.py:281
+#: src/transcription_service.py:195
 msgid "Waiting"
 msgstr ""
 
-#: src/transcript_window.py:238
+#: src/transcript_window.py:246
 msgid ""
 "The transcript is translated on this computer: nothing is sent anywhere."
 msgstr ""
 
-#: src/transcript_window.py:257
+#: src/transcript_window.py:266 src/transcript_window.py:386
 msgid ""
 "The recording is not on this computer: link it first (Link media… on the "
 "banner of Media)."
 msgstr ""
 
-#: src/transcript_window.py:300
+#: src/transcript_window.py:317
 msgid "Quote in the notes"
 msgstr ""
 
-#: src/transcript_window.py:307
+#: src/transcript_window.py:324
 msgid "Add to the paper edit"
 msgstr ""
 
-#: src/transcript_window.py:360
+#: src/transcript_window.py:410
+msgid "Another name"
+msgstr ""
+
+#: src/transcript_window.py:431
 #, python-format
 msgid "Quotes — %s"
 msgstr ""
 
-#: src/transcript_window.py:376
+#: src/transcript_window.py:447
 msgid "Quoted in the notes"
 msgstr ""
 
-#: src/transcript_window.py:387
+#: src/transcript_window.py:461
 #, python-format
 msgid "Added to “%(title)s” (%(count)d)"
 msgstr ""
 
-#: src/transcript_window.py:398
+#: src/transcript_window.py:472
 msgid "Transcript copied"
 msgstr ""
 
-#: src/transcript_window.py:409
+#: src/transcript_window.py:483
 msgid "Export subtitles"
 msgstr ""
 
-#: src/transcript_window.py:425
+#: src/transcript_window.py:499
 #, python-format
 msgid "The subtitles could not be written: %s"
 msgstr ""
 
-#: src/transcript_window.py:429
+#: src/transcript_window.py:503
 #, python-format
 msgid "Subtitles saved as %s"
 msgstr ""
 
-#: src/transcription_service.py:106
+#: src/transcription_service.py:113
 msgid "whisper.cpp is not installed (package whisper.cpp-tools)."
 msgstr ""
 
-#: src/transcription_service.py:109
+#: src/transcription_service.py:116
 msgid "Download a transcription model in Preferences › Transcription."
 msgstr ""
 
-#: src/transcription_service.py:133
+#: src/transcription_service.py:140
 msgid "llama.cpp is not installed (package llama.cpp-tools)."
 msgstr ""
 
-#: src/transcription_service.py:136
+#: src/transcription_service.py:143
 msgid "Download a translation model in Preferences › Transcription."
 msgstr ""
 
-#: src/transcription_service.py:165
+#: src/transcription_service.py:150
+msgid "Download what recognises the speakers in Preferences › Transcription."
+msgstr ""
+
+#: src/transcription_service.py:190
 #, python-format
 msgid "Translating %s"
 msgstr ""
 
-#: src/transcription_service.py:166
+#: src/transcription_service.py:191
+#, python-format
+msgid "Recognising the speakers of %s"
+msgstr ""
+
+#: src/transcription_service.py:193
 #, python-format
 msgid "Transcribing %s"
 msgstr ""
 
-#: src/transcription_service.py:175
+#: src/transcription_service.py:202
 msgid "Transcribing interviews"
 msgstr ""
 
-#: src/transcription_service.py:247
+#: src/transcription_service.py:283
 msgid "Transcript ready"
 msgstr ""
 
-#: src/transcription_service.py:260
+#: src/transcription_service.py:296
 #, python-format
 msgid "Downloading %s"
 msgstr ""
 
-#: src/transcription_service.py:293
+#: src/transcription_service.py:336
 msgid "Model downloaded"
 msgstr ""
 
-#: src/transcription_service.py:294
+#: src/transcription_service.py:337
 msgid "The download stopped"
 msgstr ""
 

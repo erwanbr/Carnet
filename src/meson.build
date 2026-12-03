@@ -91,6 +91,7 @@ carnet_sources = [
   'search_dialog.py',
   'search_index.py',
   'searchfield.py',
+  'speakers.py',
   'subtitles.py',
   'sync.py',
   'sync_service.py',

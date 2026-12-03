@@ -155,7 +155,10 @@ def edl(title: str, clips: list[Clip], sources: dict[str, Source],
             f'{timecode(record, rate)} {timecode(record + length, rate)}')
         lines.append(f'* FROM CLIP NAME: {source.name}')
         if clip.text:
-            lines.append(f'* COMMENT: {" ".join(clip.text.split())[:200]}')
+            said = ' '.join(clip.text.split())
+            if clip.who:
+                said = f'{clip.who}: {said}'
+            lines.append(f'* COMMENT: {said[:200]}')
         lines.append('')
         record += length
     return '\n'.join(lines) + '\n'
@@ -243,7 +246,7 @@ def script(title: str, clips: list[Clip], names: dict[str, str],
     at = 0
     for number, clip in enumerate(clips, start=1):
         length = clip.end - clip.start
-        speaker = who.get(clip.media, '')
+        speaker = clip.who or who.get(clip.media, '')
         lines.append(f'{number:02d}. [{_clock(at)}] '
                      + (f'{speaker} — ' if speaker else '')
                      + f'{names.get(clip.media, "?")} '
@@ -260,8 +263,10 @@ def add(clips: list[Clip], clip: Clip) -> list[Clip]:
     lengthens the last clip instead (a continuous answer stays one
     clip)."""
     if clips and clips[-1].media == clip.media and \
+            clips[-1].who == clip.who and \
             0 <= clip.start - clips[-1].end <= 1500:
         last = clips[-1]
         return [*clips[:-1], Clip(last.media, last.start, clip.end,
-                                  f'{last.text} {clip.text}'.strip())]
+                                  f'{last.text} {clip.text}'.strip(),
+                                  last.who)]
     return [*clips, clip]

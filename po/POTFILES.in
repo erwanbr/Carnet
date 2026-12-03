@@ -21,6 +21,7 @@ src/cloud_restore.py
 src/cloud_service.py
 src/cloud_sync.py
 src/dashboard.py
+src/db.py
 src/documents.py
 src/documents_ui.py
 src/datepicker.py

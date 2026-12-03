@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import queue
 import sys
+import tarfile
 import threading
 from dataclasses import dataclass, field
 from gettext import gettext as _
@@ -22,7 +23,7 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib, GObject, Gtk
 
-from . import translation
+from . import speakers, translation
 from .db import Media, Transcript
 from .transcription import (DEFAULT_MODEL, LANGUAGES, Cancelled,
                             TranscriptionError, download_model, model_path,
@@ -44,10 +45,16 @@ class Job:
     fraction: float = 0.0
     cancel: threading.Event = field(default_factory=threading.Event)
     task: object = None             # activity.Task
+    # Who speaks: the segments to give a speaker to (not transcribing).
+    segments: list | None = None
 
     @property
     def translating(self) -> bool:
         return self.texts is not None
+
+    @property
+    def finding_speakers(self) -> bool:
+        return self.segments is not None
 
 
 class TranscriptionService(GObject.Object):
@@ -137,6 +144,24 @@ class TranscriptionService(GObject.Object):
                      'Transcription.')
         return ''
 
+    def speakers_ready(self) -> str:
+        """'' when speakers can be recognised, else what is missing."""
+        if speakers.missing(self.models_folder):
+            return _('Download what recognises the speakers in '
+                     'Preferences › Transcription.')
+        return ''
+
+    def find_speakers(self, media: Media, path: Path,
+                      said: Transcript) -> None:
+        """Who speaks each sentence of a transcript."""
+        if media.uuid in self.jobs:
+            return
+        # The folder of the models goes with the job: the worker thread
+        # never reads the database.
+        job = Job(media, path, '', self.models_folder, '',
+                  segments=said.parts())
+        self._queue_job(job)
+
     def translate(self, media: Media, said: Transcript) -> None:
         """Translate a transcript into the reader's language."""
         if media.uuid in self.jobs:
@@ -163,6 +188,8 @@ class TranscriptionService(GObject.Object):
         name = Path(media.rel_path).name
         job.task = self.app.activity.add(
             (_('Translating %s') if job.translating
+             else _('Recognising the speakers of %s')
+             if job.finding_speakers
              else _('Transcribing %s')) % name,
             lambda uuid=media.uuid: self.cancel(uuid))
         job.task.update(0.0, _('Waiting'))
@@ -193,9 +220,13 @@ class TranscriptionService(GObject.Object):
             progress = (lambda f, j=job:
                         GLib.idle_add(self._progress, j, f))
             try:
-                if job.model is None:
+                if job.finding_speakers:
+                    turns = speakers.diarize(job.path, job.model, 0,
+                                             job.cancel, self.data_dir)
+                    result = speakers.assign(job.segments, turns)
+                elif job.model is None:
                     raise TranscriptionError('no model')
-                if job.translating:
+                elif job.translating:
                     result = translation.translate(
                         job.texts, job.source, job.language, job.model,
                         progress, job.cancel, self.data_dir)
@@ -222,7 +253,12 @@ class TranscriptionService(GObject.Object):
         media = job.media
         self.jobs.pop(media.uuid, None)
         job.task.finish()
-        if result is not None and job.translating:
+        if result is not None and job.finding_speakers:
+            said = self.app.db.transcript(media.uuid)
+            if said is not None and len(said.parts()) == len(result):
+                said.set_speakers(result, said.speaker_names())
+                self.app.db.save_transcript(said)
+        elif result is not None and job.translating:
             said = self.app.db.transcript(media.uuid)
             if said is not None and len(said.parts()) == len(result):
                 said.set_translation(job.language, result)
@@ -269,7 +305,14 @@ class TranscriptionService(GObject.Object):
         def work() -> None:
             error = ''
             try:
-                download_model(folder, model, moved, stop)
+                path = download_model(folder, model, moved, stop)
+                if path.name.endswith('.tar.bz2'):  # sherpa-onnx's
+                    try:
+                        speakers.unpack(folder, path)
+                    except (OSError, tarfile.TarError) as failure:
+                        raise TranscriptionError(
+                            f'cannot unpack {path.name}: {failure}') \
+                            from failure
             except Cancelled:
                 error = _('Stopped')
             except TranscriptionError as failure:

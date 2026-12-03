@@ -466,3 +466,12 @@ popover listview > header > separator {
   color: var(--destructive-fg-color);
   background-color: var(--destructive-bg-color);
 }
+
+/* Who speaks, in a transcript: a colour per speaker. */
+.speaker-chip { font-weight: bold; padding: 0 6px; min-height: 0; }
+.speaker-chip.speaker-0 { color: var(--accent-blue, #3584e4); }
+.speaker-chip.speaker-1 { color: #e66100; }
+.speaker-chip.speaker-2 { color: #26a269; }
+.speaker-chip.speaker-3 { color: #9141ac; }
+.speaker-chip.speaker-4 { color: #c01c28; }
+.speaker-chip.speaker-5 { color: #986a44; }

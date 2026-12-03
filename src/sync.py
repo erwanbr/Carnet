@@ -775,6 +775,9 @@ class _Merger:
             said.translation = _text(data.get('translation'))
             if said.translated() is None:
                 said.translation = ''
+            said.speakers = _text(data.get('speakers'))
+            if said.speaker_labels() is None:
+                said.speakers = ''
             return said
         return self._build_media(data, pid, record_id, updated)
 
