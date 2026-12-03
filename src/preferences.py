@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 from gettext import gettext as _
 from gettext import ngettext
+from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
@@ -110,6 +111,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(defaults)
 
         page.add(self._open_with_group())
+        page.add(self._developed_group())
         page.add(self._calendar_group())
         return page
 
@@ -607,6 +609,51 @@ class PreferencesDialog(Adw.PreferencesDialog):
             group.add(row)
             self._open_rows.append(row)
         return group
+
+    def _developed_group(self) -> Adw.PreferencesGroup:
+        """Where darktable, Lightroom, RapidRaw… export the JPEGs: Carnet
+        looks there for the developed version of each RAW."""
+        group = Adw.PreferencesGroup(title=_('Developed Photos'))
+        self.developed_row = Adw.ActionRow(
+            title=_('Folder of the Exported JPEGs'),
+            subtitle_selectable=True)
+        self.developed_clear = Gtk.Button(
+            icon_name='edit-clear-symbolic', valign=Gtk.Align.CENTER,
+            tooltip_text=_('No Folder'), css_classes=['flat'])
+        self.developed_clear.connect(
+            'clicked', lambda _b: self._set_developed(''))
+        choose = Gtk.Button(icon_name='folder-open-symbolic',
+                            valign=Gtk.Align.CENTER, css_classes=['flat'],
+                            tooltip_text=_('Choose the Folder'))
+        choose.connect('clicked', lambda _b: self._choose_developed())
+        self.developed_row.add_suffix(self.developed_clear)
+        self.developed_row.add_suffix(choose)
+        group.add(self.developed_row)
+        self._show_developed()
+        return group
+
+    def _show_developed(self) -> None:
+        folder = self.db.get_setting('developed_folder')
+        self.developed_row.set_subtitle(folder or _('None chosen'))
+        self.developed_clear.set_visible(bool(folder))
+
+    def _set_developed(self, folder: str) -> None:
+        self.db.set_setting('developed_folder', folder)
+        self._show_developed()
+
+    def _choose_developed(self) -> None:
+        dialog = Gtk.FileDialog(title=_('Folder of the Exported JPEGs'))
+        current = self.db.get_setting('developed_folder')
+        if current and Path(current).is_dir():
+            dialog.set_initial_folder(Gio.File.new_for_path(current))
+
+        def chosen(source, result) -> None:
+            try:
+                self._set_developed(
+                    source.select_folder_finish(result).get_path())
+            except GLib.Error:
+                return
+        dialog.select_folder(self.get_root(), None, chosen)
 
     def _show_base(self) -> None:
         self.base_row.set_subtitle(

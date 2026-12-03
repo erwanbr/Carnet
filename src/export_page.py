@@ -37,7 +37,7 @@ from .backup import export_backup
 from .dates import format_month
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
-from .media import author_name
+from .media import author_name, developed_folder
 from .pitch import (FULL, HALF, LANDSCAPE, PAGE, PORTRAIT, UNDER, Photo,
                     Pitch, write_pitch)
 from .richeditor import FormatBar, RichTextView
@@ -191,11 +191,18 @@ class ExportCard(Gtk.Box):
         group = Adw.PreferencesGroup(
             title=_('Developed Photos'),
             description=_('The folder where darktable, Lightroom, '
-                          'RapidRaw… export the JPEGs. Carnet finds the '
+                          'RapidRaw… export the JPEGs (by default the one '
+                          'of Preferences › General). Carnet finds the '
                           'one of each chosen RAW by its name and the '
                           'time it was taken.'))
         self.folder_row = Adw.ActionRow(title=_('Export Folder'),
                                         subtitle_selectable=True)
+        self.folder_reset = Gtk.Button(
+            icon_name='edit-undo-symbolic', valign=Gtk.Align.CENTER,
+            css_classes=['flat'],
+            tooltip_text=_('Use the Folder of Every Project'))
+        self.folder_reset.connect('clicked', lambda _b: self._reset_folder())
+        self.folder_row.add_suffix(self.folder_reset)
         choose = Gtk.Button(icon_name='folder-open-symbolic',
                             tooltip_text=_('Choose the Folder'),
                             valign=Gtk.Align.CENTER, css_classes=['flat'])
@@ -210,8 +217,12 @@ class ExportCard(Gtk.Box):
         return group
 
     def _folder(self) -> Path | None:
-        text = self.db.get_setting(self._key('developed_folder'))
+        text = developed_folder(self.db, self.project.uuid)
         return Path(text) if text and Path(text).is_dir() else None
+
+    def _reset_folder(self) -> None:
+        self.db.set_setting(self._key('developed_folder'), '')
+        self.refresh()
 
     def _choose_folder(self) -> None:
         dialog = Gtk.FileDialog(title=_('Folder of Developed Photos'))
@@ -241,8 +252,12 @@ class ExportCard(Gtk.Box):
 
     def _find(self) -> None:
         folder = self._folder()
-        self.folder_row.set_subtitle(str(folder) if folder
-                                     else _('None chosen'))
+        own = bool(self.db.get_setting(self._key('developed_folder')))
+        self.folder_reset.set_visible(own)
+        text = str(folder) if folder else _('None chosen')
+        if folder and not own:
+            text = _('%s (every project)') % folder
+        self.folder_row.set_subtitle(text)
         if folder is None or self._finding:
             self._developed = {}
             self._show()

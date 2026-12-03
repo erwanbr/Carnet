@@ -632,6 +632,14 @@ def base_directory(db) -> str:
     return str(Path(pictures) / 'Carnet')
 
 
+def developed_folder(db, project_uuid: str) -> str:
+    """Where this computer finds the developed photos of a project: its
+    own folder if one was chosen, else the one of every project
+    (Preferences › General); '' if none."""
+    return (db.get_setting(f'developed_folder:{project_uuid}')
+            or db.get_setting('developed_folder'))
+
+
 def suggested_media_folder(db, project) -> str:
     """This machine's media folder for a project, or a folder named after
     it in the Base Directory."""

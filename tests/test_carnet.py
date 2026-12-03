@@ -1469,4 +1469,12 @@ ch = _fw.look(fw_root, [ma, mb], {})
 ok(ch.missing == ['ub'] and not ch.moved, 'a deleted file is missing')
 ch = _fw.look(fw_root, [ma, mb], {}, adopt=False)
 ok(not ch.new, 'a mirror: nothing adopted')
+# the folder of developed photos: the project's, else every project's
+from carnet.media import developed_folder as _devf
+dv_db = Database(Path(tempfile.mkdtemp()) / 'c.db')
+ok(_devf(dv_db, 'p1') == '', 'developed photos: no folder')
+dv_db.set_setting('developed_folder', '/home/x/Exports')
+ok(_devf(dv_db, 'p1') == '/home/x/Exports', 'developed photos: the folder of every project')
+dv_db.set_setting('developed_folder:p1', '/home/x/Sahel')
+ok(_devf(dv_db, 'p1') == '/home/x/Sahel' and _devf(dv_db, 'p2') == '/home/x/Exports', 'developed photos: a project may have its own')
 print('ALL OK')

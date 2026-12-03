@@ -31,8 +31,9 @@ from .import_dialog import ImportDialog, ProgressDialog
 from .folder_watch import Changes, look
 from .importer import make_media, removable_sources
 from .media import (CATEGORIES, Cancelled, author_name, categories_for,
-                    category_label, checksum, duration_text, find_media,
-                    looks_like_card, source_file)
+                    category_label, checksum, developed_folder,
+                    duration_text, find_media, looks_like_card,
+                    source_file)
 from .opening import kind_of_media, open_media
 from .places import world_places
 from .textutils import fold, unique_names
@@ -344,8 +345,9 @@ class MediaPage(Gtk.Stack):
         project = self.project
         root = self.db.media_root(project.uuid)
         paths = self.db.media_paths(media)
-        developed = self.db.get_setting(f'developed_folder:{project.uuid}')
-        skip = [Path(developed)] if developed else []
+        skip = [Path(folder) for folder in (
+            developed_folder(self.db, project.uuid),
+            self.db.get_setting('developed_folder')) if folder]
         adopt = not self._importing and not self._in_mirror(root)
         thumbs = self.window.thumbnails_dir
 
