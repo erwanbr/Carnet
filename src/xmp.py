@@ -77,6 +77,24 @@ class Fields:
     rights: str = ''
     latitude: float | None = None
     longitude: float | None = None
+    # For deliveries: written only when given, never removed.
+    headline: str = ''
+    credit: str = ''                # 'Author / Agency'
+    source: str = ''
+    city: str = ''
+    country: str = ''
+
+
+def split_place(place: str) -> tuple[str, str]:
+    """(city, country) of 'Kalsaka, Burkina Faso' or 'Agadez (Niger)'."""
+    place = place.strip()
+    if '(' in place and place.endswith(')'):
+        city, _sep, country = place[:-1].partition('(')
+        return city.strip(), country.strip()
+    if ',' in place:
+        city, _sep, country = place.rpartition(',')
+        return city.strip(), country.strip()
+    return place, ''
 
 
 def _q(name: str) -> str:
@@ -133,6 +151,13 @@ def _values(fields: Fields, attribute: str) -> list[str]:
     if attribute == 'label_number':
         number = DARKTABLE_LABELS.get(fields.label)
         return [number] if number else []
+    if attribute in ('iptc_date', 'iptc_time'):
+        if not (fields.headline or fields.credit) or \
+                len(fields.created) < 19:
+            return []                   # only for deliveries
+        if attribute == 'iptc_date':
+            return [fields.created[:10]]
+        return [fields.created[11:19]]
     if attribute in ('gps_latitude', 'gps_longitude'):
         if fields.latitude is None or fields.longitude is None:
             return []
@@ -276,6 +301,23 @@ IPTC = (
     ('Iptc.Application2.Byline', 'author', False),
     ('Iptc.Application2.Copyright', 'rights', False),
 )
+# Delivery fields (agencies, editors' desks): set when given, else left.
+IPTC_DELIVERY = (
+    ('Iptc.Application2.Headline', 'headline'),
+    ('Iptc.Application2.Credit', 'credit'),
+    ('Iptc.Application2.Source', 'source'),
+    ('Iptc.Application2.City', 'city'),
+    ('Iptc.Application2.CountryName', 'country'),
+    ('Iptc.Application2.DateCreated', 'iptc_date'),
+    ('Iptc.Application2.TimeCreated', 'iptc_time'),
+)
+XMP_DELIVERY = (
+    ('Xmp.photoshop.Headline', 'headline'),
+    ('Xmp.photoshop.Credit', 'credit'),
+    ('Xmp.photoshop.Source', 'source'),
+    ('Xmp.photoshop.City', 'city'),
+    ('Xmp.photoshop.Country', 'country'),
+)
 XMP_EMBEDDED = (
     ('Xmp.dc.description', 'caption', 'alt'),
     ('Xmp.dc.subject', 'tags', 'bag'),
@@ -335,6 +377,10 @@ def write_inside(path: Path, fields: Fields) -> None:
                 metadata.set_tag_multiple(tag, values)
         if fields.latitude is not None and fields.longitude is not None:
             metadata.set_gps_info(fields.longitude, fields.latitude, 0.0)
+        for tag, attribute in IPTC_DELIVERY + XMP_DELIVERY:
+            values = _values(fields, attribute)
+            if values:
+                metadata.set_tag_string(tag, values[0][:2000])
         metadata.save_file(str(path))
     except GLib.Error as error:
         raise OSError(error.message) from error

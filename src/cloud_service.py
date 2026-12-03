@@ -236,8 +236,40 @@ class CloudService(GObject.Object):
 
     # -- running ----------------------------------------------------------
 
+    # -- mirrors seen from another computer -----------------------------
+
+    def mirror_folder(self, destination: Destination) -> str:
+        """Where a mirror's folder is on this computer ('' if unknown)."""
+        return self.db.get_setting(f'cloud_local:{destination.id}')
+
+    def set_mirror_folder(self, destination: Destination,
+                          folder: str) -> int:
+        self.db.set_setting(f'cloud_local:{destination.id}', folder)
+        return self.link_mirrors()
+
+    def link_mirrors(self) -> int:
+        """Give the projects without media on this computer those of a
+        mirror found here (another computer sent them). Returns how many
+        projects were linked."""
+        linked = 0
+        for destination in self.destinations():
+            local = self.mirror_folder(destination)
+            if destination.encrypt or not local:
+                continue
+            for project in self.db.list_projects():
+                media = Path(local) / cloud.ROOT / project.uuid / 'media'
+                current = self.db.media_root(project.uuid)
+                if not media.is_dir() or str(media) == current:
+                    continue
+                if current and Path(current).is_dir():
+                    continue        # this computer has its own
+                self.db.set_media_root(project.uuid, str(media))
+                linked += 1
+        return linked
+
     def start(self) -> None:
         GLib.timeout_add_seconds(FIRST_DELAY_SECONDS, self._tick_once)
+        self.link_mirrors()
         GLib.timeout_add_seconds(CHECK_SECONDS, self._tick)
 
     def _tick_once(self) -> bool:

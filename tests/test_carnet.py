@@ -880,7 +880,7 @@ raw_file = xdir / 'DSC_0042.NEF'; raw_file.write_bytes(b'raw')
  xmlns:dc="http://purl.org/dc/elements/1.1/" xmp:Rating="1" crs:Exposure2012="+0.35">
 <dc:subject><rdf:Bag><rdf:li>ancien</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>
 <?xpacket end="w"?>""", encoding='utf-8')
-fields = xmp.Fields(caption='Orpailleurs & poussière <aube>', tags=['mine', 'or'], place='Tchibarakaten (Niger)', people=['Amadou Issa'], rating=4, event='Sahel', created='2026-12-02T09:15:00', author='Erwan Briand', rights='© Erwan Briand')
+fields = xmp.Fields(caption='Orpailleurs & poussière <aube>', tags=['mine', 'or'], place='Tchibarakaten (Niger)', people=['Amadou Issa'], rating=4, event='Sahel', created='2026-12-02T09:15:00', author='Jeanne Reporter', rights='© Jeanne Reporter')
 written = xmp.write(raw_file, fields)
 ok(written == xdir / 'DSC_0042.xmp' and raw_file.read_bytes() == b'raw', 'RAW files: an XMP sidecar, the RAW itself untouched')
 ok(xmp.read_sidecar(written) == fields, 'every field written in the sidecar')
@@ -1278,7 +1278,9 @@ qn = Note(None, 1, '2026-12-02', 'Quotes', '> « On descend le matin. »\n> _—
 ok([(q.text, q.source) for q in pt.quotes_from_notes([qn], lambda n: _load(n.body, n.body_format))] == [('On descend le matin.', 'Issa, 0:42'), ('Sans source', '')], 'pitch: quotes and who said them, from the notes')
 pdf_ = out_dir / 'pitch.pdf'
 pages_ = pt.write_pitch(pdf_, pt.Pitch('Sahel', '16 nov. 2026', 'Résumé ' * 300, None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', 'Légende'), pt.Photo(dev / 'lr' / 'Reportage-007.jpg'), pt.Photo(dev / 'missing.jpg')], [pt.Quote('Q', 'S')], 'E. B.', 'contact'))
-ok(pages_ == 4 and pdf_.read_bytes()[:5] == b'%PDF-' and b'/DCTDecode' in pdf_.read_bytes(), 'pitch: cover, photos (two lengthwise on a page, unreadable ones left out), quotes, contact; photos kept as JPEG')
+ok(pages_ == 5 and pdf_.read_bytes()[:5] == b'%PDF-' and b'/DCTDecode' in pdf_.read_bytes(), 'pitch: cover, a long text on a page of its own, photos (two lengthwise on a page, unreadable ones left out), quotes, contact; photos kept as JPEG')
+ok(pt.text_markup('## Titre\n\nUn **mot** & _autre_ ==clé==\n- un\n- deux\n1. a\n2. b\n> cité') == ['<span size="larger" weight="bold">Titre</span>', 'Un <b>mot</b> &amp; <i>autre</i> <span background="#fbe9a6">clé</span>', '•  un', '•  deux', '1.  a', '2.  b', '<i>    cité</i>'], 'pitch: rich text as Pango markup')
+ok(pt.write_pitch(out_dir / 'short.pdf', pt.Pitch('Court', '', '**Bref.**', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg')])) == 2, 'pitch: a short text stays on the cover')
 # delivered copies lose the photographer's stars and colour labels
 from carnet import xmp as _xmp
 _gx = _xmp.gexiv2()
@@ -1349,4 +1351,34 @@ sm_ = Summary(10, 1000, 7, 600, 1)
 ok(sm_.todo_files == 3 and sm_.todo_bytes == 400 and sm_.fraction == 0.6 and Summary(0, 0, 0, 0).fraction == 1.0 and Summary(1, 0, 0, 0).fraction == 0.0, 'cloud: what is here, what the server has, what is left')
 from carnet.search_index import snippet_markup
 ok(snippet_markup('…règle, \x02ignorez\x03-la & <b>') == '…règle, <b>ignorez</b>-la &amp; &lt;b&gt;', 'search: matched words in bold, the rest escaped')
+from carnet.xmp import split_place
+ok(split_place('Kalsaka, Burkina Faso') == ('Kalsaka', 'Burkina Faso') and split_place('Agadez (Niger)') == ('Agadez', 'Niger') and split_place('Sahel') == ('Sahel', ''), 'delivery: city and country of a place')
+# cloud mirror: readable on the server, and found by another computer
+mir_root = Path(plain_.uri[len('file://'):])
+mir_proj = mir_root / 'Carnet' / ('ef' * 16)
+ok((mir_proj / 'media' / 'Sons' / 'son.wav').read_bytes() == (med_ / 'son.wav').read_bytes() and (mir_proj / 'media' / 'film.mov').exists() and (mir_proj / 'project.zip').read_bytes() == b'PK zip' and not (mir_proj / 'data').exists(), 'cloud mirror: the files with their own folders and names')
+ok(b'"title"' in (mir_proj / 'manifest').read_bytes(), 'cloud mirror: a readable manifest')
+back2_ = Path(tempfile.mkdtemp())
+ok(not cl.fetch_project(plain_, None, cl.list_projects(plain_, None)[0], back2_ / 'p.zip', back2_ / 'm') and (back2_ / 'm' / 'Sons' / 'son.wav').exists(), 'cloud mirror: brought back too')
+from carnet.cloud_service import CloudService
+class _App:
+    pass
+home_ = Database(tmp / 'home' / 'carnet.db')
+home_p = home_.save_project(Project(None, 'Mirrored'))
+mirror_dir = Path(tempfile.mkdtemp()); (mirror_dir / 'Carnet' / home_p.uuid / 'media').mkdir(parents=True)
+_app = _App(); _app.db = home_
+svc_ = CloudService(_app)
+cl.save_destinations(home_, [cl.Destination('m1', 'NAS', 'sftp://nas/x', False)])
+ok(svc_.set_mirror_folder(svc_.destinations()[0], str(mirror_dir)) == 1 and home_.media_root(home_p.uuid) == str(mirror_dir / 'Carnet' / home_p.uuid / 'media'), 'cloud mirror: media found on the home computer without anything to do')
+own_ = Path(tempfile.mkdtemp()); other_p = home_.save_project(Project(None, 'Own')); home_.set_media_root(other_p.uuid, str(own_)); (mirror_dir / 'Carnet' / other_p.uuid / 'media').mkdir(parents=True)
+ok(svc_.link_mirrors() == 0 and home_.media_root(other_p.uuid) == str(own_), 'cloud mirror: a computer with its own media keeps them')
+# the PDF's title and text belong to the project: kept, synchronised, backed up
+pa_ = Database(tmp / 'pitch_a' / 'carnet.db'); pb_ = Database(tmp / 'pitch_b' / 'carnet.db')
+pp_ = pa_.save_project(Project(None, 'Sahel'))
+pa_.set_pitch(pp_.id, 'La route de l’or', '## Titre\n\nUn **texte**.')
+ok((pa_.get_project(pp_.id).pitch_title, pa_.get_project(pp_.id).summary) == ('La route de l’or', '## Titre\n\nUn **texte**.'), 'pitch: title and text saved with the project')
+pshared_ = Path(tempfile.mkdtemp()); sync.synchronize(pa_, pshared_); sync.synchronize(pb_, pshared_)
+ok(pb_.find_project_by_uuid(pp_.uuid).pitch_title == 'La route de l’or', 'pitch: synchronised')
+pz_ = tmp / 'pitch.zip'; backup.export_backup(pa_, pz_); pc_ = Database(tmp / 'pitch_c' / 'carnet.db'); backup.import_backup(pc_, pz_)
+ok(pc_.find_project_by_uuid(pp_.uuid).pitch_title == 'La route de l’or' and '**texte**' in pc_.find_project_by_uuid(pp_.uuid).summary, 'pitch: in backups')
 print('ALL OK')

@@ -69,7 +69,7 @@ class CloudPage(Adw.Bin):
             title=_('Copy on a Server'),
             description=_('So that the disk you carry is not the only copy: '
                           'the project’s data first, then the interviews, '
-                          'the chosen photos (Export tab), the other '
+                          'the chosen photos (Export settings), the other '
                           'photos, the videos.'))
         self.server_row = Adw.ComboRow(title=_('Server'))
         group.add(self.server_row)

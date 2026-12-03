@@ -9,8 +9,7 @@
 The choices are this computer's settings ('open_with_<kind>'): '' for
 the system's default application, ASK to choose each time in the
 system's chooser, or the id of an installed application (a .desktop
-file). Inside a Flatpak sandbox Carnet cannot see the applications of
-the computer: only the default and the system's chooser are offered.
+file).
 """
 
 from __future__ import annotations
@@ -42,11 +41,6 @@ KINDS = {
 def kind_title(kind: str) -> str:
     return {PHOTO: _('Photos (JPEG…)'), RAW: _('RAW Photos'),
             VIDEO: _('Videos'), AUDIO: _('Sounds')}[kind]
-
-
-def sandboxed() -> bool:
-    """Whether Carnet runs inside Flatpak (and cannot see applications)."""
-    return Path('/.flatpak-info').exists()
 
 
 def kind_of_media(media) -> str:

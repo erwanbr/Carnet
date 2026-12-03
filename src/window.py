@@ -15,7 +15,6 @@ from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from .activity import ActivityButton
 from .cloud_page import CloudPage
-from .export_page import ExportPage
 from .border import BorderDialog
 from .budget_page import BudgetPage
 from .dashboard import DashboardPage
@@ -58,8 +57,8 @@ class CarnetWindow(Adw.ApplicationWindow):
         # After the media: its map shows them.
         self.dashboard = DashboardPage(self)
         self.map = self.dashboard.map
+        self.export = self.dashboard.exports
         self.cloud = CloudPage(self)
-        self.export = ExportPage(self)
         pages = (
             (self.dashboard, 'dashboard', _('Dashboard'),
              'view-grid-symbolic'),
@@ -69,7 +68,6 @@ class CarnetWindow(Adw.ApplicationWindow):
             (self.people, 'people', _('People'), 'system-users-symbolic'),
             (self.files, 'files', _('Files'), 'folder-symbolic'),
             (self.cloud, 'cloud', _('Cloud'), 'network-server-symbolic'),
-            (self.export, 'export', _('Export'), 'document-send-symbolic'),
         )
         shortcuts = Gtk.ShortcutController(
             scope=Gtk.ShortcutScope.MANAGED)

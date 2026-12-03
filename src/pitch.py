@@ -57,7 +57,7 @@ class Pitch:
 
     title: str
     when_where: str = ''
-    summary: str = ''
+    summary: str = ''           # Markdown of Carnet's rich text
     cover: Path | None = None
     photos: list[Photo] = field(default_factory=list)
     quotes: list[Quote] = field(default_factory=list)
@@ -117,7 +117,8 @@ class _Image:
 def _layout(cr: cairo.Context, text: str, size: float, width: float,
             weight: Pango.Weight = Pango.Weight.NORMAL,
             italic: bool = False, family: str = 'Sans',
-            align: Pango.Alignment = Pango.Alignment.LEFT) -> Pango.Layout:
+            align: Pango.Alignment = Pango.Alignment.LEFT,
+            **style) -> Pango.Layout:
     layout = PangoCairo.create_layout(cr)
     font = Pango.FontDescription.from_string(f'{family} {size}')
     font.set_weight(weight)
@@ -127,7 +128,10 @@ def _layout(cr: cairo.Context, text: str, size: float, width: float,
     layout.set_width(int(width * Pango.SCALE))
     layout.set_wrap(Pango.WrapMode.WORD_CHAR)
     layout.set_alignment(align)
-    layout.set_text(text, -1)
+    if style.get('markup'):
+        layout.set_markup(text, -1)
+    else:
+        layout.set_text(text, -1)
     return layout
 
 
@@ -162,6 +166,7 @@ class _Writer:
         self.surface.set_metadata(cairo.PDFMetadata.CREATOR, 'Carnet')
         self.cr = cairo.Context(self.surface)
         self.page = 1
+        self.rest: list[str] = []       # text that did not fit the cover
 
     def next_page(self) -> None:
         self.footer()
@@ -208,13 +213,67 @@ def _cover(w: _Writer, image: _Image | None) -> None:
                weight=Pango.Weight.BOLD, family='Serif') + 8
     y += _text(cr, MARGIN, y, pitch.when_where, 11, inner, GREY) + 18
     room = HEIGHT - MARGIN - 40 - y
-    summary = pitch.summary.strip()
-    while summary and _height(cr, summary, 11, inner) > room:
-        summary = summary[:int(len(summary) * 0.9)].rsplit(' ', 1)[0] + '…'
-    _text(cr, MARGIN, y, summary, 11, inner, family='Serif')
+    paragraphs = text_markup(pitch.summary)
+    w.rest = paragraphs
+    if sum(_height(cr, m, 11, inner, family='Serif', markup=True) + 6
+           for m in paragraphs) <= room:
+        for markup in paragraphs:       # all of it fits on the cover
+            y += _text(cr, MARGIN, y, markup, 11, inner, family='Serif',
+                       markup=True) + 6
+        w.rest = []
     byline = ' · '.join(part for part in (pitch.author, pitch.contact)
                         if part)
     _text(cr, MARGIN, HEIGHT - MARGIN - 12, byline, 9, inner, GREY)
+
+
+def _long_text(w: _Writer) -> None:
+    """The text that did not fit on the cover, on pages of its own."""
+    cr = w.cr
+    inner = WIDTH - 2 * MARGIN
+    y = HEIGHT
+    for markup in w.rest:
+        height = _height(cr, markup, 11.5, inner, family='Serif',
+                         markup=True)
+        if y + height > HEIGHT - MARGIN:
+            w.next_page()
+            y = MARGIN
+        y += _text(cr, MARGIN, y, markup, 11.5, inner, family='Serif',
+                   markup=True) + 7
+
+
+def text_markup(markdown: str) -> list[str]:
+    """Pango markup of Carnet's rich text, one string per paragraph."""
+    from .richtext import (BOLD, BULLET, CHECK, HEADING, HIGHLIGHT, ITALIC,
+                           NUMBER, QUOTE, STRIKE, UNDERLINE, parse_markdown)
+    tags = ((BOLD, '<b>', '</b>'), (ITALIC, '<i>', '</i>'),
+            (UNDERLINE, '<u>', '</u>'), (STRIKE, '<s>', '</s>'),
+            (HIGHLIGHT, '<span background="#fbe9a6">', '</span>'))
+    found = []
+    number = 0
+    for block in parse_markdown(markdown.strip()) if markdown.strip() \
+            else []:
+        inline = ''
+        for text, styles in block.runs:
+            piece = GLib.markup_escape_text(text)
+            for style, opening, closing in tags:
+                if style in styles:
+                    piece = f'{opening}{piece}{closing}'
+            inline += piece
+        number = number + 1 if block.kind == NUMBER else 0
+        if not inline.strip() and block.kind not in (BULLET, NUMBER):
+            continue                    # blank lines: paragraph spacing
+        if block.kind == HEADING:
+            inline = f'<span size="larger" weight="bold">{inline}</span>'
+        elif block.kind == BULLET:
+            inline = f'•  {inline}'
+        elif block.kind == NUMBER:
+            inline = f'{number}.  {inline}'
+        elif block.kind == CHECK:
+            inline = f'{"☑" if block.checked else "☐"}  {inline}'
+        elif block.kind == QUOTE:
+            inline = f'<i>    {inline}</i>'
+        found.append(inline)
+    return found
 
 
 def _caption_height(cr, photo: Photo, width: float) -> float:
@@ -311,6 +370,7 @@ def write_pitch(target: Path, pitch: Pitch,
     try:
         writer = _Writer(partial, pitch)
         _cover(writer, cover)
+        _long_text(writer)
         _photos(writer, images)
         if pitch.quotes:
             _quotes(writer)

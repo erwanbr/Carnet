@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The Export tab: what leaves Carnet for others.
+"""Exports, a card of the dashboard: what leaves Carnet for others.
 
 - The delivery of the chosen photos, as developed in a RAW editor (see
   `delivery`): which photos, where the editor exports them, which are
@@ -13,8 +13,11 @@
 - A PDF to offer the reportage to an editor (see `pitch`).
 - The exports found elsewhere: expense report, backup, border mode.
 
-The folder of developed photos is remembered per project and computer.
-Long work runs in a thread and shows in the activity button.
+The card has one line per export; their settings (which photos, where
+the developed ones are, zip or folder, the PDF's summary and contact)
+are in a dialog. The folder of developed photos is remembered per
+project and computer. Long work runs in a thread and shows in the
+activity button.
 """
 
 from __future__ import annotations
@@ -34,8 +37,11 @@ from .dates import format_date
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
 from .pitch import Photo, Pitch, quotes_from_notes, write_pitch
+from .richeditor import FormatBar, RichTextView
+from .richtext import MARKDOWN, to_markdown
 from .richtext import load as load_blocks
-from .xmp import fields_for, strip_sorting, write as write_xmp
+from .xmp import fields_for, split_place, strip_sorting
+from .xmp import write as write_xmp
 
 JPEG = {'.jpg', '.jpeg'}
 
@@ -45,22 +51,71 @@ def _open(widget: Gtk.Widget, path: Path) -> None:
         widget.get_root(), None, None)
 
 
-class ExportPage(Adw.Bin):
-    """The last tab of a project window."""
+class ExportCard(Gtk.Box):
+    """The dashboard's card of exports, and its settings dialog."""
 
     def __init__(self, window, **kwargs):
-        super().__init__(**kwargs)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL,
+                         css_classes=['card'], overflow=Gtk.Overflow.HIDDEN,
+                         **kwargs)
         self.window = window
         self._developed: dict[str, list[Path]] = {}
         self._finding = False
-        page = Adw.PreferencesPage()
-        page.add(self._selection_group())
-        page.add(self._developed_group())
-        page.add(self._delivery_group())
-        page.add(self._pitch_group())
-        page.add(self._other_group())
-        self.set_child(page)
+        # The settings, shown in a dialog (kept between openings).
+        self.settings = Adw.PreferencesPage(title=_('Delivery'),
+                                            icon_name='document-send-'
+                                            'symbolic')
+        self.settings.add(self._selection_group())
+        self.settings.add(self._developed_group())
+        self.settings.add(self._delivery_group())
+        self._build_card()
         self.connect('map', lambda _w: self.refresh())
+
+    def _build_card(self) -> None:
+        top = Gtk.Box(spacing=6, margin_start=14, margin_end=8,
+                      margin_top=10, margin_bottom=4)
+        top.append(Gtk.Label(label=_('Actions'), xalign=0, hexpand=True,
+                             css_classes=['heading']))
+        tune = Gtk.Button(icon_name='emblem-system-symbolic',
+                          tooltip_text=_('Delivery Settings'),
+                          css_classes=['flat'])
+        tune.connect('clicked', lambda _b: self.open_settings())
+        top.append(tune)
+        self.append(top)
+        actions = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
+                              css_classes=['navigation-sidebar'],
+                              margin_bottom=6)
+        self.card_rows = {}
+        for key, icon, title, action in (
+                ('deliver', 'document-send-symbolic',
+                 _('Deliver the Photos…'), self._deliver),
+                ('pitch', 'x-office-document-symbolic',
+                 _('Offer to an Editor…'),
+                 lambda: PitchDialog(self).present(self.window)),
+                ('report', 'carnet-wallet-symbolic', _('Expense Report…'),
+                 lambda: self.window.budget._export_report()),
+                ('backup', 'document-save-symbolic',
+                 _('Backup of This Project…'), self._backup),
+                ('border', 'channel-secure-symbolic', _('Border Mode…'),
+                 lambda: self.window.activate_action('win.border'))):
+            row = Adw.ActionRow(title=title, activatable=True)
+            row.add_prefix(Gtk.Image(icon_name=icon))
+            row.connect('activated', lambda _r, a=action: a())
+            actions.append(row)
+            self.card_rows[key] = row
+        self.card_rows['pitch'].set_subtitle(_('A PDF of the reportage'))
+        self.card_rows['border'].set_subtitle(
+            _('Encrypt and hide it before a checkpoint'))
+        self.append(actions)
+
+    def open_settings(self) -> None:
+        dialog = Adw.PreferencesDialog(title=_('Delivery Settings'),
+                                       search_enabled=False)
+        dialog.add(self.settings)
+        # The page outlives the dialog: it is taken back when it closes.
+        dialog.connect('closed', lambda d: (self.flush(),
+                                            d.remove(self.settings)))
+        dialog.present(self.window)
 
     @property
     def db(self):
@@ -180,7 +235,6 @@ class ExportPage(Adw.Bin):
         self.stars_row.set_selected(int(stars) if stars.isdigit() else 3)
         self.label_row.set_selected(int(label) if label.isdigit() else 0)
         self._loading = False
-        self.contact_row.set_text(self.db.get_setting('pitch_contact'))
         self._find()
 
     def _find(self) -> None:
@@ -255,8 +309,19 @@ class ExportPage(Adw.Bin):
                     or media.caption)
                 row.add_row(child)
                 self._expanded.append((row, child))
-        self.deliver_row.set_sensitive(bool(ready))
-        self.pitch_row.set_sensitive(bool(ready))
+        for key in ('deliver', 'pitch'):
+            self.card_rows[key].set_sensitive(bool(ready))
+        folder = self._folder()
+        if not chosen:
+            text = _('No photo chosen yet (light table)')
+        elif folder is None:
+            text = ngettext('%d photo chosen · no folder of developed '
+                            'photos', '%d photos chosen · no folder of '
+                            'developed photos', len(chosen)) % len(chosen)
+        else:
+            text = _('%(ready)d of %(chosen)d developed') % {
+                'ready': len(ready), 'chosen': len(chosen)}
+        self.card_rows['deliver'].set_subtitle(text)
 
     def deliverable(self) -> list[tuple[Media, Path]]:
         return [(media, jpeg) for media, path in self.chosen()
@@ -276,11 +341,6 @@ class ExportPage(Adw.Bin):
                                      subtitle=_('To send it or put it '
                                                 'online'))
         group.add(self.zip_row)
-        self.deliver_row = Adw.ButtonRow(title=_('Deliver…'),
-                                         start_icon_name='document-send-'
-                                         'symbolic')
-        self.deliver_row.connect('activated', lambda _r: self._deliver())
-        group.add(self.deliver_row)
         return group
 
     def _deliver(self) -> None:
@@ -307,7 +367,9 @@ class ExportPage(Adw.Bin):
         people = self.window.media.people_names()
         author = self.db.get_setting('author_name')
         rights = self.db.get_setting('copyright')
-        credit = rights or author
+        agency = self.db.get_setting('agency_name')
+        credit = f'{author} / {agency}' if author and agency \
+            else (author or agency or rights)
         headers = {'file': _('File'), 'caption': _('Caption'),
                    'date': _('Date'), 'place': _('Place'),
                    'people': _('People'), 'credit': _('Credit'),
@@ -317,8 +379,14 @@ class ExportPage(Adw.Bin):
         title = self.project.title
         fields = {item.name: fields_for(item.media, title, people, author,
                                         rights) for item in items}
-        for value in fields.values():   # the photographer's own sorting
-            value.rating, value.label = 0, ''
+        for item in items:
+            value = fields[item.name]
+            value.rating, value.label = 0, ''   # the photographer's own
+            value.headline = item.media.caption.split('.')[0][:120] \
+                if item.media.caption else title
+            value.credit = credit
+            value.source = agency or author
+            value.city, value.country = split_place(item.media.place)
         stop = threading.Event()
         task = self.app.activity.add(_('Delivering %s') % title, stop.set)
 
@@ -362,27 +430,8 @@ class ExportPage(Adw.Bin):
 
     # -- pitch ------------------------------------------------------------
 
-    def _pitch_group(self) -> Adw.PreferencesGroup:
-        group = Adw.PreferencesGroup(
-            title=_('Offer to an Editor'),
-            description=_('A PDF light enough for an e-mail: the cover, '
-                          'the title, dates and places, the summary of the '
-                          'project, the developed photos with their '
-                          'captions, the quotes of the notes, and how to '
-                          'reach you.'))
-        self.contact_row = Adw.EntryRow(title=_('Your Contact Details'))
-        self.contact_row.connect('changed', lambda r: self.db.set_setting(
-            'pitch_contact', r.get_text().strip()))
-        group.add(self.contact_row)
-        self.quotes_row = Adw.SwitchRow(title=_('Quotes From the Notes'),
-                                        active=True)
-        group.add(self.quotes_row)
-        self.pitch_row = Adw.ButtonRow(title=_('Create the PDF…'),
-                                       start_icon_name='x-office-'
-                                       'document-symbolic')
-        self.pitch_row.connect('activated', lambda _r: self._pitch())
-        group.add(self.pitch_row)
-        return group
+    def flush(self) -> None:
+        """Nothing waits to be saved here any more (see PitchDialog)."""
 
     def _when_where(self) -> str:
         project = self.project
@@ -392,9 +441,12 @@ class ExportPage(Adw.Bin):
         return ' · '.join(part for part in (when, ', '.join(project.places))
                           if part)
 
-    def _pitch(self) -> None:
+    def pitch(self, title: str, quotes: bool) -> None:
+        """Ask where, then make the PDF (title and text: PitchDialog)."""
+        self._pitch_options = (title.strip() or self.project.title, quotes)
         dialog = Gtk.FileDialog(title=_('Offer to an Editor'),
-                                initial_name=f'{self.project.title}.pdf')
+                                initial_name=f'{title or self.project.title}'
+                                '.pdf'.replace('/', '-'))
         dialog.save(self.window, None, self._on_pitch_target)
 
     def _on_pitch_target(self, dialog, result) -> None:
@@ -421,13 +473,15 @@ class ExportPage(Adw.Bin):
             photo = Photo(item.source, media.caption, ' · '.join(details))
             photo.media = media
             photos.append(photo)
+        title, with_quotes = getattr(self, '_pitch_options',
+                                     (project.title, True))
         quotes = []
-        if self.quotes_row.get_active():
+        if with_quotes:
             quotes = quotes_from_notes(
                 self.db.notes(project.id),
                 lambda note: load_blocks(note.body, note.body_format))
         cover = Path(project.cover_path) if project.cover_path else None
-        pitch = Pitch(project.title, self._when_where(), project.summary,
+        pitch = Pitch(title, self._when_where(), project.summary,
                       cover if cover and cover.is_file() else None,
                       photos, quotes, author,
                       self.db.get_setting('pitch_contact'),
@@ -460,30 +514,6 @@ class ExportPage(Adw.Bin):
 
     # -- other exports ----------------------------------------------------
 
-    def _other_group(self) -> Adw.PreferencesGroup:
-        group = Adw.PreferencesGroup(title=_('Other Exports'))
-        for title, subtitle, icon, action in (
-                (_('Expense Report…'),
-                 _('The budget as a table, with the receipts'),
-                 'carnet-wallet-symbolic',
-                 lambda: self.window.budget._export_report()),
-                (_('Backup of This Project…'),
-                 _('Everything but the photos and videos, to restore it '
-                   'or give it to another Carnet'),
-                 'document-save-symbolic', self._backup),
-                (_('Border Mode…'),
-                 _('Put the project away in an encrypted file before a '
-                   'checkpoint'),
-                 'channel-secure-symbolic',
-                 lambda: self.window.activate_action('win.border'))):
-            row = Adw.ActionRow(title=title, subtitle=subtitle,
-                                activatable=True)
-            row.add_prefix(Gtk.Image(icon_name=icon))
-            row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
-            row.connect('activated', lambda _r, a=action: a())
-            group.add(row)
-        return group
-
     def _backup(self) -> None:
         dialog = Gtk.FileDialog(
             title=_('Backup of This Project'),
@@ -502,3 +532,108 @@ class ExportPage(Adw.Bin):
             self.window.toast(_('The backup failed: %s') % error)
             return
         self.window.toast(_('Project saved'))
+
+
+class PitchDialog(Adw.Dialog):
+    """Offer to an Editor: the title and text of the PDF, then make it.
+
+    The title and text belong to the project (synchronised, backed up),
+    and are saved as they are typed: they are found again whatever
+    happens. The contact details and the quotes switch are settings of
+    this computer.
+    """
+
+    def __init__(self, card: ExportCard):
+        super().__init__(title=_('Offer to an Editor'), content_width=640,
+                         content_height=720)
+        self.card = card
+        db, project = card.db, card.project
+        page = Adw.PreferencesPage()
+        intro = Adw.PreferencesGroup(description=_(
+            'A PDF light enough for an e-mail: a cover with the title, the '
+            'dates and places and the text below, the developed photos '
+            'with their captions, the quotes of the notes, and how to '
+            'reach you.'))
+        page.add(intro)
+        head = Adw.PreferencesGroup()
+        self.title_row = Adw.EntryRow(title=_('Title'))
+        self.title_row.set_text(project.pitch_title or project.title)
+        self._pending = 0
+        self.title_row.connect('changed', lambda _r: self._later())
+        head.add(self.title_row)
+        page.add(head)
+        text = Adw.PreferencesGroup(title=_('Text'))
+        self.view = RichTextView(top_margin=10, bottom_margin=10,
+                                 left_margin=12, right_margin=12,
+                                 vexpand=True)
+        self.view.set_blocks(load_blocks(project.summary, MARKDOWN))
+        self.view.connect('edited', lambda _v: self._later())
+        bar = FormatBar(self.view, margin_bottom=6)
+        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                        css_classes=['card'], overflow=Gtk.Overflow.HIDDEN)
+        frame.append(Gtk.ScrolledWindow(
+            child=self.view, min_content_height=260,
+            hscrollbar_policy=Gtk.PolicyType.NEVER))
+        text.add(bar)
+        text.add(frame)
+        page.add(text)
+        more = Adw.PreferencesGroup()
+        self.contact_row = Adw.EntryRow(title=_('Your Contact Details'))
+        self.contact_row.set_text(db.get_setting('pitch_contact'))
+        more.add(self.contact_row)
+        self.quotes_row = Adw.SwitchRow(
+            title=_('Quotes From the Notes'),
+            active=db.get_setting(f'pitch_quotes:{project.uuid}',
+                                  '1') == '1')
+        more.add(self.quotes_row)
+        count = len({m.uuid for m, _p in card.deliverable()})
+        more.add(Adw.ActionRow(
+            title=_('Photos'), css_classes=['property'],
+            subtitle=ngettext('%d developed photo', '%d developed photos',
+                              count) % count))
+        page.add(more)
+        create = Gtk.Button(label=_('Create the PDF…'),
+                            halign=Gtk.Align.CENTER, margin_top=6,
+                            margin_bottom=18,
+                            css_classes=['suggested-action', 'pill'])
+        create.connect('clicked', lambda _b: self._create())
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(page)
+        box.append(create)
+        view = Adw.ToolbarView(content=box)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_child(view)
+        self.connect('closed', lambda _d: self._save())
+
+    def _later(self) -> None:
+        """Save a moment after typing stops."""
+        if self._pending:
+            GLib.source_remove(self._pending)
+        self._pending = GLib.timeout_add(800, self._save_now)
+
+    def _save_now(self) -> bool:
+        self._pending = 0
+        self._save()
+        return GLib.SOURCE_REMOVE
+
+    def _save(self) -> None:
+        if self._pending:
+            GLib.source_remove(self._pending)
+            self._pending = 0
+        db, project = self.card.db, self.card.project
+        db.set_setting('pitch_contact', self.contact_row.get_text().strip())
+        db.set_setting(f'pitch_quotes:{project.uuid}',
+                       '1' if self.quotes_row.get_active() else '0')
+        title = self.title_row.get_text().strip()
+        title = '' if title == project.title else title
+        text = to_markdown(self.view.get_blocks()).strip()
+        if (title, text) != (project.pitch_title, project.summary):
+            db.set_pitch(project.id, title, text)
+            project.pitch_title, project.summary = title, text
+
+    def _create(self) -> None:
+        self._save()
+        title = self.title_row.get_text()
+        quotes = self.quotes_row.get_active()
+        self.close()
+        self.card.pitch(title, quotes)

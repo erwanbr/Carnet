@@ -354,6 +354,10 @@ MIGRATIONS = [
     """
     ALTER TABLE transcripts ADD COLUMN translation TEXT NOT NULL DEFAULT '';
     """,
+    # The title of the PDF offered to editors (its text: the summary).
+    """
+    ALTER TABLE projects ADD COLUMN pitch_title TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 
@@ -441,6 +445,7 @@ class Project:
     audio_template: str = ''
     meta_updated_at: str = ''       # the project's own fields changed
     currency: str = ''              # budget reference ('' for the default)
+    pitch_title: str = ''           # of the PDF for editors ('' = title)
     # code -> {'rate': reference units for 1 unit, 'date', 'source'}
     exchange_rates: dict = field(default_factory=dict)
 
@@ -562,7 +567,7 @@ class StoredFile:
     """A document kept by Carnet, copied into its data folder.
 
     `stored_name` is relative to `Database.files_dir`, so the data folder
-    can move (for instance between a Flatpak and a native install).
+    can move (to another disk, another computer).
     """
 
     id: int | None
@@ -806,7 +811,8 @@ class Database:
             audio_template=row['audio_template'],
             meta_updated_at=row['meta_updated_at'],
             currency=row['currency'],
-            exchange_rates=_json_dict(row['exchange_rates']))
+            exchange_rates=_json_dict(row['exchange_rates']),
+            pitch_title=row['pitch_title'])
 
     def _link_names(self, project_id: int, names: Iterable[str],
                     table: str, link_table: str, link_column: str) -> None:
@@ -842,7 +848,8 @@ class Database:
                   project.photo_template, project.video_template,
                   project.audio_template, project.meta_updated_at,
                   project.currency, json.dumps(project.exchange_rates,
-                                               sort_keys=True))
+                                               sort_keys=True),
+                  project.pitch_title)
         with self.conn:
             if project.id is None:
                 cursor = self.conn.execute(
@@ -850,8 +857,9 @@ class Database:
                     'summary, root_dir, naming_template, cover_path, uuid, '
                     'updated_at, photo_template, video_template, '
                     'audio_template, meta_updated_at, currency, '
-                    'exchange_rates) VALUES '
-                    '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', values)
+                    'exchange_rates, pitch_title) VALUES '
+                    '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    values)
                 project.id = cursor.lastrowid
             else:
                 self.conn.execute(
@@ -860,8 +868,8 @@ class Database:
                     'naming_template = ?, cover_path = ?, uuid = ?, '
                     'updated_at = ?, photo_template = ?, '
                     'video_template = ?, audio_template = ?, '
-                    'meta_updated_at = ?, currency = ?, exchange_rates = ? '
-                    'WHERE id = ?', values + (project.id,))
+                    'meta_updated_at = ?, currency = ?, exchange_rates = ?, '
+                    'pitch_title = ? WHERE id = ?', values + (project.id,))
             self._link_names(project.id, project.places, 'places',
                              'project_places', 'place_id')
             self._link_names(project.id, project.tags, 'tags',
@@ -876,6 +884,15 @@ class Database:
                         '(project_id, person_id, role) VALUES (?, ?, ?)',
                         (project.id, person_id, role))
         return project
+
+    def set_pitch(self, project_id: int, title: str, text: str) -> None:
+        """The title and text of the PDF offered to editors (the text is
+        the project's summary)."""
+        with self.conn:
+            self.conn.execute(
+                'UPDATE projects SET pitch_title = ?, summary = ? '
+                'WHERE id = ?', (title, text, project_id))
+            self._touch(project_id, meta=True)
 
     def set_summary(self, project_id: int, summary: str) -> None:
         with self.conn:

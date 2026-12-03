@@ -1,0 +1,46 @@
+#!/bin/sh
+# run
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Runs Carnet from the source tree with the system's Python, without
+# installing it: ./run (or ./run list, ./run sync… for the command line).
+# What an installation would make (resources, translations, settings
+# schema) is built into .run/ at each start; it takes a second.
+#
+# Debian packages it needs:
+#   python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-shumate-1.0
+#   gir1.2-secret-1 gir1.2-gexiv2-0.16 gir1.2-gst-plugins-base-1.0
+#   python3-cryptography python3-cairo gir1.2-pango-1.0 iso-codes
+#   libglib2.0-bin gettext
+# and, for some features: gir1.2-ecal-2.0 gir1.2-edataserver-1.2
+#   gir1.2-ical-3.0 (GNOME's calendar), whisper.cpp-tools
+#   (transcription), llama.cpp-tools (translation), ffmpeg, exiftool.
+
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+build="$here/.run"
+app_id=io.github.erwanbr.Carnet
+
+mkdir -p "$build/schemas"
+ln -sfn "$here/src" "$build/carnet"
+glib-compile-resources --sourcedir="$here/src" \
+    --target="$build/carnet.gresource" "$here/src/carnet.gresource.xml"
+for po in "$here"/po/*.po; do
+    lang=$(basename "$po" .po)
+    mkdir -p "$build/locale/$lang/LC_MESSAGES"
+    msgfmt -o "$build/locale/$lang/LC_MESSAGES/carnet.mo" "$po"
+done
+cp "$here/data/$app_id.gschema.xml" "$build/schemas/"
+glib-compile-schemas "$build/schemas"
+version=$(sed -n "s/^ *version: '\([^']*\)'.*/\1/p" "$here/meson.build" \
+          | head -n 1)
+sed -e "s|@PYTHON@|/usr/bin/env python3|" -e "s|@VERSION@|$version|" \
+    -e "s|@pkgdatadir@|$build|" -e "s|@localedir@|$build/locale|" \
+    "$here/src/carnet.in" > "$build/carnet-launcher"
+
+export GSETTINGS_SCHEMA_DIR="$build/schemas${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}"
+export XDG_DATA_DIRS="$here/data${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+exec python3 "$build/carnet-launcher" "$@"

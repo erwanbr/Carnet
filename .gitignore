@@ -226,3 +226,6 @@ __marimo__/
 
 # Notes for the coding assistant, kept on this computer only
 CLAUDE.md
+
+# Built by ./run
+.run/

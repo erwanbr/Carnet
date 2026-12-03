@@ -15,6 +15,7 @@ from gettext import ngettext
 
 from gi.repository import Adw, GLib, Gtk
 
+from .export_page import ExportCard
 from .map_page import MapPage
 from .calendar_view import MonthCalendar
 from .covers import CoverArt
@@ -56,10 +57,9 @@ class DashboardPage(Gtk.ScrolledWindow):
                        width_request=320)
         side.append(self.info)
         side.append(calendar_card)
-        # Located media, pins and GPS tracks (the whole map: a button).
-        self.map = MapPage(window, compact=True, css_classes=['card'],
-                           overflow=Gtk.Overflow.HIDDEN)
-        side.append(self.map)
+        # Deliveries, the PDF for an editor, the other exports.
+        self.exports = ExportCard(window)
+        side.append(self.exports)
 
         self.day_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                                  spacing=12, css_classes=['card',
@@ -70,7 +70,10 @@ class DashboardPage(Gtk.ScrolledWindow):
                               spacing=12)
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24,
                        hexpand=True)
-        for widget in (self.day_panel, self.todo, self.coming):
+        # Located media, pins and GPS tracks (the whole map: a button).
+        self.map = MapPage(window, compact=True, css_classes=['card'],
+                           overflow=Gtk.Overflow.HIDDEN)
+        for widget in (self.day_panel, self.todo, self.coming, self.map):
             main.append(widget)
 
         self.columns = Gtk.Box(spacing=24, margin_top=24, margin_bottom=24,
@@ -153,27 +156,19 @@ class DashboardPage(Gtk.ScrolledWindow):
                 wrap.append(chip)
             body.append(wrap)
 
-        self.summary = Gtk.Entry(
-            text=project.summary,
-            placeholder_text=_('What is this project about?'))
-        self.summary.connect('changed', self._on_summary_changed)
-        # Leaving it, its start shows again and nothing stays selected.
-        leave = Gtk.EventControllerFocus()
-        leave.connect('leave', lambda _c: (
-            self.summary.select_region(0, 0),
-            self.summary.set_position(0)))
-        self.summary.add_controller(leave)
-        self.summary.set_position(0)
-        body.append(self.summary)
-
-        people = self.db.project_people(project.id)
-        if people:
-            body.append(heading(_('People'), margin_top=4))
-            for person in people:
-                text = person['name']
-                if person['role']:
-                    text = f'{text} · {person["role"]}'
-                body.append(Gtk.Label(label=text, xalign=0, wrap=True))
+        # How many people, not who: a project may have dozens.
+        count = len(self.db.project_people(project.id))
+        if count:
+            people = Gtk.Button(
+                css_classes=['flat'], halign=Gtk.Align.START,
+                tooltip_text=_('People'),
+                child=Adw.ButtonContent(
+                    icon_name='system-users-symbolic',
+                    label=ngettext('%d person', '%d people', count)
+                    % count))
+            people.connect('clicked', lambda _b: self.window.stack.
+                           set_visible_child_name('people'))
+            body.append(people)
 
         edit = Gtk.Button(label=_('Edit Project…'), halign=Gtk.Align.START,
                           action_name='win.edit-project',
@@ -181,25 +176,9 @@ class DashboardPage(Gtk.ScrolledWindow):
         body.append(edit)
         self.info.append(body)
 
-    def _on_summary_changed(self, _entry) -> None:
-        if self._save_source:
-            GLib.source_remove(self._save_source)
-        self._save_source = GLib.timeout_add(SAVE_DELAY_MS,
-                                             self._save_summary)
-
-    def _save_summary(self) -> bool:
-        self._save_source = 0
-        summary = self.summary.get_text()
-        if summary != self.project.summary:
-            self.db.set_summary(self.project.id, summary)
-            self.project.summary = summary
-        return GLib.SOURCE_REMOVE
-
     def flush(self) -> None:
-        """Save the summary now if it is waiting to be saved."""
-        if self._save_source:
-            GLib.source_remove(self._save_source)
-            self._save_summary()
+        """Save what waits to be saved (the export settings' summary)."""
+        self.exports.flush()
 
     # -- agenda -----------------------------------------------------------
 

@@ -24,6 +24,11 @@ On the server, under the chosen folder:
     Carnet/<project uuid>/manifest      what was sent (encrypted JSON)
     Carnet/<project uuid>/data/<name>   the project's backup, media, XMP
 
+Without encryption the server is a mirror, readable by people and by
+another Carnet: Carnet/<project uuid>/project.zip and media/<the media's
+own folders and names>. Another computer told where that folder is
+(a NAS, or the very computer receiving it) finds the media there.
+
 The manifest is read before sending, so that two computers sending to
 the same server share it. This module does not import GTK.
 """
@@ -534,9 +539,21 @@ class Manifest:
 
 
 def remote_name(item_relative: str, keys: Keys | None) -> str:
+    """Encrypted: a keyed digest under data/. Mirror: the file's own path
+    in the project (media/Photos/…, project.zip)."""
     if keys is None:
-        return item_relative.replace('/', '__') if item_relative else 'x'
-    return keys.name(item_relative)
+        parts = [p for p in item_relative.split('/') if p not in ('', '.',
+                                                                  '..')]
+        return '/'.join(parts) or 'x'
+    return 'data/' + keys.name(item_relative)
+
+
+def remote_file(folder: Gio.File, name: str) -> Gio.File:
+    """The file of a manifest entry ('data/…' or a mirror's path), under
+    the project's folder (older manifests: bare names under data/)."""
+    if '/' not in name and len(name) == 40:
+        name = 'data/' + name
+    return folder.resolve_relative_path(name)
 
 
 def read_manifest(folder: Gio.File, project: str,
@@ -576,8 +593,7 @@ def send_project(destination: Destination, keys: Keys | None,
     root = destination.root
     mount(root)
     folder = root.get_child(manifest_info.project)
-    data = folder.get_child('data')
-    _make_dirs(data, None)
+    _make_dirs(folder.get_child('data') if keys else folder, None)
     manifest = read_manifest(folder, manifest_info.project, keys)
     manifest.title = manifest_info.title
     manifest.updated_at = manifest_info.updated_at
@@ -595,8 +611,10 @@ def send_project(destination: Destination, keys: Keys | None,
         if cancel is not None and cancel.is_set():
             break
         name = remote_name(item.relative, keys)
+        target = remote_file(folder, name)
         try:
-            size = send_file(item.path, data.get_child(name), keys, cancel,
+            _make_dirs(target.get_parent(), None)
+            size = send_file(item.path, target, keys, cancel,
                              lambda n, k=item.key: progress(k, n), throttle)
         except (Cancelled, NeedsLogin):
             break
@@ -657,7 +675,7 @@ def fetch_project(destination: Destination, keys: Keys | None,
     """Bring back a project's backup (to `backup_target`) and its media
     (under `media_root`, if given; existing files are kept). Returns what
     could not be brought back."""
-    data = destination.root.get_child(manifest.project).get_child('data')
+    folder = destination.root.get_child(manifest.project)
     failed = []
     entries = sorted(manifest.files.items(),
                      key=lambda pair: PRIORITY.get(pair[1].get('kind'), 9))
@@ -673,7 +691,7 @@ def fetch_project(destination: Destination, keys: Keys | None,
             if target.exists():
                 continue
         try:
-            fetch_file(data.get_child(entry['remote']), target, keys,
+            fetch_file(remote_file(folder, entry['remote']), target, keys,
                        cancel, progress)
         except Cancelled:
             raise

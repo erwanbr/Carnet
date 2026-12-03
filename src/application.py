@@ -247,6 +247,8 @@ class CarnetApplication(Adw.Application):
 
     def on_synced(self, report) -> None:
         """Other machines changed things: show them."""
+        if self.cloud is not None:
+            self.cloud.link_mirrors()   # new projects: their media here
         for window in list(self.get_windows()):
             if isinstance(window, CarnetWindow):
                 window.synced(report)

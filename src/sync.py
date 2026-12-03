@@ -115,21 +115,16 @@ def device_id(db: Database) -> str:
 
 def host_name() -> str:
     """The computer's name: its "pretty" name if it has one, else its host
-    name (read from the host when Carnet runs in a Flatpak sandbox)."""
-    for root in ('/run/host', ''):
-        try:
-            text = Path(f'{root}/etc/machine-info').read_text()
-        except OSError:
-            text = ''
-        for line in text.splitlines():
-            key, _sep, value = line.partition('=')
-            if key.strip() == 'PRETTY_HOSTNAME' and value.strip(' "\''):
-                return value.strip(' "\'')
+    name."""
     try:
-        name = Path('/run/host/etc/hostname').read_text().strip()
+        text = Path('/etc/machine-info').read_text()
     except OSError:
-        name = ''
-    return name or socket.gethostname()
+        text = ''
+    for line in text.splitlines():
+        key, _sep, value = line.partition('=')
+        if key.strip() == 'PRETTY_HOSTNAME' and value.strip(' "\''):
+            return value.strip(' "\'')
+    return socket.gethostname()
 
 
 def device_name(db: Database) -> str:
@@ -232,6 +227,7 @@ def build_state(db: Database) -> tuple[dict, list, list]:
             'audio_template': project.audio_template,
             'currency': project.currency,
             'exchange_rates': project.exchange_rates,
+            'pitch_title': project.pitch_title,
             'places': project.places, 'tags': project.tags,
             'people': [{'person': link['person_uuid'], 'role': link['role']}
                        for link in db.person_links(project.id)],
@@ -498,6 +494,7 @@ class _Merger:
             'uuid': project.uuid, 'title': project.title,
             'start_date': project.start_date, 'end_date': project.end_date,
             'summary': project.summary,
+            'pitch_title': project.pitch_title,
             'meta_updated_at': project.meta_updated_at}
 
     def _save_project(self, local: Project | None, data: dict, title: str,
@@ -521,7 +518,8 @@ class _Merger:
             audio_template=_text(data.get('audio_template')),
             meta_updated_at=meta,
             currency=_currency(data.get('currency')),
-            exchange_rates=_rates(data.get('exchange_rates')))
+            exchange_rates=_rates(data.get('exchange_rates')),
+            pitch_title=_text(data.get('pitch_title')))
         cover = _text(data.get('cover'))
         old_cover = project.cover_path
         if cover and len(cover) <= 6 and cover[1:].isalnum():

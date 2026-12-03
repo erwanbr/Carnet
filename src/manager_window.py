@@ -15,6 +15,7 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
+from .richtext import MARKDOWN, to_plain
 from .activity import ActivityButton
 from .backup import BackupError, export_backup, import_backup
 from .border import choose_vault
@@ -320,8 +321,9 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         if side.get_first_child() is not None:
             title_line.append(side)
         body.append(title_line)
-        if project.summary.strip():
-            body.append(self._label(project.summary.strip(),
+        summary = to_plain(project.summary, MARKDOWN).strip()
+        if summary:
+            body.append(self._label(summary,
                                     ['caption', 'dim-label'], lines=2))
         if project.places:
             places = self._places_box(project)
@@ -361,7 +363,8 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         text.append(title_line)
         period = format_period(project.start_date, project.end_date)
         subtitle = ' · '.join(
-            t for t in (period, project.summary.strip()) if t)
+            t for t in (period, to_plain(project.summary,
+                                         MARKDOWN).strip()) if t)
         if subtitle:
             text.append(Gtk.Label(
                 label=subtitle, xalign=0, ellipsize=Pango.EllipsizeMode.END,

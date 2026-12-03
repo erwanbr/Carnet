@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import threading
 from gettext import gettext as _
+from gettext import ngettext
+from pathlib import Path
 from uuid import uuid4
 
 from gi.repository import Adw, Gio, GLib, Gtk
@@ -110,7 +112,11 @@ class ServerDialog(Adw.Dialog):
                           'nothing but sizes. Without the passphrase '
                           'nobody, you included, can read the copies: '
                           'write it down somewhere safe.'))
-        self.encrypt_row = Adw.SwitchRow(title=_('Encrypt'), active=True)
+        self.encrypt_row = Adw.SwitchRow(
+            title=_('Encrypt'), active=True,
+            subtitle=_('Off: a readable mirror, same folders and names, '
+                       'where another computer of yours finds the media. '
+                       'Only on a server of yours.'))
         self.pass_row = Adw.PasswordEntryRow(title=_('Passphrase'))
         self.again_row = Adw.PasswordEntryRow(title=_('Passphrase Again'))
         for row in (self.encrypt_row, self.pass_row, self.again_row):
@@ -266,6 +272,20 @@ class CloudPrefs:
                 else 'channel-insecure-symbolic',
                 tooltip_text=_('Encrypted') if destination.encrypt
                 else _('Not encrypted')))
+            if not destination.encrypt:
+                here = self.app.cloud.mirror_folder(destination)
+                row.set_subtitle(destination.uri + '\n' + (
+                    _('On this computer: %s') % here if here else
+                    _('Mirror: tell where it is on this computer to find '
+                      'its media here')))
+                local = Gtk.Button(icon_name='folder-open-symbolic',
+                                   tooltip_text=_('Where This Mirror Is on '
+                                                  'This Computer'),
+                                   valign=Gtk.Align.CENTER,
+                                   css_classes=['flat'])
+                local.connect('clicked', lambda _b, d=destination:
+                              self._choose_local(d))
+                row.add_suffix(local)
             if destination.encrypt and not lookup_passphrase(destination):
                 key = Gtk.Button(label=_('Passphrase…'),
                                  valign=Gtk.Align.CENTER)
@@ -282,6 +302,28 @@ class CloudPrefs:
             row.add_suffix(remove)
             self.servers.add(row)
             self._rows.append(row)
+
+    def _choose_local(self, destination: Destination) -> None:
+        """The folder that holds the mirror on this computer (the one the
+        server writes to, or a share of it): Carnet/ is inside."""
+        dialog = Gtk.FileDialog(title=_('Folder of the Mirror'))
+
+        def chosen(source, result) -> None:
+            try:
+                folder = Path(source.select_folder_finish(result).get_path())
+            except GLib.Error:
+                return
+            if folder.name == cloud.ROOT:
+                folder = folder.parent
+            linked = self.app.cloud.set_mirror_folder(destination,
+                                                      str(folder))
+            self._show_servers()
+            self.dialog.add_toast(Adw.Toast(title=ngettext(
+                'The media of %d project are found there',
+                'The media of %d projects are found there', linked)
+                % linked if linked else _('Mirror folder set')))
+
+        dialog.select_folder(self.dialog.get_root(), None, chosen)
 
     def _added(self, destination: Destination) -> None:
         destinations = [d for d in self.app.cloud.destinations()

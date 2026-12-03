@@ -101,6 +101,7 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
             'audio_template': project.audio_template,
             'currency': project.currency,
             'exchange_rates': project.exchange_rates,
+            'pitch_title': project.pitch_title,
             'cover': cover,
             'updated_at': project.updated_at,
             'places': project.places,
@@ -202,7 +203,7 @@ def export_backup(db: Database, dest: str | Path,
     """Write the backup archive to `dest` and return the project count.
 
     The file is written in place, without a temporary sibling: a path
-    obtained through a sandbox file portal only grants that one file.
+    obtained through a file chooser portal only grants that one file.
     """
     data, files = build_backup(db, project_ids)
     payload = json.dumps(data, ensure_ascii=False, indent=2)
@@ -359,7 +360,8 @@ def _import_project(db: Database, archive: zipfile.ZipFile, entry: dict,
         video_template=_text(entry.get('video_template')),
         audio_template=_text(entry.get('audio_template')),
         currency=_text(entry.get('currency')).upper()[:3],
-        exchange_rates=_rates(entry.get('exchange_rates')))
+        exchange_rates=_rates(entry.get('exchange_rates')),
+        pitch_title=_text(entry.get('pitch_title')))
 
     links = []
     for link in entry.get('people', []):

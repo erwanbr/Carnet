@@ -24,8 +24,8 @@
         </child>
         <child>
           <object class="AdwShortcutsItem">
-            <property name="title" translatable="yes" context="shortcut window">Dashboard, Media, Budget, Notes, People, Files, Cloud, Export</property>
-            <property name="accelerator">&lt;Alt&gt;1...&lt;Alt&gt;8</property>
+            <property name="title" translatable="yes" context="shortcut window">Dashboard, Media, Budget, Notes, People, Files, Cloud</property>
+            <property name="accelerator">&lt;Alt&gt;1...&lt;Alt&gt;7</property>
           </object>
         </child>
         <child>

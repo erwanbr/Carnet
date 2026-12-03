@@ -7,7 +7,7 @@
 """Reading, downscaling and saving images (covers and thumbnails).
 
 GdkPixbuf decodes through glycin, which runs its decoders in a sandbox
-that may be unavailable (as under `flatpak build`): GTK, which reads JPEG,
+that may be unavailable (in some containers): GTK, which reads JPEG,
 PNG and TIFF on its own, takes over when it fails. These functions may be
 called from worker threads.
 """
