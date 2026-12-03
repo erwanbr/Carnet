@@ -601,6 +601,17 @@ def effective_template(db, project, kind: str) -> str:
     return project.template(kind) or template_default(db, kind)
 
 
+def author_name(db) -> str:
+    """Who signs the photos: the Preferences' Author, else the full name
+    of this computer's user (if it was given)."""
+    name = db.get_setting('author_name').strip()
+    if name:
+        return name
+    from gi.repository import GLib
+    real = GLib.get_real_name() or ''
+    return '' if real in ('', 'Unknown') else real
+
+
 def base_directory(db) -> str:
     """Where new projects get their media folder: the Preferences' Base
     Directory, else Carnet in the computer's Pictures folder."""

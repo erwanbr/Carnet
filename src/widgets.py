@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
 
-from gi.repository import Adw, GLib, GObject, Graphene, Gsk, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Graphene, Gsk, Gtk
 
 from .dates import format_date
 from .db import FINISHED, IN_PROGRESS, UPCOMING
@@ -409,3 +409,22 @@ class SplitColumns(Gtk.Widget):
         self.first.allocate(first, height, -1, None)
         self.second.allocate(second, height, -1, Gsk.Transform.new(
         ).translate(Graphene.Point().init(first + self.spacing, 0)))
+
+
+def sectioned_model(parts: list[list[str]]) -> Gtk.FlattenListModel:
+    """Strings in parts, for a menu (Adw.ComboRow) that separates them
+    (see `section_separators`): a flattened list knows its sections."""
+    lists = Gio.ListStore(item_type=Gio.ListModel)
+    for part in parts:
+        lists.append(Gtk.StringList.new(part))
+    return Gtk.FlattenListModel(model=lists)
+
+
+def section_separators() -> Gtk.SignalListItemFactory:
+    """A line before each part of a menu but the first."""
+    factory = Gtk.SignalListItemFactory()
+    factory.connect('setup', lambda _f, header: header.set_child(
+        Gtk.Separator()))
+    factory.connect('bind', lambda _f, header: header.get_child().set_visible(
+        header.get_start() > 0))
+    return factory

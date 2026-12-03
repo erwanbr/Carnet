@@ -4,13 +4,19 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Preferences › Cloud: the servers projects are sent to.
+"""Preferences › Cloud: servers, and synchronising the computers.
+
+Two kinds of servers, chosen by what they are rather than how they
+work: one of the reporter's computers or NAS (a mirror, readable, which
+also carries the synchronisation and brings the media home), or a
+server of someone else (a hosting service: everything encrypted).
 
 Adding a server connects to it once, interactively (GNOME asks for the
 password, offers to remember it, shows an unknown server's identity):
 afterwards Carnet connects alone. The passphrase of an encrypted server
 is kept in GNOME's keyring; given on a second computer, it is checked
-against what the first one sent.
+against what the first one sent. A mirror that is a folder of this
+computer is known to be here: its media are used as they are.
 """
 
 from __future__ import annotations
@@ -23,11 +29,17 @@ from uuid import uuid4
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from . import cloud
-from .cloud import MINIMUM_PASSPHRASE, PROTOCOLS, CloudError, Destination
+from . import cloud, cloud_sync
+from .cloud import MINIMUM_PASSPHRASE, CloudError, Destination
 from .cloud_service import (LIMITS, forget_passphrase, lookup_passphrase,
                             store_passphrase)
+from .sync import device_id, device_name, host_name, list_devices
 from .widgets import confirm
+
+
+def N_(message: str) -> str:  # noqa: N802
+    """Marks a string to translate where it is shown."""
+    return message
 
 
 def limit_label(limit: int) -> str:
@@ -77,99 +89,172 @@ def connect(parent: Gtk.Widget, destination: Destination,
                                     None, mounted)
 
 
+# Where a server is, as people say it (a scheme of GIO, or a folder).
+PLACES = (
+    ('file', N_('A Folder of This Computer')),
+    ('sftp', N_('Another Computer (SSH)')),
+    ('davs', N_('Nextcloud, WebDAV')),
+    ('smb', N_('A Windows Share, a NAS (Samba)')),
+    ('ftp', N_('FTP')),
+    ('', N_('Another Address')),
+)
+
+
+def when_text(stamp: str) -> str:
+    """'3 Dec 2026, 14:48' of an ISO UTC time ('' if none)."""
+    from datetime import datetime
+    try:
+        moment = datetime.fromisoformat(stamp.replace('Z', '+00:00'))
+    except ValueError:
+        return ''
+    return moment.astimezone().strftime('%x %H:%M')
+
+
 class ServerDialog(Adw.Dialog):
-    """Add a server (or give the passphrase of one on this computer)."""
+    """Add a server: what it is (mine, or someone else's), where it is,
+    and for someone else's, the passphrase. With a destination, only its
+    passphrase (on a second computer)."""
 
     def __init__(self, app, on_added, destination: Destination | None = None):
-        super().__init__(title=_('Server') if destination
-                         else _('Add a Server'), content_width=460)
+        super().__init__(title=_('Passphrase') if destination
+                         else _('Add a Server'), content_width=480)
         self.app = app
         self.on_added = on_added
         self.existing = destination
+        self.folder = ''
         page = Adw.PreferencesPage()
-        group = Adw.PreferencesGroup()
+
+        kind = Adw.PreferencesGroup(title=_('What Is It?'))
+        self.mine = Gtk.CheckButton(active=True)
+        self.theirs = Gtk.CheckButton(group=self.mine)
+        for check, title, subtitle in (
+                (self.mine, _('One of My Computers, or My NAS'),
+                 _('A mirror: your media as they are, found by Carnet on '
+                   'your other computer; it also synchronises them')),
+                (self.theirs, _('A Server of Someone Else'),
+                 _('A hosting service: everything is encrypted, it can '
+                   'read nothing'))):
+            row = Adw.ActionRow(title=title, subtitle=subtitle,
+                                activatable_widget=check)
+            row.add_prefix(check)
+            kind.add(row)
+        self.theirs.connect('toggled', lambda *_a: self._on_kind())
+        self.mine.connect('toggled', lambda *_a: self._check())
+        page.add(kind)
+
+        where = Adw.PreferencesGroup(title=_('Where Is It?'))
         self.name_row = Adw.EntryRow(title=_('Name'))
-        self.protocol_row = Adw.ComboRow(
-            title=_('Protocol'), model=Gtk.StringList.new(
-                [label for _s, label in PROTOCOLS]))
-        self.host_row = Adw.EntryRow(title=_('Server'))
-        self.port_row = Adw.SpinRow.new_with_range(0, 65535, 1)
-        self.port_row.set_title(_('Port'))
-        self.port_row.set_subtitle(_('0: the usual one'))
+        self.place_row = Adw.ComboRow(
+            title=_('It Is'), model=Gtk.StringList.new(
+                [_(label) for _s, label in PLACES]))
+        self.place_row.set_selected(1)
+        self.folder_row = Adw.ActionRow(title=_('Folder'), activatable=True)
+        self.folder_row.add_suffix(Gtk.Image(
+            icon_name='folder-open-symbolic'))
+        self.folder_row.connect('activated', lambda _r: self._choose())
+        self.host_row = Adw.EntryRow(title=_('Address of the Computer'))
         self.user_row = Adw.EntryRow(title=_('User'))
-        self.folder_row = Adw.EntryRow(title=_('Folder on the Server'))
-        self.uri_row = Adw.EntryRow(
-            title=_('Or an Address (sftp://…, davs://…, file://…)'))
-        for row in (self.name_row, self.protocol_row, self.host_row,
-                    self.port_row, self.user_row, self.folder_row,
+        self.path_row = Adw.EntryRow(title=_('Folder There'))
+        self.uri_row = Adw.EntryRow(title=_('Address (sftp://…)'))
+        for row in (self.name_row, self.place_row, self.folder_row,
+                    self.host_row, self.user_row, self.path_row,
                     self.uri_row):
-            group.add(row)
-        page.add(group)
+            where.add(row)
+        page.add(where)
+        self.where = where
+
         secret = Adw.PreferencesGroup(
-            title=_('Encryption'),
-            description=_('Everything is encrypted before it leaves this '
-                          'computer, names included: the server learns '
-                          'nothing but sizes. Without the passphrase '
-                          'nobody, you included, can read the copies: '
-                          'write it down somewhere safe.'))
-        self.encrypt_row = Adw.SwitchRow(
-            title=_('Encrypt'), active=True,
-            subtitle=_('Off: a readable mirror, same folders and names, '
-                       'where another computer of yours finds the media. '
-                       'Only on a server of yours.'))
+            title=_('Passphrase'),
+            description=_('Without it nobody, you included, can read the '
+                          'copies: write it down somewhere safe.'))
         self.pass_row = Adw.PasswordEntryRow(title=_('Passphrase'))
         self.again_row = Adw.PasswordEntryRow(title=_('Passphrase Again'))
-        for row in (self.encrypt_row, self.pass_row, self.again_row):
-            secret.add(row)
-        self.encrypt_row.connect('notify::active', lambda *_a: self._check())
+        secret.add(self.pass_row)
+        secret.add(self.again_row)
         page.add(secret)
-        self.status = Gtk.Label(wrap=True, xalign=0,
-                                css_classes=['caption'], margin_start=12,
-                                margin_end=12)
+        self.secret = secret
+
+        self.status = Gtk.Label(wrap=True,
+                                css_classes=['caption', 'dim-label'])
         self.button = Gtk.Button(label=_('Connect'), halign=Gtk.Align.CENTER,
                                  css_classes=['suggested-action', 'pill'],
-                                 margin_bottom=18)
+                                 margin_bottom=6)
         self.button.connect('clicked', lambda _b: self._connect())
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        box.append(page)
         box.append(self.status)
         box.append(self.button)
-        view = Adw.ToolbarView(content=box)
+        end = Adw.PreferencesGroup()
+        end.add(box)
+        page.add(end)
+        view = Adw.ToolbarView(content=page)
         view.add_top_bar(Adw.HeaderBar())
         self.set_child(view)
-        for row in (self.name_row, self.host_row, self.uri_row,
-                    self.pass_row, self.again_row):
+        self.place_row.connect('notify::selected', lambda *_a: self._check())
+        for row in (self.name_row, self.host_row, self.path_row,
+                    self.uri_row, self.pass_row, self.again_row):
             row.connect('changed', lambda *_a: self._check())
-        if destination is not None:
-            self.name_row.set_text(destination.name)
-            self.uri_row.set_text(destination.uri)
-            self.encrypt_row.set_active(destination.encrypt)
-            for row in (self.name_row, self.protocol_row, self.host_row,
-                        self.port_row, self.user_row, self.folder_row,
-                        self.uri_row, self.encrypt_row):
-                row.set_sensitive(False)
+        if destination is not None:          # only its passphrase
+            kind.set_visible(False)
+            where.set_visible(False)
+            secret.set_description(_('The passphrase given on the other '
+                                     'computer, for %s.') % destination.name)
         self._check()
 
+    def _on_kind(self) -> None:
+        """Someone else's server is most often a Nextcloud; one's own
+        computer, reached over SSH."""
+        usual = {False: 1, True: 2}
+        theirs = self.theirs.get_active()
+        if self.place_row.get_selected() == usual[not theirs]:
+            self.place_row.set_selected(usual[theirs])
+        self._check()
+
+    def _scheme(self) -> str:
+        return PLACES[self.place_row.get_selected()][0]
+
+    def _choose(self) -> None:
+        dialog = Gtk.FileDialog(title=_('Folder of the Mirror'))
+
+        def chosen(source, result) -> None:
+            try:
+                self.folder = source.select_folder_finish(result).get_path()
+            except GLib.Error:
+                return
+            self.folder_row.set_subtitle(self.folder)
+            self._check()
+
+        dialog.select_folder(self.get_root(), None, chosen)
+
     def _uri(self) -> str:
-        typed = self.uri_row.get_text().strip()
-        if typed:
-            return typed
+        scheme = self._scheme()
+        if scheme == 'file':
+            return Path(self.folder).as_uri() if self.folder else ''
+        if not scheme:
+            return self.uri_row.get_text().strip()
         host = self.host_row.get_text().strip()
         if not host:
             return ''
-        scheme = PROTOCOLS[self.protocol_row.get_selected()][0]
-        return cloud.make_uri(scheme, host, int(self.port_row.get_value()),
+        return cloud.make_uri(scheme, host, 0,
                               self.user_row.get_text().strip(),
-                              self.folder_row.get_text())
+                              self.path_row.get_text())
 
     def _check(self) -> bool:
-        encrypt = self.encrypt_row.get_active()
-        self.pass_row.set_visible(encrypt)
-        self.again_row.set_visible(encrypt and self.existing is None)
+        encrypt = self.theirs.get_active() if self.existing is None \
+            else self.existing.encrypt
+        scheme = self._scheme()
+        self.folder_row.set_visible(scheme == 'file')
+        for row in (self.host_row, self.user_row, self.path_row):
+            row.set_visible(scheme not in ('file', ''))
+        self.uri_row.set_visible(scheme == '')
+        self.host_row.set_title(_('Address of the Computer')
+                                if scheme == 'sftp'
+                                else _('Address of the Server'))
+        self.secret.set_visible(encrypt)
+        self.again_row.set_visible(self.existing is None)
         passphrase = self.pass_row.get_text()
         problem = ''
-        if not self._uri():
-            problem = _('Give the server and its folder.')
+        if self.existing is None and not self._uri():
+            problem = _('Say where the server is.')
         elif encrypt and len(passphrase) < MINIMUM_PASSPHRASE:
             problem = _('The passphrase needs at least %d characters.') \
                 % MINIMUM_PASSPHRASE
@@ -185,9 +270,12 @@ class ServerDialog(Adw.Dialog):
             return
         destination = self.existing or Destination(
             uuid4().hex, self.name_row.get_text().strip()
-            or self.host_row.get_text().strip() or self._uri(),
-            self._uri(), self.encrypt_row.get_active())
+            or self.host_row.get_text().strip()
+            or Path(self.folder).name or self._uri(),
+            self._uri(), self.theirs.get_active())
         passphrase = self.pass_row.get_text()
+        local = self.folder if self.existing is None and \
+            self._scheme() == 'file' and not destination.encrypt else ''
         self.button.set_sensitive(False)
         self.status.set_text(_('Connecting…'))
 
@@ -198,7 +286,7 @@ class ServerDialog(Adw.Dialog):
                 return
             if destination.encrypt:
                 store_passphrase(destination, passphrase)
-            self.on_added(destination)
+            self.on_added(destination, local)
             self.close()
 
         connect(self, destination, passphrase, done)
@@ -211,16 +299,20 @@ class CloudPrefs:
         self.dialog = dialog
         self.app = dialog.app
         self.db = dialog.db
+        self._server_rows: list[Gtk.Widget] = []
+        self._device_rows: list[Gtk.Widget] = []
+        self._loading = False
+
+    # -- the page ---------------------------------------------------------
 
     def page(self) -> Adw.PreferencesPage:
         page = Adw.PreferencesPage(title=_('Cloud'),
                                    icon_name='network-server-symbolic')
-        page.add(Adw.PreferencesGroup(description=_(
-            'A copy of the projects on a server of yours, sent during '
-            'the reportage, so that the disk you carry is not the only '
-            'one, and the synchronisation of your computers through it. '
-            'Each project chooses its server in its Cloud tab.')))
-        self.servers = Adw.PreferencesGroup(title=_('Servers'))
+        self.servers = Adw.PreferencesGroup(
+            title=_('Servers'),
+            description=_('A copy of your projects elsewhere than on the '
+                          'disk you carry. Each project chooses its server '
+                          'in its Cloud tab.'))
         add = Gtk.Button(icon_name='list-add-symbolic',
                          tooltip_text=_('Add a Server'),
                          css_classes=['flat'], valign=Gtk.Align.CENTER)
@@ -228,63 +320,110 @@ class CloudPrefs:
             self.app, self._added).present(self.dialog))
         self.servers.set_header_suffix(add)
         page.add(self.servers)
-        self._rows: list[Gtk.Widget] = []
-        self._show_servers()
+        page.add(self._sync_group())
+        page.add(self._options_group())
+        self.show()
+        return page
 
-        sending = Adw.PreferencesGroup(title=_('Sending'))
+    def _sync_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(
+            title=_('My Computers'),
+            description=_('The same reportages on each of your computers, '
+                          'through one of the servers above: notes, '
+                          'agenda, budget… and, through a mirror, the '
+                          'media.'))
+        self.sync_row = Adw.SwitchRow(title=_('Synchronise My Computers'))
+        self.sync_row.connect('notify::active', lambda *_a: self._on_sync())
+        group.add(self.sync_row)
+        self.through_row = Adw.ComboRow(title=_('Through'))
+        self.through_row.connect('notify::selected',
+                                 lambda *_a: self._on_through())
+        group.add(self.through_row)
+        self.status_row = Adw.ActionRow(title=_('Last Synchronisation'),
+                                        css_classes=['property'])
+        self.spinner = Adw.Spinner(visible=False)
+        self.now_button = Gtk.Button(label=_('Synchronise Now'),
+                                     valign=Gtk.Align.CENTER)
+        self.now_button.connect('clicked', lambda _b: self.app.sync.run())
+        self.status_row.add_suffix(self.spinner)
+        self.status_row.add_suffix(self.now_button)
+        group.add(self.status_row)
+        self.name_row = Adw.EntryRow(title=_('Name of This Computer'),
+                                     show_apply_button=True)
+        self.name_row.set_text(device_name(self.db))
+        self.name_row.connect('apply', lambda _r: self.save_name())
+        reset = Gtk.Button(icon_name='edit-undo-symbolic',
+                           valign=Gtk.Align.CENTER, css_classes=['flat'],
+                           tooltip_text=_('Use the Computer’s Name (%s)')
+                           % host_name())
+        reset.connect('clicked', lambda _b: (
+            self.db.set_setting('device_name', ''),
+            self.name_row.set_text(host_name())))
+        self.name_row.add_suffix(reset)
+        group.add(self.name_row)
+        self.sync_group = group
+        return group
+
+    def _options_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title=_('Options'))
         metered = Adw.SwitchRow(
             title=_('Also on Metered Connections'),
-            subtitle=_('A phone’s hotspot, a satellite link: they may '
-                       'cost a lot'),
+            subtitle=_('A phone’s hotspot, a satellite link'),
             active=self.db.get_setting('cloud_metered', '0') == '1')
         metered.connect('notify::active', lambda r, _p: (
             self.db.set_setting('cloud_metered',
                                 '1' if r.get_active() else '0'),
             self.app.cloud.soon()))
-        sending.add(metered)
+        group.add(metered)
         limit = Adw.ComboRow(title=_('Speed Limit'), model=Gtk.StringList.new(
             [limit_label(value) for value in LIMITS]))
         current = self.app.cloud.limit
         limit.set_selected(LIMITS.index(current) if current in LIMITS else 0)
         limit.connect('notify::selected', lambda r, _p: self.db.set_setting(
             'cloud_limit', str(LIMITS[r.get_selected()])))
-        sending.add(limit)
-        page.add(sending)
-        return page
+        group.add(limit)
+        thumbs = Adw.SwitchRow(
+            title=_('Send the Thumbnails to My Other Computers'),
+            subtitle=_('They show the media before having them'),
+            active=self.db.get_setting('sync_thumbnails') == '1')
+        thumbs.connect('notify::active', lambda r, _p: self.db.set_setting(
+            'sync_thumbnails', '1' if r.get_active() else '0'))
+        group.add(thumbs)
+        return group
+
+    # -- showing ----------------------------------------------------------
+
+    def show(self) -> None:
+        self._show_servers()
+        self._show_sync()
+
+    def _describe(self, destination: Destination) -> str:
+        if destination.encrypt:
+            return _('Encrypted · %s') % destination.uri
+        here = self.app.cloud.mirror_folder(destination)
+        if here:
+            return _('Mirror · on this computer: %s') % here
+        return _('Mirror · %s') % destination.uri
 
     def _show_servers(self) -> None:
-        for row in self._rows:
+        for row in self._server_rows:
             self.servers.remove(row)
-        self._rows = []
+        self._server_rows = []
         destinations = self.app.cloud.destinations()
         if not destinations:
-            row = Adw.ActionRow(title=_('No server yet'),
-                                css_classes=['dim-label'])
+            row = Adw.ActionRow(
+                title=_('No server yet'),
+                subtitle=_('One of your computers, your NAS, or a hosting '
+                           'service: add it with +'))
             self.servers.add(row)
-            self._rows.append(row)
+            self._server_rows.append(row)
         for destination in destinations:
             row = Adw.ActionRow(title=destination.name, use_markup=False,
-                                subtitle=destination.uri,
-                                subtitle_selectable=True)
+                                subtitle=self._describe(destination),
+                                subtitle_lines=2)
             row.add_prefix(Gtk.Image(
                 icon_name='channel-secure-symbolic' if destination.encrypt
-                else 'channel-insecure-symbolic',
-                tooltip_text=_('Encrypted') if destination.encrypt
-                else _('Not encrypted')))
-            if not destination.encrypt:
-                here = self.app.cloud.mirror_folder(destination)
-                row.set_subtitle(destination.uri + '\n' + (
-                    _('On this computer: %s') % here if here else
-                    _('Mirror: tell where it is on this computer to find '
-                      'its media here')))
-                local = Gtk.Button(icon_name='folder-open-symbolic',
-                                   tooltip_text=_('Where This Mirror Is on '
-                                                  'This Computer'),
-                                   valign=Gtk.Align.CENTER,
-                                   css_classes=['flat'])
-                local.connect('clicked', lambda _b, d=destination:
-                              self._choose_local(d))
-                row.add_suffix(local)
+                else 'folder-remote-symbolic'))
             if destination.encrypt and not lookup_passphrase(destination):
                 key = Gtk.Button(label=_('Passphrase…'),
                                  valign=Gtk.Align.CENTER)
@@ -292,6 +431,16 @@ class CloudPrefs:
                             ServerDialog(self.app, self._added, d).present(
                                 self.dialog))
                 row.add_suffix(key)
+            if not destination.encrypt and \
+                    destination.uri.startswith('file:') is False:
+                here = Gtk.Button(icon_name='folder-open-symbolic',
+                                  valign=Gtk.Align.CENTER,
+                                  css_classes=['flat'],
+                                  tooltip_text=_('This Mirror Is Also a '
+                                                 'Folder of This Computer…'))
+                here.connect('clicked', lambda _b, d=destination:
+                             self._choose_local(d))
+                row.add_suffix(here)
             remove = Gtk.Button(icon_name='user-trash-symbolic',
                                 tooltip_text=_('Remove'),
                                 valign=Gtk.Align.CENTER,
@@ -300,11 +449,102 @@ class CloudPrefs:
                            self._remove(d))
             row.add_suffix(remove)
             self.servers.add(row)
-            self._rows.append(row)
+            self._server_rows.append(row)
+
+    def _show_sync(self) -> None:
+        destinations = self.app.cloud.destinations()
+        service = self.app.sync
+        current = service.destination
+        self._loading = True
+        self.sync_row.set_active(current is not None
+                                 and service.automatic)
+        self.sync_row.set_sensitive(bool(destinations))
+        self.sync_row.set_subtitle('' if destinations else
+                                   _('Add a server first'))
+        self._ids = [d.id for d in destinations]
+        self.through_row.set_model(Gtk.StringList.new(
+            [d.name for d in destinations]))
+        if current is not None and current.id in self._ids:
+            self.through_row.set_selected(self._ids.index(current.id))
+        self._loading = False
+        on = self.sync_row.get_active()
+        self.through_row.set_visible(on and len(destinations) > 1)
+        self.status_row.set_visible(on)
+        self.name_row.set_visible(on)
+        self.show_status()
+
+    def show_status(self) -> None:
+        service = self.app.sync
+        self.spinner.set_visible(service.running)
+        self.now_button.set_sensitive(not service.running)
+        last = self.db.get_setting('last_sync')
+        if service.running:
+            text = _('Synchronising…')
+        elif service.last_error:
+            text = _('Failed: %s') % service.last_error
+        else:
+            text = when_text(last) or _('Never')
+        self.status_row.set_subtitle(text)
+        if service.last_error:
+            self.status_row.add_css_class('error')
+        else:
+            self.status_row.remove_css_class('error')
+        for row in self._device_rows:
+            self.sync_group.remove(row)
+        self._device_rows = []
+        destination = service.destination
+        if destination is None or not self.sync_row.get_active():
+            return
+        for device in list_devices(cloud_sync.cache_dir(destination),
+                                   device_id(self.db)):
+            row = Adw.ActionRow(
+                title=device.name, use_markup=False,
+                subtitle=_('Last change sent: %s')
+                % (when_text(device.written_at) or '—'))
+            row.add_prefix(Gtk.Image(icon_name='computer-symbolic'))
+            self.sync_group.add(row)
+            self._device_rows.append(row)
+
+    # -- changes ----------------------------------------------------------
+
+    def _on_sync(self) -> None:
+        if self._loading:
+            return
+        service = self.app.sync
+        if self.sync_row.get_active():
+            ids = self._ids
+            if not ids:
+                return
+            current = service.destination
+            # A mirror first: the media come home too.
+            mirrors = [d.id for d in self.app.cloud.destinations()
+                       if not d.encrypt]
+            uid = current.id if current is not None else (
+                mirrors[0] if mirrors else ids[0])
+            service.set_destination(uid)
+            service.set_automatic(True)
+            service.run()
+        else:
+            service.set_automatic(False)
+        self._show_sync()
+
+    def _on_through(self) -> None:
+        if self._loading or not self._ids:
+            return
+        self.app.sync.set_destination(
+            self._ids[self.through_row.get_selected()])
+        self.app.sync.run()
+        self._show_sync()
+
+    def save_name(self) -> None:
+        name = self.name_row.get_text().strip()
+        if name and name != device_name(self.db):
+            self.db.set_setting('device_name', name)
 
     def _choose_local(self, destination: Destination) -> None:
-        """The folder that holds the mirror on this computer (the one the
-        server writes to, or a share of it): Carnet/ is inside."""
+        """A mirror reached by the network that is also a folder here
+        (a NAS mounted on this computer): its media are used as they
+        are."""
         dialog = Gtk.FileDialog(title=_('Folder of the Mirror'))
 
         def chosen(source, result) -> None:
@@ -316,25 +556,22 @@ class CloudPrefs:
                 folder = folder.parent
             linked = self.app.cloud.set_mirror_folder(destination,
                                                       str(folder))
-            self._show_servers()
-            self.dialog.add_toast(Adw.Toast(title=ngettext(
-                'The media of %d project are found there',
-                'The media of %d projects are found there', linked)
-                % linked if linked else _('Mirror folder set')))
+            self.show()
+            if linked:
+                self.dialog.add_toast(Adw.Toast(title=ngettext(
+                    'The media of %d project are found there',
+                    'The media of %d projects are found there', linked)
+                    % linked))
 
         dialog.select_folder(self.dialog.get_root(), None, chosen)
 
-    def _servers_changed(self) -> None:
-        refill = getattr(self.dialog, 'fill_sync_servers', None)
-        if refill is not None:
-            refill()
-
-    def _added(self, destination: Destination) -> None:
+    def _added(self, destination: Destination, local: str = '') -> None:
         destinations = [d for d in self.app.cloud.destinations()
                         if d.id != destination.id] + [destination]
         cloud.save_destinations(self.db, destinations)
-        self._show_servers()
-        self._servers_changed()
+        if local:                       # the mirror is a folder here
+            self.app.cloud.set_mirror_folder(destination, local)
+        self.show()
         self.app.cloud.soon()
 
     def _remove(self, destination: Destination) -> None:
@@ -345,9 +582,8 @@ class CloudPrefs:
             forget_passphrase(destination)
             if self.db.get_setting('sync_destination') == destination.id:
                 self.app.sync.set_destination('')
-            self._show_servers()
-            self._servers_changed()
+            self.show()
 
         confirm(self.dialog, _('Remove %s?') % destination.name,
-                _('Carnet stops sending to it. What it holds stays there.'),
+                _('Carnet stops using it. What it holds stays there.'),
                 _('Remove'), remove)

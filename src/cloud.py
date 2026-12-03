@@ -65,9 +65,6 @@ CHECK = b'carnet-cloud-check'
 # Order of sending: what matters most, and weighs least, first.
 PRIORITY = {'project': 0, 'audio': 1, 'chosen': 2, 'sidecar': 3,
             'photo': 4, 'video': 5}
-PROTOCOLS = (('sftp', 'SFTP (SSH)'), ('davs', 'WebDAV (HTTPS)'),
-             ('dav', 'WebDAV'), ('ftp', 'FTP'), ('ftps', 'FTP (TLS)'),
-             ('smb', 'Windows / Samba'))
 
 
 class CloudError(Exception):

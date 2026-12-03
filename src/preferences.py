@@ -26,34 +26,18 @@ from . import transcription, translation
 from .transcript_window import language_name
 from .dates import format_date
 from .db import AUDIO, PHOTO, VIDEO
-from .media import (TemplateError, base_directory, check_template,
-                    template_default)
-from . import cloud_sync
-from .sync import device_id, device_name, host_name, list_devices
+from .media import (TemplateError, author_name, base_directory,
+                    check_template, template_default)
 from .lock_window import DELAYS, PasswordDialog
 from .opening import (ASK, KINDS, applications, default_application,
                       other_applications)
 from .xmp import ADOBE, BOTH, DARKTABLE
 from .opening import kind_title as open_kind_title
-from .widgets import mark_invalid, template_preview
+from .widgets import (mark_invalid, section_separators, sectioned_model,
+                      template_preview)
 
 CARNET_CALENDAR = 'Carnet'
 CARNET_COLOR = '#c64600'
-
-
-def when_text(stamp: str) -> str:
-    """'2 déc. 2026, 14:05' from a UTC time as stored."""
-    try:
-        moment = datetime.fromisoformat(stamp.replace('Z', '+00:00'))
-    except ValueError:
-        return ''
-    moment = moment.astimezone()
-    return f'{format_date(moment.date())}, {moment:%H:%M}'
-
-
-def _real_name() -> str:
-    name = GLib.get_real_name()
-    return '' if not name or name == 'Unknown' else name
 
 
 class PreferencesDialog(Adw.PreferencesDialog):
@@ -73,15 +57,13 @@ class PreferencesDialog(Adw.PreferencesDialog):
         # between computers: one page.
         self.cloud_prefs = CloudPrefs(self)
         cloud_page = self.cloud_prefs.page()
-        for group in self._sync_groups():
-            cloud_page.add(group)
         self.add(cloud_page)
         self.sync_page_widget = cloud_page
         self._handlers = [
-            (app.sync, app.sync.connect('started',
-                                        lambda *_a: self._show_status())),
-            (app.sync, app.sync.connect('finished',
-                                        lambda *_a: self._show_status())),
+            (app.sync, app.sync.connect(
+                'started', lambda *_a: self.cloud_prefs.show_status())),
+            (app.sync, app.sync.connect(
+                'finished', lambda *_a: self.cloud_prefs.show_status())),
             (app.backups, app.backups.connect(
                 'started', lambda *_a: self._show_backup())),
             (app.backups, app.backups.connect(
@@ -92,13 +74,12 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 'download', lambda *_a: self._show_models())),
         ]
         self.connect('closed', self._on_closed)
-        self._show_status()
         self._show_backup()
 
     def _on_closed(self, _dialog) -> None:
         for service, handler in self._handlers:
             service.disconnect(handler)
-        self._save_name()
+        self.cloud_prefs.save_name()
         for row, key in ((self.author_row, 'author_name'),
                          (self.rights_row, 'copyright'),
                          (self.agency_row, 'agency_name')):
@@ -149,8 +130,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         author = Adw.PreferencesGroup(title=_('Author'))
         self.author_row = Adw.EntryRow(title=_('Author'),
                                        show_apply_button=True)
-        self.author_row.set_text(self.db.get_setting('author_name')
-                                 or _real_name())
+        self.author_row.set_text(author_name(self.db))
         self.author_row.connect('apply', lambda r: self.db.set_setting(
             'author_name', r.get_text().strip()))
         author.add(self.author_row)
@@ -170,15 +150,16 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(author)
         files = Adw.PreferencesGroup(
             title=_('IPTC/XMP'),
-            description=_('Caption, tags, place, people, rating: inside '
-                          'JPEG files, in an XMP file beside RAW files, '
-                          'videos and sounds, which are never modified.'))
+            description=_('RAW files, videos and sounds are never '
+                          'modified: their metadata go into a small XMP '
+                          'file beside them.'))
         for key, title, subtitle, default in (
-                ('write_metadata_auto', _('Write Automatically'),
-                 _('Each time a media is described'), '1'),
+                ('write_metadata_auto', _('Write It With the Media'),
+                 _('As soon as you change a caption, tags, place, people '
+                   'or a rating'), '1'),
                 ('write_inside', _('Inside JPEG Files'),
-                 _('Agencies expect it; off, JPEG files get an XMP file '
-                   'beside them too, and stay untouched'), '1')):
+                 _('As agencies expect. Off: in an XMP file beside the '
+                   'JPEG, which stays as it was'), '1')):
             row = Adw.SwitchRow(title=title, subtitle=subtitle)
             row.set_active(self.db.get_setting(key, default) == '1')
             row.connect('notify::active', lambda r, _p, k=key: (
@@ -186,11 +167,11 @@ class PreferencesDialog(Adw.PreferencesDialog):
             files.add(row)
         styles = (BOTH, ADOBE, DARKTABLE)
         style_row = Adw.ComboRow(
-            title=_('XMP Files Beside RAW Files'),
-            subtitle=_('Lightroom, Capture One, Photo Mechanic read '
-                       'DSC_0042.xmp; darktable reads DSC_0042.NEF.xmp'),
-            model=Gtk.StringList.new([_('Both'), _('Adobe (DSC_0042.xmp)'),
-                                      _('darktable (DSC_0042.NEF.xmp)')]))
+            title=_('Name of the XMP Files'),
+            subtitle=_('Programs name these files differently; Both suits '
+                       'them all'),
+            model=Gtk.StringList.new([_('Both'), 'DSC_0042.xmp',
+                                      'DSC_0042.NEF.xmp']))
         current = self.db.get_setting('sidecar_style', BOTH)
         style_row.set_selected(styles.index(current) if current in styles
                                else 0)
@@ -617,19 +598,19 @@ class PreferencesDialog(Adw.PreferencesDialog):
                        (ASK, _('Ask Every Time'))]
             choices += [(info.get_id(), info.get_name())
                         for info in applications(kind)]
-            # Then every other application (RapidRAW does not say it
-            # opens RAW files).
-            choices += [(info.get_id(), '   ' + info.get_name())
-                        for info in other_applications(kind)]
+            # After a line, every other application (RapidRAW does not
+            # say it opens RAW files).
+            others = [(info.get_id(), info.get_name())
+                      for info in other_applications(kind)]
             current = self.db.get_setting(f'open_with_{kind}')
-            ids = [value for value, _label in choices]
-            if current and current not in ids:
-                choices.append((current, current))   # uninstalled since
-                ids.append(current)
-            row = Adw.ComboRow(title=open_kind_title(kind),
-                               use_markup=False,
-                               model=Gtk.StringList.new(
-                                   [label for _v, label in choices]))
+            if current and current not in [v for v, _l in choices + others]:
+                others.append((current, current))   # uninstalled since
+            ids = [value for value, _label in choices + others]
+            row = Adw.ComboRow(
+                title=open_kind_title(kind), use_markup=False,
+                model=sectioned_model([[label for _v, label in choices],
+                                       [label for _v, label in others]]),
+                header_factory=section_separators())
             row.set_selected(ids.index(current) if current in ids else 0)
             row.connect('notify::selected', lambda r, _p, k=kind, i=ids: (
                 self.db.set_setting(f'open_with_{k}', i[r.get_selected()])))
@@ -873,155 +854,3 @@ class PreferencesDialog(Adw.PreferencesDialog):
             title=_('Carnet now asks for its password') if value
             else _('Carnet no longer asks for a password')))
         self._show_lock()
-
-    # -- synchronisation --------------------------------------------------
-
-    def _sync_groups(self) -> list[Adw.PreferencesGroup]:
-        """Synchronisation between computers, through a server above."""
-        sync = Adw.PreferencesGroup(
-            title=_('Between My Computers'),
-            description=_(
-                'Work on the same reportages from several computers: each '
-                'one sends what changes to the server chosen here and '
-                'merges what the others sent. Every computer can edit '
-                'everything; a note changed on two of them keeps both '
-                'versions. With a mirror server, the media follow too.'))
-        self.sync_server_row = Adw.ComboRow(title=_('Synchronise Through'))
-        self._sync_ids: list[str] = []
-        self._sync_loading = False
-        self.sync_server_row.connect('notify::selected',
-                                     lambda *_a: self._on_sync_server())
-        sync.add(self.sync_server_row)
-        self.auto_row = Adw.SwitchRow(
-            title=_('Synchronise Automatically'),
-            subtitle=_('When Carnet starts, every minute, and when it '
-                       'quits'))
-        self.auto_row.set_active(self.db.get_setting('sync_auto') == '1')
-        self.auto_row.connect('notify::active', self._on_auto)
-        sync.add(self.auto_row)
-        self.thumbs_row = Adw.SwitchRow(
-            title=_('Share the Thumbnails'),
-            subtitle=_('The other computers show the media imported here '
-                       'before they have them (about 50 KB each)'))
-        self.thumbs_row.set_active(
-            self.db.get_setting('sync_thumbnails') == '1')
-        self.thumbs_row.connect('notify::active', lambda row, _p: (
-            self.db.set_setting('sync_thumbnails',
-                                '1' if row.get_active() else '0')))
-        sync.add(self.thumbs_row)
-        self.status_row = Adw.ActionRow(title=_('Last Synchronisation'),
-                                        use_markup=False,
-                                        css_classes=['property'])
-        self.spinner = Adw.Spinner(visible=False)
-        self.sync_button = Gtk.Button(label=_('Synchronise Now'),
-                                      valign=Gtk.Align.CENTER)
-        self.sync_button.connect('clicked', lambda _b: self.app.sync.run())
-        self.status_row.add_suffix(self.spinner)
-        self.status_row.add_suffix(self.sync_button)
-        sync.add(self.status_row)
-
-        machine = Adw.PreferencesGroup(title=_('This Computer'))
-        self.name_row = Adw.EntryRow(title=_('Name Shown to the Others'))
-        self.name_row.set_text(device_name(self.db))
-        self.name_row.connect('apply', lambda _row: self._save_name())
-        self.name_row.set_show_apply_button(True)
-        reset = Gtk.Button(icon_name='edit-undo-symbolic',
-                           valign=Gtk.Align.CENTER, css_classes=['flat'],
-                           tooltip_text=_('Use the Computer’s Name (%s)')
-                           % host_name())
-        reset.connect('clicked', lambda _b: self._reset_name())
-        self.name_row.add_suffix(reset)
-        machine.add(self.name_row)
-
-        self.devices = Adw.PreferencesGroup(title=_('Other Computers'))
-        self._device_rows: list[Gtk.Widget] = []
-        self.fill_sync_servers()
-        return [sync, machine, self.devices]
-
-    def fill_sync_servers(self) -> None:
-        """The servers one can synchronise through (after any change)."""
-        destinations = self.app.cloud.destinations()
-        self._sync_ids = [''] + [d.id for d in destinations]
-        current = self.db.get_setting('sync_destination')
-        self._sync_loading = True
-        self.sync_server_row.set_model(Gtk.StringList.new(
-            [_('Not Synchronised')] + [d.name for d in destinations]))
-        self.sync_server_row.set_selected(
-            self._sync_ids.index(current) if current in self._sync_ids
-            else 0)
-        self._sync_loading = False
-
-    def _on_sync_server(self) -> None:
-        if self._sync_loading:
-            return
-        index = self.sync_server_row.get_selected()
-        uid = self._sync_ids[index] if 0 <= index < len(self._sync_ids) \
-            else ''
-        self.app.sync.set_destination(uid)
-        self._show_status()
-        if uid:
-            self.app.sync.run()
-
-    def _save_name(self) -> None:
-        name = self.name_row.get_text().strip()
-        if name and name != device_name(self.db):
-            self.db.set_setting('device_name', name)
-
-    def _reset_name(self) -> None:
-        self.db.set_setting('device_name', '')
-        self.name_row.set_text(host_name())
-
-    def _on_auto(self, row: Adw.SwitchRow, _param) -> None:
-        self.app.sync.set_automatic(row.get_active())
-
-    def _show_status(self) -> None:
-        destination = self.app.sync.destination
-        self.auto_row.set_sensitive(destination is not None)
-        self.thumbs_row.set_sensitive(destination is not None)
-        service = self.app.sync
-        self.spinner.set_visible(service.running)
-        self.sync_button.set_sensitive(destination is not None
-                                       and not service.running)
-        last = self.db.get_setting('last_sync')
-        if service.running:
-            text = _('Synchronising…')
-        elif service.last_error:
-            text = _('Failed: %s') % service.last_error
-        elif last:
-            text = when_text(last)
-            report = service.last_report
-            if report is not None and report.conflicts:
-                text += ' · ' + _('%d conflict copies of notes made') \
-                    % report.conflicts
-            if report is not None and report.waiting:
-                text += ' · ' + _('some files have not arrived yet')
-        else:
-            text = _('Never')
-        self.status_row.set_subtitle(text)
-        if service.last_error:
-            self.status_row.add_css_class('error')
-        else:
-            self.status_row.remove_css_class('error')
-        self._show_devices(destination)
-
-    def _show_devices(self, destination) -> None:
-        for row in self._device_rows:
-            self.devices.remove(row)
-        self._device_rows = []
-        devices = list_devices(cloud_sync.cache_dir(destination),
-                               device_id(self.db)) if destination else []
-        if not devices:
-            row = Adw.ActionRow(
-                title=_('None yet'), use_markup=False,
-                subtitle=_('They appear once they synchronised through '
-                           'the same server'))
-            self.devices.add(row)
-            self._device_rows.append(row)
-        for device in devices:
-            row = Adw.ActionRow(
-                title=device.name, use_markup=False,
-                subtitle=_('Last change sent: %s')
-                % (when_text(device.written_at) or '—'))
-            row.add_prefix(Gtk.Image(icon_name='computer-symbolic'))
-            self.devices.add(row)
-            self._device_rows.append(row)

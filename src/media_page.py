@@ -29,8 +29,9 @@ from .dates import day_label, day_number, format_date, format_day
 from .db import AUDIO, LABELS, PHOTO, VIDEO, Media
 from .import_dialog import ImportDialog, ProgressDialog
 from .importer import removable_sources
-from .media import (CATEGORIES, Cancelled, categories_for, category_label,
-                    checksum, duration_text, find_media, looks_like_card)
+from .media import (CATEGORIES, Cancelled, author_name, categories_for,
+                    category_label, checksum, duration_text, find_media,
+                    looks_like_card)
 from .opening import kind_of_media, open_media
 from .places import world_places
 from .textutils import fold, unique_names
@@ -828,7 +829,7 @@ class MediaPage(Gtk.Stack):
         """
         db, project = self.db, self.project
         people = dict(self._people)
-        author = db.get_setting('author_name')
+        author = author_name(db)
         rights = db.get_setting('copyright')
         inside = db.get_setting('write_inside', '1') == '1'
         style = db.get_setting('sidecar_style', BOTH)

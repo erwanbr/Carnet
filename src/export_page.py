@@ -36,6 +36,7 @@ from .backup import export_backup
 from .dates import format_date
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
+from .media import author_name
 from .pitch import Photo, Pitch, quotes_from_notes, write_pitch
 from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, to_markdown
@@ -369,7 +370,7 @@ class ExportCard(Gtk.Box):
             target = target / (_('%s – photos') % self.project.title)
         items = delivery.delivery_names(self.deliverable())
         people = self.window.media.people_names()
-        author = self.db.get_setting('author_name')
+        author = author_name(self.db)
         rights = self.db.get_setting('copyright')
         agency = self.db.get_setting('agency_name')
         credit = f'{author} / {agency}' if author and agency \
@@ -460,7 +461,7 @@ class ExportCard(Gtk.Box):
             return
         project = self.project
         people = self.window.media.people_names()
-        author = self.db.get_setting('author_name')
+        author = author_name(self.db)
         credit = self.db.get_setting('copyright') or author
         photos = []
         for item in delivery.delivery_names(self.deliverable()):

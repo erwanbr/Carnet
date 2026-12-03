@@ -28,14 +28,15 @@ import gi
 gi.require_version('Shumate', '1.0')
 gi.require_version('Graphene', '1.0')
 
-from gi.repository import (Adw, Gdk, Gio, GLib, Graphene, Gtk,  # noqa: E402
+from gi.repository import (Adw, Gdk, GLib, Graphene, Gtk,  # noqa: E402
                            Pango, Shumate)
 
 from . import geo  # noqa: E402
 from .dates import format_date  # noqa: E402
 from .db import Pin  # noqa: E402
 from .files_store import add_file  # noqa: E402
-from .widgets import RecordDialog, clear_box, heading, plain_row  # noqa: E402
+from .widgets import (RecordDialog, clear_box, heading,  # noqa: E402
+                      plain_row, section_separators, sectioned_model)
 
 USER_AGENT = 'Carnet/0.1 (GNOME; reportage notebook)'
 TRACK_COLOURS = ('#e01b24', '#3584e4', '#2ec27e', '#e66100', '#9141ac')
@@ -518,29 +519,6 @@ def pin_category(key: str) -> tuple[str, str, str]:
     return 'other', _('Other'), 'mark-location-symbolic'
 
 
-def _sections_model() -> Gtk.FlattenListModel:
-    """The categories' names in parts (a flattened list knows its
-    sections, which the menu separates)."""
-    parts = Gio.ListStore(item_type=Gio.ListModel)
-    start = 0
-    for size in PIN_SECTIONS:
-        parts.append(Gtk.StringList.new(
-            [_(label) for _k, label, _i in
-             PIN_CATEGORIES[start:start + size]]))
-        start += size
-    return Gtk.FlattenListModel(model=parts)
-
-
-def _separators() -> Gtk.SignalListItemFactory:
-    """A line before each part of the menu but the first."""
-    factory = Gtk.SignalListItemFactory()
-    factory.connect('setup', lambda _f, header: header.set_child(
-        Gtk.Separator()))
-    factory.connect('bind', lambda _f, header: header.get_child().set_visible(
-        header.get_start() > 0))
-    return factory
-
-
 class PinDialog(RecordDialog):
     """Name a pin, with notes (a meeting point, a checkpoint…)."""
 
@@ -552,9 +530,14 @@ class PinDialog(RecordDialog):
                          else None)
         self._pin = pin
         self.title_row = Adw.EntryRow(title=_('Name'), text=pin.title)
-        self.category_row = Adw.ComboRow(title=_('Category'),
-                                         model=_sections_model(),
-                                         header_factory=_separators())
+        parts, start = [], 0
+        for size in PIN_SECTIONS:
+            parts.append([_(label) for _k, label, _i in
+                          PIN_CATEGORIES[start:start + size]])
+            start += size
+        self.category_row = Adw.ComboRow(
+            title=_('Category'), model=sectioned_model(parts),
+            header_factory=section_separators())
         keys = [key for key, _l, _i in PIN_CATEGORIES]
         self.category_row.set_selected(
             keys.index(pin.category) if pin.category in keys
