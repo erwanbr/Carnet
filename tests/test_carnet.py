@@ -1831,4 +1831,61 @@ z2_ = Path(tempfile.mkdtemp()) / 's.zip'; backup.export_backup(sdb2, z2_)
 udb2 = Database(tmp / 'spk_c' / 'carnet.db'); backup.import_backup(udb2, z2_)
 ok(udb2.transcript('vox1').speaker_labels() == [0, 1, 0, -1] and udb2.transcript('vox1').speaker_of(0) == 'Fatima', 'speakers: in backups')
 ok(_pe.add([_Clip('m', 0, 1000, 'a', 'Fatima')], _Clip('m', 1100, 2000, 'b', 'Amadou'))[1].who == 'Amadou' and '* COMMENT: Fatima: a' in _pe.edl('t', [_Clip('m', 0, 1000, 'a', 'Fatima')], {'m': _pe.Source(None, 'm.wav', False)}, _Fr(25)), 'paper edit: a change of speaker starts a new clip, named in the EDL')
+# content credentials (C2PA): noticed, then read from c2patool's report
+from carnet import credentials as _cr
+cdir_ = Path(tempfile.mkdtemp())
+(cdir_ / 'plain.jpg').write_bytes(b'\xff\xd8' + os.urandom(5000))
+(cdir_ / 'signed.jpg').write_bytes(b'\xff\xd8\xff\xeb\x00\x20JP\x00\x00jumb\x00\x00jumdc2pa' + os.urandom(5000))
+(cdir_ / 'mention.jpg').write_bytes(b'\xff\xd8 a jumb word, a c2pa word ' + os.urandom(5000))
+big_c = cdir_ / 'video.mp4'; big_c.write_bytes(os.urandom(9 * 1024 * 1024) + b'uuid....jumb....jumdc2pa' + os.urandom(1000))
+(cdir_ / 'raw.NEF').write_bytes(b'raw'); (cdir_ / 'raw.c2pa').write_bytes(b'x')
+ok(not _cr.has_manifest(cdir_ / 'plain.jpg') and not _cr.has_manifest(cdir_ / 'mention.jpg') and _cr.has_manifest(cdir_ / 'signed.jpg') and _cr.has_manifest(big_c) and _cr.has_manifest(cdir_ / 'raw.NEF'), 'credentials: noticed inside a file (start or end) or beside it')
+report_ = {'active_manifest': 'urn:1', 'manifests': {'urn:1': {'claim_generator': 'Leica M11-P', 'signature_info': {'issuer': 'Leica Camera AG', 'time': '2026-12-02T09:30:00+00:00'}, 'assertions': [{'label': 'c2pa.actions.v2', 'data': {'actions': [{'action': 'c2pa.created'}]}}]}}, 'validation_state': 'Trusted'}
+c1_ = _cr.parse_report(json.dumps(report_))
+ok(c1_.state == _cr.TRUSTED and c1_.issuer == 'Leica Camera AG' and c1_.generator == 'Leica M11-P' and c1_.actions == ['created'] and c1_.signed_at.startswith('2026-12-02'), 'credentials: who signed, with what, trusted')
+report_['validation_state'] = 'Valid'; report_['validation_status'] = [{'code': 'signingCredential.untrusted'}]
+ok(_cr.parse_report(json.dumps(report_)).state == _cr.INTACT, 'credentials: intact, its signer not in a trust list')
+report_['validation_status'] = [{'code': 'assertion.dataHash.mismatch'}]
+ok(_cr.parse_report(json.dumps(report_)).state == _cr.INVALID, 'credentials: changed since it was signed')
+del report_['validation_status']; report_['validation_state'] = 'Invalid'
+ok(_cr.parse_report(json.dumps(report_)).state == _cr.INVALID and _cr.parse_report('{}') is None and _cr.parse_report('not json') is None, 'credentials: invalid said as such; no manifest, nothing')
+fake_c = cdir_ / 'fake-c2patool'; fake_c.write_text('#!/bin/sh\nprintf \'{"active_manifest":"a","manifests":{"a":{"signature_info":{"issuer":"Sony"}}},"validation_state":"Valid"}\'\n'); fake_c.chmod(0o755)
+os.environ['CARNET_C2PATOOL'] = str(fake_c)
+try:
+    ok(_cr.check(cdir_ / 'signed.jpg', cdir_).issuer == 'Sony' and _cr.check(cdir_ / 'plain.jpg', cdir_) is None, 'credentials: c2patool run on signed files only')
+finally:
+    del os.environ['CARNET_C2PATOOL']
+ok(_cr.tool_model() is None or _cr.tool_model().name.endswith('.tar.gz'), 'credentials: c2patool downloadable for this computer')
+# provenance: the photographer's certificate, and signing with c2patool
+from carnet import provenance as _pv
+pdir_ = Path(tempfile.mkdtemp())
+id_ = _pv.make_certificate(pdir_, 'Erwan Briand')
+from cryptography import x509 as _x509
+from cryptography.x509.oid import ExtendedKeyUsageOID as _EKU
+chain_ = _x509.load_pem_x509_certificates(id_.chain.read_bytes())
+ok(len(chain_) == 2 and chain_[0].issuer == chain_[1].subject and _EKU.EMAIL_PROTECTION in chain_[0].extensions.get_extension_for_class(_x509.ExtendedKeyUsage).value and chain_[1].extensions.get_extension_for_class(_x509.BasicConstraints).value.ca, 'provenance: a root of one\'s own and a signing certificate under it')
+ok(id_.name == 'Erwan Briand' and id_.expires > '2028' and (id_.key.stat().st_mode & 0o777) == 0o600 and (_pv.folder_of(pdir_).stat().st_mode & 0o777) == 0o700, 'provenance: the key readable by its owner only')
+m_ = _pv.manifest(id_, 'p.jpg', 'Erwan Briand', resized=True, parent=True)
+acts_ = [a['action'] for a in m_['assertions'][0]['data']['actions']]
+ok(acts_ == ['c2pa.edited', 'c2pa.resized'] and m_['alg'] == 'es256' and m_['assertions'][1]['data']['author'][0]['name'] == 'Erwan Briand', 'provenance: what is signed: opened from the RAW, developed, resized, by whom')
+try:
+    _pv.import_certificate(pdir_ / 'other', b'nothing', b'nothing'); ok(False, 'bad import')
+except _pv.SigningError:
+    ok(_pv.identity(pdir_ / 'other') is None, 'provenance: an import needs a key and a chain')
+fk_ = pdir_ / 'fake-c2patool'
+fk_.write_text('#!/bin/sh\necho "$@" > "$(dirname "$0")/args.txt"\nwhile [ $# -gt 0 ]; do case "$1" in -o) shift; out="$1";; -m) shift; cp "$1" "$(dirname "$0")/manifest.json";; esac; shift; done\nprintf signed > "$out"\n'); fk_.chmod(0o755)
+copy_ = pdir_ / 'out' / '01_DSC_1.jpg'; copy_.parent.mkdir(); copy_.write_bytes(b'jpeg'); raw_ = pdir_ / 'DSC_1.NEF'; raw_.write_bytes(b'raw')
+os.environ['CARNET_C2PATOOL'] = str(fk_)
+try:
+    _pv.sign(copy_, pdir_, id_, 'Erwan Briand', raw_, False)
+    args_ = (pdir_ / 'args.txt').read_text()
+    ok(copy_.read_bytes() == b'signed' and '-p ' + str(raw_) in args_ and json.loads((pdir_ / 'manifest.json').read_text())['sign_cert'] == str(id_.chain) and not list(copy_.parent.glob('.carnet-sign-*')), 'provenance: the copy signed in place, the RAW as its parent')
+finally:
+    del os.environ['CARNET_C2PATOOL']
+_pv.forget(pdir_)
+ok(_pv.identity(pdir_) is None, 'provenance: a certificate removed')
+# unretouched: the camera's own files keep their extension
+from carnet import delivery as _dl3
+nm_ = [d.name for d in _dl3.delivery_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o1', captured_at='2026-12-01T10:00:00'), Path('/x/DSC_1.NEF')), (_Media(None, 1, 'photo', 'b.JPG', 'b.JPG', 1, 'b', uuid='o2', captured_at='2026-12-01T11:00:00'), Path('/x/DSC_2.JPG'))])]
+ok(nm_ == ['01_DSC_1.nef', '02_DSC_2.jpg'] and _ag.agency_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o3'), Path('/x/DSC_1.NEF'))], 'Sahel')[0].name == 'sahel_DSC_1.nef', 'unretouched: a RAW delivered keeps its extension')
 print('ALL OK')

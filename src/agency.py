@@ -150,7 +150,7 @@ def agency_names(items: list[tuple], title: str) -> list[Delivered]:
     named, seen = [], set()
     for media, path in sorted(items, key=lambda pair: (
             pair[0].captured_at, pair[1].name)):
-        name = f'{slug}_{path.stem}.jpg'
+        name = f'{slug}_{path.stem}{path.suffix.lower() or ".jpg"}'
         if name in seen:
             continue
         seen.add(name)

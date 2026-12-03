@@ -25,7 +25,7 @@ from pathlib import Path
 from gi.repository import Adw, GLib, Gtk
 
 from . import agency as agencies
-from . import delivery
+from . import credentials, delivery
 from .agency_prefs import size_label
 from .xmp import strip_sorting
 from .xmp import write as write_xmp
@@ -75,6 +75,11 @@ class SendDialog(Adw.Dialog):
         self.size_row.connect('notify::selected', lambda *_a: self._show())
         self.new_row.connect('notify::active', lambda *_a: self._show())
         self._on_agency()
+        if card.originals():            # never resized: still signed
+            self.size_row.set_selected(0)
+            self.size_row.set_sensitive(False)
+            self.size_row.set_subtitle(_('Unretouched: sent as the camera '
+                                         'made them (Delivery settings)'))
 
     def _agency(self) -> agencies.Agency | None:
         index = self.agency_row.get_selected()
@@ -82,7 +87,7 @@ class SendDialog(Adw.Dialog):
 
     def _on_agency(self) -> None:
         agency = self._agency()
-        if agency is not None:
+        if agency is not None and not self.card.originals():
             self.size_row.set_selected(agencies.SIZES.index(agency.longest))
         self._show()
 
@@ -131,6 +136,11 @@ def send(card, agency: agencies.Agency, items: list[delivery.Delivered],
         item.media.updated_at, item.source, longest) for item in items}
     cloud = getattr(card.app, 'cloud', None)
     limit = cloud.limit if cloud is not None else 0  # Preferences › Cloud
+    untouched = card.originals()
+    if untouched:
+        longest = 0                 # resizing would break the signature
+    sign = card.signer(resized=bool(longest))
+    keep = card.keeps_credentials() and sign is None
     stop = threading.Event()
     task = card.app.activity.add(
         _('Sending %(project)s to %(agency)s')
@@ -141,12 +151,16 @@ def send(card, agency: agencies.Agency, items: list[delivery.Delivered],
     def write(item, copy: Path) -> None:
         if stop.is_set():
             raise InterruptedError
+        if untouched or keep and credentials.has_manifest(copy):
+            return                  # as the camera made it, or signed
         try:
             write_xmp(copy, fields[item.name])
             strip_sorting(copy)
         except (OSError, GLib.Error, ValueError) as error:
             print(f'carnet: cannot write into {copy}: {error}',
                   file=sys.stderr)
+        if sign is not None:        # captioned, then signed by you
+            sign(item, copy)
 
     def work() -> None:
         report, error = agencies.Report(), ''

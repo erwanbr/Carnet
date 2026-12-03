@@ -44,7 +44,7 @@ from .transcript_window import open_transcript
 from .widgets import anonymity_banner, anonymity_mark, clear_box, confirm
 from .lighttable import LightTable, label_name, table_items
 from .xmp import BOTH, fields_for, write as write_xmp
-from . import xmp_watch
+from . import credentials, xmp_watch
 
 KIND_ICONS = {PHOTO: 'camera-photo-symbolic', VIDEO: 'camera-video-symbolic',
               AUDIO: 'audio-x-generic-symbolic'}
@@ -127,6 +127,7 @@ class MediaPage(Gtk.Stack):
         self._looking = False
         self._look_again = False
         self._xmp_seen: dict[Path, float] = {}  # sidecar -> mtime read
+        self._credentials: dict = {}    # (path, mtime) -> (has, said)
         self._importing = False
         self._looked_at = GLib.get_monotonic_time()
         self.loader = ThumbnailLoader(window.thumbnails_dir)
@@ -1244,8 +1245,78 @@ class MediaPanel(Gtk.ScrolledWindow):
                     self.page.window, None, None))
             row.add_suffix(map_button)
             info.add(row)
+        self._add_credentials_row(info, item)
         self.box.append(info)
         self._add_forget_button()
+
+    def _add_credentials_row(self, info: Adw.PreferencesGroup,
+                             item: MediaItem) -> None:
+        """Who signed the file (C2PA), looked at in a thread."""
+        if item.path is None or not item.available:
+            return
+        row = Adw.ActionRow(title=_('Content credentials'),
+                            css_classes=['property'], visible=False,
+                            subtitle_lines=4)
+        icon = Gtk.Image(valign=Gtk.Align.CENTER)
+        row.add_prefix(icon)
+        info.add(row)
+        path = item.path
+        folder = self.page.window.get_application().transcriber \
+            .models_folder
+        cache = self.page._credentials
+        try:
+            stamp = (str(path), path.stat().st_mtime_ns)
+        except OSError:
+            return
+
+        def show(found) -> bool:
+            if found is None or row.get_root() is None:
+                return GLib.SOURCE_REMOVE
+            has, said = found
+            row.set_visible(True)
+            if not has:             # said, so that it is not a doubt
+                icon.set_from_icon_name('security-low-symbolic')
+                icon.add_css_class('dim-label')
+                row.set_subtitle(_('None: this file is not signed'))
+                return GLib.SOURCE_REMOVE
+            if said is None:
+                icon.set_from_icon_name('dialog-question-symbolic')
+                row.set_subtitle(_('Present; download c2patool to check '
+                                   'them (Preferences › Metadata)')
+                                 if credentials.program(folder) is None
+                                 else _('Present, but unreadable'))
+                return GLib.SOURCE_REMOVE
+            who = said.issuer or _('an unknown signer')
+            when = said.signed_at[:10]
+            what = (' · ' + said.generator) if said.generator else ''
+            if said.state == credentials.INVALID:
+                icon.set_from_icon_name('dialog-warning-symbolic')
+                icon.add_css_class('error')
+                text = _('Changed since it was signed by %s') % who
+            elif said.state == credentials.TRUSTED:
+                icon.set_from_icon_name('security-high-symbolic')
+                icon.add_css_class('success')
+                text = _('Signed by %s, unchanged since') % who
+            else:
+                icon.set_from_icon_name('security-medium-symbolic')
+                text = _('Signed by %s (not in a trust list), unchanged '
+                         'since') % who
+            row.set_subtitle(text + (f' · {when}' if when else '') + what)
+            if said.actions or said.problems:
+                row.set_tooltip_text(', '.join(said.actions
+                                               + said.problems))
+            return GLib.SOURCE_REMOVE
+
+        if stamp in cache:
+            show(cache[stamp])
+            return
+
+        def work() -> None:
+            has = credentials.has_manifest(path)
+            said = credentials.check(path, folder) if has else None
+            cache[stamp] = (has, said)
+            GLib.idle_add(show, cache[stamp])
+        threading.Thread(target=work, daemon=True).start()
 
     def _transcript_state(self, uuid: str) -> tuple:
         said = self.page.db.transcript(uuid)

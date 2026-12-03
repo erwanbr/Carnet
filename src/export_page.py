@@ -33,7 +33,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from . import delivery
+from . import credentials, delivery, provenance
 from .agency_send import SendDialog
 from .backup import export_backup
 from .dates import format_date, format_month
@@ -181,6 +181,29 @@ class ExportCard(Gtk.Box):
         self.anonymous_row.connect('notify::active',
                                    lambda *_a: self._on_choice())
         group.add(self.anonymous_row)
+        # Writing a caption into a signed photo (C2PA) breaks its
+        # signature: those are delivered as they are, captions in the CSV.
+        self.c2pa_row = Adw.SwitchRow(
+            title=_('Keep content credentials'),
+            subtitle=_('Photos signed by the camera or the editing program '
+                       'are delivered untouched; their caption is in the '
+                       'table only'), active=True)
+        self.c2pa_row.connect('notify::active',
+                              lambda r, _p: self.db.set_setting(
+                                  self._key('deliver_keep_c2pa'),
+                                  '1' if r.get_active() else '0'))
+        group.add(self.c2pa_row)
+        # Unretouched: the camera's own files, whose signature (C2PA)
+        # stays valid; nothing written, resized nor signed again.
+        self.originals_row = Adw.SwitchRow(
+            title=_('Unretouched'),
+            subtitle=_('The JPEG the camera made beside each RAW (else '
+                       'the RAW), untouched: the camera\'s content '
+                       'credentials stay valid; captions in the table '
+                       'only'))
+        self.originals_row.connect('notify::active',
+                                   lambda *_a: self._on_choice())
+        group.add(self.originals_row)
         group.add(self.chosen_row)
         return group
 
@@ -201,7 +224,65 @@ class ExportCard(Gtk.Box):
                             str(self.label_row.get_selected()))
         self.db.set_setting(self._key('deliver_anonymous'),
                             '0' if self.anonymous_row.get_active() else '1')
+        self.db.set_setting(self._key('deliver_originals'),
+                            '1' if self.originals_row.get_active() else '0')
+        self._camera = None
         self._show()
+
+    def signer(self, resized: bool = False):
+        # (None too when the camera's own files go, untouched.)
+        """A function signing a delivered copy (C2PA, the RAW as its
+        origin), or None when signing is off or impossible. Made in the
+        main thread: the work thread never reads the database."""
+        if self.db.get_setting('c2pa_sign') != '1' or self.originals():
+            return None
+        service = self.app.transcriber
+        found = provenance.identity(service.data_dir)
+        if found is None:
+            return None
+        folder, author = service.models_folder, author_name(self.db)
+        raws = {media.uuid: path for media, path in self.chosen()}
+        window = self.window
+        told = []
+
+        def sign(item, copy: Path) -> None:
+            try:
+                provenance.sign(copy, folder, found, author,
+                                raws.get(item.media.uuid), resized)
+            except provenance.SigningError as error:
+                print(f'carnet: {copy.name} not signed: {error}',
+                      file=sys.stderr)
+                if not told:
+                    told.append(error)
+                    GLib.idle_add(window.toast, _(
+                        'Photos delivered without signature: %s') % error)
+        return sign
+
+    def originals(self) -> bool:
+        """The camera's own files are delivered, untouched."""
+        return self.db.get_setting(self._key('deliver_originals')) == '1'
+
+    def _camera_jpegs(self) -> dict[tuple[str, str], Path]:
+        """The JPEGs the camera made, by name and time taken."""
+        if getattr(self, '_camera', None) is None:
+            media = self.db.media(self.project.id)
+            roots = self.db.kind_roots(self.project.uuid)
+            paths = self.db.media_paths(media)
+            found = {}
+            for item in media:
+                if item.kind != PHOTO or \
+                        Path(item.rel_path).suffix.lower() not in JPEG:
+                    continue
+                path = self.db.locate(item, roots, paths)
+                if path is not None and path.is_file():
+                    found[(Path(item.rel_path).stem.casefold(),
+                           item.captured_at[:19])] = path
+            self._camera = found
+        return self._camera
+
+    def keeps_credentials(self) -> bool:
+        return self.db.get_setting(self._key('deliver_keep_c2pa'),
+                                   '1') == '1'
 
     def chosen(self) -> list[tuple[Media, Path | None]]:
         """The chosen photos and where their file is on this computer."""
@@ -276,6 +357,9 @@ class ExportCard(Gtk.Box):
         self.label_row.set_selected(int(label) if label.isdigit() else 0)
         self.anonymous_row.set_active(
             self.db.get_setting(self._key('deliver_anonymous'), '0') != '1')
+        self.c2pa_row.set_active(self.keeps_credentials())
+        self.originals_row.set_active(self.originals())
+        self._camera = None
         self._loading = False
         self._find()
 
@@ -320,7 +404,15 @@ class ExportCard(Gtk.Box):
     def _developed_jpegs(self, media: Media,
                          path: Path | None) -> list[Path]:
         """What is delivered for a photo: its developed JPEGs, or the
-        photo itself when the camera made a JPEG."""
+        photo itself when the camera made a JPEG; unretouched, the
+        camera's JPEG beside the RAW, else the RAW."""
+        if self.originals():
+            twin = self._camera_jpegs().get(
+                (Path(media.rel_path).stem.casefold(),
+                 media.captured_at[:19]))
+            original = twin or path
+            return [original] if original is not None and \
+                original.is_file() else []
         developed = self._developed.get(media.uuid)
         if developed:
             return developed
@@ -404,18 +496,25 @@ class ExportCard(Gtk.Box):
         items, text, fields = self.prepare(
             delivery.delivery_names(self.deliverable()))
         title = self.project.title
+        untouched = self.originals()
+        sign = None if untouched else self.signer()
+        keep = self.keeps_credentials() and sign is None
         stop = threading.Event()
         task = self.app.activity.add(_('Delivering %s') % title, stop.set)
 
         def write(item, copy: Path) -> None:
             if stop.is_set():
                 raise InterruptedError
+            if untouched or keep and credentials.has_manifest(copy):
+                return              # as the camera made it, or signed
             try:
                 write_xmp(copy, fields[item.name])
                 strip_sorting(copy)
             except (OSError, GLib.Error, ValueError) as error:
                 print(f'carnet: cannot write into {copy}: {error}',
                       file=sys.stderr)
+            if sign is not None:    # captioned, then signed by you
+                sign(item, copy)
 
         def work() -> None:
             made, error = None, ''

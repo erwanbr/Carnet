@@ -238,7 +238,8 @@ def delivery_names(items: list[tuple[Media, Path]], prefix: str = '',
         letter = chr(ord('a') + index) if copies > 1 and index < 26 else ''
         number = f'{numbers[media.uuid]:0{width}d}{letter}'
         named.append(Delivered(media, path,
-                               f'{prefix}{number}_{path.stem}.jpg'))
+                               f'{prefix}{number}_{path.stem}'
+                               f'{path.suffix.lower() or ".jpg"}'))
     return named
 
 

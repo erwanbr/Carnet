@@ -21,7 +21,8 @@ from .budget_page import currency_row
 from .cloud_prefs import CloudPrefs
 from . import gnome_calendar
 from .gnome_calendar import EVENTS, TASKS, CalendarError
-from . import speakers, transcription, translation
+from . import (credentials, provenance, speakers, transcription,
+               translation)
 from .transcript_window import language_name
 from .db import AUDIO, PHOTO, VIDEO
 from .checkin_ui import CheckinGroup, GuardGroup
@@ -206,7 +207,169 @@ class PreferencesDialog(Adw.PreferencesDialog):
         files.add(style_row)
         page.add(files)
         page.add(self._captions_group())
+        page.add(self._credentials_group())
         return page
+
+    def _credentials_group(self) -> Adw.PreferencesGroup:
+        """c2patool, to check the content credentials of the media."""
+        group = Adw.PreferencesGroup(
+            title=_('Content credentials'),
+            description=_('Recent cameras and programs sign what they make '
+                          '(C2PA). Carnet shows who signed a photo and '
+                          'whether it changed since, with c2patool (Content '
+                          'Authenticity Initiative, on GitHub), downloaded '
+                          'once into the folder of the models.'))
+        self.c2pa_row = Adw.ActionRow(title='c2patool', subtitle_lines=3)
+        self.c2pa_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
+                                        width_request=120, visible=False)
+        self.c2pa_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.c2pa_button.connect('clicked', lambda _b: self._on_c2pa())
+        self.c2pa_row.add_suffix(self.c2pa_bar)
+        self.c2pa_row.add_suffix(self.c2pa_button)
+        group.add(self.c2pa_row)
+        # One's certificate, to sign the delivered photos.
+        self.cert_row = Adw.ActionRow(title=_('Signing certificate'),
+                                      subtitle_lines=3)
+        for label, action in ((_('Create…'), self._create_certificate),
+                              (_('Import…'), self._import_certificate),
+                              (_('Remove'), self._forget_certificate)):
+            button = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
+            button.connect('clicked', lambda _b, a=action: a())
+            self.cert_row.add_suffix(button)
+            setattr(self, f'_cert_{action.__name__}', button)
+        group.add(self.cert_row)
+        self.sign_row = Adw.SwitchRow(
+            title=_('Sign the delivered photos'),
+            subtitle=_('With your certificate, the RAW as their origin: '
+                       'its own credentials (the camera\'s) come along'))
+        self.sign_row.set_active(self.db.get_setting('c2pa_sign') == '1')
+        self.sign_row.connect('notify::active', lambda r, _p: (
+            self.db.set_setting('c2pa_sign',
+                                '1' if r.get_active() else '0')))
+        group.add(self.sign_row)
+        self._show_c2pa()
+        self._show_certificate()
+        return group
+
+    def _show_certificate(self) -> None:
+        found = provenance.identity(self.app.transcriber.data_dir)
+        if found is None:
+            self.cert_row.set_subtitle(_('None: create one (shown as not '
+                                         'in a trust list) or import the '
+                                         'one of an authority'))
+        else:
+            self.cert_row.set_subtitle(_('%(name)s, until %(date)s') % {
+                'name': found.name or '?', 'date': found.expires or '?'})
+        self._cert__forget_certificate.set_visible(found is not None)
+        self._cert__create_certificate.set_visible(found is None)
+        self._cert__import_certificate.set_visible(found is None)
+        self.sign_row.set_sensitive(found is not None)
+
+    def _create_certificate(self) -> None:
+        dialog = Adw.AlertDialog(
+            heading=_('Create a signing certificate'),
+            body=_('Carnet makes a root of your own and a certificate '
+                   'under it, valid three years, kept on this computer '
+                   'only. Verifiers show the chain intact, the signer as '
+                   'not in a trust list.'))
+        name = Adw.EntryRow(title=_('Name on the certificate'))
+        name.set_text(author_name(self.db))
+        box = Adw.PreferencesGroup()
+        box.add(name)
+        dialog.set_extra_child(box)
+        dialog.add_response('cancel', _('Cancel'))
+        dialog.add_response('create', _('Create'))
+        dialog.set_response_appearance('create',
+                                       Adw.ResponseAppearance.SUGGESTED)
+
+        def answered(_dialog, response: str) -> None:
+            if response != 'create':
+                return
+            try:
+                provenance.make_certificate(self.app.transcriber.data_dir,
+                                            name.get_text())
+            except (provenance.SigningError, OSError) as error:
+                self.add_toast(Adw.Toast(title=str(error)))
+            self._show_certificate()
+        dialog.connect('response', answered)
+        dialog.present(self)
+
+    def _import_certificate(self) -> None:
+        files = Gtk.FileFilter(name=_('Certificates and keys (PEM)'))
+        for pattern in ('*.pem', '*.crt', '*.key', '*.cer'):
+            files.add_pattern(pattern)
+        dialog = Gtk.FileDialog(title=_('The certificate chain, then its '
+                                        'private key'),
+                                default_filter=files)
+
+        def chosen(source, result) -> None:
+            try:
+                picked = source.open_multiple_finish(result)
+            except GLib.Error:
+                return
+            paths = [Path(f.get_path()) for f in picked]
+            key = next((p for p in paths
+                        if b'PRIVATE KEY' in p.read_bytes()), None)
+            chain = next((p for p in paths
+                          if b'CERTIFICATE' in p.read_bytes()), None)
+            try:
+                if key is None or chain is None:
+                    raise provenance.SigningError(
+                        _('Choose both the certificate chain and its '
+                          'private key'))
+                provenance.import_certificate(
+                    self.app.transcriber.data_dir, key.read_bytes(),
+                    chain.read_bytes())
+            except (provenance.SigningError, OSError) as error:
+                self.add_toast(Adw.Toast(title=str(error)))
+            self._show_certificate()
+        dialog.open_multiple(self.get_root(), None, chosen)
+
+    def _forget_certificate(self) -> None:
+        provenance.forget(self.app.transcriber.data_dir)
+        self.db.set_setting('c2pa_sign', '0')
+        self.sign_row.set_active(False)
+        self._show_certificate()
+
+    def _show_c2pa(self) -> None:
+        if not hasattr(self, 'c2pa_row'):
+            return
+        service = self.app.transcriber
+        folder = service.models_folder
+        model = credentials.tool_model()
+        found = credentials.program(folder)
+        state = service.downloads.get(model.name) if model else None
+        self.c2pa_bar.set_visible(state is not None)
+        if state is not None:
+            self.c2pa_bar.set_fraction(state[0])
+            self.c2pa_row.set_subtitle(_('Downloading…'))
+            self.c2pa_button.set_label(_('Stop'))
+        elif found is not None:
+            self.c2pa_row.set_subtitle(str(found))
+            self.c2pa_button.set_label(_('Remove'))
+        elif model is not None:
+            self.c2pa_row.set_subtitle(_('Not downloaded'))
+            self.c2pa_button.set_label(_('Download (%s)')
+                                       % GLib.format_size(model.size))
+        else:
+            self.c2pa_row.set_subtitle(_('Not published for this '
+                                         'computer: install c2patool'))
+        self.c2pa_button.set_visible(
+            state is not None or model is not None and (
+                found is None or str(found).startswith(str(folder))))
+
+    def _on_c2pa(self) -> None:
+        service = self.app.transcriber
+        folder = service.models_folder
+        model = credentials.tool_model()
+        state = service.downloads.get(model.name) if model else None
+        if state is not None:
+            state[1].set()
+        elif credentials.program(folder) is not None:
+            shutil.rmtree(folder / credentials.FOLDER, ignore_errors=True)
+        elif model is not None:
+            service.download(model)
+        self._show_c2pa()
 
     def _captions_group(self) -> Adw.PreferencesGroup:
         """How delivered photos are captioned, and caption shortcuts."""
@@ -474,6 +637,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._show_model()
         self._show_translation_model()
         self._show_speakers()
+        self._show_c2pa()
 
     def _speakers_group(self) -> Adw.PreferencesGroup:
         """sherpa-onnx and its models, downloaded into the models'

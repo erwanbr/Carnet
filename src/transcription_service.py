@@ -23,7 +23,7 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib, GObject, Gtk
 
-from . import speakers, translation
+from . import credentials, speakers, translation
 from .db import Media, Transcript
 from .transcription import (DEFAULT_MODEL, LANGUAGES, Cancelled,
                             TranscriptionError, download_model, model_path,
@@ -306,9 +306,12 @@ class TranscriptionService(GObject.Object):
             error = ''
             try:
                 path = download_model(folder, model, moved, stop)
-                if path.name.endswith('.tar.bz2'):  # sherpa-onnx's
+                unpacking = speakers.unpack if path.name.endswith(
+                    '.tar.bz2') else credentials.unpack \
+                    if path.name.endswith('.tar.gz') else None
+                if unpacking is not None:     # sherpa-onnx, c2patool
                     try:
-                        speakers.unpack(folder, path)
+                        unpacking(folder, path)
                     except (OSError, tarfile.TarError) as failure:
                         raise TranscriptionError(
                             f'cannot unpack {path.name}: {failure}') \
