@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-03 22:11+0100\n"
+"POT-Creation-Date: 2026-12-03 23:00+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -174,7 +174,7 @@ msgid "Add the FTP server your agency or newsroom gave you with +"
 msgstr ""
 
 #: src/agency_prefs.py:208 src/cloud_prefs.py:453 src/cloud_prefs.py:597
-#: src/lock_window.py:123 src/media_page.py:1423 src/paper_edit_window.py:220
+#: src/lock_window.py:123 src/media_page.py:1424 src/paper_edit_window.py:220
 #: src/preferences.py:284 src/preferences.py:346 src/preferences.py:460
 #: src/preferences.py:524 src/preferences.py:741 src/preferences.py:807
 #: src/project_dialog.py:59
@@ -198,7 +198,7 @@ msgid "New photos, and those changed since"
 msgstr ""
 
 #: src/agency_send.py:54 src/cloud_page.py:87 src/export_page.py:166
-#: src/export_page.py:824 src/import_dialog.py:34 src/media_page.py:217
+#: src/export_page.py:824 src/import_dialog.py:34 src/media_page.py:218
 msgid "Photos"
 msgstr ""
 
@@ -419,8 +419,8 @@ msgid "Open a border vault"
 msgstr ""
 
 #: src/border.py:338 src/budget_page.py:481 src/export_page.py:716
-#: src/files_page.py:255 src/files_page.py:269 src/media_page.py:997
-#: src/media_page.py:1577
+#: src/files_page.py:255 src/files_page.py:269 src/media_page.py:998
+#: src/media_page.py:1578
 msgid "Open"
 msgstr ""
 
@@ -510,7 +510,7 @@ msgid "Type"
 msgstr ""
 
 #: src/budget.py:177 src/budget.py:354 src/budget_page.py:474
-#: src/map_page.py:599 src/media_page.py:1894
+#: src/map_page.py:599 src/media_page.py:1895
 msgid "Category"
 msgstr ""
 
@@ -528,7 +528,7 @@ msgid "Currency"
 msgstr ""
 
 #: src/budget.py:178 src/budget.py:356 src/budget_page.py:477
-#: src/dashboard.py:406 src/documents_ui.py:86 src/map_page.py:605
+#: src/dashboard.py:407 src/documents_ui.py:86 src/map_page.py:605
 #: src/people_page.py:170 src/window.py:67
 msgid "Notes"
 msgstr ""
@@ -652,7 +652,7 @@ msgstr ""
 msgid "Spending by category"
 msgstr ""
 
-#: src/budget_page.py:292 src/dates.py:126 src/notes_page.py:195
+#: src/budget_page.py:292 src/dates.py:132 src/notes_page.py:195
 #: src/widgets.py:100 src/widgets.py:119
 msgid "No date"
 msgstr ""
@@ -721,7 +721,7 @@ msgstr ""
 msgid "Description"
 msgstr ""
 
-#: src/budget_page.py:476 src/dashboard.py:575 src/dashboard.py:607
+#: src/budget_page.py:476 src/dashboard.py:593 src/dashboard.py:625
 msgid "Day"
 msgstr ""
 
@@ -816,7 +816,7 @@ msgstr ""
 msgid "Next month"
 msgstr ""
 
-#: src/calendar_view.py:61 src/dashboard.py:250 src/datepicker.py:36
+#: src/calendar_view.py:61 src/dashboard.py:251 src/datepicker.py:36
 msgid "Today"
 msgstr ""
 
@@ -1196,7 +1196,7 @@ msgstr ""
 msgid "Chosen only"
 msgstr ""
 
-#: src/cloud_page.py:92 src/import_dialog.py:34 src/media_page.py:217
+#: src/cloud_page.py:92 src/import_dialog.py:34 src/media_page.py:218
 #: src/opening.py:43
 msgid "Videos"
 msgstr ""
@@ -1627,199 +1627,199 @@ msgstr ""
 msgid "%(done)s of %(total)s"
 msgstr ""
 
-#: src/dashboard.py:42
+#: src/dashboard.py:43
 msgid "All day"
 msgstr ""
 
-#: src/dashboard.py:175
+#: src/dashboard.py:176
 msgid "No dates yet"
 msgstr ""
 
-#: src/dashboard.py:195
+#: src/dashboard.py:196
 msgid "Edit project…"
 msgstr ""
 
-#: src/dashboard.py:255 src/notes_page.py:235
+#: src/dashboard.py:256 src/notes_page.py:235
 #, python-format
 msgid "Day %d of the reportage"
 msgstr ""
 
-#: src/dashboard.py:266 src/dashboard.py:564
+#: src/dashboard.py:267 src/dashboard.py:582
 msgid "New event"
 msgstr ""
 
-#: src/dashboard.py:272 src/dashboard.py:564
+#: src/dashboard.py:273 src/dashboard.py:582
 msgid "New task"
 msgstr ""
 
-#: src/dashboard.py:277
+#: src/dashboard.py:278
 msgid "Previous day"
 msgstr ""
 
-#: src/dashboard.py:279
+#: src/dashboard.py:280
 msgid "Next day"
 msgstr ""
 
-#: src/dashboard.py:296
+#: src/dashboard.py:297
 msgid "Nothing planned for this day."
 msgstr ""
 
-#: src/dashboard.py:342
+#: src/dashboard.py:343
 msgid "Day report"
 msgstr ""
 
-#: src/dashboard.py:346 src/export_page.py:445 src/export_page.py:447
+#: src/dashboard.py:347 src/export_page.py:445 src/export_page.py:447
 #, python-format
 msgid "%d photo"
 msgid_plural "%d photos"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:350
+#: src/dashboard.py:351
 #, python-format
 msgid "%d kept"
 msgid_plural "%d kept"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:351 src/dashboard.py:355 src/export_page.py:168
-#: src/lighttable.py:83 src/lighttable.py:131 src/media_page.py:188
-#: src/media_page.py:1005
+#: src/dashboard.py:352 src/dashboard.py:356 src/export_page.py:168
+#: src/lighttable.py:83 src/lighttable.py:131 src/media_page.py:189
+#: src/media_page.py:1006
 msgid "Light table"
 msgstr ""
 
-#: src/dashboard.py:353
+#: src/dashboard.py:354
 #, python-format
 msgid "%d rejected"
 msgid_plural "%d rejected"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:358
+#: src/dashboard.py:359
 #, python-format
 msgid "%(n)d video (%(t)s)"
 msgid_plural "%(n)d videos (%(t)s)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:364
+#: src/dashboard.py:365
 #, python-format
 msgid "%(n)d sound (%(t)s)"
 msgid_plural "%(n)d sounds (%(t)s)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:370
+#: src/dashboard.py:371
 #, python-format
 msgid "%d interview transcribed"
 msgid_plural "%d interviews transcribed"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:390 src/export_page.py:569 src/window.py:68
+#: src/dashboard.py:391 src/export_page.py:569 src/window.py:68
 msgid "People"
 msgstr ""
 
-#: src/dashboard.py:394 src/preferences.py:226
+#: src/dashboard.py:395 src/preferences.py:226
 msgid "Places"
 msgstr ""
 
-#: src/dashboard.py:398
+#: src/dashboard.py:399
 msgid "Spent"
 msgstr ""
 
-#: src/dashboard.py:403
+#: src/dashboard.py:404
 msgid "Track"
 msgstr ""
 
-#: src/dashboard.py:403
+#: src/dashboard.py:404
 #, python-format
 msgid "%.1f km"
 msgstr ""
 
-#: src/dashboard.py:444
+#: src/dashboard.py:461
 #, python-format
 msgid "%d task overdue"
 msgid_plural "%d tasks overdue"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:452
+#: src/dashboard.py:469
 msgid "To do"
 msgstr ""
 
-#: src/dashboard.py:458
+#: src/dashboard.py:475
 #, python-format
 msgid "%d task done"
 msgid_plural "%d tasks done"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:468
+#: src/dashboard.py:485
 msgid "Coming up"
 msgstr ""
 
-#: src/dashboard.py:486
+#: src/dashboard.py:503
 msgid "Done"
 msgstr ""
 
-#: src/dashboard.py:504
+#: src/dashboard.py:522
 #, python-format
 msgid "%d day late"
 msgid_plural "%d days late"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:547
+#: src/dashboard.py:565
 msgid "Event deleted"
 msgstr ""
 
-#: src/dashboard.py:548
+#: src/dashboard.py:566
 msgid "Task deleted"
 msgstr ""
 
-#: src/dashboard.py:562
+#: src/dashboard.py:580
 msgid "Edit event"
 msgstr ""
 
-#: src/dashboard.py:562
+#: src/dashboard.py:580
 msgid "Edit task"
 msgstr ""
 
-#: src/dashboard.py:569 src/media.py:543
+#: src/dashboard.py:587 src/media.py:543
 msgid "Event"
 msgstr ""
 
-#: src/dashboard.py:570
+#: src/dashboard.py:588
 msgid "Task"
 msgstr ""
 
-#: src/dashboard.py:574 src/export_page.py:765 src/notes_page.py:99
+#: src/dashboard.py:592 src/export_page.py:765 src/notes_page.py:99
 #: src/paper_edit_window.py:93 src/project_dialog.py:66
 msgid "Title"
 msgstr ""
 
-#: src/dashboard.py:576
+#: src/dashboard.py:594
 msgid "Start time (e.g. 9:30)"
 msgstr ""
 
-#: src/dashboard.py:577
+#: src/dashboard.py:595
 msgid "End time"
 msgstr ""
 
-#: src/dashboard.py:578 src/export_page.py:568 src/media_page.py:1872
+#: src/dashboard.py:596 src/export_page.py:568 src/media_page.py:1873
 msgid "Place"
 msgstr ""
 
-#: src/dashboard.py:579 src/media_page.py:1605
+#: src/dashboard.py:597 src/media_page.py:1606
 msgid "Details"
 msgstr ""
 
-#: src/dashboard.py:607
+#: src/dashboard.py:625
 msgid "Due"
 msgstr ""
 
-#: src/dashboard.py:636
+#: src/dashboard.py:654
 msgid "An event needs a day"
 msgstr ""
 
@@ -2003,22 +2003,22 @@ msgstr ""
 
 #. Translators: strftime format of a day heading; %A is the weekday,
 #. %-d the day without a leading zero, %B the month name.
-#: src/dates.py:60
+#: src/dates.py:66
 msgid "%A %-d %B"
 msgstr ""
 
 #. Translators: strftime format of a month and its year.
-#: src/dates.py:66
+#: src/dates.py:72
 msgid "%B %Y"
 msgstr ""
 
 #. Translators: first day of the week in calendars: 0 for Monday,
 #. 6 for Sunday. Do not translate the words, only the number.
-#: src/dates.py:107
+#: src/dates.py:113
 msgid "calendar:week_start:0"
 msgstr ""
 
-#: src/dates.py:131 src/import_dialog.py:280 src/media_page.py:821
+#: src/dates.py:137 src/import_dialog.py:280 src/media_page.py:822
 #: src/notes_page.py:201
 #, python-format
 msgid "Day %(number)d · %(date)s"
@@ -2048,7 +2048,7 @@ msgstr ""
 msgid "Offer to an editor…"
 msgstr ""
 
-#: src/export_page.py:102 src/files_page.py:219 src/media_page.py:244
+#: src/export_page.py:102 src/files_page.py:219 src/media_page.py:245
 msgid "More"
 msgstr ""
 
@@ -2074,7 +2074,7 @@ msgid ""
 "Light table); the rejected ones are never delivered."
 msgstr ""
 
-#: src/export_page.py:160 src/media_page.py:1017 src/media_page.py:1903
+#: src/export_page.py:160 src/media_page.py:1018 src/media_page.py:1904
 msgid "Rating"
 msgstr ""
 
@@ -2224,18 +2224,18 @@ msgstr ""
 msgid "Delivering %s"
 msgstr ""
 
-#: src/export_page.py:526 src/media_page.py:1755
+#: src/export_page.py:526 src/media_page.py:1756
 #: src/transcription_service.py:217 src/transcription_service.py:237
 #: src/transcription_service.py:320
 msgid "Stopped"
 msgstr ""
 
-#: src/export_page.py:567 src/files_page.py:451 src/media_page.py:2052
+#: src/export_page.py:567 src/files_page.py:451 src/media_page.py:2053
 #: src/search_dialog.py:30
 msgid "File"
 msgstr ""
 
-#: src/export_page.py:567 src/media_page.py:1859
+#: src/export_page.py:567 src/media_page.py:1860
 msgid "Caption"
 msgstr ""
 
@@ -2347,7 +2347,7 @@ msgstr ""
 msgid "Cover"
 msgstr ""
 
-#: src/export_page.py:793 src/media_page.py:1432
+#: src/export_page.py:793 src/media_page.py:1433
 msgid "Photo"
 msgstr ""
 
@@ -2359,7 +2359,7 @@ msgstr ""
 msgid "Choose a photo"
 msgstr ""
 
-#: src/export_page.py:806 src/files_page.py:475 src/media_page.py:2049
+#: src/export_page.py:806 src/files_page.py:475 src/media_page.py:2050
 msgid "Size"
 msgstr ""
 
@@ -2580,15 +2580,15 @@ msgstr ""
 msgid "Carnet’s copy of the file will be deleted for good."
 msgstr ""
 
-#: src/files_page.py:455 src/media_page.py:1875 src/project_dialog.py:73
+#: src/files_page.py:455 src/media_page.py:1876 src/project_dialog.py:73
 msgid "Tags (comma separated)"
 msgstr ""
 
-#: src/files_page.py:473 src/media_page.py:2051
+#: src/files_page.py:473 src/media_page.py:2052
 msgid "Original name"
 msgstr ""
 
-#: src/import_dialog.py:34 src/media_page.py:217 src/opening.py:43
+#: src/import_dialog.py:34 src/media_page.py:218 src/opening.py:43
 msgid "Sounds"
 msgstr ""
 
@@ -2612,8 +2612,8 @@ msgstr ""
 msgid "Import media"
 msgstr ""
 
-#: src/import_dialog.py:87 src/import_dialog.py:374 src/media_page.py:156
-#: src/media_page.py:165
+#: src/import_dialog.py:87 src/import_dialog.py:374 src/media_page.py:157
+#: src/media_page.py:166
 msgid "Import"
 msgstr ""
 
@@ -2829,7 +2829,7 @@ msgstr ""
 msgid "Purple"
 msgstr ""
 
-#: src/lighttable.py:75 src/lighttable.py:328 src/media_page.py:1010
+#: src/lighttable.py:75 src/lighttable.py:328 src/media_page.py:1011
 msgid "Rejected"
 msgstr ""
 
@@ -3461,160 +3461,160 @@ msgstr ""
 msgid "Archive"
 msgstr ""
 
-#: src/media_page.py:145
+#: src/media_page.py:146
 msgid "Import media…"
 msgstr ""
 
-#: src/media_page.py:150
+#: src/media_page.py:151
 msgid "No media yet"
 msgstr ""
 
-#: src/media_page.py:151
+#: src/media_page.py:152
 msgid ""
 "Insert a memory card to import the photos, videos and sounds of the "
 "reportage. Every file is checked after its copy, and nothing is ever written "
 "on the card."
 msgstr ""
 
-#: src/media_page.py:168
+#: src/media_page.py:169
 msgid "Link media…"
 msgstr ""
 
-#: src/media_page.py:172
+#: src/media_page.py:173
 msgid "Details…"
 msgstr ""
 
-#: src/media_page.py:189
+#: src/media_page.py:190
 msgid ""
 "Sort the photos of the reportage, like prints on a light box: stars, "
 "colours, rejects"
 msgstr ""
 
-#: src/media_page.py:198 src/paper_edit_window.py:37
+#: src/media_page.py:199 src/paper_edit_window.py:37
 #: src/paper_edit_window.py:60 src/paper_edit_window.py:70
 #: src/paper_edit_window.py:142 src/paper_edit_window.py:280
 msgid "Paper edit"
 msgstr ""
 
-#: src/media_page.py:199
+#: src/media_page.py:200
 msgid ""
 "Sentences of the interviews in the order of the story, for DaVinci Resolve "
 "or Premiere"
 msgstr ""
 
-#: src/media_page.py:213
+#: src/media_page.py:214
 msgid "Search names, captions, tags, places, people…"
 msgstr ""
 
-#: src/media_page.py:217 src/media_page.py:664 src/media_page.py:824
+#: src/media_page.py:218 src/media_page.py:665 src/media_page.py:825
 msgid "All media"
 msgstr ""
 
-#: src/media_page.py:221 src/media_page.py:705
+#: src/media_page.py:222 src/media_page.py:706
 msgid "All cameras"
 msgstr ""
 
-#: src/media_page.py:225 src/media_page.py:716
+#: src/media_page.py:226 src/media_page.py:717
 msgid "All categories"
 msgstr ""
 
-#: src/media_page.py:230 src/media_page.py:726
+#: src/media_page.py:231 src/media_page.py:727
 msgid "Everyone"
 msgstr ""
 
-#: src/media_page.py:235 src/media_page.py:1153 src/preferences.py:345
+#: src/media_page.py:236 src/media_page.py:1154 src/preferences.py:345
 msgid "Import…"
 msgstr ""
 
-#: src/media_page.py:242
+#: src/media_page.py:243
 msgid "Write metadata of all media"
 msgstr ""
 
-#: src/media_page.py:287
+#: src/media_page.py:288
 msgid "No media here"
 msgstr ""
 
-#: src/media_page.py:288
+#: src/media_page.py:289
 msgid "Nothing matches this day and these filters."
 msgstr ""
 
-#: src/media_page.py:447
+#: src/media_page.py:448
 #, python-format
 msgid "Checking the files of %s"
 msgstr ""
 
-#: src/media_page.py:484
+#: src/media_page.py:485
 #, python-format
 msgid "%d file is damaged"
 msgid_plural "%d files are damaged"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:489
+#: src/media_page.py:490
 #, python-format
 msgid "%d file was rewritten by another program"
 msgid_plural "%d files were rewritten by another program"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:496
+#: src/media_page.py:497
 #, python-format
 msgid "%s since the import (Media)"
 msgstr ""
 
-#: src/media_page.py:500
+#: src/media_page.py:501
 msgid "Files changed since the import"
 msgstr ""
 
-#: src/media_page.py:503
+#: src/media_page.py:504
 msgid ""
 "Damaged: the content changed though the file was not written since (a disk, "
 "a card or a copy that failed): find a copy. Rewritten: a program wrote into "
 "it after the import; accept it if it was you."
 msgstr ""
 
-#: src/media_page.py:510
+#: src/media_page.py:511
 msgid "Damaged"
 msgstr ""
 
-#: src/media_page.py:511
+#: src/media_page.py:512
 msgid "Rewritten by another program"
 msgstr ""
 
-#: src/media_page.py:515 src/media_page.py:998 src/media_page.py:1580
+#: src/media_page.py:516 src/media_page.py:999 src/media_page.py:1581
 msgid "Show in folder"
 msgstr ""
 
-#: src/media_page.py:518
+#: src/media_page.py:519
 msgid "Accept as it is"
 msgstr ""
 
-#: src/media_page.py:552
+#: src/media_page.py:553
 msgid "Accepted"
 msgstr ""
 
-#: src/media_page.py:590
+#: src/media_page.py:591
 #, python-format
 msgid "%d new file of the media folder added"
 msgid_plural "%d new files of the media folder added"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:594
+#: src/media_page.py:595
 #, python-format
 msgid "%d moved file followed"
 msgid_plural "%d moved files followed"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:621
+#: src/media_page.py:622
 #, python-format
 msgid "%d media changed in another program"
 msgid_plural "%d media changed in another program"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:650
+#: src/media_page.py:651
 #, python-format
 msgid ""
 "%d media is missing: deleted, moved out of the media folder, or imported on "
@@ -3625,153 +3625,153 @@ msgid_plural ""
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:830 src/people_page.py:99
+#: src/media_page.py:831 src/people_page.py:99
 #, python-format
 msgid "%d media"
 msgid_plural "%d media"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:855
+#: src/media_page.py:856
 msgid "Not on this computer"
 msgstr ""
 
-#: src/media_page.py:1000
+#: src/media_page.py:1001
 msgid "Transcript…"
 msgstr ""
 
-#: src/media_page.py:1001
+#: src/media_page.py:1002
 msgid "Copy the path"
 msgstr ""
 
-#: src/media_page.py:1003
+#: src/media_page.py:1004
 msgid "Show on the map"
 msgstr ""
 
-#: src/media_page.py:1009
+#: src/media_page.py:1010
 msgid "No rating"
 msgstr ""
 
-#: src/media_page.py:1015
+#: src/media_page.py:1016
 msgid "No label"
 msgstr ""
 
-#: src/media_page.py:1018 src/media_page.py:1899
+#: src/media_page.py:1019 src/media_page.py:1900
 msgid "Colour label"
 msgstr ""
 
-#: src/media_page.py:1022
+#: src/media_page.py:1023
 msgid "Write the metadata into the file"
 msgid_plural "Write the metadata into the files"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1027
+#: src/media_page.py:1028
 msgid "Accept the file as it is"
 msgstr ""
 
-#: src/media_page.py:1028 src/media_page.py:1845
+#: src/media_page.py:1029 src/media_page.py:1846
 msgid "Remove from the project…"
 msgstr ""
 
-#: src/media_page.py:1029
+#: src/media_page.py:1030
 #, python-format
 msgid "Remove %d media from the project…"
 msgid_plural "Remove %d media from the project…"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1122
+#: src/media_page.py:1123
 msgid "This media is not on this computer"
 msgstr ""
 
-#: src/media_page.py:1147 src/media_page.py:1152
+#: src/media_page.py:1148 src/media_page.py:1153
 #, python-format
 msgid "Memory card “%s” inserted"
 msgstr ""
 
-#: src/media_page.py:1195
+#: src/media_page.py:1196
 msgid "Where are the media now?"
 msgstr ""
 
-#: src/media_page.py:1206
+#: src/media_page.py:1207
 #, python-format
 msgid "Looking for the media in %s…"
 msgstr ""
 
-#: src/media_page.py:1229
+#: src/media_page.py:1230
 #, python-format
 msgid "%d media found"
 msgid_plural "%d media found"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1232
+#: src/media_page.py:1233
 #, python-format
 msgid "%d still missing"
 msgid_plural "%d still missing"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1236
+#: src/media_page.py:1237
 msgid "No media of this project in this folder"
 msgstr ""
 
-#: src/media_page.py:1337
+#: src/media_page.py:1338
 msgid "No photos to edit here"
 msgstr ""
 
-#: src/media_page.py:1362
+#: src/media_page.py:1363
 msgid "None of these media is on this computer"
 msgstr ""
 
-#: src/media_page.py:1394
+#: src/media_page.py:1395
 #, python-format
 msgid "%d file could not be written"
 msgid_plural "%d files could not be written"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1397
+#: src/media_page.py:1398
 #, python-format
 msgid "Metadata written for %d media"
 msgid_plural "Metadata written for %d media"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1402
+#: src/media_page.py:1403
 #, python-format
 msgid "%d not on this computer"
 msgid_plural "%d not on this computer"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1416
+#: src/media_page.py:1417
 msgid "Media removed from the project"
 msgstr ""
 
-#: src/media_page.py:1418
+#: src/media_page.py:1419
 #, python-format
 msgid "Remove %d media from the project?"
 msgid_plural "Remove %d media from the project?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1421
+#: src/media_page.py:1422
 msgid ""
 "Their tags, captions and links to people are lost. The files themselves are "
 "not deleted."
 msgstr ""
 
-#: src/media_page.py:1432
+#: src/media_page.py:1433
 msgid "Video"
 msgstr ""
 
-#: src/media_page.py:1432
+#: src/media_page.py:1433
 msgid "Sound"
 msgstr ""
 
-#: src/media_page.py:1565
+#: src/media_page.py:1566
 #, python-format
 msgid "%s asked for anonymity: do not publish a recognisable face or the name"
 msgid_plural ""
@@ -3779,157 +3779,157 @@ msgid_plural ""
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1572
+#: src/media_page.py:1573
 msgid ""
 "Not on this computer: imported on another one, or moved. Use “Link media…” "
 "to find it again."
 msgstr ""
 
-#: src/media_page.py:1609
+#: src/media_page.py:1610
 msgid "Position"
 msgstr ""
 
-#: src/media_page.py:1613
+#: src/media_page.py:1614
 msgid "Show on a map"
 msgstr ""
 
-#: src/media_page.py:1630 src/preferences.py:327
+#: src/media_page.py:1631 src/preferences.py:327
 msgid "Content credentials"
 msgstr ""
 
-#: src/media_page.py:1653
+#: src/media_page.py:1654
 msgid "None: this file is not signed"
 msgstr ""
 
-#: src/media_page.py:1657
+#: src/media_page.py:1658
 msgid "Present; download c2patool to check them (Preferences › Metadata)"
 msgstr ""
 
-#: src/media_page.py:1660
+#: src/media_page.py:1661
 msgid "Present, but unreadable"
 msgstr ""
 
-#: src/media_page.py:1662
+#: src/media_page.py:1663
 msgid "an unknown signer"
 msgstr ""
 
-#: src/media_page.py:1668
+#: src/media_page.py:1669
 #, python-format
 msgid "Changed since it was signed by %s"
 msgstr ""
 
-#: src/media_page.py:1672
+#: src/media_page.py:1673
 #, python-format
 msgid "Signed by %s, unchanged since"
 msgstr ""
 
-#: src/media_page.py:1675
+#: src/media_page.py:1676
 #, python-format
 msgid "Signed by %s (not in a trust list), unchanged since"
 msgstr ""
 
-#: src/media_page.py:1740
+#: src/media_page.py:1741
 #, python-format
 msgid "Suggesting a caption for %s"
 msgstr ""
 
-#: src/media_page.py:1764
+#: src/media_page.py:1765
 #, python-format
 msgid "No caption suggested: %s"
 msgstr ""
 
-#: src/media_page.py:1771
+#: src/media_page.py:1772
 msgid "Caption suggested: read it before keeping it"
 msgstr ""
 
-#: src/media_page.py:1774
+#: src/media_page.py:1775
 msgid "Suggested caption"
 msgstr ""
 
-#: src/media_page.py:1776
+#: src/media_page.py:1777
 msgid "Keep mine"
 msgstr ""
 
-#: src/media_page.py:1777
+#: src/media_page.py:1778
 msgid "Use it"
 msgstr ""
 
-#: src/media_page.py:1800
+#: src/media_page.py:1801
 msgid "Transcript"
 msgstr ""
 
-#: src/media_page.py:1803
+#: src/media_page.py:1804
 msgid "Transcribe…"
 msgstr ""
 
-#: src/media_page.py:1804 src/transcript_window.py:204
+#: src/media_page.py:1805 src/transcript_window.py:204
 #: src/transcript_window.py:232
 msgid "Transcribing…"
 msgstr ""
 
-#: src/media_page.py:1805
+#: src/media_page.py:1806
 msgid "What is said, sentence by sentence, made on this computer"
 msgstr ""
 
-#: src/media_page.py:1818
+#: src/media_page.py:1819
 #, python-format
 msgid "%d media selected"
 msgid_plural "%d media selected"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1822
+#: src/media_page.py:1823
 msgid ""
 "Tags and people are added to each media; the other fields replace theirs "
 "when filled."
 msgstr ""
 
-#: src/media_page.py:1829
+#: src/media_page.py:1830
 #, python-format
 msgid "%d of them shows someone who asked for anonymity"
 msgid_plural "%d of them show someone who asked for anonymity"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1835
+#: src/media_page.py:1836
 #, python-format
 msgid "Apply to %d media"
 msgid_plural "Apply to %d media"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1867
+#: src/media_page.py:1868
 msgid "Suggest a caption"
 msgstr ""
 
-#: src/media_page.py:1876
+#: src/media_page.py:1877
 msgid "Add tags"
 msgstr ""
 
-#: src/media_page.py:1878
+#: src/media_page.py:1879
 msgid "People (comma separated)"
 msgstr ""
 
-#: src/media_page.py:1879
+#: src/media_page.py:1880
 msgid "Add people"
 msgstr ""
 
-#: src/media_page.py:1896 src/media_page.py:1901
+#: src/media_page.py:1897 src/media_page.py:1902
 msgid "Unchanged"
 msgstr ""
 
-#: src/media_page.py:2019
+#: src/media_page.py:2020
 #, python-format
 msgid "%d media updated"
 msgid_plural "%d media updated"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:2038
+#: src/media_page.py:2039
 msgid "Taken"
 msgstr ""
 
-#: src/media_page.py:2042
+#: src/media_page.py:2043
 msgid "Camera"
 msgstr ""
 

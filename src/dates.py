@@ -53,6 +53,12 @@ def year_span(start_iso: str | None, end_iso: str | None) -> str:
     return f'{years[0]}–{years[-1]}'
 
 
+def upper_first(text: str) -> str:
+    """'Jeudi 3 décembre' from 'jeudi 3 décembre', leaving the rest as
+    it is (str.capitalize would make 'Thursday 3 december')."""
+    return text[:1].upper() + text[1:]
+
+
 def format_day(day: date) -> str:
     """'Tuesday 2 December', to head the agenda of a day."""
     # Translators: strftime format of a day heading; %A is the weekday,
@@ -63,7 +69,7 @@ def format_day(day: date) -> str:
 def format_month(day: date) -> str:
     """'December 2026', at the top of the calendar."""
     # Translators: strftime format of a month and its year.
-    return day.strftime(_('%B %Y')).capitalize()
+    return upper_first(day.strftime(_('%B %Y')))
 
 
 def day_number(day: str | date | None, start_iso: str | None) -> int | None:

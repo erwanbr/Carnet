@@ -18,7 +18,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
-from .dates import day_number, format_day
+from .dates import day_number, format_day, upper_first
 from .db import AUDIO, MEDIA_KINDS, PHOTO, VIDEO, Media
 from .importer import ImportJob, Progress, Result, eject, mount_of
 from .thumbnails import media_info
@@ -272,7 +272,7 @@ class ImportDialog(Adw.Dialog):
         project = self.window.project
         for day, group in day_groups(files).items():
             fresh = self._new.get(day, [])
-            heading = format_day(date.fromisoformat(day)).capitalize()
+            heading = upper_first(format_day(date.fromisoformat(day)))
             number = day_number(day, project.start_date)
             in_period = number is not None and (
                 not project.end_date or day <= project.end_date)

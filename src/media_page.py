@@ -27,7 +27,8 @@ from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from .calendar_view import MonthCalendar
-from .dates import day_label, day_number, format_date, format_day
+from .dates import (day_label, day_number, format_date, format_day,
+                    upper_first)
 from .db import AUDIO, LABELS, PHOTO, REJECTED, VIDEO, Media, now_iso
 from .import_dialog import ImportDialog, ProgressDialog
 from .folder_watch import Changes, look, others_files, places
@@ -815,7 +816,7 @@ class MediaPage(Gtk.Stack):
         self.filter.changed(Gtk.FilterChange.DIFFERENT)
         if self._day:
             when = date.fromisoformat(self._day)
-            title = format_day(when).capitalize()
+            title = upper_first(format_day(when))
             number = day_number(self._day, self.project.start_date)
             if number is not None:
                 title = _('Day %(number)d · %(date)s') % {'number': number,

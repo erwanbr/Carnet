@@ -1,6 +1,81 @@
 # Carnet
 
-A fieldwork management app for photojournalists and videographers on the go!
+A notebook for photojournalists and video journalists, from the first
+day of preparation to the delivery of the story. Carnet runs on the
+reporter's own computer (GNOME, GTK 4 and libadwaita), works offline in
+the field, and never sends anything anywhere unless asked to.
+
+![The Dashboard of a reportage: the day's agenda, its report with the best photos, overdue tasks](data/screenshots/dashboard.png)
+
+## Preparing the reportage
+
+- **Projects** with dates, places, tags and a cover; tiles or a list,
+  searchable, sorted by status (upcoming, in progress, finished).
+- **Safety**: travel documents and their expiry (passport, visa,
+  accreditation, insurance) with warnings before leaving; "I'm safe"
+  check-ins, watched over by the computer at home, which sends an alert
+  when one is missed.
+
+## In the field
+
+- **Dashboard** of the day: agenda of events and tasks, browsed day by day,
+  copied to GNOME Calendar and its task list, with reminders. Also generates
+  **day reports** on the go.
+- **Map** with categorised pins (meeting points, checkpoints, lodging,
+  danger…) and the GPS tracks of the trip.
+- **Budget** in any currency, with receipts attached and an expense report.
+- **Notes** in rich text, tied to a day.
+- **Files** for contracts, permits, scans, tracks, and everything else.
+- **People** met and/or interviewed, their role and contact; those who asked
+  to stay anonymous are flagged everywhere and left out of deliveries.
+- **Border mode**: a project can be sealed in an encrypted vault and removed
+  from the computer before a checkpoint, optionally with a decoy that a
+  second passphrase opens.
+
+## Photography
+
+- **Light table**: a dark, full-screen culling view with Lightroom-style
+  keyboard shortcuts for stars, rejects and colour labels.
+- **Metadata** written as the reporter works: XMP sidecars beside RAW
+  files, IPTC and XMP inside JPEG files. Ratings, labels and keywords set in
+  a RAW developer come back into Carnet.
+- **Delivery** of the developed JPEGs chosen by stars and labels,
+  numbered, captioned from a template, as a folder or a zip; or sent to
+  an agency by FTP or SFTP; or offered to an editor as a PDF with rich
+  text, the photos and a map of where they were taken.
+- **Content credentials** (C2PA): signatures of the camera shown and
+  kept, and a chain of provenance signed by the photographer on
+  delivery.
+
+## Videography
+
+- **Transcription** of interviews on the computer (whisper.cpp), with
+  **translation** (Gemma) and **speaker recognition** (sherpa-onnx); a
+  click on a sentence plays it, quotes go to the day's notes, subtitles
+  can also be exported as SRT.
+- **Paper edit**: sentences picked from the transcripts and put in
+  order, then exported as an EDL or a Final Cut 7 XML for DaVinci
+  Resolve and Premiere.
+
+## In your workflow
+
+- **Import** from a memory card or a folder: days to import chosen,
+  every copy verified, files sorted by date and kind. Files dropped by hand
+  into the project's folders are picked up too, and moved ones are
+  followed.
+- **Media** by day: photos, RAW files, videos and sounds, with captions,
+  tags, people, places, shot types and ratings; batch editing; a caption
+  can be suggested by a local AI that looks at the picture and knows the
+  context. Places are named from the GPS, photos geolocated from the
+  track.
+- **Cloud**: the project copied to a server of one's own (SSH,
+  Nextcloud, Samba, FTP…) during the trip, encrypted when the server
+  belongs to someone else, and synchronised between the laptop used in
+  the field and the computer at home.
+- **Privacy**: a password lock, local AI models only, and backups that
+  hold everything but the original media.
+- **Integrity checks**: files damaged or rewritten since the import are
+  found and reported.
 
 ## Running it
 
@@ -24,12 +99,17 @@ window and work without a display.
     carnet show PROJECT
     carnet export [-o FILE] [-p PROJECT]...
     carnet import FILE [--overwrite]
+    carnet sync [--folder DIR]
+    carnet checkin [--hours N | --stop]
+    carnet guard
+    carnet password [--remove]
 
 `PROJECT` is a numeric id or a (prefix of a) uuid. All commands accept
 `--db PATH`; by default the database is `carnet/carnet.db` in
 `$XDG_DATA_HOME` (`~/.local/share`).
 
-`export` writes a zip archive (`carnet.json` and the cover images).
+`export` writes a zip archive (`carnet.json`, the cover images and the
+project's files).
 `import` merges an archive: projects are matched by uuid and an existing
 project is only replaced when the archive holds a newer version (or with
 `--overwrite`), so the same archive can be imported again safely.
@@ -37,10 +117,15 @@ project is only replaced when the archive holds a newer version (or with
 Exit status: 0 on success, 1 on an error (reported on stderr), 2 on a usage
 error.
 
-Example, nightly backup and sync to another machine:
+`sync` synchronises with the other computers through the server chosen
+in Preferences › Cloud. `checkin` says "I'm safe" until the next
+check-in; `guard`, run by a systemd timer on the computer at home,
+sends an alert when a check-in did not come. `password --remove` stops
+asking for a forgotten password.
+
+Example, nightly backup:
 
     carnet export -o /backup/carnet-$(date +%F).zip
-    carnet import /mnt/shared/carnet-laptop.zip
 
 The graphical application also accepts `--project ID` to open a project
 directly.

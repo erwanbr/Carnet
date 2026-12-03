@@ -36,7 +36,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from . import credentials, delivery, locator_map, provenance
 from .agency_send import SendDialog
 from .backup import export_backup
-from .dates import format_date, format_month
+from .dates import format_date, format_month, upper_first
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
 from .media import author_name, developed_folder
@@ -632,7 +632,7 @@ class ExportCard(Gtk.Box):
             if end and end[:7] != day[:7]:
                 last = date.fromisoformat(end)
                 start = format_month(first) if first.year != last.year \
-                    else first.strftime('%B').capitalize()
+                    else upper_first(first.strftime('%B'))
                 when = f'{start} – {format_month(last)}'
         return when
 
