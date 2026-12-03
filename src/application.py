@@ -36,7 +36,6 @@ from .db import Database, Project, default_db_path  # noqa: E402
 from .manager_window import ProjectManagerWindow  # noqa: E402
 from .preferences import PreferencesDialog  # noqa: E402
 from .activity import ActivityCenter  # noqa: E402
-from .backup_service import BackupService  # noqa: E402
 from .calendar_service import CalendarService  # noqa: E402
 from .cloud_service import CloudService  # noqa: E402
 from .lock_window import LockGuard, LockWindow  # noqa: E402
@@ -58,7 +57,6 @@ class CarnetApplication(Adw.Application):
                          resource_base_path='/io/github/erwanbr/Carnet')
         self.db: Database | None = None
         self.sync: SyncService | None = None
-        self.backups: BackupService | None = None
         self.calendar: CalendarService | None = None
         self.transcriber: TranscriptionService | None = None
         self.activity = ActivityCenter()
@@ -92,8 +90,6 @@ class CarnetApplication(Adw.Application):
         self.db = Database(default_db_path())
         self.sync = SyncService(self)
         self.sync.start()
-        self.backups = BackupService(self)
-        self.backups.start()
         self.calendar = CalendarService(self)
         self.calendar.start()
         self.transcriber = TranscriptionService(self)
@@ -114,8 +110,6 @@ class CarnetApplication(Adw.Application):
                     window.save_size()
             if self.sync is not None:
                 self.sync.run_before_quitting()
-            if self.backups is not None:
-                self.backups.run_before_quitting()
             if self.calendar is not None:
                 self.calendar.run_before_quitting()
             self.db.close()
@@ -238,12 +232,6 @@ class CarnetApplication(Adw.Application):
         window.present()
         GLib.idle_add(lambda: window.show_record(hit.kind, hit.uuid)
                       and False)
-
-    def notify_backup_failed(self, error: str) -> None:
-        notification = Gio.Notification.new(_('Automatic Backup Failed'))
-        notification.set_body(error)
-        notification.set_icon(Gio.ThemedIcon.new('dialog-warning-symbolic'))
-        self.send_notification('backup', notification)
 
     def on_synced(self, report) -> None:
         """Other machines changed things: show them."""

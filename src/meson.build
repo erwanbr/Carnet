@@ -31,7 +31,6 @@ carnet_sources = [
   'activity.py',
   'application.py',
   'backup.py',
-  'backup_service.py',
   'border.py',
   'budget.py',
   'budget_page.py',

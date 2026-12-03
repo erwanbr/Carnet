@@ -569,39 +569,3 @@ def _import_media(db: Database, project_id: int, entries: list[dict],
             [people[p] for p in _names(item.get('people')) if p in people],
             label=item.get('label') if item.get('label') in LABELS else ''))
     db.save_media(items, touch=False)
-
-
-# -- automatic backups ------------------------------------------------------
-
-AUTO_PREFIX = 'carnet-auto-'
-
-
-def auto_backup(db: Database, folder: str | Path, keep: int = 10,
-                now: datetime | None = None) -> Path:
-    """Write a dated backup into `folder` and keep only the last `keep`.
-
-    Only the archives this function wrote (carnet-auto-*.zip) are ever
-    removed, never the backups exported by hand. Returns the new archive.
-    """
-    folder = Path(folder)
-    if not folder.is_dir():
-        raise BackupError(f'the backup folder is missing: {folder}')
-    moment = (now or datetime.now()).strftime('%Y-%m-%d-%H%M%S')
-    target = folder / f'{AUTO_PREFIX}{moment}.zip'
-    partial = folder / f'.{target.name}.part'
-    try:
-        export_backup(db, partial)
-        partial.replace(target)
-    except BaseException:
-        partial.unlink(missing_ok=True)
-        raise
-    archives = sorted(folder.glob(f'{AUTO_PREFIX}*.zip'))
-    for old in archives[:max(0, len(archives) - max(1, keep))]:
-        old.unlink(missing_ok=True)
-    return target
-
-
-def last_auto_backup(folder: str | Path) -> Path | None:
-    archives = sorted(Path(folder).glob(f'{AUTO_PREFIX}*.zip')) \
-        if folder and Path(folder).is_dir() else []
-    return archives[-1] if archives else None

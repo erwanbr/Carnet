@@ -9,14 +9,11 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime
 from gettext import gettext as _
 from gettext import ngettext
-from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from .backup import last_auto_backup
 from .budget import DEFAULT_CURRENCY, is_currency
 from .budget_page import currency_row
 from .cloud_prefs import CloudPrefs
@@ -24,7 +21,6 @@ from . import gnome_calendar
 from .gnome_calendar import EVENTS, TASKS, CalendarError
 from . import transcription, translation
 from .transcript_window import language_name
-from .dates import format_date
 from .db import AUDIO, PHOTO, VIDEO
 from .media import (TemplateError, author_name, base_directory,
                     check_template, template_default)
@@ -50,7 +46,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.add(self._general_page())
         self.add(self._author_page())
         self.add(self._transcription_page())
-        self.add(self._backup_page())
         self.privacy_page_widget = self._privacy_page()
         self.add(self.privacy_page_widget)
         # Copies on a server, mirror of the media, and synchronisation
@@ -64,17 +59,12 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 'started', lambda *_a: self.cloud_prefs.show_status())),
             (app.sync, app.sync.connect(
                 'finished', lambda *_a: self.cloud_prefs.show_status())),
-            (app.backups, app.backups.connect(
-                'started', lambda *_a: self._show_backup())),
-            (app.backups, app.backups.connect(
-                'finished', lambda *_a: self._show_backup())),
             (app.calendar, app.calendar.connect(
                 'finished', lambda *_a: self._show_calendar())),
             (app.transcriber, app.transcriber.connect(
                 'download', lambda *_a: self._show_models())),
         ]
         self.connect('closed', self._on_closed)
-        self._show_backup()
 
     def _on_closed(self, _dialog) -> None:
         for service, handler in self._handlers:
@@ -652,124 +642,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
         mark_invalid(row, not is_currency(code))
         if is_currency(code):
             self.db.set_setting('default_currency', code)
-
-    # -- backup -----------------------------------------------------------
-
-    def _backup_page(self) -> Adw.PreferencesPage:
-        page = Adw.PreferencesPage(title=_('Backup'),
-                                   icon_name='document-save-symbolic')
-        group = Adw.PreferencesGroup(
-            title=_('Automatic Backup'),
-            description=_('A backup of every project (notes, budget, '
-                          'agenda, files, media descriptions; not the photos '
-                          'and videos themselves) written regularly into a '
-                          'folder, ideally on another disk. Restore one with '
-                          '“Import a Backup…” in the project list.'))
-        self.backup_folder = Adw.EntryRow(title=_('Folder'),
-                                          show_apply_button=True)
-        self.backup_folder.set_text(self.db.get_setting('backup_folder'))
-        self.backup_folder.connect('apply', lambda _r: self._apply_backup())
-        browse = Gtk.Button(icon_name='folder-open-symbolic',
-                            valign=Gtk.Align.CENTER, css_classes=['flat'],
-                            tooltip_text=_('Choose a Folder'))
-        browse.connect('clicked', lambda _b: self._browse(
-            _('Backup Folder'), self.backup_folder, self._apply_backup))
-        self.backup_folder.add_suffix(browse)
-        group.add(self.backup_folder)
-        self.backup_auto = Adw.SwitchRow(
-            title=_('Back Up Automatically'),
-            subtitle=_('Checked when Carnet starts, every hour and when it '
-                       'quits'))
-        self.backup_auto.set_active(
-            self.db.get_setting('backup_auto') == '1')
-        self.backup_auto.connect('notify::active', self._on_backup_auto)
-        group.add(self.backup_auto)
-        self.backup_interval = Adw.ComboRow(
-            title=_('How Often'),
-            model=Gtk.StringList.new([_('Every day'), _('Every week')]))
-        self.backup_interval.set_selected(
-            1 if self.db.get_setting('backup_interval') == 'weekly' else 0)
-        self.backup_interval.connect(
-            'notify::selected', lambda *_a: self.db.set_setting(
-                'backup_interval',
-                'weekly' if self.backup_interval.get_selected() else
-                'daily'))
-        group.add(self.backup_interval)
-        self.backup_keep = Adw.SpinRow.new_with_range(1, 100, 1)
-        self.backup_keep.set_title(_('Backups Kept'))
-        self.backup_keep.set_subtitle(_('The oldest are removed; backups '
-                                        'you export yourself never are'))
-        self.backup_keep.set_value(self.app.backups.keep)
-        self.backup_keep.connect('notify::value', lambda *_a: (
-            self.db.set_setting('backup_keep',
-                                str(int(self.backup_keep.get_value())))))
-        group.add(self.backup_keep)
-        self.backup_status = Adw.ActionRow(title=_('Last Backup'),
-                                           use_markup=False,
-                                           css_classes=['property'])
-        self.backup_spinner = Adw.Spinner(visible=False)
-        self.backup_button = Gtk.Button(label=_('Back Up Now'),
-                                        valign=Gtk.Align.CENTER)
-        self.backup_button.connect('clicked',
-                                   lambda _b: self.app.backups.run())
-        self.backup_status.add_suffix(self.backup_spinner)
-        self.backup_status.add_suffix(self.backup_button)
-        group.add(self.backup_status)
-        page.add(group)
-        return page
-
-    def _browse(self, title: str, row: Adw.EntryRow, apply) -> None:
-        dialog = Gtk.FileDialog(title=title)
-        current = row.get_text().strip()
-        if current and Path(current).is_dir():
-            dialog.set_initial_folder(Gio.File.new_for_path(current))
-
-        def chosen(source, result) -> None:
-            try:
-                row.set_text(source.select_folder_finish(result).get_path())
-            except GLib.Error:
-                return
-            apply()
-        dialog.select_folder(self.get_root(), None, chosen)
-
-    def _apply_backup(self) -> None:
-        folder = self.backup_folder.get_text().strip()
-        if folder and not Path(folder).is_dir():
-            mark_invalid(self.backup_folder, True)
-            self.add_toast(Adw.Toast(title=_('This folder does not exist')))
-            return
-        mark_invalid(self.backup_folder, False)
-        self.db.set_setting('backup_folder', folder)
-        self.app.backups.start()
-        self._show_backup()
-
-    def _on_backup_auto(self, row: Adw.SwitchRow, _param) -> None:
-        self.db.set_setting('backup_auto', '1' if row.get_active() else '0')
-        self.app.backups.start()
-
-    def _show_backup(self) -> None:
-        service = self.app.backups
-        folder = service.folder
-        self.backup_auto.set_sensitive(bool(folder))
-        self.backup_spinner.set_visible(service.running)
-        self.backup_button.set_sensitive(bool(folder)
-                                         and not service.running)
-        last = last_auto_backup(folder) if folder else None
-        if service.running:
-            text = _('Backing up…')
-        elif service.last_error:
-            text = _('Failed: %s') % service.last_error
-        elif last is not None:
-            moment = datetime.fromtimestamp(last.stat().st_mtime)
-            text = f'{format_date(moment.date())}, {moment:%H:%M} · ' \
-                f'{GLib.format_size(last.stat().st_size)}'
-        else:
-            text = _('Never')
-        self.backup_status.set_subtitle(text)
-
-    def _open_folder(self, folder: Path) -> None:
-        Gtk.FileLauncher.new(Gio.File.new_for_path(str(folder))).launch(
-            self.get_root(), None, None)
 
     # -- privacy ----------------------------------------------------------
 

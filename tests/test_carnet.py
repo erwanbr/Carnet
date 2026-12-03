@@ -865,17 +865,6 @@ r8 = sync.synchronize(thumb_b, th_shared)
 ok((thumb_b.thumbnails_dir / f'{tm.uuid}.jpg').read_bytes() == b'\xff\xd8thumb' and (tp_.uuid, 'media') in r8.changed, 'shared thumbnails reach the other computer')
 thumb_a.set_setting('sync_thumbnails', '0'); sync.synchronize(thumb_a, th_shared)
 ok(not (th_shared / 'devices' / sync.device_id(thumb_a) / 'thumbnails').exists(), 'switched off: the shared thumbnails are removed')
-# automatic backups
-bdir = Path(tempfile.mkdtemp())
-(bdir / 'my-export.zip').write_bytes(b'mine')
-made = [backup.auto_backup(cur, bdir, keep=3, now=datetime(2026, 12, d, 9, 0, 0)) for d in range(1, 6)]
-left = sorted(p.name for p in bdir.iterdir())
-ok(left == ['carnet-auto-2026-12-03-090000.zip', 'carnet-auto-2026-12-04-090000.zip', 'carnet-auto-2026-12-05-090000.zip', 'my-export.zip'], f'automatic backups: the last ones kept, those exported by hand never removed ({left})')
-ok(backup.last_auto_backup(bdir).name == 'carnet-auto-2026-12-05-090000.zip' and zipfile.is_zipfile(made[-1]) and backup.last_auto_backup(Path(tempfile.mkdtemp())) is None, 'last automatic backup')
-try:
-    backup.auto_backup(cur, bdir / 'missing'); ok(False, 'missing folder')
-except backup.BackupError:
-    ok(not list(bdir.glob('.*.part')), 'missing folder: error, nothing left behind')
 
 # captions written into the media files ----------------------------------
 from carnet import xmp, lock
