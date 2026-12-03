@@ -1601,4 +1601,16 @@ pm_ = _Media(None, ap_.id, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='an1', rating
 pf_ = _Media(None, ap_.id, 'photo', 'b.NEF', 'b.NEF', 1, 'b', uuid='an2', rating=4); pf_.people = [plain_id]
 sel_ = _dl.Selection(3, (), frozenset(adb.anonymous_people()))
 ok(not sel_.wants(pm_) and sel_.wants(pf_) and _dl.Selection(3).wants(pm_), 'anonymity: left out of deliveries unless one decides otherwise')
+# subtitles from a transcript
+from carnet import subtitles as _st
+ok(_st.timecode(3_723_045) == '01:02:03,045' and _st.file_name('Rush/INTERVIEW.MOV', 'fr') == 'INTERVIEW.fr.srt', 'subtitles: timecodes and the name players look for')
+long_ = 'Nous creusons depuis l\'aube, et le soir nous remontons la terre pour la laver au bord de la mare, avec les enfants du village qui nous aident.'
+srt_ = _st.srt([(0, 900, 'Bonjour.'), (1000, 13000, long_), (13000, 13500, '  '), (14000, 14200, 'Oui.')])
+blocks_ = srt_.strip().split('\n\n')
+ok(blocks_[0] == '1\n00:00:00,000 --> 00:00:01,000\nBonjour.', f'subtitles: a short sentence stays a second when there is room ({blocks_[0]!r})')
+lines_ = [l for b in blocks_ for l in b.split('\n')[2:]]
+ok(all(len(l) <= 42 for l in lines_) and all(len(b.split('\n')) <= 4 for b in blocks_), 'subtitles: 42 characters a line, two lines a subtitle')
+cues_ = _st.cues([(1000, 13000, long_)])
+ok(len(cues_) > 1 and cues_[0][0] == 1000 and cues_[-1][1] == 13000 and all(a[1] <= b[0] for a, b in zip(cues_, cues_[1:])), 'subtitles: a long sentence shared between subtitles, its time divided')
+ok(len(blocks_) == len(cues_) + 2 and blocks_[-1].endswith('Oui.') and srt_.endswith('\n') and _st.srt([]) == '', 'subtitles: empty sentences left out, numbered in order')
 print('ALL OK')

@@ -18,10 +18,11 @@ from __future__ import annotations
 from gettext import gettext as _
 from pathlib import Path
 
-from gi.repository import Adw, Gdk, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from .db import VIDEO, Media, Note
 from .richtext import ITALIC, MARKDOWN, QUOTE, Block, to_markdown
+from . import subtitles
 from .textutils import fold
 from .transcription import LANGUAGES, timestamp
 
@@ -75,6 +76,11 @@ class TranscriptWindow(Adw.Window):
                                       tooltip_text=_('Copy the transcript'))
         self.copy_button.connect('clicked', lambda _b: self._copy_all())
         header.pack_end(self.copy_button)
+        self.srt_button = Gtk.Button(
+            icon_name='media-view-subtitles-symbolic',
+            tooltip_text=_('Export subtitles (SRT)…'))
+        self.srt_button.connect('clicked', lambda _b: self._export_srt())
+        header.pack_end(self.srt_button)
         self.again_button = Gtk.Button(
             icon_name='view-refresh-symbolic',
             tooltip_text=_('Transcribe again'))
@@ -241,6 +247,7 @@ class TranscriptWindow(Adw.Window):
         else:
             self._show_start()
         self.copy_button.set_visible(has_text)
+        self.srt_button.set_visible(has_text)
         self.again_button.set_visible(has_text)
         self.search.set_visible(has_text)
 
@@ -366,6 +373,38 @@ class TranscriptWindow(Adw.Window):
                  for _row, start, _end, text in self._rows]
         self.get_clipboard().set('\n'.join(lines))
         self.toasts.add_toast(Adw.Toast(title=_('Transcript copied')))
+
+    def _export_srt(self) -> None:
+        """The version shown (original or translated) as subtitles,
+        named so that players find them beside the video."""
+        said = self.app.db.transcript(self.media.uuid)
+        language = self.reader if self._shown_from else \
+            (said.language if said is not None else '')
+        parts = [(start, end, text) for _row, start, end, text
+                 in self._rows]
+        dialog = Gtk.FileDialog(
+            title=_('Export subtitles'),
+            initial_name=subtitles.file_name(self.media.rel_path,
+                                             language))
+        if self.path is not None and self.path.parent.is_dir():
+            dialog.set_initial_folder(
+                Gio.File.new_for_path(str(self.path.parent)))
+
+        def chosen(source, result) -> None:
+            try:
+                target = Path(source.save_finish(result).get_path())
+            except GLib.Error:
+                return
+            try:
+                target.write_text(subtitles.srt(parts), encoding='utf-8')
+            except OSError as error:
+                self.toasts.add_toast(Adw.Toast(
+                    title=_('The subtitles could not be written: %s')
+                    % error.strerror))
+                return
+            self.toasts.add_toast(Adw.Toast(
+                title=_('Subtitles saved as %s') % target.name))
+        dialog.save(self, None, chosen)
 
     def _on_close(self, _window) -> bool:
         for handler in self._handlers:

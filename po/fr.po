@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-03 14:03+0100\n"
+"POT-Creation-Date: 2026-12-03 14:13+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -71,7 +71,7 @@ msgid "It goes on when its window is closed."
 msgstr ""
 
 #: src/activity.py:126 src/cloud_page.py:171 src/import_dialog.py:453
-#: src/preferences.py:358 src/transcript_window.py:199
+#: src/preferences.py:358 src/transcript_window.py:205
 msgid "Stop"
 msgstr ""
 
@@ -3055,8 +3055,8 @@ msgstr ""
 msgid "Transcribe…"
 msgstr ""
 
-#: src/media_page.py:1233 src/transcript_window.py:192
-#: src/transcript_window.py:218
+#: src/media_page.py:1233 src/transcript_window.py:198
+#: src/transcript_window.py:224
 msgid "Transcribing…"
 msgstr ""
 
@@ -4044,193 +4044,211 @@ msgid ""
 "Preferences › Cloud."
 msgstr ""
 
-#: src/transcript_window.py:30
+#: src/transcript_window.py:31
 msgid "Detect the language"
 msgstr ""
 
-#: src/transcript_window.py:30
+#: src/transcript_window.py:31
 msgid "French"
 msgstr ""
 
-#: src/transcript_window.py:31
+#: src/transcript_window.py:32
 msgid "English"
 msgstr ""
 
-#: src/transcript_window.py:31
+#: src/transcript_window.py:32
 msgid "Spanish"
 msgstr ""
 
-#: src/transcript_window.py:31
+#: src/transcript_window.py:32
 msgid "German"
 msgstr ""
 
-#: src/transcript_window.py:32
+#: src/transcript_window.py:33
 msgid "Italian"
 msgstr ""
 
-#: src/transcript_window.py:32
+#: src/transcript_window.py:33
 msgid "Portuguese"
 msgstr ""
 
-#: src/transcript_window.py:32
+#: src/transcript_window.py:33
 msgid "Arabic"
 msgstr ""
 
-#: src/transcript_window.py:33
+#: src/transcript_window.py:34
 msgid "Ukrainian"
 msgstr ""
 
-#: src/transcript_window.py:33
+#: src/transcript_window.py:34
 msgid "Russian"
 msgstr ""
 
-#: src/transcript_window.py:33
+#: src/transcript_window.py:34
 msgid "Dutch"
 msgstr ""
 
-#: src/transcript_window.py:34
+#: src/transcript_window.py:35
 msgid "Polish"
 msgstr ""
 
-#: src/transcript_window.py:34
+#: src/transcript_window.py:35
 msgid "Turkish"
 msgstr ""
 
-#: src/transcript_window.py:34
+#: src/transcript_window.py:35
 msgid "Persian"
 msgstr ""
 
-#: src/transcript_window.py:35
+#: src/transcript_window.py:36
 msgid "Hebrew"
 msgstr ""
 
-#: src/transcript_window.py:35
+#: src/transcript_window.py:36
 msgid "Chinese"
 msgstr ""
 
-#: src/transcript_window.py:35
+#: src/transcript_window.py:36
 msgid "Japanese"
 msgstr ""
 
-#: src/transcript_window.py:36
+#: src/transcript_window.py:37
 msgid "Korean"
 msgstr ""
 
-#: src/transcript_window.py:36
+#: src/transcript_window.py:37
 msgid "Hindi"
 msgstr ""
 
-#: src/transcript_window.py:36
+#: src/transcript_window.py:37
 msgid "Swahili"
 msgstr ""
 
-#: src/transcript_window.py:37
+#: src/transcript_window.py:38
 msgid "Catalan"
 msgstr ""
 
-#: src/transcript_window.py:37
+#: src/transcript_window.py:38
 msgid "Greek"
 msgstr ""
 
-#: src/transcript_window.py:37
+#: src/transcript_window.py:38
 msgid "Romanian"
 msgstr ""
 
-#: src/transcript_window.py:47
+#: src/transcript_window.py:48
 #, python-format
 msgid "(translated from %s)"
 msgstr ""
 
-#: src/transcript_window.py:75
+#: src/transcript_window.py:76
 msgid "Copy the transcript"
 msgstr ""
 
-#: src/transcript_window.py:80
+#: src/transcript_window.py:81
+msgid "Export subtitles (SRT)…"
+msgstr ""
+
+#: src/transcript_window.py:86
 msgid "Transcribe again"
 msgstr ""
 
-#: src/transcript_window.py:87
+#: src/transcript_window.py:93
 msgid "Original"
 msgstr ""
 
-#: src/transcript_window.py:94
+#: src/transcript_window.py:100
 msgid "Search the transcript"
 msgstr ""
 
-#: src/transcript_window.py:114
+#: src/transcript_window.py:120
 msgid "The recording is not on this computer"
 msgstr ""
 
-#: src/transcript_window.py:121
+#: src/transcript_window.py:127
 msgid "No sentence matches"
 msgstr ""
 
-#: src/transcript_window.py:150
+#: src/transcript_window.py:156
 msgid "No transcript yet"
 msgstr ""
 
-#: src/transcript_window.py:151
+#: src/transcript_window.py:157
 msgid ""
 "The interview is transcribed on this computer: nothing is sent anywhere. It "
 "takes a while, from a quarter to the whole length of the recording."
 msgstr ""
 
-#: src/transcript_window.py:159
+#: src/transcript_window.py:165
 msgid "Language"
 msgstr ""
 
-#: src/transcript_window.py:165
+#: src/transcript_window.py:171
 msgid "Transcribe"
 msgstr ""
 
-#: src/transcript_window.py:175
+#: src/transcript_window.py:181
 msgid "Not translated yet"
 msgstr ""
 
-#: src/transcript_window.py:177
+#: src/transcript_window.py:183
 msgid "Translate"
 msgstr ""
 
-#: src/transcript_window.py:193
+#: src/transcript_window.py:199
 msgid ""
 "You can close this window and keep working: Carnet will tell you when it is "
 "done."
 msgstr ""
 
-#: src/transcript_window.py:217
+#: src/transcript_window.py:223
 msgid "Translating…"
 msgstr ""
 
-#: src/transcript_window.py:220 src/transcript_window.py:265
+#: src/transcript_window.py:226 src/transcript_window.py:272
 #: src/transcription_service.py:168
 msgid "Waiting"
 msgstr ""
 
-#: src/transcript_window.py:232
+#: src/transcript_window.py:238
 msgid ""
 "The transcript is translated on this computer: nothing is sent anywhere."
 msgstr ""
 
-#: src/transcript_window.py:250
+#: src/transcript_window.py:257
 msgid ""
 "The recording is not on this computer: link it first (Media › Link media…)."
 msgstr ""
 
-#: src/transcript_window.py:293
+#: src/transcript_window.py:300
 msgid "Quote in the notes"
 msgstr ""
 
-#: src/transcript_window.py:346
+#: src/transcript_window.py:353
 #, python-format
 msgid "Quotes — %s"
 msgstr ""
 
-#: src/transcript_window.py:362
+#: src/transcript_window.py:369
 msgid "Quoted in the notes"
 msgstr ""
 
-#: src/transcript_window.py:368
+#: src/transcript_window.py:375
 msgid "Transcript copied"
+msgstr ""
+
+#: src/transcript_window.py:386
+msgid "Export subtitles"
+msgstr ""
+
+#: src/transcript_window.py:402
+#, python-format
+msgid "The subtitles could not be written: %s"
+msgstr ""
+
+#: src/transcript_window.py:406
+#, python-format
+msgid "Subtitles saved as %s"
 msgstr ""
 
 #: src/transcription_service.py:106
