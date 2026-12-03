@@ -456,3 +456,13 @@ popover listview > header {
 popover listview > header > separator {
   margin: 4px 0;
 }
+
+/* "I'm safe": orange when the check-in is near, red when late. */
+.checkin-card.soon {
+  color: var(--warning-fg-color);
+  background-color: var(--warning-bg-color);
+}
+.checkin-card.late {
+  color: var(--destructive-fg-color);
+  background-color: var(--destructive-bg-color);
+}

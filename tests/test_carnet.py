@@ -853,7 +853,7 @@ ok(cur2.find_project_by_uuid(cp.uuid).currency == 'USD' and cur2.find_project_by
 # defaults of this machine
 ok(med.template_default(cur, 'video') == med.default_template('video'), 'built-in template by default')
 cur.set_setting('default_template_video', 'rush/{date}/{name}{ext}')
-ok(med.effective_template(cur, cp, 'video') == 'rush/{date}/{name}{ext}' and med.effective_template(cur, Project(None, 'x', video_template='v/{name}'), 'video') == 'v/{name}', 'templates: the project’s, else this machine’s default')
+ok(med.effective_template(cur, cp, 'video') == 'rush/{date}/{name}{ext}' and med.effective_template(cur, Project(None, 'x', video_template='v/{name}'), 'video') == 'rush/{date}/{name}{ext}', 'templates: those of Preferences › General only (a project\'s own of earlier versions is not used)')
 ok(med.suggested_media_folder(cur, cur.get_project(cp.id)).endswith('Carnet/' + med.project_slug(cur.get_project(cp.id).title)), 'without a Base Directory: Carnet in the Pictures folder')
 cur.set_setting('default_media_base', '/srv/Reportages')
 ok(med.suggested_media_folder(cur, cur.get_project(cp.id)) == '/srv/Reportages/Kyiv' and (cur.set_media_root(cp.uuid, '/nas/Kyiv') or med.suggested_media_folder(cur, cur.get_project(cp.id)) == '/nas/Kyiv'), 'media folder: this machine’s, else the default folder + title')
@@ -1516,7 +1516,7 @@ kdb.set_media_root(kp.uuid, str(kbase))
 ok(kdb.kind_roots(kp.uuid) == {'photo': str(kbase), 'video': str(kbase), 'audio': str(kbase)}, 'kinds: in the media folder by default')
 kdb.set_kind_root(kp.uuid, 'photo', str(klib))
 import dataclasses
-kdb.save_project(dataclasses.replace(kdb.get_project(kp.id), photo_template='{date}/{name}{ext}'))
+kdb.set_setting('default_template_photo', '{date}/{name}{ext}')
 kp = kdb.get_project(kp.id)
 kph = _Media(None, kp.id, 'photo', '2026-12-02/DSC_1.NEF', 'DSC_1.NEF', 3, 'dsc_1.nef|3', uuid='kph')
 kvi = _Media(None, kp.id, 'video', 'Videos/C1.MP4', 'C1.MP4', 3, 'c1.mp4|3', uuid='kvi')
@@ -1699,4 +1699,35 @@ udb = Database(tmp / 'scan_c' / 'carnet.db'); backup.import_backup(udb, sz_)
 ok(udb.personal_scan(udb.personal_documents()[0]).read_bytes() == scan_src.read_bytes(), 'scans: in a backup of everything')
 sdb.delete_personal_document(pd_.id)
 ok(not (sdb.files_dir / 'personal' / pd_.uuid).exists(), 'scans: removed with their document')
+# check-ins: "I'm safe", and an alert once when it does not come
+from carnet import checkin as _ck
+from datetime import timedelta as _td
+ck_dir = Path(tempfile.mkdtemp())
+for enc_ in (False, True):
+    ckd_ = cl.Destination('ck' + str(enc_), 'srv', (ck_dir / str(enc_)).as_uri(), enc_)
+    ckk_ = cl.open_keys(ckd_, 'une longue phrase', create=True) if enc_ else None
+    said_ = _ck.safe(ckd_, ckk_, 'laptop', 'Portable', 12)
+    back_ = _ck.read(ckd_, ckk_, 'laptop')
+    ok(back_ is not None and back_.until == said_.until and _ck.parse(said_.until) - _ck.parse(said_.at) == _td(hours=12), f'check-in: "I\'m safe" promises the next within the hours chosen (encrypted: {enc_})')
+    if enc_:
+        raw_ = next((ck_dir / 'True').rglob('laptop')).read_bytes()
+        ok(b'Portable' not in raw_ and b'until' not in raw_, 'check-in: sealed on an encrypted server')
+ckd_ = cl.Destination('ckFalse', 'srv', (ck_dir / 'False').as_uri(), False)
+gdb_ = Database(tmp / 'guard' / 'carnet.db'); gdb_.set_setting('guard_address', 'https://ntfy.example/x')
+sent_ = []
+fake_ = lambda address, title, message: sent_.append((address, title, message))
+ok(_ck.guard(gdb_, ckd_, None, 'home', fake_) == [] and not sent_, 'check-in: nothing said while it is not due')
+late_ = _ck.parse(said_.until) + _td(hours=1)
+_ck.seen(ckd_, None, 'laptop', 'Portable')
+before_ = _ck.read(ckd_, None, 'laptop')
+ok(before_.until == said_.until and before_.seen, 'check-in: "last seen" never moves the deadline')
+ok([c.device for c in _ck.guard(gdb_, ckd_, None, 'home', fake_, late_)] == ['laptop'] and len(sent_) == 1 and 'Portable' in sent_[0][1], 'check-in: an alert when it did not come')
+ok(_ck.guard(gdb_, ckd_, None, 'home', fake_, late_ + _td(hours=1)) == [] and len(sent_) == 1, 'check-in: only one alert for one missed check-in')
+ok(_ck.guard(gdb_, ckd_, None, 'laptop', fake_, late_) == [], 'check-in: a computer does not watch over itself')
+_ck.safe(ckd_, None, 'laptop', 'Portable', 24)
+_ck.guard(gdb_, ckd_, None, 'home', fake_)
+ok(gdb_.get_setting('guard_alerted:laptop') == '', 'check-in: back on time, the next miss alerts again')
+_ck.stop(ckd_, None, 'laptop', 'Portable')
+ok(_ck.guard(gdb_, ckd_, None, 'home', fake_, late_ + _td(days=5)) == [] and len(sent_) == 1, 'check-in: back home, no alert')
+ok(_ck.new_topic().startswith('https://ntfy.sh/carnet-') and len(_ck.new_topic()) > 40, 'check-in: a secret ntfy topic')
 print('ALL OK')

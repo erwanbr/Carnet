@@ -212,14 +212,15 @@ class MediaPage(Gtk.Stack):
             child=Adw.ButtonContent(icon_name='media-flash-symbolic',
                                     label=_('Import…')))
         import_small.connect('clicked', lambda _btn: self.import_media())
+        # "Link media…" is on the banner shown when media are missing.
         menu = Gio.Menu()
-        menu.append(_('Link media…'), 'media.link')
         # Written as the media are described (Preferences › Author); by
         # hand only when that is off.
         if self.db.get_setting('write_metadata_auto', '1') != '1':
             menu.append(_('Write metadata of all media'), 'media.write')
         more = Gtk.MenuButton(icon_name='view-more-symbolic', menu_model=menu,
-                              tooltip_text=_('More'))
+                              tooltip_text=_('More'),
+                              visible=menu.get_n_items() > 0)
         group = Gio.SimpleActionGroup()
         for name, callback in (('link', self.link_media),
                                ('write', lambda: self.write_metadata(

@@ -23,13 +23,11 @@ from .db import AUDIO, MEDIA_KINDS, PHOTO, VIDEO, Media
 from .importer import ImportJob, Progress, Result, eject, mount_of
 from .thumbnails import media_info
 from .importer import removable_sources
-from .media import (FIELDS, Cancelled, SourceFile, TemplateError,
+from .media import (Cancelled, SourceFile, TemplateError,
                     apply_default_kind_roots, check_template, day_groups,
-                    effective_template, render,
-                    scan, suggested_media_folder, template_default,
-                    template_values)
-from .widgets import (clear_box, kind_folder_title, mark_invalid,
-                      template_preview)
+                    effective_template, render, scan,
+                    suggested_media_folder, template_values)
+from .widgets import clear_box, kind_folder_title
 
 
 def kind_title(kind: str) -> str:
@@ -150,21 +148,17 @@ class ImportDialog(Adw.Dialog):
         page.add(self.days)
 
         # How.
+        # Set in Preferences › General only: shown, not changed here.
         naming = Adw.PreferencesGroup(
             title=_('Folders and names'),
-            description=_('Fields: ') + ' '.join(f'{{{f}}}' for f in FIELDS)
-            + '\n' + _('Dates accept formats, as {date:%Y/%m}.'))
-        self.templates: dict[str, Adw.EntryRow] = {}
+            description=_('As set in Preferences › General.'))
+        self.templates: dict[str, str] = {}
         for kind in MEDIA_KINDS:
-            row = Adw.EntryRow(title=kind_title(kind))
-            row.set_text(effective_template(window.db, project, kind))
-            row.connect('changed', lambda _row: self._refresh())
-            template_preview(row, kind, lambda: (project.title,
-                                                 project.start_date),
-                             lambda k=kind: window.db.kind_roots(
-                                 project.uuid).get(k, ''))
+            text = effective_template(window.db, project, kind)
+            row = Adw.ActionRow(title=kind_title(kind), subtitle=text,
+                                use_markup=False, css_classes=['property'])
             naming.add(row)
-            self.templates[kind] = row
+            self.templates[kind] = text
         self.example = Gtk.Label(xalign=0, wrap=True, margin_top=6,
                                  wrap_mode=Pango.WrapMode.WORD_CHAR,
                                  css_classes=['caption', 'dim-label'])
@@ -335,19 +329,14 @@ class ImportDialog(Adw.Dialog):
         self._refresh()
 
     def _templates(self) -> dict[str, str] | None:
-        """The templates, or None if one is invalid (marked as such)."""
-        found = {}
-        for kind, row in self.templates.items():
-            text = row.get_text().strip()
+        """The templates, or None if one is invalid."""
+        for kind, text in self.templates.items():
             try:
                 check_template(text)
             except TemplateError as error:
-                mark_invalid(row, True)
                 self.example.set_label(f'{kind_title(kind)} : {error}')
                 return None
-            mark_invalid(row, False)
-            found[kind] = text
-        return found
+        return dict(self.templates)
 
     def _selected(self) -> list[SourceFile]:
         chosen = []
@@ -397,13 +386,6 @@ class ImportDialog(Adw.Dialog):
         db.set_media_root(project.uuid, self._root)
         roots = {kind: Path(folder)
                  for kind, folder in db.kind_roots(project.uuid).items()}
-        stored = {kind: '' if text == template_default(db, kind) else text
-                  for kind, text in templates.items()}
-        if any(stored[k] != project.template(k) for k in MEDIA_KINDS):
-            db.set_media_templates(project.id, stored[PHOTO], stored[VIDEO],
-                                   stored[AUDIO])
-            for kind in MEDIA_KINDS:
-                setattr(project, f'{kind}_template', stored[kind])
         counters = {kind: 0 for kind in MEDIA_KINDS}
         for item in db.media(project.id):
             counters[item.kind] += 1

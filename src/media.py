@@ -605,8 +605,10 @@ def template_default(db, kind: str) -> str:
 
 
 def effective_template(db, project, kind: str) -> str:
-    """The naming template of a project for a kind of media."""
-    return project.template(kind) or template_default(db, kind)
+    """The naming template for a kind of media: the one of Preferences ›
+    General (a project's own, of earlier versions, is no longer used:
+    one setting, in one place)."""
+    return template_default(db, kind)
 
 
 def author_name(db) -> str:

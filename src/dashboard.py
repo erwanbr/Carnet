@@ -23,6 +23,7 @@ from .datepicker import DateRow
 from .dates import (day_number, default_day, format_date, format_day,
                     format_period, parse_time)
 from .db import EVENT, TASK, AgendaItem
+from .checkin_ui import CheckinCard
 from .documents_ui import DocumentsCard
 from .widgets import (RecordDialog, SplitColumns, clear_box, heading,
                       mark_invalid, plain_row, status_badge)
@@ -91,6 +92,7 @@ class DashboardPage(Gtk.ScrolledWindow):
                                     margin_bottom=24, margin_start=24,
                                     margin_end=24)
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        page.append(CheckinCard(window))    # "I'm safe"
         page.append(self.alerts)        # documents that would fail
         page.append(self.columns)
         self.set_child(Adw.Clamp(maximum_size=1200, child=page))

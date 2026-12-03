@@ -23,6 +23,7 @@ from .gnome_calendar import EVENTS, TASKS, CalendarError
 from . import transcription, translation
 from .transcript_window import language_name
 from .db import AUDIO, PHOTO, VIDEO
+from .checkin_ui import CheckinGroup, GuardGroup
 from .documents_ui import PersonalDocumentsGroup
 from .media import (TemplateError, author_name, base_directory,
                     caption_codes, set_caption_codes,
@@ -56,6 +57,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         safety = Adw.PreferencesPage(title=_('Safety'),
                                      icon_name='security-high-symbolic')
         safety.add(PersonalDocumentsGroup(self))
+        safety.add(CheckinGroup(self))
+        safety.add(GuardGroup(self))
         self.add(safety)
         # Copies on a server, mirror of the media, and synchronisation
         # between computers: one page.
@@ -90,9 +93,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page = Adw.PreferencesPage(title=_('General'),
                                    icon_name='preferences-system-symbolic')
         defaults = Adw.PreferencesGroup(
-            title=_('Media of new projects'),
-            description=_('Where they are sorted; each project can change '
-                          'it (Edit project…).'))
+            title=_('Media'),
+            description=_('Where they are sorted when imported. A project '
+                          'keeps the folders it was created with.'))
         self.base_row = Adw.ActionRow(
             title=_('Base directory'), use_markup=False,
             activatable=True, subtitle_selectable=True)
@@ -124,6 +127,10 @@ class PreferencesDialog(Adw.PreferencesDialog):
                                  Path(base_directory(self.db))
                                  / project_slug(_('Reportage'))))
         page.add(defaults)
+        # Where the RAW editors export: next to where the media go, apart.
+        developed = Adw.PreferencesGroup()
+        developed.add(self._developed_row())
+        page.add(developed)
         page.add(self._watch_group())
 
         budget = Adw.PreferencesGroup(title=_('Budget'))
@@ -136,7 +143,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(budget)
 
         page.add(self._open_with_group())
-        page.add(self._developed_group())
         page.add(self._calendar_group())
         return page
 
@@ -723,10 +729,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
                             GObject.BindingFlags.SYNC_CREATE)
         return group
 
-    def _developed_group(self) -> Adw.PreferencesGroup:
+    def _developed_row(self) -> Adw.ActionRow:
         """Where darktable, Lightroom, RapidRaw… export the JPEGs: Carnet
         looks there for the developed version of each RAW."""
-        group = Adw.PreferencesGroup(title=_('Developed photos'))
         self.developed_row = Adw.ActionRow(
             title=_('Folder of the exported JPEGs'),
             subtitle_selectable=True)
@@ -741,9 +746,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         choose.connect('clicked', lambda _b: self._choose_developed())
         self.developed_row.add_suffix(self.developed_clear)
         self.developed_row.add_suffix(choose)
-        group.add(self.developed_row)
         self._show_developed()
-        return group
+        return self.developed_row
 
     def _show_developed(self) -> None:
         folder = self.db.get_setting('developed_folder')

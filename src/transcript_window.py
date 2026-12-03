@@ -255,7 +255,7 @@ class TranscriptWindow(Adw.Window):
         missing = self.service.ready()
         if self.path is None or not self.path.is_file():
             missing = _('The recording is not on this computer: link it '
-                        'first (Media › Link media…).')
+                        'first (Link media… on the banner of Media).')
         self.start_button.set_sensitive(not missing)
         if missing:
             self.status.set_description(missing)

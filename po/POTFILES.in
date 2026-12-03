@@ -11,6 +11,9 @@ src/border.py
 src/budget.py
 src/budget_page.py
 src/calendar_view.py
+src/checkin.py
+src/checkin_service.py
+src/checkin_ui.py
 src/cli.py
 src/cloud_page.py
 src/cloud_prefs.py

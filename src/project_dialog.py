@@ -15,21 +15,18 @@ from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
 
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, GLib, Gtk
 
 from .budget import DEFAULT_CURRENCY, is_currency
 from .budget_page import currency_row
 from .covers import CoverArt, import_cover
 from .datepicker import DateRow
-from .db import AUDIO, MEDIA_KINDS, PHOTO, VIDEO, Database, Project
-from .media import (TemplateError, check_template, default_kind_root,
-                    effective_template, suggested_media_folder,
-                    template_default)
+from .db import Database, Project
+from .media import apply_default_kind_roots, suggested_media_folder
 from .places import world_places
 from .textutils import unique_names
 from .tokenentry import TokenEntryRow
-from .widgets import (FolderRow, kind_folder_title, mark_invalid,
-                      template_preview)
+from .widgets import mark_invalid
 
 
 def _split(text: str) -> list[str]:
@@ -80,44 +77,10 @@ class ProjectDialog(Adw.Dialog):
                     self.places_row, self.tags_row):
             group.add(row)
 
-        # Media: the folders are this computer's own, the names belong to
-        # the project (and are synchronised with it).
+        # Where the media go is set once, in Preferences › General: a
+        # new project gets its folder there (<Base directory>/<title>);
+        # media moved since are found again by "Link media…".
         self._root = db.media_root(project.uuid) if editing else ''
-        settings = Adw.PreferencesGroup(
-            title=_('Media'),
-            description=_('Fields of the names: {date} {time} {name} {ext} '
-                          '{camera} {reportage_day} {project} {counter}'))
-        self.root_row = Adw.ActionRow(
-            title=_('Media folder on this computer'), use_markup=False,
-            activatable=True, subtitle_selectable=True)
-        self.root_row.add_suffix(Gtk.Image(icon_name='folder-open-symbolic'))
-        self.root_row.connect('activated', lambda _row: self._choose_root())
-        settings.add(self.root_row)
-        self.template_rows = {}
-        self.folder_rows: dict[str, FolderRow] = {}
-        self._previews = []
-        own = db.own_kind_roots(project.uuid) if editing else {
-            kind: default_kind_root(db, kind) for kind in MEDIA_KINDS}
-        for kind, title in ((PHOTO, _('Photos go to')),
-                            (VIDEO, _('Videos go to')),
-                            (AUDIO, _('Sounds go to'))):
-            # A folder of this computer for that kind (a photo library…),
-            # else the media folder above.
-            row = Adw.EntryRow(title=title)
-            folder = FolderRow(kind_folder_title(kind), own.get(kind, ''),
-                               _('In the media folder above'),
-                               lambda _path, r=row: r.emit('changed'))
-            settings.add(folder)
-            self.folder_rows[kind] = folder
-            row.set_text(effective_template(db, project, kind) if editing
-                         else template_default(db, kind))
-            row.connect('changed', lambda _row: self._validate())
-            settings.add(row)
-            self.template_rows[kind] = row
-            self._previews.append(template_preview(row, kind, lambda: (
-                self.title_row.get_text(),
-                self.start_row.value.isoformat() if self.start_row.value
-                else None), lambda f=folder: f.path or self._root_shown()))
         budget = Adw.PreferencesGroup(title=_('Budget'))
         self.currency_row = currency_row(_('Currency'))
         self.currency_row.set_text(
@@ -138,11 +101,6 @@ class ProjectDialog(Adw.Dialog):
 
         for row in (self.title_row, self.start_row, self.end_row):
             row.connect('changed', lambda _row: self._validate())
-        for row in (self.title_row, self.start_row):
-            row.connect('changed', lambda _row: [
-                update() for update in self._previews])
-        for update in self._previews:
-            update()
 
         header = Adw.HeaderBar(show_start_title_buttons=False,
                                show_end_title_buttons=False)
@@ -162,7 +120,6 @@ class ProjectDialog(Adw.Dialog):
         content.append(self.cover)
         content.append(cover_buttons)
         content.append(group)
-        content.append(settings)
         content.append(budget)
 
         toolbar = Adw.ToolbarView()
@@ -223,22 +180,6 @@ class ProjectDialog(Adw.Dialog):
 
     # -- validation and saving --------------------------------------------
 
-    def _choose_root(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Media folder on this computer'))
-        current = self._root_shown()
-        if current and Path(current).is_dir():
-            dialog.set_initial_folder(Gio.File.new_for_path(current))
-        dialog.select_folder(self.get_root(), None, self._on_root_chosen)
-
-    def _on_root_chosen(self, dialog, result) -> None:
-        try:
-            self._root = dialog.select_folder_finish(result).get_path()
-        except GLib.Error:
-            return
-        self._validate()
-        for update in self._previews:
-            update()
-
     def _root_shown(self) -> str:
         """The folder chosen, or the one the Preferences suggest."""
         if self._root:
@@ -251,30 +192,15 @@ class ProjectDialog(Adw.Dialog):
             return
         if root and root != self._db.media_root(project.uuid):
             self._db.set_media_root(project.uuid, root)
-        own = self._db.own_kind_roots(project.uuid)
-        for kind, row in self.folder_rows.items():
-            if row.path != own.get(kind, ''):
-                self._db.set_kind_root(project.uuid, kind, row.path)
-
-    def _templates_ok(self) -> bool:
-        ok = True
-        for row in self.template_rows.values():
-            try:
-                check_template(row.get_text())
-                mark_invalid(row, False)
-            except TemplateError:
-                mark_invalid(row, True)
-                ok = False
-        return ok
+        if self._project is None:
+            # A new project: the folders by kind of Preferences › General.
+            apply_default_kind_roots(self._db, project.uuid)
 
     def _validate(self) -> None:
-        shown = self._root_shown()
-        self.root_row.set_subtitle(shown or _('Not chosen yet'))
-        self.root_row.set_tooltip_text(shown or None)
         currency_ok = is_currency(self.currency_row.get_text().strip()
                                   .upper())
         mark_invalid(self.currency_row, not currency_ok)
-        settings_ok = self._templates_ok() and currency_ok
+        settings_ok = currency_ok
         title_ok = bool(self.title_row.get_text().strip())
         start, end = self.start_row.value, self.end_row.value
         if end and not start:
@@ -299,10 +225,6 @@ class ProjectDialog(Adw.Dialog):
             'tags': _split(self.tags_row.get_text()),
             'cover_path': self._cover_path,
         }
-        for kind, row in self.template_rows.items():
-            text = row.get_text().strip()
-            fields[f'{kind}_template'] = (
-                '' if text == template_default(self._db, kind) else text)
         currency = self.currency_row.get_text().strip().upper()
         fields['currency'] = currency
         if self._project is not None and \
