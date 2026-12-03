@@ -223,3 +223,6 @@ __marimo__/
 .streamlit/secrets.toml
 # Editor backups
 *~
+
+# Notes for the coding assistant, kept on this computer only
+CLAUDE.md
