@@ -1477,4 +1477,22 @@ dv_db.set_setting('developed_folder', '/home/x/Exports')
 ok(_devf(dv_db, 'p1') == '/home/x/Exports', 'developed photos: the folder of every project')
 dv_db.set_setting('developed_folder:p1', '/home/x/Sahel')
 ok(_devf(dv_db, 'p1') == '/home/x/Sahel' and _devf(dv_db, 'p2') == '/home/x/Exports', 'developed photos: a project may have its own')
+# GPS tracks imported several times a day: merged, never doubled
+from carnet import geo as _geo
+from datetime import datetime as _dt, timezone as _tz, date as _date
+def _pts(hours):
+    return [(_dt(2026, 12, 2, h, m, tzinfo=_tz.utc), 13.5 + h / 100, 2.1 + m / 1000) for h in hours for m in (0, 30)]
+morning = _geo.Track('Colota', _pts([8, 9]), [('Puits', 13.51, 2.11)])
+whole_day = _geo.Track('Colota', _pts([8, 9, 14, 15]) + [(_dt(2026, 11, 1, 9, 0, tzinfo=_tz.utc), 1.0, 1.0)], [('Puits', 13.51, 2.11), ('Marché', 13.6, 2.2)])
+r1 = _geo.merge(None, [], morning, _date(2026, 11, 28), _date(2026, 12, 8))
+ok(r1.added == 4 and r1.track.merged and len(r1.waypoints) == 1, 'track: first import kept')
+r1b = _geo.merge(r1.track, [], morning, _date(2026, 11, 28), _date(2026, 12, 8))
+ok(r1b.added == 0 and r1b.known == 4 and not r1b.waypoints, 'track: the same export again adds nothing')
+r2 = _geo.merge(r1.track, [], whole_day, _date(2026, 11, 28), _date(2026, 12, 8), places=[('puits', 13.510001, 2.11)])
+ok(r2.added == 4 and r2.known == 4 and r2.outside == 1 and len(r2.track.points) == 8 and [w[0] for w in r2.waypoints] == ['Marché'], f'track: the rest of the day added, the morning not doubled, other dates left out ({r2.added}, {r2.known}, {r2.outside})')
+ok(_geo.merge(None, [_geo.Track('old', _pts([8]))], morning).added == 2, 'track: points of a track imported before are not doubled')
+ok(_geo.merge(None, [_geo.Track('other', [(t, 0.0, 0.0) for t, _a, _o in _pts([8, 9])])], morning).added == 4, 'track: the same times elsewhere (another device) are not the same points')
+gpx_ = Path(tempfile.mkdtemp()) / 't.gpx'; _geo.write_gpx(r2.track, gpx_)
+back_ = _geo.read_gpx(gpx_)
+ok(back_.merged and back_.points == r2.track.points and len(back_.waypoints) == 2 and gpx_.read_text().count('<trkseg>') == 2, 'track: written as GPX and read back (segments where it stopped)')
 print('ALL OK')

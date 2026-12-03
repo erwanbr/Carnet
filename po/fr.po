@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-03 05:33+0100\n"
+"POT-Creation-Date: 2026-12-03 11:14+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -179,7 +179,7 @@ msgstr ""
 msgid "Food"
 msgstr ""
 
-#: src/budget.py:41 src/map_page.py:506
+#: src/budget.py:41 src/map_page.py:561
 msgid "Lodging"
 msgstr ""
 
@@ -207,7 +207,7 @@ msgstr ""
 msgid "Fees & Visas"
 msgstr ""
 
-#: src/budget.py:48 src/budget.py:55 src/map_page.py:508 src/map_page.py:519
+#: src/budget.py:48 src/budget.py:55 src/map_page.py:563 src/map_page.py:574
 #: src/media.py:560
 msgid "Other"
 msgstr ""
@@ -242,7 +242,7 @@ msgid "Type"
 msgstr ""
 
 #: src/budget.py:177 src/budget.py:354 src/budget_page.py:474
-#: src/map_page.py:539 src/media_page.py:1258
+#: src/map_page.py:594 src/media_page.py:1258
 msgid "Category"
 msgstr ""
 
@@ -259,7 +259,7 @@ msgid "Currency"
 msgstr ""
 
 #: src/budget.py:178 src/budget.py:356 src/budget_page.py:477
-#: src/map_page.py:545 src/people_page.py:167 src/window.py:67
+#: src/map_page.py:600 src/people_page.py:167 src/window.py:67
 msgid "Notes"
 msgstr ""
 
@@ -899,7 +899,7 @@ msgstr ""
 msgid "Where Is It?"
 msgstr ""
 
-#: src/cloud_prefs.py:146 src/files_page.py:454 src/map_page.py:532
+#: src/cloud_prefs.py:146 src/files_page.py:454 src/map_page.py:587
 #: src/people_page.py:164
 msgid "Name"
 msgstr ""
@@ -2386,224 +2386,244 @@ msgstr ""
 msgid "Imported: %(created)d new, %(updated)d updated, %(skipped)d unchanged"
 msgstr ""
 
-#: src/map_page.py:46 src/map_page.py:329
+#: src/map_page.py:47 src/map_page.py:330
 msgid "GPS Tracks"
 msgstr ""
 
-#: src/map_page.py:113
+#: src/map_page.py:114
 msgid "Map tiles are switched off (Preferences › Privacy)"
 msgstr ""
 
-#: src/map_page.py:125
+#: src/map_page.py:126
 msgid "Add a Pin"
 msgstr ""
 
-#: src/map_page.py:126
+#: src/map_page.py:127
 msgid "Add a Pin, then click on the map"
 msgstr ""
 
-#: src/map_page.py:129
+#: src/map_page.py:130
 msgid "Import a GPS Track…"
 msgstr ""
 
-#: src/map_page.py:132
+#: src/map_page.py:133
 msgid "Locate the Media…"
 msgstr ""
 
-#: src/map_page.py:133
+#: src/map_page.py:134
 msgid ""
 "Place the photos, videos and sounds recorded without GPS, with the tracks of "
 "the phone, and write their position into the files"
 msgstr ""
 
-#: src/map_page.py:143
+#: src/map_page.py:144
 msgid "The Whole Map"
 msgstr ""
 
-#: src/map_page.py:150 src/preferences.py:739
+#: src/map_page.py:151 src/preferences.py:739
 msgid "Map"
 msgstr ""
 
-#: src/map_page.py:205
+#: src/map_page.py:206
 #, python-format
 msgid "%d located media that day"
 msgid_plural "%d located media that day"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:207
+#: src/map_page.py:208
 #, python-format
 msgid "%d located media"
 msgid_plural "%d located media"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:209
+#: src/map_page.py:210
 #, python-format
 msgid "%d pin"
 msgid_plural "%d pins"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:211
+#: src/map_page.py:212
 #, python-format
 msgid "%d track"
 msgid_plural "%d tracks"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:312
+#: src/map_page.py:313
 msgid "Pins"
 msgstr ""
 
-#: src/map_page.py:317 src/map_page.py:528
+#: src/map_page.py:318 src/map_page.py:583
 msgid "Pin"
 msgstr ""
 
-#: src/map_page.py:334
+#: src/map_page.py:335
 #, python-format
 msgid "%d point"
 msgid_plural "%d points"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:425
+#: src/map_page.py:426
 msgid "Pin removed"
 msgstr ""
 
-#: src/map_page.py:430
+#: src/map_page.py:431
 msgid "GPS Tracks (GPX)"
 msgstr ""
 
-#: src/map_page.py:433
+#: src/map_page.py:434
 msgid "Import a GPS Track"
 msgstr ""
 
-#: src/map_page.py:450
+#: src/map_page.py:475
 msgid "This is not a GPS track (GPX)"
 msgstr ""
 
-#: src/map_page.py:454
+#: src/map_page.py:490
+msgid "No point of this track is within the dates of the reportage"
+msgstr ""
+
+#: src/map_page.py:493
+msgid "Nothing new: this track is already there"
+msgstr ""
+
+#: src/map_page.py:501
+#, python-format
+msgid "%s – GPS Track.gpx"
+msgstr ""
+
+#: src/map_page.py:502
 msgid "GPS"
 msgstr ""
 
-#: src/map_page.py:457
+#: src/map_page.py:506
 msgid "The track could not be copied"
 msgstr ""
 
-#: src/map_page.py:464
+#: src/map_page.py:515
 #, python-format
-msgid "Track imported: %d point"
-msgid_plural "Track imported: %d points"
+msgid "%d new point added"
+msgid_plural "%d new points added"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:483
+#: src/map_page.py:518
+#, python-format
+msgid "%d already there"
+msgid_plural "%d already there"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/map_page.py:538
 #, python-format
 msgid "%d media located and written"
 msgid_plural "%d media located and written"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:495
+#: src/map_page.py:550
 msgid "Important"
 msgstr ""
 
-#: src/map_page.py:496
+#: src/map_page.py:551
 msgid "Danger"
 msgstr ""
 
-#: src/map_page.py:497
+#: src/map_page.py:552
 msgid "To Visit"
 msgstr ""
 
-#: src/map_page.py:498
+#: src/map_page.py:553
 msgid "Meeting Point"
 msgstr ""
 
-#: src/map_page.py:499
+#: src/map_page.py:554
 msgid "Waypoint"
 msgstr ""
 
-#: src/map_page.py:500
+#: src/map_page.py:555
 msgid "Checkpoint"
 msgstr ""
 
-#: src/map_page.py:501
+#: src/map_page.py:556
 msgid "Administration"
 msgstr ""
 
-#: src/map_page.py:502
+#: src/map_page.py:557
 msgid "Military"
 msgstr ""
 
-#: src/map_page.py:503
+#: src/map_page.py:558
 msgid "Monument"
 msgstr ""
 
-#: src/map_page.py:504
+#: src/map_page.py:559
 msgid "Infrastructure"
 msgstr ""
 
-#: src/map_page.py:507
+#: src/map_page.py:562
 msgid "Restaurant, Bar"
 msgstr ""
 
-#: src/map_page.py:528
+#: src/map_page.py:583
 msgid "New Pin"
 msgstr ""
 
-#: src/map_page.py:571
+#: src/map_page.py:626
 msgid "Locate the Media"
 msgstr ""
 
-#: src/map_page.py:573
+#: src/map_page.py:628
 msgid "Locate"
 msgstr ""
 
-#: src/map_page.py:581
+#: src/map_page.py:636
 msgid "Camera Time Zone"
 msgstr ""
 
-#: src/map_page.py:582
+#: src/map_page.py:637
 msgid "The time its clock was set to"
 msgstr ""
 
-#: src/map_page.py:587
+#: src/map_page.py:642
 msgid "Camera Clock Ahead By (Minutes)"
 msgstr ""
 
-#: src/map_page.py:588
+#: src/map_page.py:643
 msgid "Negative if it was late"
 msgstr ""
 
-#: src/map_page.py:590
+#: src/map_page.py:645
 msgid "Also Media Already Located"
 msgstr ""
 
-#: src/map_page.py:591
+#: src/map_page.py:646
 msgid "By their own GPS, or before"
 msgstr ""
 
-#: src/map_page.py:593
+#: src/map_page.py:648
 msgid ""
 "Each photo, video and sound is placed where the phone was when it was "
 "recorded (within ten minutes), and its position is written into its file "
 "(XMP), for Lightroom, darktable and the agencies."
 msgstr ""
 
-#: src/map_page.py:621
+#: src/map_page.py:676
 #, python-format
 msgid "%d media will be located"
 msgid_plural "%d media will be located"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/map_page.py:623
+#: src/map_page.py:678
 msgid "Nothing was recorded while the tracks were: check the time zone."
 msgstr ""
 
-#: src/map_page.py:647
+#: src/map_page.py:702
 #, python-format
 msgid "Map of %s"
 msgstr ""

@@ -17,6 +17,7 @@ with them (see `geo`).
 from __future__ import annotations
 
 import sys
+import tempfile
 from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
@@ -441,29 +442,83 @@ class MapPage(Gtk.Box):
             return
         self.import_gpx(path)
 
+    def _stored_tracks(self) -> list[tuple[object, geo.Track]]:
+        """The project's GPS tracks (files) and what they hold."""
+        folder_name = tracks_folder()
+        folders = {f.id: f.name for f in self.db.folders(self.project.id)}
+        found = []
+        for stored in self.db.files(self.project.id):
+            if folders.get(stored.folder_id) != folder_name and \
+                    not stored.name.lower().endswith('.gpx'):
+                continue
+            path = self.db.stored_path(stored)
+            if path is None or not path.is_file():
+                continue
+            try:
+                found.append((stored, geo.read_gpx(path)))
+            except ValueError:
+                continue
+        return found
+
     def import_gpx(self, path: Path) -> None:
-        """Keep a GPX file in the project; its waypoints become pins."""
+        """Add a GPX file to the project's track.
+
+        The project keeps one track, which each import completes: points
+        already there are not added again (the same day can be exported
+        and imported several times), nor those out of the reportage's
+        dates. Its new waypoints become pins.
+        """
         try:
             track = geo.read_gpx(path)
         except ValueError as error:
             print(f'carnet: {path}: {error}', file=sys.stderr)
             self._toast(_('This is not a GPS track (GPX)'))
             return
+        project = self.project
+        stored = self._stored_tracks()
+        kept = [(s, t) for s, t in stored if t.merged]
+        others = [t for _s, t in stored if not t.merged]
+        current = None
+        for _s, older in kept:       # two computers made one each
+            current = geo.merge(current, [], older).track
+        days = [date.fromisoformat(d) if d else None
+                for d in (project.start_date, project.end_date)]
+        pins = [(p.title, p.latitude, p.longitude)
+                for p in self.db.pins(project.id)]
+        result = geo.merge(current, others, track, days[0], days[1], pins)
+        if not result.added and not result.waypoints:
+            self._toast(_('No point of this track is within the dates of '
+                          'the reportage') if result.outside
+                        and not result.known
+                        else _('Nothing new: this track is already there'))
+            return
+        result.track.name = project.title
         try:
-            add_file(self.db, self.project, path, tracks_folder(),
-                     tags=[_('GPS')])
+            with tempfile.TemporaryDirectory() as folder:
+                merged = Path(folder) / 'track.gpx'
+                geo.write_gpx(result.track, merged)
+                add_file(self.db, project, merged, tracks_folder(),
+                         name=_('%s – GPS Track.gpx') % project.title,
+                         tags=[_('GPS')])
         except OSError as error:
-            print(f'carnet: cannot copy {path}: {error}', file=sys.stderr)
+            print(f'carnet: cannot keep the track: {error}',
+                  file=sys.stderr)
             self._toast(_('The track could not be copied'))
             return
-        for name, lat, lon in track.waypoints:
-            self.db.save_pin(Pin(None, self.project.id, lat, lon, name))
+        for old, _t in kept:            # replaced by the merged one
+            self.db.delete_file(old.id)
+        for name, lat, lon in result.waypoints:
+            self.db.save_pin(Pin(None, project.id, lat, lon, name))
         self.window.files.refresh()
         self.refresh()
         self._fit(self._coordinates())
-        self._toast(ngettext('Track imported: %d point',
-                             'Track imported: %d points',
-                             len(track.points)) % len(track.points))
+        message = ngettext('%d new point added', '%d new points added',
+                           result.added) % result.added
+        if result.known:
+            message += ' · ' + ngettext('%d already there',
+                                        '%d already there',
+                                        result.known) % result.known
+        self._toast(message)
 
     def _locate_dialog(self) -> None:
         LocateDialog(self, [t for _s, t in self._tracks]).present(

@@ -19,10 +19,15 @@ import math
 import xml.etree.ElementTree as ET
 from bisect import bisect_left
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from collections.abc import Iterable
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 MAX_GAP = timedelta(minutes=10)     # beyond, the track says nothing
+GPX_NS = 'http://www.topografix.com/GPX/1/1'
+MERGED = 'carnet-track'             # keyword of the track Carnet keeps
+SEGMENT_GAP = timedelta(hours=1)    # a new segment in the written GPX
+DATE_MARGIN = timedelta(days=1)     # time zones: around the reportage
 
 
 @dataclass
@@ -32,6 +37,7 @@ class Track:
     name: str = ''
     points: list[tuple[datetime, float, float]] = field(default_factory=list)
     waypoints: list[tuple[str, float, float]] = field(default_factory=list)
+    merged: bool = False        # the track Carnet keeps (see `merge`)
 
     @property
     def start(self) -> datetime | None:
@@ -89,6 +95,9 @@ def read_gpx(path: str | Path) -> Track:
                 if _local(child.tag) == 'name' and child.text and \
                         not track.name:
                     track.name = child.text.strip()
+                if _local(child.tag) == 'keywords' and child.text and \
+                        MERGED in child.text:
+                    track.merged = True
     track.name = track.name or Path(path).stem
     for element in root.iter():
         kind = _local(element.tag)
@@ -104,6 +113,109 @@ def read_gpx(path: str | Path) -> Track:
                 track.waypoints.append((name, *where))
     track.points.sort(key=lambda point: point[0])
     return track
+
+
+def _key(moment: datetime) -> int:
+    """A point's identity: its time, to the second."""
+    return int(moment.timestamp())
+
+
+def _point_key(point: tuple[datetime, float, float]) -> tuple:
+    """A point of another track: its time and where (another device may
+    have recorded the same seconds elsewhere)."""
+    return _key(point[0]), round(point[1], 5), round(point[2], 5)
+
+
+def _place_key(name: str, lat: float, lon: float) -> tuple:
+    return name.strip().casefold(), round(lat, 5), round(lon, 5)
+
+
+@dataclass
+class Merge:
+    """What importing a track brings."""
+
+    track: Track                # the merged track to keep
+    added: int = 0              # new points
+    known: int = 0              # points already there
+    outside: int = 0            # points out of the reportage's dates
+    waypoints: list[tuple[str, float, float]] = field(default_factory=list)
+
+
+def merge(kept: Track | None, others: Iterable[Track], new: Track,
+          first: date | None = None, last: date | None = None,
+          places: Iterable[tuple[str, float, float]] = ()) -> Merge:
+    """Add a newly imported track to the one Carnet keeps for a project.
+
+    Points already in `kept` (by their time, to the second) or in any
+    other track of the project (same time, same place) are not added
+    again, so the same export,
+    or a later one holding the morning again, can be imported any number
+    of times. Only the points between `first` and `last` (the reportage's
+    dates, a day around them for time zones) are taken: a phone's export
+    may hold weeks. Waypoints already known, as a waypoint or a pin
+    (`places`), are not new.
+    """
+    kept = kept or Track(new.name)
+    points = {_key(p[0]): p for p in kept.points}
+    elsewhere = {_point_key(p) for t in others for p in t.points}
+    low = datetime.combine(first, datetime.min.time()).astimezone() \
+        - DATE_MARGIN if first else None
+    high = datetime.combine(last, datetime.max.time()).astimezone() \
+        + DATE_MARGIN if last else None
+    result = Merge(kept)
+    for point in new.points:
+        key = _key(point[0])
+        if (low and point[0] < low) or (high and point[0] > high):
+            result.outside += 1
+        elif key in points or _point_key(point) in elsewhere:
+            result.known += 1
+        else:
+            points[key] = point
+            result.added += 1
+    seen = {_place_key(*w) for w in kept.waypoints}
+    seen |= {_place_key(*w) for t in others for w in t.waypoints}
+    seen |= {_place_key(*p) for p in places}
+    waypoints = list(kept.waypoints)
+    for waypoint in new.waypoints:
+        if _place_key(*waypoint) not in seen:
+            seen.add(_place_key(*waypoint))
+            waypoints.append(waypoint)
+            result.waypoints.append(waypoint)
+    result.track = Track(kept.name or new.name,
+                         sorted(points.values(), key=lambda p: p[0]),
+                         waypoints, merged=True)
+    return result
+
+
+def write_gpx(track: Track, path: str | Path) -> None:
+    """Write a track as GPX 1.1, marked as the one Carnet keeps."""
+    ET.register_namespace('', GPX_NS)
+
+    def tag(name: str) -> str:
+        return f'{{{GPX_NS}}}{name}'
+
+    root = ET.Element(tag('gpx'), version='1.1', creator='Carnet')
+    metadata = ET.SubElement(root, tag('metadata'))
+    ET.SubElement(metadata, tag('name')).text = track.name
+    ET.SubElement(metadata, tag('keywords')).text = MERGED
+    for name, lat, lon in track.waypoints:
+        point = ET.SubElement(root, tag('wpt'), lat=f'{lat:.7f}',
+                              lon=f'{lon:.7f}')
+        if name:
+            ET.SubElement(point, tag('name')).text = name
+    trk = ET.SubElement(root, tag('trk'))
+    ET.SubElement(trk, tag('name')).text = track.name
+    segment, previous = None, None
+    for moment, lat, lon in track.points:
+        if segment is None or moment - previous > SEGMENT_GAP:
+            segment = ET.SubElement(trk, tag('trkseg'))
+        previous = moment
+        point = ET.SubElement(segment, tag('trkpt'), lat=f'{lat:.7f}',
+                              lon=f'{lon:.7f}')
+        ET.SubElement(point, tag('time')).text = moment.astimezone(
+            timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    ET.indent(root)
+    ET.ElementTree(root).write(path, encoding='utf-8', xml_declaration=True)
 
 
 def camera_to_utc(captured_at: str, utc_offset_minutes: int,
