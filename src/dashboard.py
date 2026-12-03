@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from gettext import gettext as _
 from gettext import ngettext
 
@@ -272,7 +272,17 @@ class DashboardPage(Gtk.ScrolledWindow):
                                     label=_('New task')))
         add_task.connect('clicked',
                          lambda _btn: self._open_dialog(None, TASK))
+        # Day by day, without going to the calendar.
+        steps = Gtk.Box(css_classes=['linked'])
+        for icon, tip, shift in (('go-previous-symbolic', _('Previous day'),
+                                  -1),
+                                 ('go-next-symbolic', _('Next day'), 1)):
+            step = Gtk.Button(icon_name=icon, tooltip_text=tip)
+            step.connect('clicked', lambda _b, n=shift: self.calendar.select(
+                day + timedelta(days=n)))
+            steps.append(step)
         buttons = Gtk.Box(spacing=6, valign=Gtk.Align.START)
+        buttons.append(steps)
         buttons.append(add_event)
         buttons.append(add_task)
 
@@ -420,7 +430,11 @@ class DashboardPage(Gtk.ScrolledWindow):
         clear_box(self.todo)
         tasks = [i for i in self._items if i.kind == TASK and i.day != iso]
         today = date.today().isoformat()
-        late = [t for t in tasks if not t.done and t.day and t.day < today]
+        # Seen from a day to come, nothing is said overdue: what is late
+        # is told on today and the days gone by.
+        self._mark_late = iso <= today
+        late = [t for t in tasks if not t.done and t.day and t.day < today
+                and self._mark_late]
         open_tasks = [t for t in tasks if not t.done and t not in late]
         done = [t for t in tasks if t.done]
         if not tasks:
@@ -488,7 +502,8 @@ class DashboardPage(Gtk.ScrolledWindow):
                 when, with_year=when.year != date.today().year),
                 css_classes=['dim-label', 'numeric'])
             if (item.kind == TASK and not item.done
-                    and when < date.today()):
+                    and when < date.today()
+                    and getattr(self, '_mark_late', True)):
                 days = (date.today() - when).days
                 label = Gtk.Label(
                     label=ngettext('%d day late', '%d days late', days)

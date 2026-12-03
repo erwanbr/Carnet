@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-03 22:06+0100\n"
+"POT-Creation-Date: 2026-12-03 22:11+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -528,7 +528,7 @@ msgid "Currency"
 msgstr ""
 
 #: src/budget.py:178 src/budget.py:356 src/budget_page.py:477
-#: src/dashboard.py:396 src/documents_ui.py:86 src/map_page.py:605
+#: src/dashboard.py:406 src/documents_ui.py:86 src/map_page.py:605
 #: src/people_page.py:170 src/window.py:67
 msgid "Notes"
 msgstr ""
@@ -721,7 +721,7 @@ msgstr ""
 msgid "Description"
 msgstr ""
 
-#: src/budget_page.py:476 src/dashboard.py:565 src/dashboard.py:597
+#: src/budget_page.py:476 src/dashboard.py:575 src/dashboard.py:607
 msgid "Day"
 msgstr ""
 
@@ -1644,174 +1644,182 @@ msgstr ""
 msgid "Day %d of the reportage"
 msgstr ""
 
-#: src/dashboard.py:266 src/dashboard.py:554
+#: src/dashboard.py:266 src/dashboard.py:564
 msgid "New event"
 msgstr ""
 
-#: src/dashboard.py:272 src/dashboard.py:554
+#: src/dashboard.py:272 src/dashboard.py:564
 msgid "New task"
 msgstr ""
 
-#: src/dashboard.py:286
+#: src/dashboard.py:277
+msgid "Previous day"
+msgstr ""
+
+#: src/dashboard.py:279
+msgid "Next day"
+msgstr ""
+
+#: src/dashboard.py:296
 msgid "Nothing planned for this day."
 msgstr ""
 
-#: src/dashboard.py:332
+#: src/dashboard.py:342
 msgid "Day report"
 msgstr ""
 
-#: src/dashboard.py:336 src/export_page.py:445 src/export_page.py:447
+#: src/dashboard.py:346 src/export_page.py:445 src/export_page.py:447
 #, python-format
 msgid "%d photo"
 msgid_plural "%d photos"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:340
+#: src/dashboard.py:350
 #, python-format
 msgid "%d kept"
 msgid_plural "%d kept"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:341 src/dashboard.py:345 src/export_page.py:168
+#: src/dashboard.py:351 src/dashboard.py:355 src/export_page.py:168
 #: src/lighttable.py:83 src/lighttable.py:131 src/media_page.py:188
 #: src/media_page.py:1005
 msgid "Light table"
 msgstr ""
 
-#: src/dashboard.py:343
+#: src/dashboard.py:353
 #, python-format
 msgid "%d rejected"
 msgid_plural "%d rejected"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:348
+#: src/dashboard.py:358
 #, python-format
 msgid "%(n)d video (%(t)s)"
 msgid_plural "%(n)d videos (%(t)s)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:354
+#: src/dashboard.py:364
 #, python-format
 msgid "%(n)d sound (%(t)s)"
 msgid_plural "%(n)d sounds (%(t)s)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:360
+#: src/dashboard.py:370
 #, python-format
 msgid "%d interview transcribed"
 msgid_plural "%d interviews transcribed"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:380 src/export_page.py:569 src/window.py:68
+#: src/dashboard.py:390 src/export_page.py:569 src/window.py:68
 msgid "People"
 msgstr ""
 
-#: src/dashboard.py:384 src/preferences.py:226
+#: src/dashboard.py:394 src/preferences.py:226
 msgid "Places"
 msgstr ""
 
-#: src/dashboard.py:388
+#: src/dashboard.py:398
 msgid "Spent"
 msgstr ""
 
-#: src/dashboard.py:393
+#: src/dashboard.py:403
 msgid "Track"
 msgstr ""
 
-#: src/dashboard.py:393
+#: src/dashboard.py:403
 #, python-format
 msgid "%.1f km"
 msgstr ""
 
-#: src/dashboard.py:434
+#: src/dashboard.py:444
 #, python-format
 msgid "%d task overdue"
 msgid_plural "%d tasks overdue"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:442
+#: src/dashboard.py:452
 msgid "To do"
 msgstr ""
 
-#: src/dashboard.py:448
+#: src/dashboard.py:458
 #, python-format
 msgid "%d task done"
 msgid_plural "%d tasks done"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:458
+#: src/dashboard.py:468
 msgid "Coming up"
 msgstr ""
 
-#: src/dashboard.py:476
+#: src/dashboard.py:486
 msgid "Done"
 msgstr ""
 
-#: src/dashboard.py:494
+#: src/dashboard.py:504
 #, python-format
 msgid "%d day late"
 msgid_plural "%d days late"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:537
+#: src/dashboard.py:547
 msgid "Event deleted"
 msgstr ""
 
-#: src/dashboard.py:538
+#: src/dashboard.py:548
 msgid "Task deleted"
 msgstr ""
 
-#: src/dashboard.py:552
+#: src/dashboard.py:562
 msgid "Edit event"
 msgstr ""
 
-#: src/dashboard.py:552
+#: src/dashboard.py:562
 msgid "Edit task"
 msgstr ""
 
-#: src/dashboard.py:559 src/media.py:543
+#: src/dashboard.py:569 src/media.py:543
 msgid "Event"
 msgstr ""
 
-#: src/dashboard.py:560
+#: src/dashboard.py:570
 msgid "Task"
 msgstr ""
 
-#: src/dashboard.py:564 src/export_page.py:765 src/notes_page.py:99
+#: src/dashboard.py:574 src/export_page.py:765 src/notes_page.py:99
 #: src/paper_edit_window.py:93 src/project_dialog.py:66
 msgid "Title"
 msgstr ""
 
-#: src/dashboard.py:566
+#: src/dashboard.py:576
 msgid "Start time (e.g. 9:30)"
 msgstr ""
 
-#: src/dashboard.py:567
+#: src/dashboard.py:577
 msgid "End time"
 msgstr ""
 
-#: src/dashboard.py:568 src/export_page.py:568 src/media_page.py:1872
+#: src/dashboard.py:578 src/export_page.py:568 src/media_page.py:1872
 msgid "Place"
 msgstr ""
 
-#: src/dashboard.py:569 src/media_page.py:1605
+#: src/dashboard.py:579 src/media_page.py:1605
 msgid "Details"
 msgstr ""
 
-#: src/dashboard.py:597
+#: src/dashboard.py:607
 msgid "Due"
 msgstr ""
 
-#: src/dashboard.py:626
+#: src/dashboard.py:636
 msgid "An event needs a day"
 msgstr ""
 
