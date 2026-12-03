@@ -33,10 +33,11 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from . import credentials, delivery, locator_map, provenance
+from . import (credentials, delivery, locator_map, provenance,
+               wrap_up)
 from .agency_send import SendDialog
 from .backup import export_backup
-from .dates import format_date, format_month
+from .dates import format_date, format_month, upper_first
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
 from .media import author_name, developed_folder
@@ -100,6 +101,8 @@ class ExportCard(Gtk.Box):
                      _('Offer to an editor…'),
                      lambda: PitchDialog(self).present(self.window)))),
                 (_('More'), (
+                    ('wrap_up', 'x-office-presentation-symbolic',
+                     _('Wrap-up of the reportage…'), self._wrap_up),
                     ('report', 'carnet-wallet-symbolic',
                      _('Expense report…'),
                      lambda: self.window.budget._export_report()),
@@ -632,7 +635,7 @@ class ExportCard(Gtk.Box):
             if end and end[:7] != day[:7]:
                 last = date.fromisoformat(end)
                 start = format_month(first) if first.year != last.year \
-                    else first.strftime('%B').capitalize()
+                    else upper_first(first.strftime('%B'))
                 when = f'{start} – {format_month(last)}'
         return when
 
@@ -719,6 +722,34 @@ class ExportCard(Gtk.Box):
         return GLib.SOURCE_REMOVE
 
     # -- other exports ----------------------------------------------------
+
+    def _wrap_up(self) -> None:
+        """What the reportage gave, in a PDF to keep."""
+        name = _('%s – wrap-up.pdf') % self.project.title
+        dialog = Gtk.FileDialog(title=_('Wrap-up of the reportage'),
+                                initial_name=name.replace('/', '-'))
+        dialog.save(self.window, None, self._on_wrap_up_target)
+
+    def _on_wrap_up_target(self, dialog, result) -> None:
+        try:
+            target = Path(dialog.save_finish(result).get_path())
+        except GLib.Error:
+            return
+        wrap = wrap_up.gather(self.db, self.project,
+                              self.app.transcriber.models_folder)
+        task = self.app.activity.add(_('Making the wrap-up of %s')
+                                     % self.project.title)
+
+        def work() -> None:
+            pages, error = 0, ''
+            try:
+                pages = wrap_up.write_wrap_up(
+                    target, wrap, lambda f: GLib.idle_add(task.update, f))
+            except Exception as failure:  # noqa: BLE001 - cairo errors too
+                error = str(failure)
+            GLib.idle_add(self._pitched, task, target, pages, error)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _backup(self) -> None:
         dialog = Gtk.FileDialog(

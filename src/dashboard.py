@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from gettext import gettext as _
 from gettext import ngettext
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, Gdk, GLib, Gtk
 
 from . import day_report
 from .budget import format_amount
@@ -24,9 +24,10 @@ from .calendar_view import MonthCalendar
 from .covers import CoverArt
 from .datepicker import DateRow
 from .dates import (day_number, default_day, format_date, format_day,
-                    format_period, parse_time)
+                    format_period, parse_time, upper_first)
 from .db import AUDIO, EVENT, PHOTO, TASK, VIDEO, AgendaItem
 from .media import duration_text
+from .thumbnails import thumbnail_file
 from .checkin_ui import CheckinCard
 from .documents_ui import DocumentsCard
 from .widgets import (RecordDialog, SplitColumns, clear_box, heading,
@@ -257,7 +258,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         if overline:
             titles.append(Gtk.Label(label=overline, xalign=0,
                                     css_classes=['day-overline']))
-        titles.append(Gtk.Label(label=format_day(day).capitalize(),
+        titles.append(Gtk.Label(label=upper_first(format_day(day)),
                                 xalign=0, wrap=True,
                                 css_classes=['title-1']))
 
@@ -375,7 +376,7 @@ class DashboardPage(Gtk.ScrolledWindow):
             strip = Adw.WrapBox(child_spacing=8, line_spacing=8)
             for best in said.best:
                 item = items.get(best.uuid)
-                picture = SquareThumb(132, item.texture if item else None)
+                picture = SquareThumb(132, self._thumbnail(best, item))
                 button = Gtk.Button(child=picture,
                                     css_classes=['flat', 'report-photo'],
                                     overflow=Gtk.Overflow.HIDDEN,
@@ -418,6 +419,18 @@ class DashboardPage(Gtk.ScrolledWindow):
             line.append(wrap)
             box.append(line)
         self.report.append(box)
+
+    def _thumbnail(self, media, item) -> Gdk.Texture | None:
+        """The thumbnail of a media, even before Media has loaded it."""
+        if item is not None and item.texture is not None:
+            return item.texture
+        path = thumbnail_file(self.window.thumbnails_dir, media.uuid)
+        if path is None:
+            return None
+        try:
+            return Gdk.Texture.new_from_filename(str(path))
+        except GLib.Error:
+            return None
 
     def _map_of(self, iso: str) -> None:
         """The big map, on the media and track of a day."""

@@ -1959,6 +1959,31 @@ except _lm.MapDataError:
     ok(True, 'map: nothing located, no map')
 mp_ = out_dir / 'map.pdf'
 ok(pt.write_pitch(mp_, pt.Pitch('Sahel', '', 'Court.', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', position=(-2.08, 13.27)), pt.Photo(dev / 'lr' / 'Reportage-007.jpg')], cover_style=pt.HALF, map_folder=lmd_)) == 3 and pt.write_pitch(mp_, pt.Pitch('Sahel', '', 'Court.', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg')], cover_style=pt.HALF, map_folder=lmd_)) == 2, 'pitch: a page of map before the photos, none if no photo is located')
+# the wrap-up of a reportage: what it gave, on paper
+from carnet import wrap_up as _wu
+from carnet.db import Project as _WP, Transaction as _WT, Transcript as _WTr
+ok(_wu.length(3725) == '1 h 02' and _wu.length(200) == '3 min 20' and _wu.length(4) == '4 s', 'wrap-up: lengths')
+wdb_ = Database(tmp / 'wu' / 'carnet.db')
+wpr_ = wdb_.save_project(_WP(None, 'Sahel', '2026-11-28', '2026-11-30', currency='EUR'))
+wpid_ = wdb_.save_person(None, 'Amadou Issa', 'orpailleur', anonymous=True)
+wdb_.link_person(wpr_.id, wpid_)
+wm_ = [_Media(None, wpr_.id, 'photo', f'P{i}.JPG', f'P{i}.JPG', 1, f'k{i}', captured_at=f'2026-11-{d}T10:0{i}:00', rating=r, uuid=f'w{i}', latitude=13.0 + i / 10, longitude=2.0, people=[wpid_] if i == 1 else [])
+       for i, (d, r) in enumerate((('28', 4), ('28', 0), ('28', -1), ('30', 2)))]
+wm_.append(_Media(None, wpr_.id, 'audio', 'ZOOM1.WAV', 'ZOOM1.WAV', 1, 'ka', captured_at='2026-11-30T12:00:00', duration=125.0, uuid='wa'))
+wdb_.save_media(wm_)
+wdb_.save_transaction(_WT(None, wpr_.id, 'expense', '2026-11-28', 'food', 'Repas', 4200, 'EUR'))
+wdb_.save_transaction(_WT(None, wpr_.id, 'expense', '2026-11-29', 'transport', 'Taxi', 6559570, 'XOF'))
+wtr_ = _WTr(None, wpr_.id, 'wa', 'fr', speakers='{"labels": [0], "names": {"0": "Amadou Issa"}}')
+wtr_.set_parts([(0, 4000, 'On creuse depuis l’aube.'), (4000, 9000, 'Le puits fait quarante mètres.')])
+wdb_.save_transcript(wtr_)
+wg_ = _wu.gather(wdb_, wpr_, lmd_, date(2026, 12, 3))
+fig_ = dict((label, value) for value, label in wg_.figures)
+ok(fig_.get('days') == '3' and fig_.get('photos') == '4' and fig_.get('photo kept') == '1' and fig_.get('of sound') == '2 min 05' and fig_.get('interview transcribed') == '1' and fig_.get('person met') == '1', f'wrap-up: the figures of the reportage ({wg_.figures})')
+ok([d.number for d in wg_.days] == [1, 2, 3] and wg_.days[0].where == (2.0, 13.1) and len(wg_.days[0].photos) == 0, 'wrap-up: each day numbered and placed (no thumbnails without the files)')
+ok(wg_.spending.total.replace(',', '.').startswith('142.00') and wg_.spending.lines[0][1].replace(',', '.').startswith('100.00') and len(wg_.spending.by_currency) == 2, f'wrap-up: spending in the project\'s currency, by category ({wg_.spending})')
+ok(wg_.people[0].media == 1 and wg_.people[0].anonymous and wg_.interviews[0].speakers == ['Amadou Issa'] and wg_.interviews[0].opening.startswith('On creuse'), 'wrap-up: people met and interviews')
+wpdf_ = out_dir / 'wrap.pdf'
+ok(_wu.write_wrap_up(wpdf_, wg_) >= 5 and wpdf_.read_bytes()[:5] == b'%PDF-', 'wrap-up: cover and figures, map, day by day, people, interviews, budget')
 # the report of a day
 from carnet import day_report as _drp
 from carnet.db import Transaction as _Tx, Note as _Nt
