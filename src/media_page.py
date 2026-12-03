@@ -159,6 +159,16 @@ class MediaPage(Gtk.Stack):
         self.days = Gtk.ListBox(css_classes=['navigation-sidebar'])
         self.days.connect('row-selected', self._on_day_row)
         sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        # The light table first: sorting the photos is the main work here.
+        light_table = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='view-grid-symbolic',
+                                    label=_('Light Table')),
+            tooltip_text=_('Sort the photos of the reportage, like prints '
+                           'on a light box: stars, colours, rejects'),
+            css_classes=['suggested-action', 'pill'], margin_top=12,
+            margin_start=12, margin_end=12)
+        light_table.connect('clicked', lambda _btn: self.open_light_table())
+        sidebar.append(light_table)
         sidebar.append(self.calendar)
         sidebar.append(Gtk.Separator())
         sidebar.append(Gtk.ScrolledWindow(
@@ -181,16 +191,9 @@ class MediaPage(Gtk.Stack):
         self.person_filter = Gtk.DropDown.new_from_strings([_('Everyone')])
         self.person_filter.connect('notify::selected',
                                    lambda *_a: self._on_person_filter())
-        table = Gtk.Button(
-            child=Adw.ButtonContent(icon_name='view-grid-symbolic',
-                                    label=_('Light Table')),
-            tooltip_text=_('Edit the media shown, like prints on a light '
-                           'box'))
-        table.connect('clicked', lambda _btn: self.open_light_table())
         import_small = Gtk.Button(
             child=Adw.ButtonContent(icon_name='media-flash-symbolic',
-                                    label=_('Import…')),
-            css_classes=['suggested-action'])
+                                    label=_('Import…')))
         import_small.connect('clicked', lambda _btn: self.import_media())
         menu = Gio.Menu()
         menu.append(_('Media Folder on This Computer…'), 'media.root')
@@ -211,7 +214,7 @@ class MediaPage(Gtk.Stack):
         filters = Gtk.Box(spacing=6, margin_top=12, margin_bottom=6,
                           margin_start=12, margin_end=12)
         for widget in (self.search, self.kind_filter, self.camera_filter,
-                       self.person_filter, table, import_small, more):
+                       self.person_filter, import_small, more):
             filters.append(widget)
         self.title = Gtk.Label(xalign=0, css_classes=['title-3'],
                                hexpand=True, ellipsize=Pango.EllipsizeMode.END)

@@ -39,8 +39,12 @@ SIZES = (180, 220, 270, 330, 400, 520, 680, 900)
 FILL = len(SIZES)
 SHARP_FROM = 520        # beyond, the RAW's own JPEG replaces the thumbnail
 SHARP_SIDE = 1800
-KEY_LABELS = {Gdk.KEY_6: 'red', Gdk.KEY_7: 'yellow', Gdk.KEY_8: 'green',
-              Gdk.KEY_9: 'blue', Gdk.KEY_v: 'purple', Gdk.KEY_V: 'purple'}
+# Colours by their initial, apart from the stars' digits.
+KEY_LABELS = {getattr(Gdk, f'KEY_{key}'): label
+              for letter, label in (('r', 'red'), ('y', 'yellow'),
+                                    ('g', 'green'), ('b', 'blue'),
+                                    ('p', 'purple'))
+              for key in (letter, letter.upper())}
 KEY_RATINGS = {getattr(Gdk, f'KEY_{n}'): n for n in range(6)}
 KEY_RATINGS.update({getattr(Gdk, f'KEY_KP_{n}'): n for n in range(6)})
 
@@ -165,7 +169,7 @@ class LightTable(Adw.Window):
             icon_name='help-about-symbolic', tooltip_text=_('Keys'),
             popover=Gtk.Popover(child=Gtk.Label(
                 label=_('1–5 stars · 0 none · X reject\n'
-                        '6 red · 7 yellow · 8 green · 9 blue · V purple\n'
+                        'R red · Y yellow · G green · B blue · P purple\n'
                         'Space loupe · ← → in the loupe · F full screen\n'
                         '+ − print size, up to one filling the screen\n'
                         'Page Up, Page Down: the previous, next day\n'

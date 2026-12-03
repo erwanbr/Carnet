@@ -103,7 +103,6 @@ class ExportCard(Gtk.Box):
             row.connect('activated', lambda _r, a=action: a())
             actions.append(row)
             self.card_rows[key] = row
-        self.card_rows['pitch'].set_subtitle(_('A PDF of the reportage'))
         self.card_rows['border'].set_subtitle(
             _('Encrypt and hide it before a checkpoint'))
         self.append(actions)
@@ -311,22 +310,21 @@ class ExportCard(Gtk.Box):
                 self._expanded.append((row, child))
         for key in ('deliver', 'pitch'):
             self.card_rows[key].set_sensitive(bool(ready))
-        folder = self._folder()
-        if not chosen:
-            text = _('No photo of the reportage chosen yet (light '
-                     'table)')
-        elif folder is None:
-            text = ngettext('%d photo chosen in the reportage · no folder '
-                            'of developed photos', '%d photos chosen in the '
-                            'reportage · no folder of developed photos',
-                            len(chosen)) % len(chosen)
+        # What each action makes; why it cannot, when it cannot.
+        if ready:
+            deliver = _('Developed photos, captioned, in a folder or a zip, '
+                        'with a table of captions (CSV)')
+            pitch = _('A PDF presenting the reportage, to offer it')
+        elif not chosen:
+            deliver = pitch = _('No photo rated enough yet (light table)')
+        elif self._folder() is None:
+            deliver = pitch = _('Choose the folder of developed photos '
+                                '(settings)')
         else:
-            text = ngettext('%(chosen)d photo chosen in the reportage, '
-                            '%(ready)d developed',
-                            '%(chosen)d photos chosen in the reportage, '
-                            '%(ready)d developed', len(chosen)) % {
-                'ready': len(ready), 'chosen': len(chosen)}
-        self.card_rows['deliver'].set_subtitle(text)
+            deliver = pitch = _('None of the chosen photos is developed '
+                                'yet')
+        self.card_rows['deliver'].set_subtitle(deliver)
+        self.card_rows['pitch'].set_subtitle(pitch)
 
     def deliverable(self) -> list[tuple[Media, Path]]:
         return [(media, jpeg) for media, path in self.chosen()
