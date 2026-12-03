@@ -1930,6 +1930,35 @@ xr_ = Path(tempfile.mkdtemp()) / 'DSC_7.NEF'; xr_.write_bytes(b'raw')
 _xmp.write_sidecar(xr_, _xmp.fields_for(_Media(None, 1, 'photo', 'DSC_7.NEF', 'DSC_7.NEF', 1, 'k', uuid='pl1', place='Kalsaka, Burkina Faso'), 'Sahel', {}))
 vals_ = _xmp.read_values(xr_.with_suffix('.xmp'))
 ok(vals_.get('city') == ['Kalsaka'] and vals_.get('country') == ['Burkina Faso'], 'places: town and country written into the XMP of a RAW')
+# the locator map: Natural Earth (faked here) and GeoNames, drawn by Cairo
+from carnet import locator_map as _lm
+import cairo
+import json as _js
+lmd_ = Path(tempfile.mkdtemp())
+ok(not _lm.available(lmd_) and _lm.folder_of(lmd_) == lmd_ / 'naturalearth', 'map: its data goes into the folder of the AI models')
+(lmd_ / 'naturalearth').mkdir()
+def _sq(name, code, w, s_, e, n):
+    return {'type': 'Feature', 'properties': {'NAME': name, 'ISO_A2_EH': code, 'LABEL_X': (w + e) / 2, 'LABEL_Y': (s_ + n) / 2}, 'geometry': {'type': 'Polygon', 'coordinates': [[[w, s_], [e, s_], [e, n], [w, n], [w, s_]]]}}
+for key_, feats_ in (('countries', [_sq('Burkina Faso', 'BF', -5.5, 9.4, 2.4, 15.1), _sq('Niger', 'NE', 2.4, 11.7, 16.0, 23.5)]), ('lakes', [_sq('Lac', '', -1.6, 12.2, -1.4, 12.4)]), ('rivers', [{'type': 'Feature', 'properties': {'name': 'Nakambé'}, 'geometry': {'type': 'LineString', 'coordinates': [[-1.0, 13.0], [-0.5, 12.0]]}}])):
+    (lmd_ / 'naturalearth' / _lm.FILES[key_][0]).write_text(_js.dumps({'type': 'FeatureCollection', 'features': feats_}))
+ok(_lm.available(lmd_), 'map: available once its three files are there')
+_gn.make(iter(lines_), _gn.path_of(lmd_))
+ct_ = _lm.Content([(-2.08, 13.27, 1), (-2.081, 13.271, 2), (-2.42, 13.58, 3)], [[(-2.08, 13.27), (-2.42, 13.58)]])
+bx_ = _lm.area(ct_, 400, 300)
+ok(bx_[0] < -2.42 and bx_[2] > -2.08 and bx_[1] < 13.27 and bx_[3] > 13.58 and abs((bx_[3] - bx_[1]) - (bx_[2] - bx_[0]) * 0.973 * 300 / 400) < 0.01, 'map: the area shows everything, shaped like its frame')
+ok(_lm.towns(lmd_, bx_)[:2] == [(-2.42, 13.58, 'Ouahigouya'), (-2.08, 13.27, 'Kalsaka')], 'map: the biggest towns inside first')
+ok(_lm._numbers([3, 1, 2]) == '1–3' and _lm._numbers([1, 4]) == '1, 4', 'map: photos taken close together share one mark')
+svg_ = tmp / 'map.svg'
+sf_ = cairo.SVGSurface(str(svg_), 400, 300)
+_lm.draw(cairo.Context(sf_), 0, 0, 400, 300, ct_, lmd_)
+sf_.finish()
+ok(svg_.stat().st_size > 2000, 'map: drawn without network')
+try:
+    _lm.area(_lm.Content(), 10, 10); ok(False, 'map: nothing located')
+except _lm.MapDataError:
+    ok(True, 'map: nothing located, no map')
+mp_ = out_dir / 'map.pdf'
+ok(pt.write_pitch(mp_, pt.Pitch('Sahel', '', 'Court.', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', position=(-2.08, 13.27)), pt.Photo(dev / 'lr' / 'Reportage-007.jpg')], cover_style=pt.HALF, map_folder=lmd_)) == 3 and pt.write_pitch(mp_, pt.Pitch('Sahel', '', 'Court.', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg')], cover_style=pt.HALF, map_folder=lmd_)) == 2, 'pitch: a page of map before the photos, none if no photo is located')
 # the report of a day
 from carnet import day_report as _drp
 from carnet.db import Transaction as _Tx, Note as _Nt

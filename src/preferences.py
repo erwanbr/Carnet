@@ -21,8 +21,8 @@ from .budget_page import currency_row
 from .cloud_prefs import CloudPrefs
 from . import gnome_calendar
 from .gnome_calendar import EVENTS, TASKS, CalendarError
-from . import (caption_suggest, credentials, geonames, provenance,
-               speakers, transcription, translation)
+from . import (caption_suggest, credentials, geonames, locator_map,
+               provenance, speakers, transcription, translation)
 from .transcript_window import language_name
 from .db import AUDIO, PHOTO, VIDEO
 from .checkin_ui import CheckinGroup, GuardGroup
@@ -214,78 +214,97 @@ class PreferencesDialog(Adw.PreferencesDialog):
     def _places_group(self) -> Adw.PreferencesGroup:
         """The town and country of the located media, from GeoNames."""
         group = Adw.PreferencesGroup(
-            title=_('Places'),
+            title=_('Places and maps'),
             description=_('The town and country of each located photo, '
                           'video or sound, found on this computer in '
                           'GeoNames’ list of places (downloaded once): an '
                           'empty Place is filled, and written into the '
-                          'files. Positions never leave the computer.'))
+                          'files. The map data draws the maps of the '
+                          'PDFs. Positions never leave the computer.'))
         switch = Adw.SwitchRow(title=_('Name the places from the GPS'))
         switch.set_active(self.db.get_setting('places_from_gps', '1')
                           == '1')
         switch.connect('notify::active', lambda r, _p: self.db.set_setting(
             'places_from_gps', '1' if r.get_active() else '0'))
         group.add(switch)
-        self.geonames_row = Adw.ActionRow(title='GeoNames')
-        self.geonames_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
-                                            width_request=120,
-                                            visible=False)
-        self.geonames_button = Gtk.Button(valign=Gtk.Align.CENTER)
-        self.geonames_button.connect('clicked',
-                                     lambda _b: self._on_geonames())
-        self.geonames_row.add_suffix(self.geonames_bar)
-        self.geonames_row.add_suffix(self.geonames_button)
-        group.add(self.geonames_row)
-        self._geonames_stop: threading.Event | None = None
-        self._show_geonames()
+        group.add(self._download_row(
+            'GeoNames', geonames.SIZE,
+            lambda folder: geonames.path_of(folder)
+            if geonames.available(folder) else None,
+            geonames.download, geonames.GeoNamesError,
+            lambda folder: geonames.path_of(folder).unlink(
+                missing_ok=True)))
+        group.add(self._download_row(
+            _('Map data (Natural Earth)'), locator_map.SIZE,
+            lambda folder: locator_map.folder_of(folder)
+            if locator_map.available(folder) else None,
+            locator_map.download, locator_map.MapDataError,
+            lambda folder: shutil.rmtree(locator_map.folder_of(folder),
+                                         ignore_errors=True)))
         return group
 
-    def _show_geonames(self, error: str = '') -> None:
-        data_dir = self.app.transcriber.models_folder
-        going = self._geonames_stop is not None
-        self.geonames_bar.set_visible(going)
-        if going:
-            self.geonames_row.set_subtitle(_('Downloading…'))
-            self.geonames_button.set_label(_('Stop'))
-        elif geonames.available(data_dir):
-            self.geonames_row.set_subtitle(
-                str(geonames.path_of(data_dir)))
-            self.geonames_button.set_label(_('Remove'))
-        else:
-            self.geonames_row.set_subtitle(error or _('Not downloaded'))
-            self.geonames_button.set_label(_('Download (%s)')
-                                           % GLib.format_size(geonames.SIZE))
+    def _download_row(self, title: str, size: int, where, download,
+                      failure: type[Exception], remove) -> Adw.ActionRow:
+        """A row downloading data into the folder of the AI models:
+        `where(folder)` is its path once there (else None),
+        `download(folder, progress, stop)`, `remove(folder)`."""
+        row = Adw.ActionRow(title=title)
+        bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER, width_request=120,
+                              visible=False)
+        button = Gtk.Button(valign=Gtk.Align.CENTER)
+        row.add_suffix(bar)
+        row.add_suffix(button)
+        state: dict[str, threading.Event | None] = {'stop': None}
 
-    def _on_geonames(self) -> None:
-        data_dir = self.app.transcriber.models_folder
-        if self._geonames_stop is not None:
-            self._geonames_stop.set()
-            return
-        if geonames.available(data_dir):
-            geonames.path_of(data_dir).unlink(missing_ok=True)
-            self._show_geonames()
-            return
-        stop = self._geonames_stop = threading.Event()
+        def show(error: str = '') -> None:
+            folder = self.app.transcriber.models_folder
+            going = state['stop'] is not None
+            bar.set_visible(going)
+            path = where(folder)
+            if going:
+                row.set_subtitle(_('Downloading…'))
+                button.set_label(_('Stop'))
+            elif path is not None:
+                row.set_subtitle(str(path))
+                button.set_label(_('Remove'))
+            else:
+                row.set_subtitle(error or _('Not downloaded'))
+                button.set_label(_('Download (%s)')
+                                 % GLib.format_size(size))
 
-        def moved(done: int, total: int) -> None:
-            GLib.idle_add(self.geonames_bar.set_fraction,
-                          done / total if total else 0)
+        def clicked(_button: Gtk.Button) -> None:
+            folder = self.app.transcriber.models_folder
+            if state['stop'] is not None:
+                state['stop'].set()
+                return
+            if where(folder) is not None:
+                remove(folder)
+                show()
+                return
+            stop = state['stop'] = threading.Event()
 
-        def work() -> None:
-            error = ''
-            try:
-                geonames.download(data_dir, moved, stop)
-            except geonames.GeoNamesError as failure:
-                error = str(failure)
-            GLib.idle_add(finished, error)
+            def moved(done: int, total: int) -> None:
+                GLib.idle_add(bar.set_fraction, done / total if total else 0)
 
-        def finished(error: str) -> bool:
-            self._geonames_stop = None
-            self._show_geonames(error)
-            return GLib.SOURCE_REMOVE
+            def work() -> None:
+                error = ''
+                try:
+                    download(folder, moved, stop)
+                except failure as problem:
+                    error = str(problem)
+                GLib.idle_add(finished, error)
 
-        threading.Thread(target=work, daemon=True).start()
-        self._show_geonames()
+            def finished(error: str) -> bool:
+                state['stop'] = None
+                show(error)
+                return GLib.SOURCE_REMOVE
+
+            threading.Thread(target=work, daemon=True).start()
+            show()
+
+        button.connect('clicked', clicked)
+        show()
+        return row
 
     def _credentials_group(self) -> Adw.PreferencesGroup:
         """c2patool, to check the content credentials of the media."""

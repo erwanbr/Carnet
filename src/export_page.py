@@ -33,7 +33,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from . import credentials, delivery, provenance
+from . import credentials, delivery, locator_map, provenance
 from .agency_send import SendDialog
 from .backup import export_backup
 from .dates import format_date, format_month
@@ -604,7 +604,8 @@ class ExportCard(Gtk.Box):
         """How the PDF is laid out (this computer's setting, by project).
         """
         layout = {'page': PORTRAIT, 'cover': FULL, 'captions': UNDER,
-                  'sheet': False, 'month': True, 'cover_file': ''}
+                  'sheet': False, 'month': True, 'cover_file': '',
+                  'map': False}
         try:
             saved = json.loads(self.db.get_setting(
                 f'pitch_layout:{self.project.uuid}') or '{}')
@@ -663,6 +664,8 @@ class ExportCard(Gtk.Box):
             details += [f'© {credit}'] if credit and \
                 not credit.startswith('©') else [credit] if credit else []
             photo = Photo(item.source, media.caption, ' · '.join(details))
+            if media.latitude is not None and media.longitude is not None:
+                photo.position = (media.longitude, media.latitude)
             photo.media = media
             photos.append(photo)
         title = getattr(self, '_pitch_title', project.title)
@@ -680,10 +683,15 @@ class ExportCard(Gtk.Box):
             cover, photos, author,
             self.db.get_setting('pitch_email').strip(),
             {'Captions': _('Captions'), 'Contact Sheet': _('Contact sheet'),
+             'Map': _('Map'),
+             # Translators: under the map of the PDF.
+             'located': _('%d of the %d photos are located on the map.'),
              # Translators: under the title of the PDF; %s is the author.
              'byline': _('Photographs and text by %s')},
             page=layout['page'], cover_style=layout['cover'],
-            captions=layout['captions'], contact_sheet=layout['sheet'])
+            captions=layout['captions'], contact_sheet=layout['sheet'],
+            map_folder=self.app.transcriber.models_folder
+            if layout['map'] else None)
         task = self.app.activity.add(_('Making the PDF of %s')
                                      % project.title)
 
@@ -810,6 +818,7 @@ class PitchDialog(Adw.Dialog):
         inside.add(self._switch(
             'sheet', _('Contact sheet'),
             _('Every photo, small and numbered, at the end')))
+        inside.add(self._map_row())
         count = len({m.uuid for m, _p in card.deliverable()})
         inside.add(Adw.ActionRow(
             title=_('Photos'), css_classes=['property'],
@@ -844,6 +853,21 @@ class PitchDialog(Adw.Dialog):
         row = Adw.SwitchRow(title=title, subtitle=subtitle,
                             active=bool(self.layout[key]))
         row.connect('notify::active', self._on_switch, key)
+        return row
+
+    def _map_row(self) -> Adw.SwitchRow:
+        """A map of where the photos were taken, before them: drawn
+        from data downloaded once (Preferences › Metadata), kept in the
+        folder of the AI models."""
+        here = locator_map.available(self.card.app.transcriber.models_folder)
+        row = self._switch(
+            'map', _('Map'),
+            _('Where the photos were taken, numbered, before them')
+            if here else _('Download the map data first, in Preferences '
+                           '› Metadata › Places and maps'))
+        row.set_sensitive(here)
+        if not here:
+            row.set_active(False)
         return row
 
     def _show_cover(self) -> None:

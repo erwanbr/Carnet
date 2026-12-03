@@ -10,8 +10,9 @@ A cover (a photo over the whole page or its top half, the title and,
 at most, the months), the text (its first paragraph as a lead),
 then the photos, numbered: one a page, two lengthwise one above the other
 on an upright page, two upright side by side on a lengthwise page. Their
-captions are under them or gathered on a page of their own; a contact
-sheet can close the file. Photos are embedded as JPEG, scaled down to a
+captions are under them or gathered on a page of their own; a map of
+where they were taken can come before them, a contact sheet can close
+the file. Photos are embedded as JPEG, scaled down to a
 size fit for a screen or a print at home, so that the file can be sent
 by e-mail. Drawn with Cairo and Pango; this module does not import GTK.
 """
@@ -31,6 +32,8 @@ gi.require_version('Pango', '1.0')
 gi.require_version('PangoCairo', '1.0')
 from gi.repository import GdkPixbuf, GLib, Pango, PangoCairo  # noqa: E402
 
+from . import locator_map  # noqa: E402
+
 A4 = (595.276, 841.89)                  # points
 LONGEST_SIDE = 1800                     # pixels of the embedded photos
 QUALITY = '85'
@@ -48,6 +51,7 @@ class Photo:
     path: Path
     caption: str = ''
     details: str = ''           # place, people, credit
+    position: tuple[float, float] | None = None     # longitude, latitude
 
 
 @dataclass
@@ -66,6 +70,7 @@ class Pitch:
     cover_style: str = FULL
     captions: str = UNDER
     contact_sheet: bool = False
+    map_folder: Path | None = None  # the AI models' folder: draw a map
 
     def label(self, key: str) -> str:
         return self.labels.get(key, key)
@@ -575,6 +580,32 @@ def _contact_sheet(w: _Writer, images: list[tuple[_Image, Photo]]) -> None:
         _text(cr, x, y + box + 4, number_text(index + 1), 7, cell, GREY)
 
 
+def _map_page(w: _Writer, images: list[tuple[_Image, Photo]]) -> None:
+    """Where the photos were taken, numbered as in the pages; nothing
+    when none is located or the map data is not there."""
+    points = [(photo.position[0], photo.position[1], number)
+              for number, (_i, photo) in enumerate(images, start=1)
+              if photo.position is not None]
+    if not points or not locator_map.available(w.pitch.map_folder):
+        return
+    w.next_page()
+    top = w.heading(w.pitch.label('Map'))
+    height = w.bottom - top
+    if not w.landscape:
+        height = min(height, w.inner * 1.25)
+    try:
+        locator_map.draw(w.cr, w.margin, top, w.inner, height,
+                         locator_map.Content(points), w.pitch.map_folder)
+    except locator_map.MapDataError:
+        pass
+    shown = len(points)
+    if shown < len(images) and top + height + 30 < w.bottom:
+        _text(w.cr, w.margin, top + height + 10,
+              w.pitch.labels.get('located', '%d of %d photos located')
+              % (shown, len(images)), 8,
+              w.inner, GREY)
+
+
 def write_pitch(target: Path, pitch: Pitch,
                 progress: Callable[[float], None] = lambda _f: None,
                 ) -> int:
@@ -604,6 +635,8 @@ def write_pitch(target: Path, pitch: Pitch,
         else:
             _cover_half(writer, cover)
         _long_text(writer)
+        if pitch.map_folder is not None:
+            _map_page(writer, images)
         _photos(writer, images)
         if pitch.captions == PAGE and images:
             _captions_page(writer, [photo for _i, photo in images])
