@@ -30,8 +30,7 @@ from .db import AUDIO, LABELS, PHOTO, VIDEO, Media
 from .import_dialog import ImportDialog, ProgressDialog
 from .importer import removable_sources
 from .media import (CATEGORIES, Cancelled, categories_for, category_label,
-                    checksum, custom_categories, duration_text, find_media,
-                    looks_like_card)
+                    checksum, duration_text, find_media, looks_like_card)
 from .opening import kind_of_media, open_media
 from .places import world_places
 from .textutils import fold, unique_names
@@ -40,7 +39,7 @@ from .tokenentry import TokenEntryRow
 from .transcript_window import open_transcript
 from .widgets import clear_box, confirm
 from .lighttable import LightTable, label_name, table_items
-from .xmp import BOTH, fields_for, write as write_xmp, writes_inside
+from .xmp import BOTH, fields_for, write as write_xmp
 
 KIND_ICONS = {PHOTO: 'camera-photo-symbolic', VIDEO: 'camera-video-symbolic',
               AUDIO: 'audio-x-generic-symbolic'}
@@ -205,7 +204,10 @@ class MediaPage(Gtk.Stack):
         menu = Gio.Menu()
         menu.append(_('Media Folder on This Computer…'), 'media.root')
         menu.append(_('Link Media…'), 'media.link')
-        menu.append(_('Write Metadata of All Media'), 'media.write')
+        # Written as the media are described (Preferences › Author); by
+        # hand only when that is off.
+        if self.db.get_setting('write_metadata_auto', '1') != '1':
+            menu.append(_('Write Metadata of All Media'), 'media.write')
         more = Gtk.MenuButton(icon_name='view-more-symbolic', menu_model=menu,
                               tooltip_text=_('More'))
         group = Gio.SimpleActionGroup()
@@ -1008,17 +1010,8 @@ class MediaPanel(Gtk.ScrolledWindow):
                                    sensitive=item.available)
         folder_button.connect('clicked',
                               lambda _b: self.page.show_in_folder(item))
-        write = Gtk.Button(
-            icon_name='document-save-symbolic', sensitive=item.available,
-            tooltip_text=_('Write the caption, tags, place and people into '
-                           'the file') if item.path and writes_inside(
-                item.path) else _('Write the caption, tags, place and '
-                                  'people into an XMP file beside it'))
-        write.connect('clicked', lambda _b: (
-            self.flush(), self.page.write_metadata([item])))
         buttons.append(open_button)
         buttons.append(folder_button)
-        buttons.append(write)
         self.box.append(buttons)
         if media.kind in (AUDIO, VIDEO):
             self._add_transcript_button(item)
@@ -1105,11 +1098,6 @@ class MediaPanel(Gtk.ScrolledWindow):
                            halign=Gtk.Align.CENTER)
         apply.connect('clicked', lambda _b: self._apply_many())
         self.box.append(apply)
-        write = Gtk.Button(label=_('Write Metadata to the Files'),
-                           halign=Gtk.Align.CENTER, css_classes=['flat'])
-        write.connect('clicked', lambda _b: self.page.write_metadata(
-            list(self._items)))
-        self.box.append(write)
         self._add_forget_button()
 
     def _add_forget_button(self) -> None:
@@ -1142,11 +1130,10 @@ class MediaPanel(Gtk.ScrolledWindow):
         leave = Gtk.EventControllerFocus()
         leave.connect('leave', lambda _c: self._on_changed())
         self.people.add_controller(leave)
-        # The categories of photos, videos or sounds (the reporter's own
-        # included); for a selection mixing them, all of those.
+        # The categories of photos, videos or sounds; for a selection
+        # mixing them, all of those.
         self._category_keys = categories_for(
-            [item.media.kind for item in self._items],
-            custom_categories(db))
+            [item.media.kind for item in self._items])
         current = {item.media.category for item in self._items}
         self._category_keys += [k for k in sorted(current)
                                 if k and k not in self._category_keys]

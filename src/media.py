@@ -14,7 +14,6 @@ once their checksum matches the source. This module does not import GTK.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import string
@@ -552,8 +551,7 @@ CATEGORIES = {
     'archive': N_('Archive'),
     'other': N_('Other'),
 }
-# The categories offered for each kind of media, in this order (the
-# reporter's own, set in the Preferences, come before Archive and Other).
+# The categories offered for each kind of media, in this order.
 KIND_CATEGORIES = {
     PHOTO: ('portrait', 'reportage', 'street', 'event', 'detail',
             'ambience', 'landscape', 'cityscape', 'illustration', 'behind',
@@ -566,35 +564,12 @@ KIND_CATEGORIES = {
 }
 
 
-def custom_categories(db) -> dict[str, list[str]]:
-    """The reporter's own categories, by kind of media (this computer's
-    setting 'custom_categories')."""
-    try:
-        data = json.loads(db.get_setting('custom_categories', '{}'))
-    except ValueError:
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    return {kind: [str(n) for n in names if str(n).strip()]
-            for kind, names in data.items()
-            if kind in KIND_CATEGORIES and isinstance(names, list)}
-
-
-def categories_for(kinds, custom: dict[str, list[str]] | None = None,
-                   ) -> list[str]:
-    """The categories that fit media of these kinds (all of them), the
-    reporter's own included."""
+def categories_for(kinds) -> list[str]:
+    """The categories that fit media of these kinds (all of them)."""
     keys = []
     for kind in (PHOTO, VIDEO, AUDIO):
-        if kind not in set(kinds):
-            continue
-        builtin = list(KIND_CATEGORIES[kind])
-        own = [n for n in (custom or {}).get(kind, [])
-               if n not in builtin]
-        before = builtin.index('archive')
-        for key in builtin[:before] + own + builtin[before:]:
-            if key not in keys:
-                keys.append(key)
+        if kind in set(kinds):
+            keys += [k for k in KIND_CATEGORIES[kind] if k not in keys]
     return keys
 
 
