@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-03 04:31+0100\n"
+"POT-Creation-Date: 2026-12-03 04:34+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -71,7 +71,7 @@ msgid "It goes on when its window is closed."
 msgstr ""
 
 #: src/activity.py:126 src/cloud_page.py:171 src/import_dialog.py:437
-#: src/preferences.py:363 src/transcript_window.py:199
+#: src/preferences.py:365 src/transcript_window.py:199
 msgid "Stop"
 msgstr ""
 
@@ -647,7 +647,7 @@ msgid ""
 "%(conflicts)d, waiting files: %(waiting)d"
 msgstr ""
 
-#: src/cli.py:152 src/preferences.py:872
+#: src/cli.py:152 src/preferences.py:874
 msgid "Carnet no longer asks for a password"
 msgstr ""
 
@@ -827,8 +827,8 @@ msgstr ""
 msgid "Sending: %(done)s of %(total)s"
 msgstr ""
 
-#: src/cloud_page.py:245 src/preferences.py:455 src/preferences.py:784
-#: src/preferences.py:807 src/preferences.py:997
+#: src/cloud_page.py:245 src/preferences.py:457 src/preferences.py:786
+#: src/preferences.py:809 src/preferences.py:999
 msgid "Never"
 msgstr ""
 
@@ -1031,7 +1031,7 @@ msgid "Passphrase…"
 msgstr ""
 
 #: src/cloud_prefs.py:296 src/cloud_prefs.py:353 src/lock_window.py:123
-#: src/media_page.py:901 src/preferences.py:366 src/project_dialog.py:60
+#: src/media_page.py:901 src/preferences.py:368 src/project_dialog.py:60
 msgid "Remove"
 msgstr ""
 
@@ -1753,7 +1753,7 @@ msgstr ""
 msgid "Tags (comma separated)"
 msgstr ""
 
-#: src/files_page.py:461 src/preferences.py:685
+#: src/files_page.py:461 src/preferences.py:687
 msgid "Folder"
 msgstr ""
 
@@ -2077,7 +2077,7 @@ msgstr[1] ""
 msgid "Carnet Is Locked"
 msgstr ""
 
-#: src/lock_window.py:43 src/preferences.py:797
+#: src/lock_window.py:43 src/preferences.py:799
 msgid "Password"
 msgstr ""
 
@@ -2331,7 +2331,7 @@ msgstr ""
 msgid "The Whole Map"
 msgstr ""
 
-#: src/map_page.py:149 src/preferences.py:837
+#: src/map_page.py:149 src/preferences.py:839
 msgid "Map"
 msgstr ""
 
@@ -3236,148 +3236,152 @@ msgstr ""
 msgid "Budget Currency"
 msgstr ""
 
-#: src/preferences.py:147 src/preferences.py:154
+#: src/preferences.py:147
+msgid "Metadata"
+msgstr ""
+
+#: src/preferences.py:149 src/preferences.py:150
 msgid "Author"
 msgstr ""
 
-#: src/preferences.py:150
-msgid "Captions in the Files"
+#: src/preferences.py:157
+msgid "Copyright Notice"
 msgstr ""
 
-#: src/preferences.py:151
+#: src/preferences.py:164
+msgid "Agency or Collective (Credit Line: Author / Agency)"
+msgstr ""
+
+#: src/preferences.py:172
+msgid "IPTC/XMP"
+msgstr ""
+
+#: src/preferences.py:173
 msgid ""
 "Caption, tags, place, people, rating: inside JPEG files, in an XMP file "
 "beside RAW files, videos and sounds, which are never modified."
 msgstr ""
 
-#: src/preferences.py:161
-msgid "Copyright Notice"
-msgstr ""
-
-#: src/preferences.py:168
-msgid "Agency or Collective (Credit Line: Author / Agency)"
-msgstr ""
-
-#: src/preferences.py:175
+#: src/preferences.py:177
 msgid "Write Automatically"
 msgstr ""
 
-#: src/preferences.py:176
+#: src/preferences.py:178
 msgid "Each time a media is described"
 msgstr ""
 
-#: src/preferences.py:177
+#: src/preferences.py:179
 msgid "Inside JPEG Files"
 msgstr ""
 
-#: src/preferences.py:178
+#: src/preferences.py:180
 msgid ""
 "Agencies expect it; off, JPEG files get an XMP file beside them too, and "
 "stay untouched"
 msgstr ""
 
-#: src/preferences.py:187
+#: src/preferences.py:189
 msgid "XMP Files Beside RAW Files"
 msgstr ""
 
-#: src/preferences.py:188
+#: src/preferences.py:190
 msgid ""
 "Lightroom, Capture One, Photo Mechanic read DSC_0042.xmp; darktable reads "
 "DSC_0042.NEF.xmp"
 msgstr ""
 
-#: src/preferences.py:190
+#: src/preferences.py:192
 msgid "Both"
 msgstr ""
 
-#: src/preferences.py:190
+#: src/preferences.py:192
 msgid "Adobe (DSC_0042.xmp)"
 msgstr ""
 
-#: src/preferences.py:191
+#: src/preferences.py:193
 msgid "darktable (DSC_0042.NEF.xmp)"
 msgstr ""
 
-#: src/preferences.py:203 src/preferences.py:247
+#: src/preferences.py:205 src/preferences.py:249
 msgid "Transcription"
 msgstr ""
 
-#: src/preferences.py:212
+#: src/preferences.py:214
 msgid "Models"
 msgstr ""
 
-#: src/preferences.py:214 src/preferences.py:225
+#: src/preferences.py:216 src/preferences.py:227
 msgid "Folder of the Models"
 msgstr ""
 
-#: src/preferences.py:248
+#: src/preferences.py:250
 msgid ""
 "Interviews are transcribed on this computer by whisper.cpp; nothing is sent "
 "anywhere. The model is downloaded once, from Hugging Face."
 msgstr ""
 
-#: src/preferences.py:254
+#: src/preferences.py:256
 msgid "Not installed: install the package whisper.cpp-tools"
 msgstr ""
 
-#: src/preferences.py:258
+#: src/preferences.py:260
 msgid "Model"
 msgstr ""
 
-#: src/preferences.py:259
+#: src/preferences.py:261
 msgid "Larger models are more accurate, and slower"
 msgstr ""
 
-#: src/preferences.py:268
+#: src/preferences.py:270
 msgid "Model File"
 msgstr ""
 
-#: src/preferences.py:279
+#: src/preferences.py:281
 msgid "Language of the Interviews"
 msgstr ""
 
-#: src/preferences.py:293
+#: src/preferences.py:295
 msgid "Translation of Transcripts"
 msgstr ""
 
-#: src/preferences.py:294
+#: src/preferences.py:296
 msgid ""
 "A transcript in another language can be read translated, beside the "
 "original. llama.cpp translates it on this computer; its model is downloaded "
 "once, from Hugging Face."
 msgstr ""
 
-#: src/preferences.py:301
+#: src/preferences.py:303
 msgid "Not installed: install the package llama.cpp-tools"
 msgstr ""
 
-#: src/preferences.py:306
+#: src/preferences.py:308
 msgid "Translate Into"
 msgstr ""
 
-#: src/preferences.py:317
+#: src/preferences.py:319
 #, python-format
 msgid "Model: %s"
 msgstr ""
 
-#: src/preferences.py:361
+#: src/preferences.py:363
 msgid "Downloading… it goes on when this window is closed"
 msgstr ""
 
-#: src/preferences.py:368
+#: src/preferences.py:370
 msgid "Not downloaded"
 msgstr ""
 
-#: src/preferences.py:369
+#: src/preferences.py:371
 #, python-format
 msgid "Download (%s)"
 msgstr ""
 
-#: src/preferences.py:397
+#: src/preferences.py:399
 msgid "GNOME Calendar"
 msgstr ""
 
-#: src/preferences.py:399
+#: src/preferences.py:401
 msgid ""
 "Carnet copies the events and tasks of every project into a calendar of this "
 "computer or of an online account (Google, Nextcloud, Microsoft…, set up in "
@@ -3385,154 +3389,154 @@ msgid ""
 "stays the reference: changes made in the calendar are replaced by its own."
 msgstr ""
 
-#: src/preferences.py:407
+#: src/preferences.py:409
 msgid "Events"
 msgstr ""
 
-#: src/preferences.py:407
+#: src/preferences.py:409
 msgid "Tasks"
 msgstr ""
 
-#: src/preferences.py:411
+#: src/preferences.py:413
 msgid "Loading…"
 msgstr ""
 
-#: src/preferences.py:414
+#: src/preferences.py:416
 msgid "No Reminder"
 msgstr ""
 
-#: src/preferences.py:414
+#: src/preferences.py:416
 msgid "When It Starts"
 msgstr ""
 
-#: src/preferences.py:415
+#: src/preferences.py:417
 msgid "15 Minutes Before"
 msgstr ""
 
-#: src/preferences.py:416
+#: src/preferences.py:418
 msgid "30 Minutes Before"
 msgstr ""
 
-#: src/preferences.py:417
+#: src/preferences.py:419
 msgid "1 Hour Before"
 msgstr ""
 
-#: src/preferences.py:417
+#: src/preferences.py:419
 msgid "2 Hours Before"
 msgstr ""
 
-#: src/preferences.py:418
+#: src/preferences.py:420
 msgid "1 Day Before"
 msgstr ""
 
-#: src/preferences.py:421
+#: src/preferences.py:423
 msgid "Reminder"
 msgstr ""
 
-#: src/preferences.py:422
+#: src/preferences.py:424
 msgid "Before events; those of a whole day: at 18:00 the day before"
 msgstr ""
 
-#: src/preferences.py:438
+#: src/preferences.py:440
 msgid "Calendar Name"
 msgstr ""
 
-#: src/preferences.py:449
+#: src/preferences.py:451
 msgid "Calendar Colour"
 msgstr ""
 
-#: src/preferences.py:454 src/preferences.py:601
+#: src/preferences.py:456 src/preferences.py:603
 msgid "Last Copy"
 msgstr ""
 
-#: src/preferences.py:458
+#: src/preferences.py:460
 msgid ""
 "GNOME cannot create a calendar in an online account. To have the agenda on "
 "Google (or another service), create a calendar named “Carnet” there, on the "
 "web: it appears here after a moment and Carnet offers to use it."
 msgstr ""
 
-#: src/preferences.py:468
+#: src/preferences.py:470
 msgid ""
 "To copy the agenda into GNOME’s calendars (those of the online accounts "
 "included), install Evolution Data Server’s introspection data: the packages "
 "gir1.2-ecal-2.0, gir1.2-edataserver-1.2 and gir1.2-ical-3.0."
 msgstr ""
 
-#: src/preferences.py:474
+#: src/preferences.py:476
 msgid "Unavailable"
 msgstr ""
 
-#: src/preferences.py:500
+#: src/preferences.py:502
 msgid "Do Not Copy"
 msgstr ""
 
-#: src/preferences.py:504
+#: src/preferences.py:506
 #, python-format
 msgid "%s — This Computer"
 msgstr ""
 
-#: src/preferences.py:509
+#: src/preferences.py:511
 msgid "A Calendar That Is Gone"
 msgstr ""
 
-#: src/preferences.py:520 src/preferences.py:595
+#: src/preferences.py:522 src/preferences.py:597
 msgid "Error"
 msgstr ""
 
-#: src/preferences.py:549
+#: src/preferences.py:551
 #, python-format
 msgid "Use the Calendar “%(name)s” of %(account)s"
 msgstr ""
 
-#: src/preferences.py:551 src/preferences.py:921
+#: src/preferences.py:553 src/preferences.py:923
 msgid "This Computer"
 msgstr ""
 
-#: src/preferences.py:552
+#: src/preferences.py:554
 msgid "Create a “Carnet” Calendar on This Computer"
 msgstr ""
 
-#: src/preferences.py:603
+#: src/preferences.py:605
 #, python-format
 msgid "%(new)d added, %(changed)d changed, %(gone)d removed"
 msgstr ""
 
-#: src/preferences.py:609
+#: src/preferences.py:611
 msgid "Open Media With"
 msgstr ""
 
-#: src/preferences.py:612
+#: src/preferences.py:614
 #, python-format
 msgid "Default Application (%s)"
 msgstr ""
 
-#: src/preferences.py:614
+#: src/preferences.py:616
 msgid "Default Application"
 msgstr ""
 
-#: src/preferences.py:615
+#: src/preferences.py:617
 msgid "Ask Every Time"
 msgstr ""
 
-#: src/preferences.py:640
+#: src/preferences.py:642
 #, python-format
 msgid "%s/<project title>"
 msgstr ""
 
-#: src/preferences.py:647
+#: src/preferences.py:649
 msgid "Media Folders Go In"
 msgstr ""
 
-#: src/preferences.py:676
+#: src/preferences.py:678
 msgid "Backup"
 msgstr ""
 
-#: src/preferences.py:679
+#: src/preferences.py:681
 msgid "Automatic Backup"
 msgstr ""
 
-#: src/preferences.py:680
+#: src/preferences.py:682
 msgid ""
 "A backup of every project (notes, budget, agenda, files, media descriptions; "
 "not the photos and videos themselves) written regularly into a folder, "
@@ -3540,115 +3544,115 @@ msgid ""
 "list."
 msgstr ""
 
-#: src/preferences.py:691
+#: src/preferences.py:693
 msgid "Choose a Folder"
 msgstr ""
 
-#: src/preferences.py:693
+#: src/preferences.py:695
 msgid "Backup Folder"
 msgstr ""
 
-#: src/preferences.py:697
+#: src/preferences.py:699
 msgid "Back Up Automatically"
 msgstr ""
 
-#: src/preferences.py:698
+#: src/preferences.py:700
 msgid "Checked when Carnet starts, every hour and when it quits"
 msgstr ""
 
-#: src/preferences.py:705
+#: src/preferences.py:707
 msgid "How Often"
 msgstr ""
 
-#: src/preferences.py:706
+#: src/preferences.py:708
 msgid "Every day"
 msgstr ""
 
-#: src/preferences.py:706
+#: src/preferences.py:708
 msgid "Every week"
 msgstr ""
 
-#: src/preferences.py:716
+#: src/preferences.py:718
 msgid "Backups Kept"
 msgstr ""
 
-#: src/preferences.py:717
+#: src/preferences.py:719
 msgid "The oldest are removed; backups you export yourself never are"
 msgstr ""
 
-#: src/preferences.py:724
+#: src/preferences.py:726
 msgid "Last Backup"
 msgstr ""
 
-#: src/preferences.py:728
+#: src/preferences.py:730
 msgid "Back Up Now"
 msgstr ""
 
-#: src/preferences.py:756
+#: src/preferences.py:758
 msgid "This folder does not exist"
 msgstr ""
 
-#: src/preferences.py:776
+#: src/preferences.py:778
 msgid "Backing up…"
 msgstr ""
 
-#: src/preferences.py:778 src/preferences.py:987
+#: src/preferences.py:780 src/preferences.py:989
 #, python-format
 msgid "Failed: %s"
 msgstr ""
 
-#: src/preferences.py:794
+#: src/preferences.py:796
 msgid "Privacy"
 msgstr ""
 
-#: src/preferences.py:798
+#: src/preferences.py:800
 msgid "Asked at start-up and when Carnet locks (Ctrl+L)."
 msgstr ""
 
-#: src/preferences.py:800
+#: src/preferences.py:802
 msgid "Lock Carnet With a Password"
 msgstr ""
 
-#: src/preferences.py:804
+#: src/preferences.py:806
 msgid "Change the Password…"
 msgstr ""
 
-#: src/preferences.py:808
+#: src/preferences.py:810
 #, python-format
 msgid "After %d minute"
 msgid_plural "After %d minutes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.py:810
+#: src/preferences.py:812
 msgid "Lock When Not Used"
 msgstr ""
 
-#: src/preferences.py:821
+#: src/preferences.py:823
 msgid "Lock With the Screen"
 msgstr ""
 
-#: src/preferences.py:822
+#: src/preferences.py:824
 msgid "When the computer’s screen locks"
 msgstr ""
 
-#: src/preferences.py:831
+#: src/preferences.py:833
 msgid "Load Map Tiles From the Internet"
 msgstr ""
 
-#: src/preferences.py:832
+#: src/preferences.py:834
 msgid "OpenStreetMap sees which areas you look at"
 msgstr ""
 
-#: src/preferences.py:871
+#: src/preferences.py:873
 msgid "Carnet now asks for its password"
 msgstr ""
 
-#: src/preferences.py:880
+#: src/preferences.py:882
 msgid "Between My Computers"
 msgstr ""
 
-#: src/preferences.py:882
+#: src/preferences.py:884
 msgid ""
 "Work on the same reportages from several computers: each one sends what "
 "changes to the server chosen here and merges what the others sent. Every "
@@ -3656,75 +3660,75 @@ msgid ""
 "versions. With a mirror server, the media follow too."
 msgstr ""
 
-#: src/preferences.py:887
+#: src/preferences.py:889
 msgid "Synchronise Through"
 msgstr ""
 
-#: src/preferences.py:894
+#: src/preferences.py:896
 msgid "Synchronise Automatically"
 msgstr ""
 
-#: src/preferences.py:895
+#: src/preferences.py:897
 msgid "When Carnet starts, every minute, and when it quits"
 msgstr ""
 
-#: src/preferences.py:901
+#: src/preferences.py:903
 msgid "Share the Thumbnails"
 msgstr ""
 
-#: src/preferences.py:902
+#: src/preferences.py:904
 msgid ""
 "The other computers show the media imported here before they have them "
 "(about 50 KB each)"
 msgstr ""
 
-#: src/preferences.py:910
+#: src/preferences.py:912
 msgid "Last Synchronisation"
 msgstr ""
 
-#: src/preferences.py:914
+#: src/preferences.py:916
 msgid "Synchronise Now"
 msgstr ""
 
-#: src/preferences.py:922
+#: src/preferences.py:924
 msgid "Name Shown to the Others"
 msgstr ""
 
-#: src/preferences.py:928
+#: src/preferences.py:930
 #, python-format
 msgid "Use the Computer’s Name (%s)"
 msgstr ""
 
-#: src/preferences.py:934
+#: src/preferences.py:936
 msgid "Other Computers"
 msgstr ""
 
-#: src/preferences.py:946
+#: src/preferences.py:948
 msgid "Not Synchronised"
 msgstr ""
 
-#: src/preferences.py:985
+#: src/preferences.py:987
 msgid "Synchronising…"
 msgstr ""
 
-#: src/preferences.py:992
+#: src/preferences.py:994
 #, python-format
 msgid "%d conflict copies of notes made"
 msgstr ""
 
-#: src/preferences.py:995
+#: src/preferences.py:997
 msgid "some files have not arrived yet"
 msgstr ""
 
-#: src/preferences.py:1013
+#: src/preferences.py:1015
 msgid "None yet"
 msgstr ""
 
-#: src/preferences.py:1014
+#: src/preferences.py:1016
 msgid "They appear once they synchronised through the same server"
 msgstr ""
 
-#: src/preferences.py:1021
+#: src/preferences.py:1023
 #, python-format
 msgid "Last change sent: %s"
 msgstr ""

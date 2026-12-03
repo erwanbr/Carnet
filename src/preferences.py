@@ -144,13 +144,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
     def _author_page(self) -> Adw.PreferencesPage:
         """Who signs the photos, and what goes into the files."""
-        page = Adw.PreferencesPage(title=_('Author'),
+        page = Adw.PreferencesPage(title=_('Metadata'),
                                    icon_name='avatar-default-symbolic')
-        author = Adw.PreferencesGroup(
-            title=_('Captions in the Files'),
-            description=_('Caption, tags, place, people, rating: inside '
-                          'JPEG files, in an XMP file beside RAW files, '
-                          'videos and sounds, which are never modified.'))
+        author = Adw.PreferencesGroup(title=_('Author'))
         self.author_row = Adw.EntryRow(title=_('Author'),
                                        show_apply_button=True)
         self.author_row.set_text(self.db.get_setting('author_name')
@@ -171,6 +167,12 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.agency_row.connect('apply', lambda r: self.db.set_setting(
             'agency_name', r.get_text().strip()))
         author.add(self.agency_row)
+        page.add(author)
+        files = Adw.PreferencesGroup(
+            title=_('IPTC/XMP'),
+            description=_('Caption, tags, place, people, rating: inside '
+                          'JPEG files, in an XMP file beside RAW files, '
+                          'videos and sounds, which are never modified.'))
         for key, title, subtitle, default in (
                 ('write_metadata_auto', _('Write Automatically'),
                  _('Each time a media is described'), '1'),
@@ -181,7 +183,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
             row.set_active(self.db.get_setting(key, default) == '1')
             row.connect('notify::active', lambda r, _p, k=key: (
                 self.db.set_setting(k, '1' if r.get_active() else '0')))
-            author.add(row)
+            files.add(row)
         styles = (BOTH, ADOBE, DARKTABLE)
         style_row = Adw.ComboRow(
             title=_('XMP Files Beside RAW Files'),
@@ -194,8 +196,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
                                else 0)
         style_row.connect('notify::selected', lambda r, _p: (
             self.db.set_setting('sidecar_style', styles[r.get_selected()])))
-        author.add(style_row)
-        page.add(author)
+        files.add(style_row)
+        page.add(files)
         return page
 
     def _transcription_page(self) -> Adw.PreferencesPage:
