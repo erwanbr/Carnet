@@ -56,7 +56,7 @@ REJECTED = -1                       # the rating of a rejected media
 KINDS = {'agenda': 'agenda', 'transactions': 'transaction', 'notes': 'note',
          'folders': 'folder', 'files': 'file', 'media': 'media',
          'pins': 'pin', 'transcripts': 'transcript',
-         'documents': 'document'}
+         'documents': 'document', 'sequences': 'sequence'}
 
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
@@ -409,6 +409,18 @@ MIGRATIONS = [
     ALTER TABLE documents ADD COLUMN scan TEXT NOT NULL DEFAULT '';
     ALTER TABLE personal_documents ADD COLUMN scan TEXT NOT NULL DEFAULT '';
     """,
+    # Paper edits: sequences of sentences chosen in the transcripts.
+    """
+    CREATE TABLE sequences (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        title TEXT NOT NULL DEFAULT '',
+        clips TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    """,
 ]
 
 
@@ -680,6 +692,50 @@ class PersonalDocument:
     uuid: str = ''
     updated_at: str = ''
     scan: str = ''              # name of its scan (`personal_scan`)
+
+
+@dataclass
+class Clip:
+    """A piece of a recording in a paper edit."""
+
+    media: str                  # uuid of the media
+    start: int                  # ms
+    end: int                    # ms
+    text: str = ''              # what is said (as it was shown)
+
+
+@dataclass
+class Sequence:
+    """A paper edit: sentences of the interviews, in the order of the
+    story. `clips` is JSON: [{media, start, end, text}, …]."""
+
+    id: int | None
+    project_id: int
+    title: str = ''
+    clips: str = '[]'
+    uuid: str = ''
+    updated_at: str = ''
+
+    def parts(self) -> list[Clip]:
+        """The clips, those that are not well formed left out."""
+        try:
+            data = json.loads(self.clips)
+        except ValueError:
+            return []
+        found = []
+        for item in data if isinstance(data, list) else []:
+            try:
+                clip = Clip(str(item['media']), int(item['start']),
+                            int(item['end']), str(item.get('text', '')))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if clip.media and 0 <= clip.start < clip.end:
+                found.append(clip)
+        return found
+
+    def set_parts(self, clips: list[Clip]) -> None:
+        self.clips = json.dumps([clip.__dict__ for clip in clips],
+                                ensure_ascii=False)
 
 
 @dataclass
@@ -1578,7 +1634,7 @@ class Database:
             (project_id,))]
         with self.conn:
             tables = ['agenda', 'transactions', 'notes', 'files', 'folders',
-                      'pins', 'transcripts', 'documents']
+                      'pins', 'transcripts', 'documents', 'sequences']
             if with_media:
                 tables.append('media')
             for table in tables:
@@ -1820,6 +1876,23 @@ class Database:
 
     def pins(self, project_id: int) -> list[Pin]:
         return self._records(Pin, 'pins', project_id, 'title, id')
+
+    # -- paper edits -------------------------------------------------------
+
+    def save_sequence(self, sequence: Sequence,
+                      touch: bool = True) -> Sequence:
+        sequence.title = sequence.title.strip()
+        with self.conn:
+            self._save_record('sequences', sequence, touch)
+        return sequence
+
+    def delete_sequence(self, sequence_id: int,
+                        deleted_at: str | None = None) -> None:
+        self._delete_record('sequences', sequence_id, deleted_at)
+
+    def sequences(self, project_id: int) -> list[Sequence]:
+        return self._records(Sequence, 'sequences', project_id,
+                             'title, id')
 
     # -- travel documents -------------------------------------------------
 

@@ -30,7 +30,8 @@ from pathlib import Path
 
 from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
                  MEDIA_KINDS, TASK, AgendaItem, Database, Document, Folder,
-                 Media, Note, PersonalDocument, Pin, Project, StoredFile,
+                 Media, Note, PersonalDocument, Pin, Project, Sequence,
+                 StoredFile,
                  Transaction,
                  Transcript, transcript_uuid)
 from .media import source_key
@@ -42,7 +43,7 @@ DATA_FILE = 'carnet.json'
 COVERS_DIR = 'covers'
 FILES_DIR = 'files'
 CONTENT_KEYS = ('agenda', 'transactions', 'notes', 'folders', 'files',
-                'media', 'pins', 'transcripts', 'documents')
+                'media', 'pins', 'transcripts', 'documents', 'sequences')
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp')
 MAX_COVER_BYTES = 20 * 1024 * 1024
 
@@ -177,6 +178,10 @@ def _project_content(db: Database, project: Project,
                   'notes': pin.notes, 'category': pin.category}
                  for pin in db.pins(project.id)],
         'documents': [_document_entry(d) for d in db.documents(project.id)],
+        'sequences': [{'uuid': s.uuid, 'title': s.title,
+                       'clips': [c.__dict__ for c in s.parts()],
+                       'updated_at': s.updated_at}
+                      for s in db.sequences(project.id)],
         'transcripts': [{
             'media_uuid': said.media_uuid, 'language': said.language,
             'model': said.model, 'segments': said.parts(),
@@ -522,6 +527,15 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
                                   uuid=uuid(item, 'documents'),
                                   updated_at=_text(item.get('updated_at'))),
                          touch=False)
+
+    for item in _entries(entry, 'sequences'):
+        sequence = Sequence(None, pid, _text(item.get('title')),
+                            uuid=uuid(item, 'sequences'),
+                            updated_at=_text(item.get('updated_at')))
+        clips = item.get('clips')
+        sequence.clips = json.dumps(clips if isinstance(clips, list) else [])
+        sequence.set_parts(sequence.parts())
+        db.save_sequence(sequence, touch=False)
 
     for item in _entries(entry, 'transcripts'):
         media_uuid = _text(item.get('media_uuid'))

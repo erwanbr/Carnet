@@ -302,6 +302,13 @@ class TranscriptWindow(Adw.Window):
             quote.connect('clicked', lambda _b, s=start, t=text:
                           self._quote(s, t))
             line.append(quote)
+            edit = Gtk.Button(icon_name='list-add-symbolic',
+                              valign=Gtk.Align.START,
+                              tooltip_text=_('Add to the paper edit'),
+                              css_classes=['flat'])
+            edit.connect('clicked', lambda _b, s=start, e=end, t=text:
+                         self._add_to_edit(s, e, t))
+            line.append(edit)
             row.set_child(line)
             self.list.append(row)
             self._rows.append((row, start, end, text))
@@ -367,6 +374,22 @@ class TranscriptWindow(Adw.Window):
         if window.project.id == self.media.project_id:
             window.notes.refresh()
         self.toasts.add_toast(Adw.Toast(title=_('Quoted in the notes')))
+
+    def _add_to_edit(self, start: int, end: int, text: str) -> None:
+        """The sentence, at the end of the current paper edit."""
+        from .paper_edit_window import add_sentence
+        project = self.page.project
+        if project.id != self.media.project_id:
+            return
+        sequence = add_sentence(self.app.db, project, self.media, start,
+                                end, text)
+        self.page.paper_edit_changed()
+        toast = Adw.Toast(title=_('Added to “%(title)s” (%(count)d)') % {
+            'title': sequence.title, 'count': len(sequence.parts())},
+            button_label=_('Show'))
+        toast.connect('button-clicked',
+                      lambda _t: self.page.open_paper_edit())
+        self.toasts.add_toast(toast)
 
     def _copy_all(self) -> None:
         lines = [f'[{timestamp(start)}] {text}'

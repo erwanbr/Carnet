@@ -1757,4 +1757,42 @@ with open(old_, 'wb') as raw_:
     w_ = vault._Writer(raw_, vault._key('the old passphrase', salt_, vault.N, vault.R, vault.P), pre_)
     vault._write_tar(w_, real_c, vault._manifest(real_c), lambda _n: None)
 ok(vault.open_vault(old_, 'the old passphrase', dv_ / 'out4.zip', lambda m: None)['project'] == 'real-uuid', 'vaults of the first version still open')
+# paper edits: sentences in the order of the story, to Resolve/Premiere
+from carnet import paper_edit as _pe
+from carnet.db import Clip as _Clip, Sequence as _Seq
+from fractions import Fraction as _Fr
+cl_ = _pe.add([], _Clip('a', 1000, 3000, 'Nous creusons.'))
+cl_ = _pe.add(cl_, _Clip('a', 3200, 5000, 'Tous les jours.'))
+cl_ = _pe.add(cl_, _Clip('b', 0, 2000, 'Le prix monte.'))
+cl_ = _pe.add(cl_, _Clip('a', 9000, 11000, 'Plus tard.'))
+ok([(c.media, c.start, c.end) for c in cl_] == [('a', 1000, 5000), ('b', 0, 2000), ('a', 9000, 11000)] and cl_[0].text == 'Nous creusons. Tous les jours.', 'paper edit: a following sentence lengthens the clip, others are new clips')
+ok(_pe.timecode(_pe.frames(3661.48, _Fr(25)), _Fr(25)) == '01:01:01:12' and abs(_pe._timecode_seconds('10:00:01:12', _Fr(25)) - 36001.48) < 1e-9, 'paper edit: timecodes')
+src_ = {'a': _pe.Source(Path('/r/INTERVIEW.MOV'), 'INTERVIEW.MOV', True, start=36000.0, duration=600), 'b': _pe.Source(Path('/r/ZOOM 1.WAV'), 'ZOOM 1.WAV', False, start=0, duration=60)}
+edl_ = _pe.edl('Sujet', cl_, src_, _Fr(25))
+ok('001  AX01     AA/V  C        10:00:01:00 10:00:05:00 01:00:00:00 01:00:04:00' in edl_ and '002  AX02     AA    C        00:00:00:00 00:00:02:00 01:00:04:00 01:00:06:00' in edl_ and '* FROM CLIP NAME: ZOOM 1.WAV' in edl_ and '003  AX01' in edl_, f'paper edit: EDL events, source and record timecodes, reels by file')
+xml_ = _pe.fcp7_xml('Sujet', cl_, src_, _Fr(25))
+import xml.dom.minidom as _md
+dom_ = _md.parseString(xml_.split('\n', 2)[2])
+items_ = dom_.getElementsByTagName('clipitem')
+ok(len([i for i in items_ if i.getAttribute('id').startswith('v')]) == 2 and len([i for i in items_ if i.getAttribute('id').startswith('a')]) == 3 and 'file:///r/ZOOM%201.WAV' in xml_ and len(dom_.getElementsByTagName('file')) == 5, 'paper edit: Final Cut 7 XML, video and sound, files linked once')
+ok('02. [0:04] Amadou — ZOOM 1.WAV 0:00–0:02' in _pe.script('Sujet', cl_, {'a': 'INTERVIEW.MOV', 'b': 'ZOOM 1.WAV'}, {'b': 'Amadou'}), 'paper edit: the script, for the newsroom')
+sq_ = _Seq(None, 1, 'Sujet'); sq_.set_parts(cl_); sq_.clips = sq_.clips[:-1] + ', {"media": "", "start": 5, "end": 1}, "junk"]'
+ok(len(sq_.parts()) == 3, 'paper edit: clips not well formed left out')
+pdb_ = Database(tmp / 'paper_a' / 'carnet.db'); qdb_ = Database(tmp / 'paper_b' / 'carnet.db')
+pp2_ = pdb_.save_project(Project(None, 'Montage'))
+seq_ = _Seq(None, pp2_.id, 'Version courte'); seq_.set_parts(cl_); pdb_.save_sequence(seq_)
+psh_ = Path(tempfile.mkdtemp()); sync.synchronize(pdb_, psh_); sync.synchronize(qdb_, psh_)
+qp_ = qdb_.find_project_by_uuid(pp2_.uuid)
+ok([(s.title, len(s.parts())) for s in qdb_.sequences(qp_.id)] == [('Version courte', 3)], 'paper edit: synchronised')
+pz_ = Path(tempfile.mkdtemp()) / 'p.zip'; backup.export_backup(pdb_, pz_)
+rdb_ = Database(tmp / 'paper_c' / 'carnet.db'); backup.import_backup(rdb_, pz_)
+ok([len(s.parts()) for s in rdb_.sequences(rdb_.find_project_by_uuid(pp2_.uuid).id)] == [3], 'paper edit: in backups')
+import shutil as _sh
+if _sh.which('ffmpeg'):
+    tcd_ = Path(tempfile.mkdtemp())
+    import subprocess as _sp
+    _sp.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=1:size=64x64:rate=25', '-timecode', '10:20:30:12', str(tcd_ / 'tc.mov')], check=True, stdin=_sp.DEVNULL)
+    _sp.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', '-ar', '48000', '-write_bext', '1', '-metadata', 'time_reference=1728000000', str(tcd_ / 'bwf.wav')], check=True, stdin=_sp.DEVNULL)
+    vt_ = _pe.probe(tcd_ / 'tc.mov', True); at_ = _pe.probe(tcd_ / 'bwf.wav', False)
+    ok(vt_.rate == _Fr(25) and abs(vt_.start - (10 * 3600 + 20 * 60 + 30 + 12 / 25)) < 1e-6 and at_.start == 36000.0, f"paper edit: start timecodes read from a video and a recorder's WAV ({vt_.start}, {at_.start})")
 print('ALL OK')

@@ -180,6 +180,16 @@ class MediaPage(Gtk.Stack):
             margin_start=12, margin_end=12)
         light_table.connect('clicked', lambda _btn: self.open_light_table())
         sidebar.append(light_table)
+        # The sentences of the interviews, in the order of the story.
+        paper = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='carnet-quote-symbolic',
+                                    label=_('Paper edit')),
+            tooltip_text=_('Sentences of the interviews in the order of '
+                           'the story, for DaVinci Resolve or Premiere'),
+            css_classes=['pill'], margin_top=6, margin_start=12,
+            margin_end=12)
+        paper.connect('clicked', lambda _btn: self.open_paper_edit())
+        sidebar.append(paper)
         sidebar.append(self.calendar)
         sidebar.append(Gtk.Separator())
         sidebar.append(Gtk.ScrolledWindow(
@@ -964,6 +974,19 @@ class MediaPage(Gtk.Stack):
         if write or self.db.get_setting('write_metadata_auto', '1') == '1':
             self.write_metadata(items, quiet=True)
         self.panel.refresh_if_showing(items)
+
+    def open_paper_edit(self) -> None:
+        from .paper_edit_window import PaperEditWindow
+        window = getattr(self, '_paper_window', None)
+        if window is None or window.get_root() is None or \
+                not window.get_visible():
+            window = self._paper_window = PaperEditWindow(self)
+        window.present()
+
+    def paper_edit_changed(self) -> None:
+        window = getattr(self, '_paper_window', None)
+        if window is not None and window.get_visible():
+            window.refresh()
 
     def open_light_table(self) -> None:
         """The light table, with the RAW photos shown (see table_items)."""

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-03 16:22+0100\n"
+"POT-Creation-Date: 2026-12-03 16:30+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -173,8 +173,8 @@ msgid "Add the FTP server your agency or newsroom gave you with +"
 msgstr ""
 
 #: src/agency_prefs.py:208 src/cloud_prefs.py:453 src/cloud_prefs.py:597
-#: src/lock_window.py:123 src/media_page.py:1058 src/preferences.py:249
-#: src/preferences.py:452 src/project_dialog.py:59
+#: src/lock_window.py:123 src/media_page.py:1081 src/paper_edit_window.py:219
+#: src/preferences.py:249 src/preferences.py:452 src/project_dialog.py:59
 msgid "Remove"
 msgstr ""
 
@@ -195,7 +195,7 @@ msgid "New photos, and those changed since"
 msgstr ""
 
 #: src/agency_send.py:54 src/cloud_page.py:87 src/export_page.py:166
-#: src/export_page.py:716 src/import_dialog.py:34 src/media_page.py:195
+#: src/export_page.py:716 src/import_dialog.py:34 src/media_page.py:205
 msgid "Photos"
 msgstr ""
 
@@ -412,7 +412,7 @@ msgid "Open a border vault"
 msgstr ""
 
 #: src/border.py:338 src/budget_page.py:481 src/export_page.py:609
-#: src/files_page.py:255 src/files_page.py:269 src/media_page.py:1180
+#: src/files_page.py:255 src/files_page.py:269 src/media_page.py:1203
 msgid "Open"
 msgstr ""
 
@@ -502,7 +502,7 @@ msgid "Type"
 msgstr ""
 
 #: src/budget.py:177 src/budget.py:354 src/budget_page.py:474
-#: src/map_page.py:596 src/media_page.py:1325
+#: src/map_page.py:596 src/media_page.py:1348
 msgid "Category"
 msgstr ""
 
@@ -1188,7 +1188,7 @@ msgstr ""
 msgid "Chosen only"
 msgstr ""
 
-#: src/cloud_page.py:92 src/import_dialog.py:34 src/media_page.py:195
+#: src/cloud_page.py:92 src/import_dialog.py:34 src/media_page.py:205
 #: src/opening.py:43
 msgid "Videos"
 msgstr ""
@@ -1696,7 +1696,7 @@ msgid "Task"
 msgstr ""
 
 #: src/dashboard.py:377 src/export_page.py:658 src/notes_page.py:99
-#: src/project_dialog.py:66
+#: src/paper_edit_window.py:92 src/project_dialog.py:66
 msgid "Title"
 msgstr ""
 
@@ -1708,11 +1708,11 @@ msgstr ""
 msgid "End time"
 msgstr ""
 
-#: src/dashboard.py:381 src/export_page.py:469 src/media_page.py:1303
+#: src/dashboard.py:381 src/export_page.py:469 src/media_page.py:1326
 msgid "Place"
 msgstr ""
 
-#: src/dashboard.py:382 src/media_page.py:1208
+#: src/dashboard.py:382 src/media_page.py:1231
 msgid "Details"
 msgstr ""
 
@@ -1918,7 +1918,7 @@ msgstr ""
 msgid "calendar:week_start:0"
 msgstr ""
 
-#: src/dates.py:131 src/import_dialog.py:280 src/media_page.py:649
+#: src/dates.py:131 src/import_dialog.py:280 src/media_page.py:659
 #: src/notes_page.py:201
 #, python-format
 msgid "Day %(number)d · %(date)s"
@@ -1949,7 +1949,7 @@ msgstr ""
 msgid "Offer to an editor…"
 msgstr ""
 
-#: src/export_page.py:102 src/files_page.py:219 src/media_page.py:222
+#: src/export_page.py:102 src/files_page.py:219 src/media_page.py:232
 msgid "More"
 msgstr ""
 
@@ -1975,7 +1975,7 @@ msgid ""
 "Light table); the rejected ones are never delivered."
 msgstr ""
 
-#: src/export_page.py:160 src/media_page.py:1334
+#: src/export_page.py:160 src/media_page.py:1357
 msgid "Rating"
 msgstr ""
 
@@ -2117,12 +2117,12 @@ msgstr ""
 msgid "Stopped"
 msgstr ""
 
-#: src/export_page.py:468 src/files_page.py:451 src/media_page.py:1483
+#: src/export_page.py:468 src/files_page.py:451 src/media_page.py:1506
 #: src/search_dialog.py:30
 msgid "File"
 msgstr ""
 
-#: src/export_page.py:468 src/media_page.py:1299
+#: src/export_page.py:468 src/media_page.py:1322
 msgid "Caption"
 msgstr ""
 
@@ -2158,7 +2158,7 @@ msgid_plural "%d photos delivered"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/export_page.py:493
+#: src/export_page.py:493 src/transcript_window.py:389
 msgid "Show"
 msgstr ""
 
@@ -2227,7 +2227,7 @@ msgstr ""
 msgid "Cover"
 msgstr ""
 
-#: src/export_page.py:686 src/media_page.py:1067
+#: src/export_page.py:686 src/media_page.py:1090
 msgid "Photo"
 msgstr ""
 
@@ -2239,7 +2239,7 @@ msgstr ""
 msgid "Choose a photo"
 msgstr ""
 
-#: src/export_page.py:699 src/files_page.py:475 src/media_page.py:1480
+#: src/export_page.py:699 src/files_page.py:475 src/media_page.py:1503
 msgid "Size"
 msgstr ""
 
@@ -2452,15 +2452,15 @@ msgstr ""
 msgid "Carnet’s copy of the file will be deleted for good."
 msgstr ""
 
-#: src/files_page.py:455 src/media_page.py:1306 src/project_dialog.py:73
+#: src/files_page.py:455 src/media_page.py:1329 src/project_dialog.py:73
 msgid "Tags (comma separated)"
 msgstr ""
 
-#: src/files_page.py:473 src/media_page.py:1482
+#: src/files_page.py:473 src/media_page.py:1505
 msgid "Original name"
 msgstr ""
 
-#: src/import_dialog.py:34 src/media_page.py:195 src/opening.py:43
+#: src/import_dialog.py:34 src/media_page.py:205 src/opening.py:43
 msgid "Sounds"
 msgstr ""
 
@@ -3365,64 +3365,76 @@ msgid ""
 "colours, rejects"
 msgstr ""
 
-#: src/media_page.py:191
+#: src/media_page.py:186 src/paper_edit_window.py:37
+#: src/paper_edit_window.py:59 src/paper_edit_window.py:69
+#: src/paper_edit_window.py:141 src/paper_edit_window.py:279
+msgid "Paper edit"
+msgstr ""
+
+#: src/media_page.py:187
+msgid ""
+"Sentences of the interviews in the order of the story, for DaVinci Resolve "
+"or Premiere"
+msgstr ""
+
+#: src/media_page.py:201
 msgid "Search names, captions, tags, places, people…"
 msgstr ""
 
-#: src/media_page.py:195 src/media_page.py:510 src/media_page.py:652
+#: src/media_page.py:205 src/media_page.py:520 src/media_page.py:662
 msgid "All media"
 msgstr ""
 
-#: src/media_page.py:199 src/media_page.py:551
+#: src/media_page.py:209 src/media_page.py:561
 msgid "All cameras"
 msgstr ""
 
-#: src/media_page.py:203 src/media_page.py:562
+#: src/media_page.py:213 src/media_page.py:572
 msgid "All categories"
 msgstr ""
 
-#: src/media_page.py:208 src/media_page.py:572
+#: src/media_page.py:218 src/media_page.py:582
 msgid "Everyone"
 msgstr ""
 
-#: src/media_page.py:213 src/media_page.py:839
+#: src/media_page.py:223 src/media_page.py:849
 msgid "Import…"
 msgstr ""
 
-#: src/media_page.py:220
+#: src/media_page.py:230
 msgid "Write metadata of all media"
 msgstr ""
 
-#: src/media_page.py:265
+#: src/media_page.py:275
 msgid "No media here"
 msgstr ""
 
-#: src/media_page.py:266
+#: src/media_page.py:276
 msgid "Nothing matches this day and these filters."
 msgstr ""
 
-#: src/media_page.py:436
+#: src/media_page.py:446
 #, python-format
 msgid "%d new file of the media folder added"
 msgid_plural "%d new files of the media folder added"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:440
+#: src/media_page.py:450
 #, python-format
 msgid "%d moved file followed"
 msgid_plural "%d moved files followed"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:467
+#: src/media_page.py:477
 #, python-format
 msgid "%d media changed in another program"
 msgid_plural "%d media changed in another program"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:496
+#: src/media_page.py:506
 #, python-format
 msgid ""
 "%d media is missing: deleted, moved out of the media folder, or imported on "
@@ -3433,108 +3445,108 @@ msgid_plural ""
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:658 src/people_page.py:99
+#: src/media_page.py:668 src/people_page.py:99
 #, python-format
 msgid "%d media"
 msgid_plural "%d media"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:683
+#: src/media_page.py:693
 msgid "Not on this computer"
 msgstr ""
 
-#: src/media_page.py:808
+#: src/media_page.py:818
 msgid "This media is not on this computer"
 msgstr ""
 
-#: src/media_page.py:833 src/media_page.py:838
+#: src/media_page.py:843 src/media_page.py:848
 #, python-format
 msgid "Memory card “%s” inserted"
 msgstr ""
 
-#: src/media_page.py:880
+#: src/media_page.py:890
 msgid "Where are the media now?"
 msgstr ""
 
-#: src/media_page.py:891
+#: src/media_page.py:901
 #, python-format
 msgid "Looking for the media in %s…"
 msgstr ""
 
-#: src/media_page.py:914
+#: src/media_page.py:924
 #, python-format
 msgid "%d media found"
 msgid_plural "%d media found"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:917
+#: src/media_page.py:927
 #, python-format
 msgid "%d still missing"
 msgid_plural "%d still missing"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:921
+#: src/media_page.py:931
 msgid "No media of this project in this folder"
 msgstr ""
 
-#: src/media_page.py:972
+#: src/media_page.py:995
 msgid "No photos to edit here"
 msgstr ""
 
-#: src/media_page.py:997
+#: src/media_page.py:1020
 msgid "None of these media is on this computer"
 msgstr ""
 
-#: src/media_page.py:1029
+#: src/media_page.py:1052
 #, python-format
 msgid "%d file could not be written"
 msgid_plural "%d files could not be written"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1032
+#: src/media_page.py:1055
 #, python-format
 msgid "Metadata written for %d media"
 msgid_plural "Metadata written for %d media"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1037
+#: src/media_page.py:1060
 #, python-format
 msgid "%d not on this computer"
 msgid_plural "%d not on this computer"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1051
+#: src/media_page.py:1074
 msgid "Media removed from the project"
 msgstr ""
 
-#: src/media_page.py:1053
+#: src/media_page.py:1076
 #, python-format
 msgid "Remove %d media from the project?"
 msgid_plural "Remove %d media from the project?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1056
+#: src/media_page.py:1079
 msgid ""
 "Their tags, captions and links to people are lost. The files themselves are "
 "not deleted."
 msgstr ""
 
-#: src/media_page.py:1067
+#: src/media_page.py:1090
 msgid "Video"
 msgstr ""
 
-#: src/media_page.py:1067
+#: src/media_page.py:1090
 msgid "Sound"
 msgstr ""
 
-#: src/media_page.py:1168
+#: src/media_page.py:1191
 #, python-format
 msgid "%s asked for anonymity: do not publish a recognisable face or the name"
 msgid_plural ""
@@ -3542,108 +3554,108 @@ msgid_plural ""
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1175
+#: src/media_page.py:1198
 msgid ""
 "Not on this computer: imported on another one, or moved. Use “Link media…” "
 "to find it again."
 msgstr ""
 
-#: src/media_page.py:1183
+#: src/media_page.py:1206
 msgid "Show in folder"
 msgstr ""
 
-#: src/media_page.py:1212
+#: src/media_page.py:1235
 msgid "Position"
 msgstr ""
 
-#: src/media_page.py:1216
+#: src/media_page.py:1239
 msgid "Show on a map"
 msgstr ""
 
-#: src/media_page.py:1240
+#: src/media_page.py:1263
 msgid "Transcript"
 msgstr ""
 
-#: src/media_page.py:1243
+#: src/media_page.py:1266
 msgid "Transcribe…"
 msgstr ""
 
-#: src/media_page.py:1244 src/transcript_window.py:198
+#: src/media_page.py:1267 src/transcript_window.py:198
 #: src/transcript_window.py:224
 msgid "Transcribing…"
 msgstr ""
 
-#: src/media_page.py:1245
+#: src/media_page.py:1268
 msgid "What is said, sentence by sentence, made on this computer"
 msgstr ""
 
-#: src/media_page.py:1258
+#: src/media_page.py:1281
 #, python-format
 msgid "%d media selected"
 msgid_plural "%d media selected"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1262
+#: src/media_page.py:1285
 msgid ""
 "Tags and people are added to each media; the other fields replace theirs "
 "when filled."
 msgstr ""
 
-#: src/media_page.py:1269
+#: src/media_page.py:1292
 #, python-format
 msgid "%d of them shows someone who asked for anonymity"
 msgid_plural "%d of them show someone who asked for anonymity"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1275
+#: src/media_page.py:1298
 #, python-format
 msgid "Apply to %d media"
 msgid_plural "Apply to %d media"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1285
+#: src/media_page.py:1308
 msgid "Remove from the project…"
 msgstr ""
 
-#: src/media_page.py:1307
+#: src/media_page.py:1330
 msgid "Add tags"
 msgstr ""
 
-#: src/media_page.py:1309
+#: src/media_page.py:1332
 msgid "People (comma separated)"
 msgstr ""
 
-#: src/media_page.py:1310
+#: src/media_page.py:1333
 msgid "Add people"
 msgstr ""
 
-#: src/media_page.py:1327 src/media_page.py:1332
+#: src/media_page.py:1350 src/media_page.py:1355
 msgid "Unchanged"
 msgstr ""
 
-#: src/media_page.py:1330
+#: src/media_page.py:1353
 msgid "Colour label"
 msgstr ""
 
-#: src/media_page.py:1450
+#: src/media_page.py:1473
 #, python-format
 msgid "%d media updated"
 msgid_plural "%d media updated"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:1469
+#: src/media_page.py:1492
 msgid "Taken"
 msgstr ""
 
-#: src/media_page.py:1473
+#: src/media_page.py:1496
 msgid "Camera"
 msgstr ""
 
-#: src/notes_page.py:31 src/sync.py:849
+#: src/notes_page.py:31 src/sync.py:858
 msgid "Untitled note"
 msgstr ""
 
@@ -3690,6 +3702,86 @@ msgstr ""
 
 #: src/opening.py:42
 msgid "RAW photos"
+msgstr ""
+
+#: src/paper_edit_window.py:73
+msgid "New paper edit"
+msgstr ""
+
+#: src/paper_edit_window.py:77
+msgid "EDL (Resolve, Premiere)…"
+msgstr ""
+
+#: src/paper_edit_window.py:78
+msgid "XML Final Cut 7 (Premiere, Resolve)…"
+msgstr ""
+
+#: src/paper_edit_window.py:80
+msgid "Script (text)…"
+msgstr ""
+
+#: src/paper_edit_window.py:82
+msgid "Export"
+msgstr ""
+
+#: src/paper_edit_window.py:96
+msgid "Frame rate of the sequence"
+msgstr ""
+
+#: src/paper_edit_window.py:99
+msgid "Duration"
+msgstr ""
+
+#: src/paper_edit_window.py:103
+msgid "Delete this paper edit"
+msgstr ""
+
+#: src/paper_edit_window.py:112
+msgid "No sentence yet"
+msgstr ""
+
+#: src/paper_edit_window.py:113
+msgid ""
+"In the transcript of an interview, add the sentences you want with +: they "
+"come here, in order. A sentence that follows the last one lengthens it."
+msgstr ""
+
+#: src/paper_edit_window.py:162
+#, python-format
+msgid "Paper edit %d"
+msgstr ""
+
+#: src/paper_edit_window.py:203
+msgid "Listen"
+msgstr ""
+
+#: src/paper_edit_window.py:209
+msgid "Earlier"
+msgstr ""
+
+#: src/paper_edit_window.py:210
+msgid "Later"
+msgstr ""
+
+#: src/paper_edit_window.py:227
+#, python-format
+msgid "%(count)d sentence · %(time)s"
+msgid_plural "%(count)d sentences · %(time)s"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/paper_edit_window.py:281
+msgid "Export the paper edit"
+msgstr ""
+
+#: src/paper_edit_window.py:329
+#, python-format
+msgid "Not written: %s"
+msgstr ""
+
+#: src/paper_edit_window.py:330
+#, python-format
+msgid "Paper edit saved as %s"
 msgstr ""
 
 #: src/people_page.py:34 src/people_page.py:50
@@ -4552,21 +4644,21 @@ msgctxt "shortcut window"
 msgid "Quit"
 msgstr ""
 
-#: src/sync.py:142
+#: src/sync.py:143
 msgid "No shared folder chosen"
 msgstr ""
 
-#: src/sync.py:145
+#: src/sync.py:146
 #, python-format
 msgid "The shared folder is missing: %s"
 msgstr ""
 
-#: src/sync.py:150
+#: src/sync.py:151
 msgid ""
 "The shared folder must not hold Carnet’s own data folder, nor be inside it"
 msgstr ""
 
-#: src/sync.py:851
+#: src/sync.py:860
 #, python-format
 msgid "%(title)s (conflict, %(device)s)"
 msgstr ""
@@ -4762,29 +4854,38 @@ msgstr ""
 msgid "Quote in the notes"
 msgstr ""
 
-#: src/transcript_window.py:353
+#: src/transcript_window.py:307
+msgid "Add to the paper edit"
+msgstr ""
+
+#: src/transcript_window.py:360
 #, python-format
 msgid "Quotes — %s"
 msgstr ""
 
-#: src/transcript_window.py:369
+#: src/transcript_window.py:376
 msgid "Quoted in the notes"
 msgstr ""
 
-#: src/transcript_window.py:375
+#: src/transcript_window.py:387
+#, python-format
+msgid "Added to “%(title)s” (%(count)d)"
+msgstr ""
+
+#: src/transcript_window.py:398
 msgid "Transcript copied"
 msgstr ""
 
-#: src/transcript_window.py:386
+#: src/transcript_window.py:409
 msgid "Export subtitles"
 msgstr ""
 
-#: src/transcript_window.py:402
+#: src/transcript_window.py:425
 #, python-format
 msgid "The subtitles could not be written: %s"
 msgstr ""
 
-#: src/transcript_window.py:406
+#: src/transcript_window.py:429
 #, python-format
 msgid "Subtitles saved as %s"
 msgstr ""

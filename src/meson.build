@@ -78,6 +78,8 @@ carnet_sources = [
   'media_page.py',
   'notes_page.py',
   'opening.py',
+  'paper_edit.py',
+  'paper_edit_window.py',
   'people_page.py',
   'pitch.py',
   'places.py',
