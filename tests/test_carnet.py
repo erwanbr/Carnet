@@ -1959,6 +1959,33 @@ except _lm.MapDataError:
     ok(True, 'map: nothing located, no map')
 mp_ = out_dir / 'map.pdf'
 ok(pt.write_pitch(mp_, pt.Pitch('Sahel', '', 'Court.', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', position=(-2.08, 13.27)), pt.Photo(dev / 'lr' / 'Reportage-007.jpg')], cover_style=pt.HALF, map_folder=lmd_)) == 3 and pt.write_pitch(mp_, pt.Pitch('Sahel', '', 'Court.', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg')], cover_style=pt.HALF, map_folder=lmd_)) == 2, 'pitch: a page of map before the photos, none if no photo is located')
+# the field dossier: on paper, complete or prudent
+from carnet import field_dossier as _fd
+rd_ = _fd.Redactor([('Amadou Issa', 'orpailleur'), ('Moussa Diallo', ''), ('Al', 'x')])
+ok(rd_('Rendez-vous avec Moussa et Amadou Issa, puis Amadou seul. Issaka, Alors.') == 'Rendez-vous avec […] et [orpailleur], puis [orpailleur] seul. Issaka, Alors.', 'dossier: names replaced by roles, whole words only')
+ok(_fd.coordinates(13.27, -2.08) == '13.2700° N, 2.0800° W' and _fd.coordinates(-1.5, 36.8) == '1.5000° S, 36.8000° E', 'dossier: coordinates to read aloud')
+fdd_ = _fd.Dossier('Sahel', '28 Nov → 8 Dec 2026', ['Agadez'], 'E. B.', '3 Dec 2026', False,
+    [_fd.Paper('Passport', '19FV28341', '10 Mar 2027', '', 'valid less than six months', False)], 'Check in every 12 hours.',
+    [_fd.Day(date(2026, 11, 28), 1, [_fd.Line('10:00–11:30', 'Interview', 'Mairie'), _fd.Line('', 'Batteries', '', True)]), _fd.Day(None, None, [_fd.Line('', 'Cartes SD', '', True, True)])],
+    [_fd.Place(1, 'Kalsaka', 'Other', 13.27, -2.08, 'mine')], [[(-2.08, 13.27), (-2.42, 13.58)]],
+    [_fd.Contact('Amadou Issa', 'orpailleur', '+227', '', True)], lmd_)
+fdp_ = out_dir / 'dossier.pdf'
+ok(_fd.write_dossier(fdp_, fdd_) == 6 and fdp_.read_bytes()[:5] == b'%PDF-', 'dossier: safety, programme, map and pins, people, two pages of notes')
+fdd_.people, fdd_.notes_pages, fdd_.pins, fdd_.tracks = [], 0, [], []
+ok(_fd.write_dossier(fdp_, fdd_) == 2, 'dossier: nothing printed for what is empty')
+from carnet.db import Project as _FP, AgendaItem as _FA, Document as _FDoc, Pin as _FPin
+fdb_ = Database(tmp / 'fd' / 'carnet.db')
+fpr_ = fdb_.save_project(_FP(None, 'Sahel', '2026-11-28', '2026-11-30'))
+fpid_ = fdb_.save_person(None, 'Amadou Issa', 'orpailleur', '+227 96', 'mine', anonymous=True)
+fdb_.link_person(fpr_.id, fpid_)
+fdb_.save_agenda_item(_FA(None, fpr_.id, 'event', 'Voir Amadou', '2026-11-29', '08:30', None, 'Agadez', 'avec Issa'))
+fdb_.save_agenda_item(_FA(None, fpr_.id, 'task', 'Visa', '2026-12-20'))
+fdb_.save_document(_FDoc(None, fpr_.id, 'visa', 'Visa Niger', 'NE-55821', '2026-12-05'))
+fdb_.save_pin(_FPin(None, fpr_.id, 13.27, -2.08, 'Chez Amadou', '', category='meeting'))
+fg_ = _fd.gather(fdb_, fpr_, False, None, date(2026, 11, 1))
+ok([d.number for d in fg_.days] == [1, 2, 3, None] and fg_.days[1].lines[0].title == 'Voir Amadou' and fg_.papers[0].number == 'NE-55821' and fg_.people[0].anonymous and fg_.pins[0].category == 'Meeting point', 'dossier: every day of the reportage numbered, the others after; documents, people, pins')
+fg_ = _fd.gather(fdb_, fpr_, True, None, date(2026, 11, 1))
+ok(fg_.days[1].lines[0].title == 'Voir [orpailleur]' and fg_.days[1].lines[0].details == 'Agadez · avec [orpailleur]' and fg_.papers[0].number == '' and not fg_.people and not fg_.tracks and fg_.pins[0].title == 'Chez [orpailleur]', 'dossier: prudent, no names, numbers, people nor track')
 # the report of a day
 from carnet import day_report as _drp
 from carnet.db import Transaction as _Tx, Note as _Nt

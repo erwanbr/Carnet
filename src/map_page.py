@@ -36,6 +36,8 @@ from . import geo  # noqa: E402
 from .dates import format_date  # noqa: E402
 from .db import Pin  # noqa: E402
 from .files_store import add_file  # noqa: E402
+from .places import (PIN_CATEGORIES, PIN_SECTIONS,  # noqa: E402
+                     pin_category)
 from .widgets import (RecordDialog, clear_box, heading,  # noqa: E402
                       plain_row, section_separators, sectioned_model)
 
@@ -551,34 +553,6 @@ def N_(message: str) -> str:  # noqa: N802
 
 
 # key, name, icon; the colour comes from the style sheet (.pin-<key>).
-PIN_CATEGORIES = (
-    ('important', N_('Important'), 'emblem-important-symbolic'),
-    ('danger', N_('Danger'), 'dialog-warning-symbolic'),
-    ('visit', N_('To visit'), 'starred-symbolic'),
-    ('meeting', N_('Meeting point'), 'system-users-symbolic'),
-    ('waypoint', N_('Waypoint'), 'emoji-travel-symbolic'),
-    ('checkpoint', N_('Checkpoint'), 'action-unavailable-symbolic'),
-    ('administration', N_('Administration'), 'x-office-document-symbolic'),
-    ('military', N_('Military'), 'security-high-symbolic'),
-    ('monument', N_('Monument'), 'emoji-flags-symbolic'),
-    ('infrastructure', N_('Infrastructure'),
-     'applications-engineering-symbolic'),
-    ('lodging', N_('Lodging'), 'user-home-symbolic'),
-    ('restaurant', N_('Restaurant, bar'), 'emoji-food-symbolic'),
-    ('other', N_('Other'), 'mark-location-symbolic'),
-)
-# How many categories each part of the menu holds (separated by lines).
-PIN_SECTIONS = (3, 3, 7)
-
-
-def pin_category(key: str) -> tuple[str, str, str]:
-    """(key, translated name, icon) of a pin's category."""
-    for found, label, icon in PIN_CATEGORIES:
-        if found == key:
-            return found, _(label), icon
-    return 'other', _('Other'), 'mark-location-symbolic'
-
-
 class PinDialog(RecordDialog):
     """Name a pin, with notes (a meeting point, a checkpoint…)."""
 

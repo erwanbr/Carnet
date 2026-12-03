@@ -153,3 +153,32 @@ def place_text(town: str, country: str) -> str:
     """The Place of a media: 'Kalsaka, Burkina Faso'."""
     name = country_name(country) if country else ''
     return f'{town}, {name}' if town and name else town or name
+
+
+# The categories of the pins of a map: key, name, icon.
+PIN_CATEGORIES = (
+    ('important', N_('Important'), 'emblem-important-symbolic'),
+    ('danger', N_('Danger'), 'dialog-warning-symbolic'),
+    ('visit', N_('To visit'), 'starred-symbolic'),
+    ('meeting', N_('Meeting point'), 'system-users-symbolic'),
+    ('waypoint', N_('Waypoint'), 'emoji-travel-symbolic'),
+    ('checkpoint', N_('Checkpoint'), 'action-unavailable-symbolic'),
+    ('administration', N_('Administration'), 'x-office-document-symbolic'),
+    ('military', N_('Military'), 'security-high-symbolic'),
+    ('monument', N_('Monument'), 'emoji-flags-symbolic'),
+    ('infrastructure', N_('Infrastructure'),
+     'applications-engineering-symbolic'),
+    ('lodging', N_('Lodging'), 'user-home-symbolic'),
+    ('restaurant', N_('Restaurant, bar'), 'emoji-food-symbolic'),
+    ('other', N_('Other'), 'mark-location-symbolic'),
+)
+# How many categories each part of the menu holds (separated by lines).
+PIN_SECTIONS = (3, 3, 7)
+
+
+def pin_category(key: str) -> tuple[str, str, str]:
+    """(key, translated name, icon) of a pin's category."""
+    for found, label, icon in PIN_CATEGORIES:
+        if found == key:
+            return found, gettext.gettext(label), icon
+    return 'other', gettext.gettext('Other'), 'mark-location-symbolic'

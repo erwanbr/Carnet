@@ -679,7 +679,7 @@ class Pin:
     notes: str = ''
     uuid: str = ''
     updated_at: str = ''
-    category: str = ''          # map_page.PIN_CATEGORIES ('' a place)
+    category: str = ''          # places.PIN_CATEGORIES ('' a place)
 
 
 @dataclass

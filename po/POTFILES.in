@@ -55,3 +55,4 @@ src/widgets.py
 src/window.py
 src/window.ui
 src/xmp.py
+src/field_dossier.py

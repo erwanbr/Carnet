@@ -33,7 +33,8 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from . import credentials, delivery, locator_map, provenance
+from . import (credentials, delivery, field_dossier, locator_map,
+               provenance)
 from .agency_send import SendDialog
 from .backup import export_backup
 from .dates import format_date, format_month
@@ -100,6 +101,8 @@ class ExportCard(Gtk.Box):
                      _('Offer to an editor…'),
                      lambda: PitchDialog(self).present(self.window)))),
                 (_('More'), (
+                    ('dossier', 'printer-symbolic', _('Field dossier…'),
+                     self._dossier),
                     ('report', 'carnet-wallet-symbolic',
                      _('Expense report…'),
                      lambda: self.window.budget._export_report()),
@@ -719,6 +722,61 @@ class ExportCard(Gtk.Box):
         return GLib.SOURCE_REMOVE
 
     # -- other exports ----------------------------------------------------
+
+    def _dossier(self) -> None:
+        """The field dossier, to print: complete, or prudent."""
+        dialog = Adw.AlertDialog(
+            heading=_('Field dossier'),
+            body=_('A PDF to print and carry: travel documents and what '
+                   'to write by hand in case of emergency, the programme '
+                   'day by day, the map of the pins and the track, the '
+                   'people and notes pages.\n\nThe prudent version is for '
+                   'where papers may be read by others: no people’s list, '
+                   'names replaced by roles, no document numbers, no '
+                   'track.'))
+        dialog.add_response('cancel', _('Cancel'))
+        dialog.add_response('prudent', _('Prudent'))
+        dialog.add_response('complete', _('Complete'))
+        dialog.set_response_appearance('complete',
+                                       Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('complete')
+        dialog.set_close_response('cancel')
+        dialog.connect('response', self._on_dossier_kind)
+        dialog.present(self.window)
+
+    def _on_dossier_kind(self, _dialog, response: str) -> None:
+        if response == 'cancel':
+            return
+        prudent = response == 'prudent'
+        name = (_('%s – field dossier (prudent).pdf') if prudent
+                else _('%s – field dossier.pdf')) % self.project.title
+        dialog = Gtk.FileDialog(title=_('Field dossier'),
+                                initial_name=name.replace('/', '-'))
+        dialog.save(self.window, None,
+                    lambda d, r: self._on_dossier_target(d, r, prudent))
+
+    def _on_dossier_target(self, dialog, result, prudent: bool) -> None:
+        try:
+            target = Path(dialog.save_finish(result).get_path())
+        except GLib.Error:
+            return
+        dossier = field_dossier.gather(
+            self.db, self.project, prudent,
+            self.app.transcriber.models_folder)
+        task = self.app.activity.add(_('Making the field dossier of %s')
+                                     % self.project.title)
+
+        def work() -> None:
+            pages, error = 0, ''
+            try:
+                pages = field_dossier.write_dossier(
+                    target, dossier,
+                    lambda f: GLib.idle_add(task.update, f))
+            except Exception as failure:  # noqa: BLE001 - cairo errors too
+                error = str(failure)
+            GLib.idle_add(self._pitched, task, target, pages, error)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _backup(self) -> None:
         dialog = Gtk.FileDialog(
