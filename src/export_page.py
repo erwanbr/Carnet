@@ -22,6 +22,7 @@ activity button.
 
 from __future__ import annotations
 
+import json
 import sys
 import threading
 from datetime import date
@@ -33,11 +34,12 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import delivery
 from .backup import export_backup
-from .dates import format_date
+from .dates import format_month
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
 from .media import author_name
-from .pitch import Photo, Pitch, quotes_from_notes, write_pitch
+from .pitch import (FULL, HALF, LANDSCAPE, PAGE, PORTRAIT, UNDER, Photo,
+                    Pitch, write_pitch)
 from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, to_markdown
 from .richtext import load as load_blocks
@@ -438,17 +440,45 @@ class ExportCard(Gtk.Box):
     def flush(self) -> None:
         """Nothing waits to be saved here any more (see PitchDialog)."""
 
-    def _when_where(self) -> str:
+    def pitch_layout(self) -> dict:
+        """How the PDF is laid out (this computer's setting, by project).
+        """
+        layout = {'page': PORTRAIT, 'cover': FULL, 'captions': UNDER,
+                  'sheet': False, 'month': True}
+        try:
+            saved = json.loads(self.db.get_setting(
+                f'pitch_layout:{self.project.uuid}') or '{}')
+        except ValueError:
+            saved = {}
+        if isinstance(saved, dict):
+            layout.update({k: v for k, v in saved.items() if k in layout})
+        return layout
+
+    def set_pitch_layout(self, layout: dict) -> None:
+        self.db.set_setting(f'pitch_layout:{self.project.uuid}',
+                            json.dumps(layout))
+
+    def _subtitle(self, month: bool) -> str:
+        """Where, and at most the month: an editor need not know the
+        days spent there."""
         project = self.project
-        days = [d for d in (project.start_date, project.end_date) if d]
-        when = ' – '.join(format_date(date.fromisoformat(d))
-                          for d in dict.fromkeys(days))
-        return ' · '.join(part for part in (when, ', '.join(project.places))
+        when = ''
+        day = project.start_date or project.end_date
+        if month and day:
+            first = date.fromisoformat(day)
+            when = format_month(first)
+            end = project.end_date
+            if end and end[:7] != day[:7]:
+                last = date.fromisoformat(end)
+                start = format_month(first) if first.year != last.year \
+                    else first.strftime('%B').capitalize()
+                when = f'{start} – {format_month(last)}'
+        return ' · '.join(part for part in (', '.join(project.places), when)
                           if part)
 
-    def pitch(self, title: str, quotes: bool) -> None:
+    def pitch(self, title: str) -> None:
         """Ask where, then make the PDF (title and text: PitchDialog)."""
-        self._pitch_options = (title.strip() or self.project.title, quotes)
+        self._pitch_title = title.strip() or self.project.title
         dialog = Gtk.FileDialog(title=_('Offer to an Editor'),
                                 initial_name=f'{title or self.project.title}'
                                 '.pdf'.replace('/', '-'))
@@ -468,9 +498,7 @@ class ExportCard(Gtk.Box):
             media = item.media
             if any(p.media.uuid == media.uuid for p in photos):
                 continue            # one version of each photo
-            details = [format_date(date.fromisoformat(
-                media.captured_at[:10]))] if media.captured_at else []
-            details += [media.place] if media.place else []
+            details = [media.place] if media.place else []
             names = [people[p] for p in media.people if p in people]
             details += [', '.join(names)] if names else []
             details += [f'© {credit}'] if credit and \
@@ -478,19 +506,18 @@ class ExportCard(Gtk.Box):
             photo = Photo(item.source, media.caption, ' · '.join(details))
             photo.media = media
             photos.append(photo)
-        title, with_quotes = getattr(self, '_pitch_options',
-                                     (project.title, True))
-        quotes = []
-        if with_quotes:
-            quotes = quotes_from_notes(
-                self.db.notes(project.id),
-                lambda note: load_blocks(note.body, note.body_format))
+        title = getattr(self, '_pitch_title', project.title)
+        layout = self.pitch_layout()
         cover = Path(project.cover_path) if project.cover_path else None
-        pitch = Pitch(title, self._when_where(), project.summary,
-                      cover if cover and cover.is_file() else None,
-                      photos, quotes, author,
-                      self.db.get_setting('pitch_contact'),
-                      {'Quotes': _('Quotes'), 'Contact': _('Contact')})
+        pitch = Pitch(
+            title, self._subtitle(layout['month']), project.summary,
+            cover if cover and cover.is_file() else None, photos, author,
+            self.db.get_setting('pitch_email').strip(),
+            {'Captions': _('Captions'), 'Contact Sheet': _('Contact Sheet'),
+             # Translators: under the title of the PDF; %s is the author.
+             'byline': _('Photographs and text by %s')},
+            page=layout['page'], cover_style=layout['cover'],
+            captions=layout['captions'], contact_sheet=layout['sheet'])
         task = self.app.activity.add(_('Making the PDF of %s')
                                      % project.title)
 
@@ -544,28 +571,25 @@ class PitchDialog(Adw.Dialog):
 
     The title and text belong to the project (synchronised, backed up),
     and are saved as they are typed: they are found again whatever
-    happens. The contact details and the quotes switch are settings of
-    this computer.
+    happens. The layout is a setting of this computer.
     """
 
     def __init__(self, card: ExportCard):
         super().__init__(title=_('Offer to an Editor'), content_width=640,
                          content_height=720)
         self.card = card
-        db, project = card.db, card.project
+        project = card.project
         page = Adw.PreferencesPage()
-        intro = Adw.PreferencesGroup(description=_(
-            'A PDF light enough for an e-mail: a cover with the title, the '
-            'dates and places and the text below, the developed photos '
-            'with their captions, the quotes of the notes, and how to '
-            'reach you.'))
-        page.add(intro)
         head = Adw.PreferencesGroup()
         self.title_row = Adw.EntryRow(title=_('Title'))
         self.title_row.set_text(project.pitch_title or project.title)
         self._pending = 0
         self.title_row.connect('changed', lambda _r: self._later())
         head.add(self.title_row)
+        self.email_row = Adw.EntryRow(title=_('Email'))
+        self.email_row.set_input_purpose(Gtk.InputPurpose.EMAIL)
+        self.email_row.set_text(card.db.get_setting('pitch_email'))
+        head.add(self.email_row)
         page.add(head)
         text = Adw.PreferencesGroup(title=_('Text'))
         self.view = RichTextView(top_margin=10, bottom_margin=10,
@@ -582,15 +606,33 @@ class PitchDialog(Adw.Dialog):
         text.add(bar)
         text.add(frame)
         page.add(text)
-        more = Adw.PreferencesGroup()
-        self.contact_row = Adw.EntryRow(title=_('Your Contact Details'))
-        self.contact_row.set_text(db.get_setting('pitch_contact'))
-        more.add(self.contact_row)
-        self.quotes_row = Adw.SwitchRow(
-            title=_('Quotes From the Notes'),
-            active=db.get_setting(f'pitch_quotes:{project.uuid}',
-                                  '1') == '1')
-        more.add(self.quotes_row)
+        more = Adw.PreferencesGroup(title=_('Layout'))
+        layout = card.pitch_layout()
+        self.layout = layout
+        choices = (
+            ('page', _('Pages'), ((PORTRAIT, _('Portrait')),
+                                  (LANDSCAPE, _('Landscape')))),
+            ('cover', _('Cover Photo'), ((FULL, _('Whole Page')),
+                                         (HALF, _('Top Half')))),
+            ('captions', _('Captions'), ((UNDER, _('Under the Photos')),
+                                         (PAGE, _('On a Page at the End')))))
+        for key, title, options in choices:
+            row = Adw.ComboRow(title=title, model=Gtk.StringList.new(
+                [label for _v, label in options]))
+            values = [value for value, _l in options]
+            row.set_selected(values.index(layout[key])
+                             if layout[key] in values else 0)
+            row.connect('notify::selected', self._on_choice, key, values)
+            more.add(row)
+        for key, title, subtitle in (
+                ('sheet', _('Contact Sheet'),
+                 _('Every photo, small and numbered, at the end')),
+                ('month', _('Month on the Cover'),
+                 _('Never the days'))):
+            row = Adw.SwitchRow(title=title, subtitle=subtitle,
+                                active=bool(layout[key]))
+            row.connect('notify::active', self._on_switch, key)
+            more.add(row)
         count = len({m.uuid for m, _p in card.deliverable()})
         more.add(Adw.ActionRow(
             title=_('Photos'), css_classes=['property'],
@@ -610,6 +652,15 @@ class PitchDialog(Adw.Dialog):
         self.set_child(view)
         self.connect('closed', lambda _d: self._save())
 
+    def _on_choice(self, row: Adw.ComboRow, _param, key: str,
+                   values: list[str]) -> None:
+        self.layout[key] = values[row.get_selected()]
+        self.card.set_pitch_layout(self.layout)
+
+    def _on_switch(self, row: Adw.SwitchRow, _param, key: str) -> None:
+        self.layout[key] = row.get_active()
+        self.card.set_pitch_layout(self.layout)
+
     def _later(self) -> None:
         """Save a moment after typing stops."""
         if self._pending:
@@ -626,9 +677,7 @@ class PitchDialog(Adw.Dialog):
             GLib.source_remove(self._pending)
             self._pending = 0
         db, project = self.card.db, self.card.project
-        db.set_setting('pitch_contact', self.contact_row.get_text().strip())
-        db.set_setting(f'pitch_quotes:{project.uuid}',
-                       '1' if self.quotes_row.get_active() else '0')
+        db.set_setting('pitch_email', self.email_row.get_text().strip())
         title = self.title_row.get_text().strip()
         title = '' if title == project.title else title
         text = to_markdown(self.view.get_blocks()).strip()
@@ -639,6 +688,5 @@ class PitchDialog(Adw.Dialog):
     def _create(self) -> None:
         self._save()
         title = self.title_row.get_text()
-        quotes = self.quotes_row.get_active()
         self.close()
-        self.card.pitch(title, quotes)
+        self.card.pitch(title)

@@ -188,25 +188,30 @@ class ImportJob:
 
     def _record(self, source: SourceFile, relative: str,
                 total: str) -> Media:
-        meta = source.meta
-        item = Media(
-            None, self.project.id, source.kind, relative, source.name,
-            source.size, source.key, total, source.captured_at,
-            camera=meta.get('camera', ''), lens=meta.get('lens', ''),
-            width=meta.get('width', 0), height=meta.get('height', 0),
-            latitude=meta.get('latitude'), longitude=meta.get('longitude'),
-            uuid=uuid4().hex)
-        target = self.root / relative
-        if source.kind != PHOTO:
-            # The date was set when the card was read (see media.scan).
-            info = meta if 'duration' in meta else thumbnails.media_info(
-                target)
-            item.duration = info.get('duration', 0.0)
-            item.width = info.get('width', 0)
-            item.height = info.get('height', 0)
-        thumbnails.make_thumbnail(target, source.kind, self.thumbs_dir,
-                                  item.uuid)
-        return item
+        return make_media(source, self.project.id, self.root, relative,
+                          total, self.thumbs_dir)
+
+
+def make_media(source: SourceFile, project_id: int, root: Path,
+               relative: str, total: str, thumbs_dir: Path) -> Media:
+    """The Media of a file now at `root/relative` (thumbnail made)."""
+    meta = source.meta
+    item = Media(
+        None, project_id, source.kind, relative, source.name,
+        source.size, source.key, total, source.captured_at,
+        camera=meta.get('camera', ''), lens=meta.get('lens', ''),
+        width=meta.get('width', 0), height=meta.get('height', 0),
+        latitude=meta.get('latitude'), longitude=meta.get('longitude'),
+        uuid=uuid4().hex)
+    target = root / relative
+    if source.kind != PHOTO:
+        # The date was set when the file was read (see media.scan).
+        info = meta if 'duration' in meta else thumbnails.media_info(target)
+        item.duration = info.get('duration', 0.0)
+        item.width = info.get('width', 0)
+        item.height = info.get('height', 0)
+    thumbnails.make_thumbnail(target, source.kind, thumbs_dir, item.uuid)
+    return item
 
 
 def mount_of(path: Path) -> Gio.Mount | None:

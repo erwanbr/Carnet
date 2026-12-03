@@ -6,12 +6,14 @@
 
 """A PDF to offer a reportage to an editor.
 
-A4 pages: a cover (the cover photo, the title, when and where, the
-summary), the photos with their captions (one upright or two lengthwise
-per page), the quotes taken from the interviews, and who to contact.
-Photos are embedded as JPEG, scaled down to a size fit for a screen or a
-print at home, so that the file can be sent by e-mail. Drawn with Cairo
-and Pango; this module does not import GTK.
+A cover (the cover photo over the whole page or its top half, the title,
+where and, at most, the month), the text (its first paragraph as a lead),
+then the photos, numbered: one a page, two lengthwise one above the other
+on an upright page, two upright side by side on a lengthwise page. Their
+captions are under them or gathered on a page of their own; a contact
+sheet can close the file. Photos are embedded as JPEG, scaled down to a
+size fit for a screen or a print at home, so that the file can be sent
+by e-mail. Drawn with Cairo and Pango; this module does not import GTK.
 """
 
 from __future__ import annotations
@@ -29,26 +31,23 @@ gi.require_version('Pango', '1.0')
 gi.require_version('PangoCairo', '1.0')
 from gi.repository import GdkPixbuf, GLib, Pango, PangoCairo  # noqa: E402
 
-WIDTH, HEIGHT = 595.276, 841.89         # A4, points
-MARGIN = 48.0
+A4 = (595.276, 841.89)                  # points
 LONGEST_SIDE = 1800                     # pixels of the embedded photos
 QUALITY = '85'
-INK = (0.13, 0.13, 0.13)
+INK = (0.12, 0.12, 0.12)
 GREY = (0.45, 0.45, 0.45)
 ACCENT = (0.78, 0.27, 0.0)
+WHITE = (1.0, 1.0, 1.0)
+PORTRAIT, LANDSCAPE = 'portrait', 'landscape'
+FULL, HALF = 'full', 'half'             # cover photo
+UNDER, PAGE = 'under', 'page'           # captions
 
 
 @dataclass
 class Photo:
     path: Path
     caption: str = ''
-    details: str = ''           # date, place, credit
-
-
-@dataclass
-class Quote:
-    text: str
-    source: str = ''
+    details: str = ''           # place, people, credit
 
 
 @dataclass
@@ -56,14 +55,17 @@ class Pitch:
     """What goes into the PDF (all texts already translated)."""
 
     title: str
-    when_where: str = ''
+    subtitle: str = ''          # places, month
     summary: str = ''           # Markdown of Carnet's rich text
     cover: Path | None = None
     photos: list[Photo] = field(default_factory=list)
-    quotes: list[Quote] = field(default_factory=list)
     author: str = ''
-    contact: str = ''           # free text: e-mail, phone, agency…
+    email: str = ''             # on the cover, under the byline
     labels: dict[str, str] = field(default_factory=dict)  # headings
+    page: str = PORTRAIT
+    cover_style: str = FULL
+    captions: str = UNDER
+    contact_sheet: bool = False
 
     def label(self, key: str) -> str:
         return self.labels.get(key, key)
@@ -89,8 +91,11 @@ class _Image:
         _ok, png = pixbuf.save_to_bufferv('png', [], [])
         _ok, jpeg = pixbuf.save_to_bufferv('jpeg', ['quality'], [QUALITY])
         self.surface = cairo.ImageSurface.create_from_png(io.BytesIO(png))
-        # The PDF keeps the JPEG itself, not the decoded pixels.
+        # The PDF keeps the JPEG itself, not the decoded pixels (once,
+        # however many times it is drawn).
         self.surface.set_mime_data(cairo.MIME_TYPE_JPEG, bytes(jpeg))
+        self.surface.set_mime_data(cairo.MIME_TYPE_UNIQUE_ID,
+                                   str(path).encode())
         self.width = pixbuf.get_width()
         self.height = pixbuf.get_height()
 
@@ -98,27 +103,49 @@ class _Image:
     def upright(self) -> bool:
         return self.height > self.width
 
-    def draw(self, cr: cairo.Context, x: float, y: float, width: float,
-             height: float) -> tuple[float, float, float, float]:
-        """Fit into the box (centred); returns the drawn rectangle."""
+    def fit(self, width: float, height: float) -> tuple[float, float]:
         scale = min(width / self.width, height / self.height)
-        w, h = self.width * scale, self.height * scale
-        left, top = x + (width - w) / 2, y + (height - h) / 2
+        return self.width * scale, self.height * scale
+
+    def draw(self, cr: cairo.Context, x: float, y: float, width: float,
+             height: float, valign: float = 0.5,
+             ) -> tuple[float, float, float, float]:
+        """Fit into the box; returns the drawn rectangle."""
+        w, h = self.fit(width, height)
+        left, top = x + (width - w) / 2, y + (height - h) * valign
+        self._paint(cr, left, top, w / self.width)
+        return left, top, w, h
+
+    def fill(self, cr: cairo.Context, x: float, y: float, width: float,
+             height: float) -> None:
+        """Fill the box, cropping what overflows (upright photos keep
+        their top: faces)."""
+        scale = max(width / self.width, height / self.height)
+        anchor = 0.3 if self.upright else 0.5
         cr.save()
-        cr.translate(left, top)
+        cr.rectangle(x, y, width, height)
+        cr.clip()
+        self._paint(cr, x + (width - self.width * scale) / 2,
+                    y + (height - self.height * scale) * anchor, scale)
+        cr.restore()
+
+    def _paint(self, cr: cairo.Context, x: float, y: float,
+               scale: float) -> None:
+        cr.save()
+        cr.translate(x, y)
         cr.scale(scale, scale)
         cr.set_source_surface(self.surface, 0, 0)
         cr.get_source().set_filter(cairo.FILTER_GOOD)
         cr.paint()
         cr.restore()
-        return left, top, w, h
 
 
 def _layout(cr: cairo.Context, text: str, size: float, width: float,
             weight: Pango.Weight = Pango.Weight.NORMAL,
             italic: bool = False, family: str = 'Sans',
             align: Pango.Alignment = Pango.Alignment.LEFT,
-            **style) -> Pango.Layout:
+            spacing: float = 0.0, markup: bool = False,
+            letters: float = 0.0, justify: bool = False) -> Pango.Layout:
     layout = PangoCairo.create_layout(cr)
     font = Pango.FontDescription.from_string(f'{family} {size}')
     font.set_weight(weight)
@@ -128,7 +155,15 @@ def _layout(cr: cairo.Context, text: str, size: float, width: float,
     layout.set_width(int(width * Pango.SCALE))
     layout.set_wrap(Pango.WrapMode.WORD_CHAR)
     layout.set_alignment(align)
-    if style.get('markup'):
+    layout.set_justify(justify)
+    if spacing:
+        layout.set_line_spacing(spacing)
+    if letters:
+        attributes = Pango.AttrList()
+        attributes.insert(Pango.attr_letter_spacing_new(
+            int(letters * Pango.SCALE)))
+        layout.set_attributes(attributes)
+    if markup:
         layout.set_markup(text, -1)
     else:
         layout.set_text(text, -1)
@@ -158,7 +193,12 @@ def _height(cr: cairo.Context, text: str, size: float, width: float,
 class _Writer:
     def __init__(self, target: Path, pitch: Pitch):
         self.pitch = pitch
-        self.surface = cairo.PDFSurface(str(target), WIDTH, HEIGHT)
+        self.width, self.height = A4 if pitch.page != LANDSCAPE \
+            else A4[::-1]
+        self.landscape = pitch.page == LANDSCAPE
+        self.margin = 40.0 if self.landscape else 48.0
+        self.surface = cairo.PDFSurface(str(target), self.width,
+                                        self.height)
         self.surface.set_metadata(cairo.PDFMetadata.TITLE, pitch.title)
         if pitch.author:
             self.surface.set_metadata(cairo.PDFMetadata.AUTHOR,
@@ -168,6 +208,15 @@ class _Writer:
         self.page = 1
         self.rest: list[str] = []       # text that did not fit the cover
 
+    @property
+    def inner(self) -> float:
+        return self.width - 2 * self.margin
+
+    @property
+    def bottom(self) -> float:
+        """Where the page's content ends (the footer is below)."""
+        return self.height - self.margin
+
     def next_page(self) -> None:
         self.footer()
         self.cr.show_page()
@@ -176,69 +225,173 @@ class _Writer:
     def footer(self) -> None:
         if self.page == 1:
             return
-        line = f'{self.pitch.title}   ·   {self.page}'
-        _text(self.cr, MARGIN, HEIGHT - MARGIN + 14, line, 7.5,
-              WIDTH - 2 * MARGIN, GREY, align=Pango.Alignment.RIGHT)
+        cr, pitch = self.cr, self.pitch
+        y = self.height - self.margin + 16
+        left = ' — '.join(p for p in (pitch.title, pitch.author) if p)
+        _text(cr, self.margin, y, left.upper(), 6.5, self.inner * 0.8,
+              GREY, letters=0.8)
+        _text(cr, self.margin, y, str(self.page), 7.5, self.inner, GREY,
+              align=Pango.Alignment.RIGHT)
+
+    def heading(self, text: str) -> float:
+        """A page's heading; returns where what follows starts."""
+        cr = self.cr
+        y = self.margin
+        cr.set_source_rgb(*ACCENT)
+        cr.rectangle(self.margin, y, 28, 2.5)
+        cr.fill()
+        y += 12
+        y += _text(cr, self.margin, y, text, 17, self.inner,
+                   weight=Pango.Weight.BOLD, family='Serif')
+        return y + 22
 
     def finish(self) -> None:
         self.footer()
         self.surface.finish()
 
 
-def _cover(w: _Writer, image: _Image | None) -> None:
+# -- the cover and the text -------------------------------------------------
+
+def _byline(pitch: Pitch) -> str:
+    line = pitch.label('byline') % pitch.author if pitch.author else ''
+    return '\n'.join(part for part in (line, pitch.email) if part)
+
+
+def _cover_full(w: _Writer, image: _Image) -> None:
+    """The photo over the whole page, the title on a shade at its foot."""
     cr, pitch = w.cr, w.pitch
-    inner = WIDTH - 2 * MARGIN
-    y = MARGIN
-    if image is not None:
-        box = HEIGHT * 0.5
-        cr.save()
-        cr.rectangle(0, 0, WIDTH, box)
-        cr.clip()
-        # Fill the top half, cropping what overflows.
-        scale = max(WIDTH / image.width, box / image.height)
-        # Upright photos keep their top (faces), others their middle.
-        anchor = 0.3 if image.upright else 0.5
-        cr.translate((WIDTH - image.width * scale) / 2,
-                     (box - image.height * scale) * anchor)
-        cr.scale(scale, scale)
-        cr.set_source_surface(image.surface, 0, 0)
-        cr.paint()
-        cr.restore()
-        y = box + 36
+    image.fill(cr, 0, 0, w.width, w.height)
+    shade = cairo.LinearGradient(0, w.height * 0.45, 0, w.height)
+    shade.add_color_stop_rgba(0, 0, 0, 0, 0)
+    shade.add_color_stop_rgba(0.55, 0, 0, 0, 0.55)
+    shade.add_color_stop_rgba(1, 0, 0, 0, 0.82)
+    cr.set_source(shade)
+    cr.rectangle(0, w.height * 0.45, w.width, w.height * 0.55)
+    cr.fill()
+    width = min(w.inner, 440 if not w.landscape else 560)
+    size = 32 if w.landscape else 30
+    lines = [(pitch.title, size, dict(weight=Pango.Weight.BOLD,
+                                      family='Serif', spacing=1.05)),
+             (pitch.subtitle, 11, dict(letters=0.6)),
+             (_byline(pitch), 9, dict())]
+    heights = [_height(cr, text, s, width, **style)
+               for text, s, style in lines]
+    y = w.height - w.margin - sum(heights) - 30
     cr.set_source_rgb(*ACCENT)
-    cr.rectangle(MARGIN, y, 36, 3)
+    cr.rectangle(w.margin, y - 16, 36, 3)
+    cr.fill()
+    colours = (WHITE, (0.88, 0.88, 0.88), (0.78, 0.78, 0.78))
+    for (text, s, style), height, colour, gap in zip(
+            lines, heights, colours, (12, 18, 0)):
+        _text(cr, w.margin, y, text, s, width, colour, **style)
+        y += height + (gap if text else 0)
+
+
+def _cover_half(w: _Writer, image: _Image | None) -> None:
+    """The photo over the top half (if any), the title and, if it fits,
+    the text below."""
+    cr, pitch = w.cr, w.pitch
+    y, x, width = w.margin, w.margin, w.inner
+    if image is not None and w.landscape:
+        # Lengthwise: the photo on the left half, the title on the right.
+        side = w.width * 0.55
+        image.fill(cr, 0, 0, side, w.height)
+        x, width = side + 36, w.width - side - 36 - w.margin
+        block = (_height(cr, pitch.title, 26, width,
+                         weight=Pango.Weight.BOLD, family='Serif',
+                         spacing=1.05) + 70)
+        y = (w.height - block) / 2
+    elif image is not None:
+        box = w.height * 0.5
+        image.fill(cr, 0, 0, w.width, box)
+        y = box + 30
+    cr.set_source_rgb(*ACCENT)
+    cr.rectangle(x, y, 36, 3)
     cr.fill()
     y += 16
-    y += _text(cr, MARGIN, y, pitch.title, 26, inner,
-               weight=Pango.Weight.BOLD, family='Serif') + 8
-    y += _text(cr, MARGIN, y, pitch.when_where, 11, inner, GREY) + 18
-    room = HEIGHT - MARGIN - 40 - y
+    y += _text(cr, x, y, pitch.title, 26, width,
+               weight=Pango.Weight.BOLD, family='Serif', spacing=1.05) + 8
+    y += _text(cr, x, y, pitch.subtitle, 10.5, width, GREY,
+               letters=0.6) + 6
+    y += _text(cr, x, y, _byline(pitch), 9, width, GREY) + 18
     paragraphs = text_markup(pitch.summary)
     w.rest = paragraphs
-    if sum(_height(cr, m, 11, inner, family='Serif', markup=True) + 6
-           for m in paragraphs) <= room:
-        for markup in paragraphs:       # all of it fits on the cover
-            y += _text(cr, MARGIN, y, markup, 11, inner, family='Serif',
-                       markup=True) + 6
+    if not w.landscape and _fits(w, paragraphs, w.bottom - y):
+        _paragraphs(w, paragraphs, w.margin, y, w.inner)
         w.rest = []
-    byline = ' · '.join(part for part in (pitch.author, pitch.contact)
-                        if part)
-    _text(cr, MARGIN, HEIGHT - MARGIN - 12, byline, 9, inner, GREY)
+
+
+def _paragraph_style(index: int) -> dict:
+    """The first paragraph is the lead, larger."""
+    return dict(size=13.0 if index == 0 else 10.5, family='Serif',
+                markup=True, spacing=1.3)
+
+
+def _fits(w: _Writer, paragraphs: list[str], room: float) -> bool:
+    total = 0.0
+    for index, markup in enumerate(paragraphs):
+        style = _paragraph_style(index)
+        total += _height(w.cr, markup, style.pop('size'), w.inner,
+                         **style) + 8
+    return total <= room
+
+
+def _paragraphs(w: _Writer, paragraphs: list[str], x: float, y: float,
+                width: float) -> None:
+    for index, markup in enumerate(paragraphs):
+        style = _paragraph_style(index)
+        y += _text(w.cr, x, y, markup, style.pop('size'), width,
+                   **style) + 8
 
 
 def _long_text(w: _Writer) -> None:
-    """The text that did not fit on the cover, on pages of its own."""
+    """The text that did not fit on the cover, on pages of its own: one
+    comfortable column, or two on a lengthwise page. Paragraphs flow
+    from a column (and a page) to the next, line by line."""
+    if not w.rest:
+        return
     cr = w.cr
-    inner = WIDTH - 2 * MARGIN
-    y = HEIGHT
-    for markup in w.rest:
-        height = _height(cr, markup, 11.5, inner, family='Serif',
-                         markup=True)
-        if y + height > HEIGHT - MARGIN:
-            w.next_page()
-            y = MARGIN
-        y += _text(cr, MARGIN, y, markup, 11.5, inner, family='Serif',
-                   markup=True) + 7
+    columns = 2 if w.landscape else 1
+    gap = 28.0
+    width = (w.inner - gap * (columns - 1)) / columns
+    if columns == 1:
+        width = min(width, 430.0)
+    top = w.margin + 10
+
+    def left(column: int) -> float:
+        if columns == 1:
+            return (w.width - width) / 2
+        return w.margin + column * (width + gap)
+
+    w.next_page()
+    column, y = 0, top
+    cr.set_source_rgb(*INK)
+    for index, markup in enumerate(w.rest):
+        style = _paragraph_style(index)
+        layout = _layout(cr, markup, style.pop('size'), width,
+                         justify=index > 0, **style)
+        lines = []
+        it = layout.get_iter()
+        while True:
+            _ink, logical = it.get_line_extents()
+            lines.append((it.get_line_readonly(), logical.y / Pango.SCALE,
+                          logical.height / Pango.SCALE,
+                          it.get_baseline() / Pango.SCALE))
+            if not it.next_line():
+                break
+        for number, (line, line_top, height, baseline) in enumerate(lines):
+            if y + height > w.bottom and y > top:
+                column += 1
+                if column == columns:
+                    w.next_page()
+                    cr.set_source_rgb(*INK)
+                    column = 0
+                y = top
+            cr.move_to(left(column), y + baseline - line_top)
+            PangoCairo.show_layout_line(cr, line)
+            y += (lines[number + 1][1] - line_top) \
+                if number + 1 < len(lines) else height
+        y += 8
 
 
 def text_markup(markdown: str) -> list[str]:
@@ -276,74 +429,150 @@ def text_markup(markdown: str) -> list[str]:
     return found
 
 
-def _caption_height(cr, photo: Photo, width: float) -> float:
-    return (_height(cr, photo.caption, 9.5, width) + 4
-            + _height(cr, photo.details, 7.5, width))
+# -- the photos -------------------------------------------------------------
+
+def number_text(number: int) -> str:
+    return f'{number:02d}'
 
 
-def _photo(w: _Writer, image: _Image, photo: Photo, top: float,
-           bottom: float) -> None:
-    cr = w.cr
-    inner = WIDTH - 2 * MARGIN
-    room = bottom - top - _caption_height(cr, photo, inner) - 10
-    left, y, width, height = image.draw(cr, MARGIN, top, inner, room)
-    y += height + 8
-    y += _text(cr, left, y, photo.caption, 9.5, width) + 4
-    _text(cr, left, y, photo.details, 7.5, width, GREY)
+def _caption_markup(photo: Photo, number: int, numbered: bool) -> str:
+    """The number (in the accent colour), the caption, then details."""
+    parts = []
+    if numbered:
+        parts.append(f'<span foreground="#c74500" weight="bold">'
+                     f'{number_text(number)}</span>  ')
+    parts.append(GLib.markup_escape_text(photo.caption))
+    if photo.details:
+        parts.append(f'  <span foreground="#737373" size="small">'
+                     f'{GLib.markup_escape_text(photo.details)}</span>')
+    return ''.join(parts)
+
+
+def _caption(w: _Writer, photo: Photo, number: int, width: float,
+             under: bool) -> tuple[str, float]:
+    """What is written under a photo, and its height."""
+    if under:
+        markup = _caption_markup(photo, number, True)
+        size = 8.5
+    else:
+        markup = (f'<span foreground="#737373">{number_text(number)}'
+                  '</span>')
+        size = 7.5
+    return markup, _height(w.cr, markup, size, width, markup=True) + 8
+
+
+def _photo(w: _Writer, image: _Image, photo: Photo, number: int,
+           x: float, y: float, width: float, height: float,
+           valign: float = 0.5) -> None:
+    under = w.pitch.captions == UNDER
+    markup, room = _caption(w, photo, number, width, under)
+    left, top, drawn_w, drawn_h = image.draw(w.cr, x, y, width,
+                                             height - room, valign)
+    _text(w.cr, left, top + drawn_h + 7, markup, 8.5 if under else 7.5,
+          drawn_w, markup=True)
+
+
+def _photo_beside(w: _Writer, image: _Image, photo: Photo,
+                  number: int) -> None:
+    """An upright photo on a lengthwise page, its caption beside it."""
+    side = 190.0
+    under = w.pitch.captions == UNDER
+    top = w.margin
+    height = w.bottom - top
+    drawn_w, _h = image.fit(w.inner - side - 28, height)
+    left = w.margin + (w.inner - side - 28 - drawn_w) / 2
+    image.draw(w.cr, left, top, drawn_w, height)
+    x = left + drawn_w + 28
+    markup = _caption_markup(photo, number, True) if under else \
+        f'<span foreground="#737373">{number_text(number)}</span>'
+    size = 9.0 if under else 7.5
+    text_h = _height(w.cr, markup, size, side, markup=True, spacing=1.2)
+    _text(w.cr, x, top + height - text_h, markup, size, side, markup=True,
+          spacing=1.2)
 
 
 def _photos(w: _Writer, images: list[tuple[_Image, Photo]]) -> None:
-    """One upright photo a page, or two lengthwise ones."""
+    """One photo a page; two lengthwise ones above each other on an
+    upright page, two upright ones side by side on a lengthwise page."""
     index = 0
+    top, bottom = w.margin, w.bottom
     while index < len(images):
         image, photo = images[index]
+        number = index + 1
         w.next_page()
-        pair = (not image.upright and index + 1 < len(images)
-                and not images[index + 1][0].upright)
-        if pair:
-            middle = HEIGHT / 2
-            _photo(w, image, photo, MARGIN, middle - 10)
-            _photo(w, *images[index + 1], middle + 10, HEIGHT - MARGIN)
+        following = images[index + 1][0] if index + 1 < len(images) \
+            else None
+        if not w.landscape and not image.upright and following \
+                and not following.upright:
+            middle = (top + bottom) / 2
+            _photo(w, image, photo, number, w.margin, top, w.inner,
+                   middle - top - 10, valign=1.0)
+            _photo(w, *images[index + 1], number + 1, w.margin,
+                   middle + 10, w.inner, bottom - middle - 10, valign=0.0)
             index += 2
+        elif w.landscape and image.upright and following \
+                and following.upright:
+            half = (w.inner - 24) / 2
+            _photo(w, image, photo, number, w.margin, top, half,
+                   bottom - top)
+            _photo(w, *images[index + 1], number + 1,
+                   w.margin + half + 24, top, half, bottom - top)
+            index += 2
+        elif w.landscape and image.upright and \
+                w.pitch.captions == UNDER:
+            _photo_beside(w, image, photo, number)
+            index += 1
         else:
-            _photo(w, image, photo, MARGIN, HEIGHT - MARGIN)
+            _photo(w, image, photo, number, w.margin, top, w.inner,
+                   bottom - top)
             index += 1
 
 
-def _quotes(w: _Writer) -> None:
-    cr, pitch = w.cr, w.pitch
-    inner = WIDTH - 2 * MARGIN
+def _captions_page(w: _Writer, photos: list[Photo]) -> None:
+    """Every caption, numbered, on pages of their own."""
+    cr = w.cr
+    columns = 2 if w.landscape else 1
+    gap = 28.0
+    width = (w.inner - gap * (columns - 1)) / columns
     w.next_page()
-    y = MARGIN
-    y += _text(cr, MARGIN, y, pitch.label('Quotes'), 18, inner,
-               weight=Pango.Weight.BOLD, family='Serif') + 24
-    for quote in pitch.quotes:
-        needed = (_height(cr, f'« {quote.text} »', 13, inner - 24,
-                          italic=True, family='Serif')
-                  + _height(cr, quote.source, 9, inner - 24) + 34)
-        if y + needed > HEIGHT - MARGIN:
+    start = w.heading(w.pitch.label('Captions'))
+    column, y = 0, start
+    for number, photo in enumerate(photos, start=1):
+        markup = _caption_markup(photo, number, True)
+        height = _height(cr, markup, 9, width, markup=True, spacing=1.2)
+        if y + height > w.bottom and y > start:
+            column += 1
+            y = start
+            if column == columns:
+                w.next_page()
+                column, y, start = 0, w.margin, w.margin
+        x = w.margin + column * (width + gap)
+        y += _text(cr, x, y, markup, 9, width, markup=True,
+                   spacing=1.2) + 12
+
+
+def _contact_sheet(w: _Writer, images: list[tuple[_Image, Photo]]) -> None:
+    """Every photo small, numbered: what an editor picks from."""
+    cr = w.cr
+    columns = 5 if w.landscape else 4
+    gap = 10.0
+    cell = (w.inner - gap * (columns - 1)) / columns
+    box = cell * 2 / 3 if w.landscape else cell
+    w.next_page()
+    y = w.heading(w.pitch.label('Contact Sheet'))
+    for index, (image, _photo) in enumerate(images):
+        column = index % columns
+        if column == 0 and index:
+            y += box + 22
+        if column == 0 and y + box + 14 > w.bottom:
             w.next_page()
-            y = MARGIN
-        cr.set_source_rgb(*ACCENT)
-        cr.rectangle(MARGIN, y + 2, 3, needed - 30)
+            y = w.margin
+        x = w.margin + column * (cell + gap)
+        cr.set_source_rgb(0.95, 0.95, 0.95)
+        cr.rectangle(x, y, cell, box)
         cr.fill()
-        y += _text(cr, MARGIN + 18, y, f'« {quote.text} »', 13,
-                   inner - 24, italic=True, family='Serif') + 6
-        y += _text(cr, MARGIN + 18, y, quote.source, 9, inner - 24,
-                   GREY) + 28
-
-
-def _contact(w: _Writer) -> None:
-    cr, pitch = w.cr, w.pitch
-    if not (pitch.author or pitch.contact):
-        return
-    inner = WIDTH - 2 * MARGIN
-    w.next_page()
-    y = HEIGHT / 3
-    y += _text(cr, MARGIN, y, pitch.label('Contact'), 18, inner,
-               weight=Pango.Weight.BOLD, family='Serif') + 16
-    y += _text(cr, MARGIN, y, pitch.author, 13, inner) + 8
-    _text(cr, MARGIN, y, pitch.contact, 11, inner, GREY)
+        image.draw(cr, x + 4, y + 4, cell - 8, box - 8)
+        _text(cr, x, y + box + 4, number_text(index + 1), 7, cell, GREY)
 
 
 def write_pitch(target: Path, pitch: Pitch,
@@ -369,12 +598,17 @@ def write_pitch(target: Path, pitch: Pitch,
     partial = target.with_name(f'.{target.name}.part')
     try:
         writer = _Writer(partial, pitch)
-        _cover(writer, cover)
+        if cover is not None and pitch.cover_style == FULL:
+            _cover_full(writer, cover)
+            writer.rest = text_markup(pitch.summary)
+        else:
+            _cover_half(writer, cover)
         _long_text(writer)
         _photos(writer, images)
-        if pitch.quotes:
-            _quotes(writer)
-        _contact(writer)
+        if pitch.captions == PAGE and images:
+            _captions_page(writer, [photo for _i, photo in images])
+        if pitch.contact_sheet and images:
+            _contact_sheet(writer, images)
         pages = writer.page
         writer.finish()
         partial.replace(target)
@@ -383,26 +617,3 @@ def write_pitch(target: Path, pitch: Pitch,
         raise
     progress(1.0)
     return pages
-
-
-def quotes_from_notes(notes, load_blocks) -> list[Quote]:
-    """The quotations of the notes (consecutive quote lines; a last line
-    starting with a dash says who spoke)."""
-    found = []
-    for note in notes:
-        current: list[str] = []
-        for block in [*load_blocks(note), None]:
-            if block is not None and block.kind == 'quote':
-                current.append(''.join(text for text, _s in block.runs))
-                continue
-            lines = [line.strip() for line in current if line.strip()]
-            current = []
-            if not lines:
-                continue
-            source = ''
-            if len(lines) > 1 and lines[-1].startswith(('—', '–', '-')):
-                source = lines.pop().lstrip('—–- ').strip()
-            text = ' '.join(lines).strip().strip('«»“”"').strip()
-            if text:
-                found.append(Quote(text, source))
-    return found

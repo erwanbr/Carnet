@@ -1270,13 +1270,13 @@ ok((dev / 'dt' / 'DSC_0042.jpg').read_bytes()[:2] == b'\xff\xd8', 'delivery: the
 # PDF to offer the reportage
 from carnet import pitch as pt
 from carnet.richtext import load as _load
-qn = Note(None, 1, '2026-12-02', 'Quotes', '> « On descend le matin. »\n> _— Issa, 0:42_\n\ntext\n> Sans source', body_format='markdown')
-ok([(q.text, q.source) for q in pt.quotes_from_notes([qn], lambda n: _load(n.body, n.body_format))] == [('On descend le matin.', 'Issa, 0:42'), ('Sans source', '')], 'pitch: quotes and who said them, from the notes')
 pdf_ = out_dir / 'pitch.pdf'
-pages_ = pt.write_pitch(pdf_, pt.Pitch('Sahel', '16 nov. 2026', 'Résumé ' * 300, None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', 'Légende'), pt.Photo(dev / 'lr' / 'Reportage-007.jpg'), pt.Photo(dev / 'missing.jpg')], [pt.Quote('Q', 'S')], 'E. B.', 'contact'))
-ok(pages_ == 5 and pdf_.read_bytes()[:5] == b'%PDF-' and b'/DCTDecode' in pdf_.read_bytes(), 'pitch: cover, a long text on a page of its own, photos (two lengthwise on a page, unreadable ones left out), quotes, contact; photos kept as JPEG')
+pages_ = pt.write_pitch(pdf_, pt.Pitch('Sahel', 'Niger · Décembre 2026', 'Résumé ' * 300, None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', 'Légende', 'Agadez'), pt.Photo(dev / 'lr' / 'Reportage-007.jpg'), pt.Photo(dev / 'missing.jpg')], 'E. B.', 'eb@example.org', {'byline': 'Par %s'}))
+ok(pages_ == 5 and pdf_.read_bytes()[:5] == b'%PDF-' and b'/DCTDecode' in pdf_.read_bytes(), f'pitch: full page cover, the text on pages of its own (line by line), photos (two lengthwise on a page, unreadable ones left out); photos kept as JPEG ({pages_})')
+pages_ = pt.write_pitch(out_dir / 'pitch2.pdf', pt.Pitch('Sahel', '', 'Court.', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', 'Légende'), pt.Photo(dev / 'lr' / 'Reportage-007.jpg')], page=pt.LANDSCAPE, cover_style=pt.HALF, captions=pt.PAGE, contact_sheet=True))
+ok(pages_ == 6, f'pitch: landscape, text page, one photo a page, captions page, contact sheet ({pages_})')
 ok(pt.text_markup('## Titre\n\nUn **mot** & _autre_ ==clé==\n- un\n- deux\n1. a\n2. b\n> cité') == ['<span size="larger" weight="bold">Titre</span>', 'Un <b>mot</b> &amp; <i>autre</i> <span background="#fbe9a6">clé</span>', '•  un', '•  deux', '1.  a', '2.  b', '<i>    cité</i>'], 'pitch: rich text as Pango markup')
-ok(pt.write_pitch(out_dir / 'short.pdf', pt.Pitch('Court', '', '**Bref.**', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg')])) == 2, 'pitch: a short text stays on the cover')
+ok(pt.write_pitch(out_dir / 'short.pdf', pt.Pitch('Court', '', '**Bref.**', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg')], cover_style=pt.HALF)) == 2, 'pitch: a short text stays on a half page cover')
 # delivered copies lose the photographer's stars and colour labels
 from carnet import xmp as _xmp
 _gx = _xmp.gexiv2()
@@ -1445,4 +1445,28 @@ for ext in ('.NEF', '.ARW', '.CR3', '.DNG', '.RAF', '.ORF', '.RW2', '.MOV', '.mp
     written_ = _x.write(f_, _x.Fields(caption='Légende', rating=4, label='red', latitude=13.5, longitude=2.1))
     ok_all &= (not _x.writes_inside(f_)) and written_ != f_ and written_.suffix == '.xmp' and f_.read_bytes() == before_
 ok(ok_all and _x.writes_inside(Path('a.JPG')), 'RAW of every maker, videos and sounds: never modified, metadata beside them')
+# the project's media folder, changed behind Carnet's back
+from carnet import folder_watch as _fw, media as _md
+fw_root = Path(tempfile.mkdtemp())
+def _put(rel, data, age=3600):
+    f = fw_root / rel; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(data)
+    t = time.time() - age; import os as _os; _os.utime(f, (t, t)); return f
+_put('Photos/a.NEF', b'aaaa'); _put('Photos/b.JPG', b'bbbbb')
+fa = _md.checksum(fw_root / 'Photos/a.NEF'); fb = _md.checksum(fw_root / 'Photos/b.JPG')
+ma = _Media(None, 1, 'photo', 'Photos/a.NEF', 'a.NEF', 4, 'a.nef|4', fa, uuid='ua')
+mb = _Media(None, 1, 'photo', 'Photos/b.JPG', 'b.JPG', 5, 'b.jpg|5', fb, uuid='ub')
+ok(not _fw.look(fw_root, [ma, mb], {}).changed, 'folder as Carnet left it: nothing to do')
+_put('Sons/zoom.WAV', b'RIFF....'); _put('Photos/copie/a.NEF', b'aaaa'); _put('.cache/x.JPG', b'x')
+_put('Livraison/01.jpg', b'jj'); _put('Livraison/captions.csv', b'c'); _put('Developpees/a.jpg', b'dd')
+_put('Photos/notes.txt', b't'); _put('Photos/recent.JPG', b'rr', age=2)
+ch = _fw.look(fw_root, [ma, mb], {}, skip=[fw_root / 'Developpees'])
+ok([p.relative_to(fw_root).as_posix() for p in ch.new] == ['Sons/zoom.WAV'] and ch.settling, f'new files adopted; copies, hidden, deliveries, developed, recent left alone ({ch.new})')
+(fw_root / 'Photos/b.JPG').rename(fw_root / 'Photos/b-moved.JPG')
+ch = _fw.look(fw_root, [ma, mb], {}, skip=[fw_root / 'Developpees'])
+ok(ch.moved == {'ub': fw_root / 'Photos/b-moved.JPG'} and not ch.missing and all(p.name != 'b-moved.JPG' for p in ch.new), 'a file moved within the folder is followed')
+(fw_root / 'Photos/b-moved.JPG').unlink()
+ch = _fw.look(fw_root, [ma, mb], {})
+ok(ch.missing == ['ub'] and not ch.moved, 'a deleted file is missing')
+ch = _fw.look(fw_root, [ma, mb], {}, adopt=False)
+ok(not ch.new, 'a mirror: nothing adopted')
 print('ALL OK')

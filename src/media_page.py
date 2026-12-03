@@ -28,14 +28,15 @@ from .calendar_view import MonthCalendar
 from .dates import day_label, day_number, format_date, format_day
 from .db import AUDIO, LABELS, PHOTO, VIDEO, Media
 from .import_dialog import ImportDialog, ProgressDialog
-from .importer import removable_sources
+from .folder_watch import Changes, look
+from .importer import make_media, removable_sources
 from .media import (CATEGORIES, Cancelled, author_name, categories_for,
                     category_label, checksum, duration_text, find_media,
-                    looks_like_card)
+                    looks_like_card, source_file)
 from .opening import kind_of_media, open_media
 from .places import world_places
 from .textutils import fold, unique_names
-from .thumbnails import make_thumbnail, thumbnail_file
+from .thumbnails import make_thumbnail, media_info, thumbnail_file
 from .tokenentry import TokenEntryRow
 from .transcript_window import open_transcript
 from .widgets import clear_box, confirm
@@ -45,6 +46,7 @@ from .xmp import BOTH, fields_for, write as write_xmp
 KIND_ICONS = {PHOTO: 'camera-photo-symbolic', VIDEO: 'camera-video-symbolic',
               AUDIO: 'audio-x-generic-symbolic'}
 SAVE_DELAY_MS = 500
+LOOK_SECONDS = 120          # the media folder is looked at again
 
 
 def _split(text: str) -> list[str]:
@@ -119,6 +121,10 @@ class MediaPage(Gtk.Stack):
         self._items: list[MediaItem] = []
         self._people: dict[int, str] = {}
         self._card: Path | None = None
+        self._looking = False
+        self._look_again = False
+        self._importing = False
+        self._looked_at = GLib.get_monotonic_time()
         self.loader = ThumbnailLoader(window.thumbnails_dir)
 
         # Empty project.
@@ -293,6 +299,8 @@ class MediaPage(Gtk.Stack):
         monitor.connect('mount-removed', lambda *_a: self._check_cards())
         self.refresh()
         self._check_cards()
+        window.connect('notify::is-active', self._on_active)
+        GLib.timeout_add_seconds(LOOK_SECONDS, self._on_tick)
 
     @property
     def db(self):
@@ -322,14 +330,113 @@ class MediaPage(Gtk.Stack):
         self._check_available()
 
     def _check_available(self) -> None:
-        """Look for the files in a thread: a NAS can be slow."""
+        """Look at the files in a thread (a NAS can be slow): those
+        missing, and what changed in the media folder (see
+        `folder_watch`): new files become media, moved ones are
+        followed."""
+        if self._looking:
+            self._look_again = True
+            return
+        self._looking = True
+        self._look_again = False
         items = list(self._items)
+        media = [item.media for item in items]
+        project = self.project
+        root = self.db.media_root(project.uuid)
+        paths = self.db.media_paths(media)
+        developed = self.db.get_setting(f'developed_folder:{project.uuid}')
+        skip = [Path(developed)] if developed else []
+        adopt = not self._importing and not self._in_mirror(root)
+        thumbs = self.window.thumbnails_dir
 
         def work() -> None:
+            changes, new = Changes(), []
+            try:
+                if root:
+                    changes = look(root, media, paths, skip, adopt)
+                for path in changes.new:
+                    source = source_file(path, media_info)
+                    if source is None:
+                        continue
+                    new.append(make_media(
+                        source, project.id, Path(root),
+                        path.relative_to(root).as_posix(),
+                        checksum(path), thumbs))
+            except (OSError, Cancelled) as error:
+                print(f'carnet: looking at the media folder: {error}',
+                      file=sys.stderr)
+            moved = {uuid: str(path) for uuid, path in changes.moved.items()}
             missing = [item for item in items
-                       if item.path is None or not item.path.exists()]
-            GLib.idle_add(self._show_missing, missing, items)
+                       if item.media.uuid not in moved
+                       and (item.path is None or not item.path.exists())]
+            GLib.idle_add(self._changes_found, changes, moved, new, missing,
+                          items)
         threading.Thread(target=work, daemon=True).start()
+
+    def _in_mirror(self, root: str) -> bool:
+        """Whether the media folder is a mirror's, filled by Carnet from
+        another computer: nothing there is adopted."""
+        cloud = getattr(self.window.get_application(), 'cloud', None)
+        if not root or cloud is None:
+            return False
+        for destination in cloud.destinations():
+            folder = cloud.mirror_folder(destination)
+            if folder and (Path(root) == Path(folder)
+                           or Path(folder) in Path(root).parents):
+                return True
+        return False
+
+    def _changes_found(self, changes: Changes, moved: dict[str, str],
+                       new: list[Media], missing: list[MediaItem],
+                       checked: list[MediaItem]) -> bool:
+        self._looking = False
+        if moved:
+            self.db.set_media_paths(moved)
+            for item in checked:
+                if item.media.uuid in moved:
+                    item.path = Path(moved[item.media.uuid])
+        known = {item.media.uuid for item in self._items}
+        for media in new:
+            if media.uuid not in known:
+                self._on_imported(media)
+        self._show_missing(missing, checked)
+        if new or moved:
+            parts = []
+            if new:
+                parts.append(ngettext(
+                    '%d new file of the media folder added',
+                    '%d new files of the media folder added',
+                    len(new)) % len(new))
+            if moved:
+                parts.append(ngettext('%d moved file followed',
+                                      '%d moved files followed',
+                                      len(moved)) % len(moved))
+            self.window.toast(' · '.join(parts))
+            self._fill_days()
+            self._fill_filters()
+            self._refilter()
+        if self._look_again or changes.settling:
+            GLib.timeout_add_seconds(
+                2 if self._look_again else 25, self._look_later)
+        return GLib.SOURCE_REMOVE
+
+    def _look_later(self) -> bool:
+        if self.window.get_visible():
+            self._check_available()
+        return GLib.SOURCE_REMOVE
+
+    def _on_tick(self) -> bool:
+        if not self.window.get_visible():
+            return GLib.SOURCE_REMOVE        # the window was closed
+        if self.window.is_active():
+            self._check_available()
+        return GLib.SOURCE_CONTINUE
+
+    def _on_active(self, window, _param) -> None:
+        now = GLib.get_monotonic_time()
+        if window.is_active() and now - self._looked_at > 20_000_000:
+            self._looked_at = now
+            self._check_available()
 
     def _show_missing(self, missing: list[MediaItem],
                       checked: list[MediaItem]) -> bool:
@@ -338,10 +445,11 @@ class MediaPage(Gtk.Stack):
             item.available = id(item) not in absent
         if missing:
             self.missing_banner.set_title(ngettext(
-                '%d media is not on this computer (imported elsewhere, or '
-                'moved)',
-                '%d media are not on this computer (imported elsewhere, or '
-                'moved)', len(missing)) % len(missing))
+                '%d media is missing: deleted, moved out of the media '
+                'folder, or imported on another computer',
+                '%d media are missing: deleted, moved out of the media '
+                'folder, or imported on another computer',
+                len(missing)) % len(missing))
         self.missing_banner.set_revealed(bool(missing))
         self.panel.refresh()
         return GLib.SOURCE_REMOVE
@@ -693,8 +801,14 @@ class MediaPage(Gtk.Stack):
     def _start_import(self, files, root, templates, counters, mount) -> None:
         self.card_banner.set_revealed(False)
         self.empty_banner.set_revealed(False)
+        self._importing = True      # its files are not new ones
         ProgressDialog(self.window, files, root, templates, counters, mount,
-                       self._on_imported, self.refresh).present(self.window)
+                       self._on_imported,
+                       self._import_finished).present(self.window)
+
+    def _import_finished(self) -> None:
+        self._importing = False
+        self.refresh()
 
     def _on_imported(self, media: Media) -> None:
         self.db.save_media(media)

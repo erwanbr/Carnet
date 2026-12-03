@@ -58,6 +58,7 @@ carnet_sources = [
   'gnome_calendar.py',
   'images.py',
   'import_dialog.py',
+  'folder_watch.py',
   'importer.py',
   'lighttable.py',
   'lock.py',

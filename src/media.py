@@ -216,34 +216,42 @@ def scan(folder: str | Path, cancelled: Callable[[], bool] = lambda: False,
         for name in sorted(names):
             if cancelled():
                 raise Cancelled
-            kind = kind_of(name)
-            if kind is None or name.startswith('.'):
+            if kind_of(name) is None or name.startswith('.'):
                 continue
-            path = Path(directory) / name
-            try:
-                stat = path.stat()
-            except OSError:
-                continue
-            file_time = datetime.fromtimestamp(stat.st_mtime)
-            if kind == PHOTO:
-                meta = exif.read_metadata(path)
-            else:
-                meta = wav_info(path) if name.lower().endswith(
-                    ('.wav', '.bwf')) else {'captured_at': '', 'camera': ''}
-                if read_info is not None:
-                    info = read_info(path)
-                    for key in ('duration', 'width', 'height'):
-                        meta[key] = info.get(key, 0)
-                    if not meta['captured_at'] and info.get('recorded'):
-                        meta['captured_at'] = recording_time(
-                            info['recorded'], file_time,
-                            info.get('duration', 0))
-            captured = meta.get('captured_at') or file_time.isoformat(
-                timespec='seconds')
-            found.append(SourceFile(path, kind, stat.st_size, captured,
-                                    meta))
+            source = source_file(Path(directory) / name, read_info)
+            if source is not None:
+                found.append(source)
     found.sort(key=lambda f: (f.captured_at, str(f.path)))
     return found
+
+
+def source_file(path: Path,
+                read_info: Callable[[Path], dict] | None = None,
+                ) -> SourceFile | None:
+    """One media file, dated as `scan` does (None if unreadable)."""
+    kind = kind_of(path.name)
+    if kind is None:
+        return None
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    file_time = datetime.fromtimestamp(stat.st_mtime)
+    if kind == PHOTO:
+        meta = exif.read_metadata(path)
+    else:
+        meta = wav_info(path) if path.name.lower().endswith(
+            ('.wav', '.bwf')) else {'captured_at': '', 'camera': ''}
+        if read_info is not None:
+            info = read_info(path)
+            for key in ('duration', 'width', 'height'):
+                meta[key] = info.get(key, 0)
+            if not meta['captured_at'] and info.get('recorded'):
+                meta['captured_at'] = recording_time(
+                    info['recorded'], file_time, info.get('duration', 0))
+    captured = meta.get('captured_at') or file_time.isoformat(
+        timespec='seconds')
+    return SourceFile(path, kind, stat.st_size, captured, meta)
 
 
 def looks_like_card(folder: str | Path, limit: int = 2000) -> bool:
