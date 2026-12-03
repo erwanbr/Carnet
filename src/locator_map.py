@@ -539,7 +539,8 @@ def draw(cr: cairo.Context, x: float, y: float, width: float,
     _halo_text(cr, attribution, x + width - extents.width - 6,
                y + height - extents.height - 4, (0.4, 0.4, 0.4))
     if inset:
-        _inset(cr, frame, data, home)
+        _inset(cr, frame, data, home,
+               [frame(lon, lat) for lon, lat in located])
     cr.restore()
     cr.set_source_rgb(*BORDER)
     cr.set_line_width(0.6)
@@ -547,11 +548,23 @@ def draw(cr: cairo.Context, x: float, y: float, width: float,
     cr.stroke()
 
 
-def _inset(cr: cairo.Context, frame: _Frame, data, home) -> None:
-    """The area in its region, in a corner."""
+def _inset(cr: cairo.Context, frame: _Frame, data, home,
+           marks: list[tuple[float, float]]) -> None:
+    """The area in its region, in the corner that hides the fewest
+    photos, pins or points of the track (the top right one if it can)."""
     side = min(frame.width, frame.height) * 0.3
-    x = frame.x + frame.width - side - 8
-    y = frame.y + 8
+    right = frame.x + frame.width - side - 8
+    low = frame.y + frame.height - side - 26    # above the scale
+    corners = ((right, frame.y + 8), (frame.x + 8, frame.y + 8),
+               (right, low), (frame.x + 8, low))
+
+    def hidden(corner) -> int:
+        cx, cy = corner
+        return sum(1 for mx, my in marks
+                   if cx - 10 <= mx <= cx + side + 10
+                   and cy - 10 <= my <= cy + side + 10)
+
+    x, y = min(corners, key=hidden)
     box = frame.box
     centre_x, centre_y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
     span = max(14.0, (box[2] - box[0]) * 6)
