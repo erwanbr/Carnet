@@ -178,8 +178,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         styles = (BOTH, ADOBE, DARKTABLE)
         style_row = Adw.ComboRow(
             title=_('Name of the XMP files'),
-            subtitle=_('Programs name these files differently; Both suits '
-                       'them all'),
+            subtitle=_('Lightroom and RapidRAW read DSC_0042.xmp, '
+                       'darktable DSC_0042.NEF.xmp; Both suits them all'),
             model=Gtk.StringList.new([_('Both'), 'DSC_0042.xmp',
                                       'DSC_0042.NEF.xmp']))
         current = self.db.get_setting('sidecar_style', BOTH)
@@ -386,15 +386,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
     def _calendar_group(self) -> Adw.PreferencesGroup:
         """Where the agenda is copied (see `calendar_service`)."""
-        group = Adw.PreferencesGroup(
-            title=_('GNOME Calendar'),
-            description=_(
-                'Carnet copies the events and tasks of every project into '
-                'a calendar of this computer or of an online account '
-                '(Google, Nextcloud, Microsoft…, set up in GNOME’s '
-                'settings), to see them in GNOME Calendar and on the '
-                'phone. Carnet stays the reference: changes made in the '
-                'calendar are replaced by its own.'))
+        group = Adw.PreferencesGroup(title=_('GNOME Calendar'))
         self._calendar_rows = {}
         self._calendar_handlers = []
         for kind, title in ((EVENTS, _('Events')), (TASKS, _('Tasks'))):
@@ -447,15 +439,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
             title=_('Last copy'), css_classes=['property'],
             subtitle=_('Never'), visible=False)
         group.add(self.calendar_status)
-        self.online_note = Gtk.Label(
-            label=_('GNOME cannot create a calendar in an online account. '
-                    'To have the agenda on Google (or another service), '
-                    'create a calendar named “Carnet” there, on the web: '
-                    'it appears here after a moment and Carnet offers to '
-                    'use it.'),
-            wrap=True, xalign=0, margin_top=12,
-            css_classes=['dim-label', 'caption'])
-        group.add(self.online_note)
         if not gnome_calendar.available():
             group.set_description(_(
                 'To copy the agenda into GNOME’s calendars (those of the '
@@ -466,7 +449,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
             for row in self._calendar_rows.values():
                 row.set_model(Gtk.StringList.new([_('Unavailable')]))
             self._reminder_row.set_sensitive(False)
-            self.online_note.set_visible(False)
             return group
         self._load_calendars()
         return group

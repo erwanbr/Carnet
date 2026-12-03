@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-03 13:29+0100\n"
+"POT-Creation-Date: 2026-12-03 13:42+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -644,7 +644,7 @@ msgid ""
 "%(conflicts)d, waiting files: %(waiting)d"
 msgstr ""
 
-#: src/cli.py:152 src/preferences.py:819
+#: src/cli.py:152 src/preferences.py:801
 msgid "Carnet no longer asks for a password"
 msgstr ""
 
@@ -751,7 +751,7 @@ msgstr ""
 msgid "Server"
 msgstr ""
 
-#: src/cloud_page.py:77 src/cloud_prefs.py:415
+#: src/cloud_page.py:77 src/cloud_prefs.py:416
 msgid "No server yet"
 msgstr ""
 
@@ -823,8 +823,8 @@ msgstr ""
 msgid "Sending: %(done)s of %(total)s"
 msgstr ""
 
-#: src/cloud_page.py:245 src/cloud_prefs.py:486 src/preferences.py:448
-#: src/preferences.py:754
+#: src/cloud_page.py:245 src/cloud_prefs.py:487 src/preferences.py:440
+#: src/preferences.py:736
 msgid "Never"
 msgstr ""
 
@@ -919,7 +919,7 @@ msgstr ""
 msgid "Another address"
 msgstr ""
 
-#: src/cloud_prefs.py:120 src/cloud_prefs.py:317
+#: src/cloud_prefs.py:120 src/cloud_prefs.py:318
 msgid "Add a server"
 msgstr ""
 
@@ -993,7 +993,7 @@ msgstr ""
 msgid "The passphrase given on the other computer, for %s."
 msgstr ""
 
-#: src/cloud_prefs.py:216 src/cloud_prefs.py:548
+#: src/cloud_prefs.py:216 src/cloud_prefs.py:549
 msgid "Folder of the mirror"
 msgstr ""
 
@@ -1001,159 +1001,155 @@ msgstr ""
 msgid "Address of the server"
 msgstr ""
 
-#: src/cloud_prefs.py:257
-msgid "Say where the server is."
-msgstr ""
-
-#: src/cloud_prefs.py:259
+#: src/cloud_prefs.py:260
 #, python-format
 msgid "The passphrase needs at least %d characters."
 msgstr ""
 
-#: src/cloud_prefs.py:263
+#: src/cloud_prefs.py:264
 msgid "The two passphrases differ."
 msgstr ""
 
-#: src/cloud_prefs.py:280 src/cloud_restore.py:116
+#: src/cloud_prefs.py:281 src/cloud_restore.py:116
 msgid "Connecting…"
 msgstr ""
 
-#: src/cloud_prefs.py:309 src/window.py:70
+#: src/cloud_prefs.py:310 src/window.py:70
 msgid "Cloud"
 msgstr ""
 
-#: src/cloud_prefs.py:312
+#: src/cloud_prefs.py:313
 msgid "Servers"
 msgstr ""
 
-#: src/cloud_prefs.py:313
+#: src/cloud_prefs.py:314
 msgid ""
 "A copy of your projects elsewhere than on the disk you carry. Each project "
 "chooses its server in its Cloud tab."
 msgstr ""
 
-#: src/cloud_prefs.py:330
+#: src/cloud_prefs.py:331
 msgid "My computers"
 msgstr ""
 
-#: src/cloud_prefs.py:331
+#: src/cloud_prefs.py:332
 msgid ""
 "The same reportages on each of your computers, through one of the servers "
 "above: notes, agenda, budget… and, through a mirror, the media."
 msgstr ""
 
-#: src/cloud_prefs.py:335
+#: src/cloud_prefs.py:336
 msgid "Synchronise my computers"
 msgstr ""
 
-#: src/cloud_prefs.py:338
+#: src/cloud_prefs.py:339
 msgid "Through"
 msgstr ""
 
-#: src/cloud_prefs.py:342
+#: src/cloud_prefs.py:343
 msgid "Last synchronisation"
 msgstr ""
 
-#: src/cloud_prefs.py:345
+#: src/cloud_prefs.py:346
 msgid "Synchronise now"
 msgstr ""
 
-#: src/cloud_prefs.py:351
+#: src/cloud_prefs.py:352
 msgid "Name of this computer"
 msgstr ""
 
-#: src/cloud_prefs.py:357
+#: src/cloud_prefs.py:358
 #, python-format
 msgid "Use the computer’s name (%s)"
 msgstr ""
 
-#: src/cloud_prefs.py:368
+#: src/cloud_prefs.py:369
 msgid "Options"
 msgstr ""
 
-#: src/cloud_prefs.py:370
+#: src/cloud_prefs.py:371
 msgid "Also on metered connections"
 msgstr ""
 
-#: src/cloud_prefs.py:371
+#: src/cloud_prefs.py:372
 msgid "A phone’s hotspot, a satellite link"
 msgstr ""
 
-#: src/cloud_prefs.py:378
+#: src/cloud_prefs.py:379
 msgid "Speed limit"
 msgstr ""
 
-#: src/cloud_prefs.py:386
+#: src/cloud_prefs.py:387
 msgid "Send the thumbnails to my other computers"
 msgstr ""
 
-#: src/cloud_prefs.py:387
+#: src/cloud_prefs.py:388
 msgid "They show the media before having them"
 msgstr ""
 
-#: src/cloud_prefs.py:402
+#: src/cloud_prefs.py:403
 #, python-format
 msgid "Encrypted · %s"
 msgstr ""
 
-#: src/cloud_prefs.py:405
+#: src/cloud_prefs.py:406
 #, python-format
 msgid "Mirror · on this computer: %s"
 msgstr ""
 
-#: src/cloud_prefs.py:406
+#: src/cloud_prefs.py:407
 #, python-format
 msgid "Mirror · %s"
 msgstr ""
 
-#: src/cloud_prefs.py:416
+#: src/cloud_prefs.py:417
 msgid "One of your computers, your NAS, or a hosting service: add it with +"
 msgstr ""
 
-#: src/cloud_prefs.py:428
+#: src/cloud_prefs.py:429
 msgid "Passphrase…"
 msgstr ""
 
-#: src/cloud_prefs.py:439
+#: src/cloud_prefs.py:440
 msgid "This mirror is also a folder of this computer…"
 msgstr ""
 
-#: src/cloud_prefs.py:445 src/cloud_prefs.py:589 src/lock_window.py:123
+#: src/cloud_prefs.py:446 src/cloud_prefs.py:590 src/lock_window.py:123
 #: src/media_page.py:1011 src/preferences.py:359 src/project_dialog.py:62
 msgid "Remove"
 msgstr ""
 
-#: src/cloud_prefs.py:463
+#: src/cloud_prefs.py:464
 msgid "Add a server first"
 msgstr ""
 
-#: src/cloud_prefs.py:482
+#: src/cloud_prefs.py:483
 msgid "Synchronising…"
 msgstr ""
 
-#: src/cloud_prefs.py:484
+#: src/cloud_prefs.py:485
 #, python-format
 msgid "Failed: %s"
 msgstr ""
 
-#: src/cloud_prefs.py:502
+#: src/cloud_prefs.py:503
 #, python-format
 msgid "Last change sent: %s"
 msgstr ""
 
-#: src/cloud_prefs.py:562
+#: src/cloud_prefs.py:563
 #, python-format
 msgid "The media of %d project are found there"
 msgid_plural "The media of %d projects are found there"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/cloud_prefs.py:587
+#: src/cloud_prefs.py:588
 #, python-format
 msgid "Remove %s?"
 msgstr ""
 
-#: src/cloud_prefs.py:588
+#: src/cloud_prefs.py:589
 msgid "Carnet stops using it. What it holds stays there."
 msgstr ""
 
@@ -1460,7 +1456,7 @@ msgstr ""
 msgid "Light table"
 msgstr ""
 
-#: src/export_page.py:192 src/preferences.py:660
+#: src/export_page.py:192 src/preferences.py:642
 msgid "Developed photos"
 msgstr ""
 
@@ -1479,7 +1475,7 @@ msgstr ""
 msgid "Use the folder of every project"
 msgstr ""
 
-#: src/export_page.py:207 src/preferences.py:671
+#: src/export_page.py:207 src/preferences.py:653
 msgid "Choose the folder"
 msgstr ""
 
@@ -1495,7 +1491,7 @@ msgstr ""
 msgid "Folder of developed photos"
 msgstr ""
 
-#: src/export_page.py:257 src/preferences.py:681
+#: src/export_page.py:257 src/preferences.py:663
 msgid "None chosen"
 msgstr ""
 
@@ -2248,7 +2244,7 @@ msgstr[1] ""
 msgid "Carnet is locked"
 msgstr ""
 
-#: src/lock_window.py:43 src/preferences.py:744
+#: src/lock_window.py:43 src/preferences.py:726
 msgid "Password"
 msgstr ""
 
@@ -2494,7 +2490,7 @@ msgstr ""
 msgid "The whole map"
 msgstr ""
 
-#: src/map_page.py:151 src/preferences.py:784
+#: src/map_page.py:151 src/preferences.py:766
 msgid "Map"
 msgstr ""
 
@@ -3470,7 +3466,9 @@ msgid "Name of the XMP files"
 msgstr ""
 
 #: src/preferences.py:181
-msgid "Programs name these files differently; Both suits them all"
+msgid ""
+"Lightroom and RapidRAW read DSC_0042.xmp, darktable DSC_0042.NEF.xmp; Both "
+"suits them all"
 msgstr ""
 
 #: src/preferences.py:183
@@ -3552,236 +3550,221 @@ msgstr ""
 msgid "Download (%s)"
 msgstr ""
 
-#: src/preferences.py:390
+#: src/preferences.py:389
 msgid "GNOME Calendar"
 msgstr ""
 
 #: src/preferences.py:392
-msgid ""
-"Carnet copies the events and tasks of every project into a calendar of this "
-"computer or of an online account (Google, Nextcloud, Microsoft…, set up in "
-"GNOME’s settings), to see them in GNOME Calendar and on the phone. Carnet "
-"stays the reference: changes made in the calendar are replaced by its own."
-msgstr ""
-
-#: src/preferences.py:400
 msgid "Events"
 msgstr ""
 
-#: src/preferences.py:400
+#: src/preferences.py:392
 msgid "Tasks"
 msgstr ""
 
-#: src/preferences.py:404
+#: src/preferences.py:396
 msgid "Loading…"
 msgstr ""
 
-#: src/preferences.py:407
+#: src/preferences.py:399
 msgid "No reminder"
 msgstr ""
 
-#: src/preferences.py:407
+#: src/preferences.py:399
 msgid "When it starts"
 msgstr ""
 
-#: src/preferences.py:408
+#: src/preferences.py:400
 msgid "15 minutes before"
 msgstr ""
 
-#: src/preferences.py:409
+#: src/preferences.py:401
 msgid "30 minutes before"
 msgstr ""
 
-#: src/preferences.py:410
+#: src/preferences.py:402
 msgid "1 hour before"
 msgstr ""
 
-#: src/preferences.py:410
+#: src/preferences.py:402
 msgid "2 hours before"
 msgstr ""
 
-#: src/preferences.py:411
+#: src/preferences.py:403
 msgid "1 day before"
 msgstr ""
 
-#: src/preferences.py:414
+#: src/preferences.py:406
 msgid "Reminder"
 msgstr ""
 
-#: src/preferences.py:415
+#: src/preferences.py:407
 msgid "Before events; those of a whole day: at 18:00 the day before"
 msgstr ""
 
-#: src/preferences.py:431
+#: src/preferences.py:423
 msgid "Calendar name"
 msgstr ""
 
-#: src/preferences.py:442
+#: src/preferences.py:434
 msgid "Calendar colour"
 msgstr ""
 
-#: src/preferences.py:447 src/preferences.py:594
+#: src/preferences.py:439 src/preferences.py:576
 msgid "Last copy"
 msgstr ""
 
-#: src/preferences.py:451
-msgid ""
-"GNOME cannot create a calendar in an online account. To have the agenda on "
-"Google (or another service), create a calendar named “Carnet” there, on the "
-"web: it appears here after a moment and Carnet offers to use it."
-msgstr ""
-
-#: src/preferences.py:461
+#: src/preferences.py:444
 msgid ""
 "To copy the agenda into GNOME’s calendars (those of the online accounts "
 "included), install Evolution Data Server’s introspection data: the packages "
 "gir1.2-ecal-2.0, gir1.2-edataserver-1.2 and gir1.2-ical-3.0."
 msgstr ""
 
-#: src/preferences.py:467
+#: src/preferences.py:450
 msgid "Unavailable"
 msgstr ""
 
-#: src/preferences.py:493
+#: src/preferences.py:475
 msgid "Do not copy"
 msgstr ""
 
-#: src/preferences.py:497
+#: src/preferences.py:479
 #, python-format
 msgid "%s — this computer"
 msgstr ""
 
-#: src/preferences.py:502
+#: src/preferences.py:484
 msgid "A calendar that is gone"
 msgstr ""
 
-#: src/preferences.py:513 src/preferences.py:588
+#: src/preferences.py:495 src/preferences.py:570
 msgid "Error"
 msgstr ""
 
-#: src/preferences.py:542
+#: src/preferences.py:524
 #, python-format
 msgid "Use the calendar “%(name)s” of %(account)s"
 msgstr ""
 
-#: src/preferences.py:544
+#: src/preferences.py:526
 msgid "This computer"
 msgstr ""
 
-#: src/preferences.py:545
+#: src/preferences.py:527
 msgid "Create a “Carnet” calendar on this computer"
 msgstr ""
 
-#: src/preferences.py:596
+#: src/preferences.py:578
 #, python-format
 msgid "%(new)d added, %(changed)d changed, %(gone)d removed"
 msgstr ""
 
-#: src/preferences.py:602
+#: src/preferences.py:584
 msgid "Open media with"
 msgstr ""
 
-#: src/preferences.py:605
+#: src/preferences.py:587
 #, python-format
 msgid "Default application (%s)"
 msgstr ""
 
-#: src/preferences.py:607
+#: src/preferences.py:589
 msgid "Default application"
 msgstr ""
 
-#: src/preferences.py:608
+#: src/preferences.py:590
 msgid "Ask every time"
 msgstr ""
 
-#: src/preferences.py:635
+#: src/preferences.py:617
 msgid "Media folders"
 msgstr ""
 
-#: src/preferences.py:636
+#: src/preferences.py:618
 msgid "Moved files are always followed, and missing ones shown."
 msgstr ""
 
-#: src/preferences.py:639
+#: src/preferences.py:621
 msgid "Import files added by hand"
 msgstr ""
 
-#: src/preferences.py:640
+#: src/preferences.py:622
 msgid ""
 "Photos, videos and sounds copied into a project's folders become its media"
 msgstr ""
 
-#: src/preferences.py:643
+#: src/preferences.py:625
 msgid "Leave other projects' files"
 msgstr ""
 
-#: src/preferences.py:644
+#: src/preferences.py:626
 msgid ""
 "In a folder shared by every project (a photo library), a media of another "
 "project is not taken"
 msgstr ""
 
-#: src/preferences.py:662 src/preferences.py:689
+#: src/preferences.py:644 src/preferences.py:671
 msgid "Folder of the exported JPEGs"
 msgstr ""
 
-#: src/preferences.py:666
+#: src/preferences.py:648
 msgid "No folder"
 msgstr ""
 
-#: src/preferences.py:703
+#: src/preferences.py:685
 #, python-format
 msgid "%s/<project title>"
 msgstr ""
 
-#: src/preferences.py:712
+#: src/preferences.py:694
 msgid "Media folders go in"
 msgstr ""
 
-#: src/preferences.py:741
+#: src/preferences.py:723
 msgid "Privacy"
 msgstr ""
 
-#: src/preferences.py:745
+#: src/preferences.py:727
 msgid "Asked at start-up and when Carnet locks (Ctrl+L)."
 msgstr ""
 
-#: src/preferences.py:747
+#: src/preferences.py:729
 msgid "Lock Carnet with a password"
 msgstr ""
 
-#: src/preferences.py:751
+#: src/preferences.py:733
 msgid "Change the password…"
 msgstr ""
 
-#: src/preferences.py:755
+#: src/preferences.py:737
 #, python-format
 msgid "After %d minute"
 msgid_plural "After %d minutes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.py:757
+#: src/preferences.py:739
 msgid "Lock when not used"
 msgstr ""
 
-#: src/preferences.py:768
+#: src/preferences.py:750
 msgid "Lock with the screen"
 msgstr ""
 
-#: src/preferences.py:769
+#: src/preferences.py:751
 msgid "When the computer’s screen locks"
 msgstr ""
 
-#: src/preferences.py:778
+#: src/preferences.py:760
 msgid "Load map tiles from the internet"
 msgstr ""
 
-#: src/preferences.py:779
+#: src/preferences.py:761
 msgid "OpenStreetMap sees which areas you look at"
 msgstr ""
 
-#: src/preferences.py:818
+#: src/preferences.py:800
 msgid "Carnet now asks for its password"
 msgstr ""
 

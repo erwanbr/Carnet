@@ -20,6 +20,8 @@ Lightroom, darktable, Photo Mechanic, digiKam and the agencies read:
 
 The rating is xmp:Rating (-1: rejected, as Bridge and darktable do); the
 colour label is xmp:Label (Lightroom's names) and darktable:colorlabels.
+RapidRAW (its XMP sync on) reads x.xmp: xmp:Rating (-1 = reject),
+xmp:Label, dc:subject; a rating it already has is kept.
 
 A field Carnet has no value for is removed, so that clearing a caption
 in Carnet clears it in the files. This module does not import GTK.

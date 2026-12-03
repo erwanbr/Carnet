@@ -253,8 +253,9 @@ class ServerDialog(Adw.Dialog):
         self.again_row.set_visible(self.existing is None)
         passphrase = self.pass_row.get_text()
         problem = ''
-        if self.existing is None and not self._uri():
-            problem = _('Say where the server is.')
+        missing = self.existing is None and not self._uri()
+        if missing:
+            pass                        # the button says it: greyed
         elif encrypt and len(passphrase) < MINIMUM_PASSPHRASE:
             problem = _('The passphrase needs at least %d characters.') \
                 % MINIMUM_PASSPHRASE
@@ -262,7 +263,7 @@ class ServerDialog(Adw.Dialog):
                 passphrase != self.again_row.get_text():
             problem = _('The two passphrases differ.')
         self.status.set_text(problem)
-        self.button.set_sensitive(not problem)
+        self.button.set_sensitive(not problem and not missing)
         return not problem
 
     def _connect(self) -> None:
