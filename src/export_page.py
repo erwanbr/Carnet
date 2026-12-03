@@ -179,7 +179,7 @@ class ExportCard(Gtk.Box):
     def chosen(self) -> list[tuple[Media, Path | None]]:
         """The chosen photos and where their file is on this computer."""
         media = self.db.media(self.project.id)
-        root = self.db.media_root(self.project.uuid)
+        root = self.db.kind_roots(self.project.uuid)
         paths = self.db.media_paths(media)
         selection = self._selection()
         return [(m, self.db.locate(m, root, paths)) for m in media

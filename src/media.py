@@ -632,6 +632,80 @@ def base_directory(db) -> str:
     return str(Path(pictures) / 'Carnet')
 
 
+def default_kind_root(db, kind: str) -> str:
+    """The folder of this computer where a kind of media of new projects
+    goes ('': in the project's media folder), Preferences › General."""
+    return db.get_setting(f'default_folder_{kind}')
+
+
+def apply_default_kind_roots(db, project_uuid: str) -> None:
+    """Give a project the folders of Preferences › General for the kinds
+    of media without one."""
+    own = db.own_kind_roots(project_uuid)
+    for kind in ('photo', 'video', 'audio'):
+        folder = default_kind_root(db, kind)
+        if folder and kind not in own:
+            db.set_kind_root(project_uuid, kind, folder)
+
+
+def default_kind_roots(db) -> dict[str, str]:
+    """`default_kind_root` of every kind."""
+    return {kind: default_kind_root(db, kind)
+            for kind in (PHOTO, VIDEO, AUDIO)}
+
+
+def restore_roots(defaults: dict[str, str], folder: Path,
+                  own: dict[str, str] | None = None) -> dict[str, Path]:
+    """Where a project's media come back on this computer, by kind: the
+    project's own folder for the kind when it was put away (`own`) if it
+    is still here, else the folder of Preferences › General
+    (`defaults`), else `folder`."""
+    roots = {}
+    for kind in (PHOTO, VIDEO, AUDIO):
+        mine = (own or {}).get(kind, '')
+        if mine and Path(mine).is_dir():
+            roots[kind] = Path(mine)
+        else:
+            roots[kind] = Path(defaults.get(kind) or folder)
+    return roots
+
+
+def set_restored_roots(db, project_uuid: str, folder: Path,
+                       roots: dict[str, Path]) -> None:
+    """Remember where a restored project's media came back."""
+    db.set_media_root(project_uuid, str(folder))
+    for kind in (PHOTO, VIDEO, AUDIO):
+        root = roots.get(kind, folder)
+        db.set_kind_root(project_uuid, kind,
+                         '' if root == folder else str(root))
+
+
+class Placement:
+    """Where each restored file goes (`relative` to a project's media
+    folder): into the folder of its kind. An XMP goes with its media."""
+
+    def __init__(self, roots: dict[str, Path], relatives: Iterable[str]):
+        self.roots = roots
+        self.stems: dict[tuple[str, str], str] = {}
+        for relative in relatives:
+            kind = kind_of(relative)
+            if kind is not None:
+                path = Path(relative)
+                self.stems.setdefault((str(path.parent), path.stem), kind)
+
+    def kind(self, relative: str) -> str:
+        """The kind of media a restored file belongs to."""
+        kind = kind_of(relative)
+        if kind is None and relative.lower().endswith('.xmp'):
+            media = Path(relative[:-4])     # x.NEF.xmp, else x.xmp
+            kind = kind_of(media.name) or self.stems.get(
+                (str(media.parent), media.name))
+        return kind or PHOTO
+
+    def __call__(self, relative: str) -> Path:
+        return self.roots[self.kind(relative)] / relative
+
+
 def developed_folder(db, project_uuid: str) -> str:
     """Where this computer finds the developed photos of a project: its
     own folder if one was chosen, else the one of every project

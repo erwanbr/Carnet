@@ -11,11 +11,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
+from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, GObject, Graphene, Gsk, Gtk
 
 from .dates import format_date
-from .db import FINISHED, IN_PROGRESS, UPCOMING
+from .db import AUDIO, FINISHED, IN_PROGRESS, PHOTO, UPCOMING, VIDEO
 from .search import status_label
 
 # Status -> (icon, style class). The style class gives the colour.
@@ -235,6 +236,61 @@ class RecordDialog(Adw.Dialog):
         self._on_delete()
 
 
+def kind_folder_title(kind: str) -> str:
+    return {PHOTO: _('Photos Folder'), VIDEO: _('Videos Folder'),
+            AUDIO: _('Sounds Folder')}[kind]
+
+
+class FolderRow(Adw.ActionRow):
+    """A folder chosen on this computer, or none (then `empty` says
+    what is used instead); `on_change` hears of the new path ('')."""
+
+    def __init__(self, title: str, path: str, empty: str,
+                 on_change: Callable[[str], None]):
+        super().__init__(title=title, use_markup=False,
+                         subtitle_selectable=True)
+        self._path = path
+        self._empty = empty
+        self._on_change = on_change
+        self.clear = Gtk.Button(icon_name='edit-clear-symbolic',
+                                valign=Gtk.Align.CENTER, css_classes=['flat'],
+                                tooltip_text=empty)
+        self.clear.connect('clicked', lambda _b: self.set_path(''))
+        choose = Gtk.Button(icon_name='folder-open-symbolic',
+                            valign=Gtk.Align.CENTER, css_classes=['flat'],
+                            tooltip_text=_('Choose a Folder'))
+        choose.connect('clicked', lambda _b: self._choose())
+        self.add_suffix(self.clear)
+        self.add_suffix(choose)
+        self._show()
+
+    @property
+    def path(self) -> str:
+        return self._path
+
+    def set_path(self, path: str) -> None:
+        self._path = path
+        self._show()
+        self._on_change(path)
+
+    def _show(self) -> None:
+        self.set_subtitle(self._path or self._empty)
+        self.set_tooltip_text(self._path or None)
+        self.clear.set_visible(bool(self._path))
+
+    def _choose(self) -> None:
+        dialog = Gtk.FileDialog(title=self.get_title())
+        if self._path and Path(self._path).is_dir():
+            dialog.set_initial_folder(Gio.File.new_for_path(self._path))
+
+        def chosen(source, result) -> None:
+            try:
+                self.set_path(source.select_folder_finish(result).get_path())
+            except GLib.Error:
+                return
+        dialog.select_folder(self.get_root(), None, chosen)
+
+
 def mark_invalid(widget: Gtk.Widget, invalid: bool) -> None:
     """Show (or clear) the error style of an entry row."""
     if invalid:
@@ -245,19 +301,21 @@ def mark_invalid(widget: Gtk.Widget, invalid: bool) -> None:
 
 def template_preview(row: Gtk.Widget, kind: str,
                      project: Callable[[], tuple[str, str | None]],
+                     folder: Callable[[], str] = lambda: '',
                      ) -> Callable[[], None]:
     """Show, when hovering a naming template, the file it would make.
 
-    `project` gives the title and start date the example uses. Returns
-    the function that updates the example (when they change).
+    `project` gives the title and start date the example uses, `folder`
+    the folder the template starts from (its full path is shown).
+    Returns the function that updates the example (when they change).
     """
     from .media import TemplateError, example_path
 
     def update(*_args) -> None:
         title, start = project()
         try:
-            text = _('For example: %s') % example_path(
-                row.get_text(), kind, title, start)
+            path = example_path(row.get_text(), kind, title, start)
+            text = str(Path(folder()) / path) if folder() else path
         except TemplateError as error:
             text = str(error)
         row.set_tooltip_text(text)

@@ -24,7 +24,7 @@ from uuid import uuid4
 from gi.repository import Gio, GLib
 
 from . import thumbnails
-from .db import PHOTO, Media
+from .db import MEDIA_KINDS, PHOTO, Media
 from .media import (Cancelled, SourceFile, VerifyError, checksum,
                     copy_verified, render, template_values, unique_path)
 
@@ -77,13 +77,16 @@ class ImportJob:
     Each byte is read twice: once to copy, once to verify the copy.
     """
 
-    def __init__(self, files: list[SourceFile], root: Path, templates: dict,
+    def __init__(self, files: list[SourceFile],
+                 root: Path | dict[str, Path], templates: dict,
                  project, thumbs_dir: Path, counters: dict[str, int],
                  on_progress: Callable[[Progress], None],
                  on_media: Callable[[Media], None],
                  on_done: Callable[[Result], None]):
         self.files = files
-        self.root = root
+        # The folder of each kind (see Database.kind_roots).
+        self.roots = root if isinstance(root, dict) else \
+            {kind: root for kind in MEDIA_KINDS}
         self.templates = templates
         self.project = project
         self.thumbs_dir = thumbs_dir
@@ -127,7 +130,7 @@ class ImportJob:
         self._report()
 
     def _run(self) -> None:
-        taken: set[str] = set()
+        taken: dict[Path, set[str]] = {}
         try:
             for source in self.files:
                 if self.cancelled:
@@ -136,7 +139,8 @@ class ImportJob:
                 self._report(force=True)
                 before = self.progress.done_bytes
                 try:
-                    item = self._import(source, taken)
+                    item = self._import(source, taken.setdefault(
+                        Path(self.roots[source.kind]), set()))
                 except Cancelled:
                     raise
                 except (OSError, ValueError) as error:
@@ -159,8 +163,9 @@ class ImportJob:
                                self.project.start_date, counter)
 
     def _import(self, source: SourceFile, taken: set[str]) -> Media | None:
+        root = Path(self.roots[source.kind])
         relative = render(self.templates[source.kind], self._values(source))
-        target = self.root / relative
+        target = root / relative
         if target.is_file() and target.stat().st_size == source.size:
             # Imported before (by another machine, or before a crash)?
             same = checksum(target, cancelled=lambda: self.cancelled)
@@ -170,9 +175,9 @@ class ImportJob:
                 self.result.already_there += 1
                 taken.add(relative)
                 return self._record(source, relative, same)
-        relative = unique_path(self.root, relative, taken)
+        relative = unique_path(root, relative, taken)
         taken.add(relative)
-        target = self.root / relative
+        target = root / relative
         before = self.progress.done_bytes
         for attempt in (1, 2):
             try:
@@ -188,8 +193,9 @@ class ImportJob:
 
     def _record(self, source: SourceFile, relative: str,
                 total: str) -> Media:
-        return make_media(source, self.project.id, self.root, relative,
-                          total, self.thumbs_dir)
+        return make_media(source, self.project.id,
+                          Path(self.roots[source.kind]), relative, total,
+                          self.thumbs_dir)
 
 
 def make_media(source: SourceFile, project_id: int, root: Path,

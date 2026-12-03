@@ -24,10 +24,12 @@ from .importer import ImportJob, Progress, Result, eject, mount_of
 from .thumbnails import media_info
 from .importer import removable_sources
 from .media import (FIELDS, Cancelled, SourceFile, TemplateError,
-                    check_template, day_groups, effective_template, render,
+                    apply_default_kind_roots, check_template, day_groups,
+                    effective_template, render,
                     scan, suggested_media_folder, template_default,
                     template_values)
-from .widgets import clear_box, mark_invalid, template_preview
+from .widgets import (clear_box, kind_folder_title, mark_invalid,
+                      template_preview)
 
 
 def kind_title(kind: str) -> str:
@@ -122,6 +124,15 @@ class ImportDialog(Adw.Dialog):
         self.root_row.add_suffix(Gtk.Image(icon_name='folder-open-symbolic'))
         self.root_row.connect('activated', lambda _row: self._choose_root())
         self.destination.add(self.root_row)
+        # Kinds kept elsewhere (a photo library…): Edit Project….
+        if not window.db.media(project.id):
+            apply_default_kind_roots(window.db, project.uuid)
+        own = window.db.own_kind_roots(project.uuid)
+        for kind in MEDIA_KINDS:
+            if own.get(kind):
+                self.destination.add(Adw.ActionRow(
+                    title=kind_folder_title(kind), subtitle=own[kind],
+                    subtitle_selectable=True, css_classes=['property']))
         page.add(self.destination)
 
         # What.
@@ -149,7 +160,9 @@ class ImportDialog(Adw.Dialog):
             row.set_text(effective_template(window.db, project, kind))
             row.connect('changed', lambda _row: self._refresh())
             template_preview(row, kind, lambda: (project.title,
-                                                 project.start_date))
+                                                 project.start_date),
+                             lambda k=kind: window.db.kind_roots(
+                                 project.uuid).get(k, ''))
             naming.add(row)
             self.templates[kind] = row
         self.example = Gtk.Label(xalign=0, wrap=True, margin_top=6,
@@ -382,6 +395,8 @@ class ImportDialog(Adw.Dialog):
             return
         db, project = self.window.db, self.window.project
         db.set_media_root(project.uuid, self._root)
+        roots = {kind: Path(folder)
+                 for kind, folder in db.kind_roots(project.uuid).items()}
         stored = {kind: '' if text == template_default(db, kind) else text
                   for kind, text in templates.items()}
         if any(stored[k] != project.template(k) for k in MEDIA_KINDS):
@@ -394,14 +409,15 @@ class ImportDialog(Adw.Dialog):
             counters[item.kind] += 1
         mount = mount_of(self._source) if self.eject_row.get_active() \
             else None
-        self._on_start(chosen, Path(self._root), templates, counters, mount)
+        self._on_start(chosen, roots, templates, counters, mount)
         self.close()
 
 
 class ProgressDialog(Adw.Dialog):
     """Follows an import, then tells how it went (and sends a notice)."""
 
-    def __init__(self, window, files: list[SourceFile], root: Path,
+    def __init__(self, window, files: list[SourceFile],
+                 root: Path | dict[str, Path],
                  templates: dict, counters: dict, mount: Gio.Mount | None,
                  on_media: Callable[[Media], None],
                  on_finished: Callable[[], None]):

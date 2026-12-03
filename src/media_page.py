@@ -28,7 +28,7 @@ from .calendar_view import MonthCalendar
 from .dates import day_label, day_number, format_date, format_day
 from .db import AUDIO, LABELS, PHOTO, VIDEO, Media
 from .import_dialog import ImportDialog, ProgressDialog
-from .folder_watch import Changes, look
+from .folder_watch import Changes, look, others_files, places
 from .importer import make_media, removable_sources
 from .media import (CATEGORIES, Cancelled, author_name, categories_for,
                     category_label, checksum, developed_folder,
@@ -315,7 +315,7 @@ class MediaPage(Gtk.Stack):
         """Reload the media from the database."""
         project = self.project
         media = self.db.media(project.id)
-        root = self.db.media_root(project.uuid)
+        root = self.db.kind_roots(project.uuid)
         paths = self.db.media_paths(media)
         self._people = {row['id']: row['name']
                         for row in self.db.project_people(project.id)}
@@ -341,25 +341,36 @@ class MediaPage(Gtk.Stack):
         items = list(self._items)
         media = [item.media for item in items]
         project = self.project
-        root = self.db.media_root(project.uuid)
         paths = self.db.media_paths(media)
         skip = [Path(folder) for folder in (
             developed_folder(self.db, project.uuid),
             self.db.get_setting('developed_folder')) if folder]
-        adopt = not self._importing and not self._in_mirror(root)
+        where = places(self.db, project, media, paths)
+        for place in where:
+            place.adopt = not self._in_mirror(str(place.root))
+        # In a folder shared by every project, another one's files are
+        # not taken (unless Preferences › General say otherwise).
+        foreign = others_files(self.db, project) \
+            if self.db.get_setting('watch_skip_others', '1') == '1' \
+            and any(place.scopes is not None for place in where) else set()
+        # Files added by hand imported (moved ones are always followed).
+        adopt = not self._importing and \
+            self.db.get_setting('watch_folders', '1') == '1'
         thumbs = self.window.thumbnails_dir
 
         def work() -> None:
             changes, new = Changes(), []
             try:
-                if root:
-                    changes = look(root, media, paths, skip, adopt)
+                if where:
+                    changes = look(where, media, paths, skip, adopt,
+                                   foreign=foreign)
                 for path in changes.new:
                     source = source_file(path, media_info)
                     if source is None:
                         continue
+                    root = changes.roots[path]
                     new.append(make_media(
-                        source, project.id, Path(root),
+                        source, project.id, root,
                         path.relative_to(root).as_posix(),
                         checksum(path), thumbs))
             except (OSError, Cancelled) as error:
@@ -814,8 +825,8 @@ class MediaPage(Gtk.Stack):
         self.db.save_media(media)
         if self.get_visible_child_name() == 'empty':
             self.set_visible_child_name('media')
-        root = self.db.media_root(self.project.uuid)
-        item = MediaItem(media, self.db.locate(media, root))
+        roots = self.db.kind_roots(self.project.uuid)
+        item = MediaItem(media, self.db.locate(media, roots))
         self._items.append(item)
         self.store.append(item)
         cloud = getattr(self.window.get_application(), 'cloud', None)

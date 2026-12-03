@@ -362,6 +362,16 @@ MIGRATIONS = [
     """
     ALTER TABLE pins ADD COLUMN category TEXT NOT NULL DEFAULT '';
     """,
+    # A folder of this machine per kind of media (a photo library, a
+    # folder of video projects…), else the project's media folder.
+    """
+    CREATE TABLE media_kind_roots (
+        project_uuid TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        path TEXT NOT NULL,
+        PRIMARY KEY (project_uuid, kind)
+    );
+    """,
 ]
 
 
@@ -1003,6 +1013,9 @@ class Database:
         with self.conn:
             self.conn.execute('DELETE FROM media_roots WHERE project_uuid = ?',
                               (project_uuid,))
+            self.conn.execute(
+                'DELETE FROM media_kind_roots WHERE project_uuid = ?',
+                (project_uuid,))
             self.conn.executemany(
                 'DELETE FROM media_paths WHERE media_uuid = ?',
                 [(uuid,) for uuid in uuids])
@@ -1508,6 +1521,37 @@ class Database:
                 'INSERT OR REPLACE INTO media_roots (project_uuid, path) '
                 'VALUES (?, ?)', (project_uuid, str(path)))
 
+    def own_kind_roots(self, project_uuid: str) -> dict[str, str]:
+        """The kinds of media that have a folder of their own on this
+        machine (kind -> folder)."""
+        return {row['kind']: row['path'] for row in self.conn.execute(
+            'SELECT kind, path FROM media_kind_roots WHERE project_uuid = ?',
+            (project_uuid,))}
+
+    def set_kind_root(self, project_uuid: str, kind: str,
+                      path: str) -> None:
+        """Give a kind of media a folder of its own on this machine ('':
+        back to the project's media folder). A setting of the machine."""
+        with self.conn:
+            if path:
+                self.conn.execute(
+                    'INSERT OR REPLACE INTO media_kind_roots '
+                    '(project_uuid, kind, path) VALUES (?, ?, ?)',
+                    (project_uuid, kind, str(path)))
+            else:
+                self.conn.execute(
+                    'DELETE FROM media_kind_roots '
+                    'WHERE project_uuid = ? AND kind = ?',
+                    (project_uuid, kind))
+
+    def kind_roots(self, project_uuid: str) -> dict[str, str]:
+        """The folder of each kind of media on this machine: its own, or
+        the project's media folder ('' if none)."""
+        base = self.media_root(project_uuid)
+        roots = {kind: base for kind in MEDIA_KINDS}
+        roots.update(self.own_kind_roots(project_uuid))
+        return roots
+
     def set_budget_currency(self, project_id: int, currency: str,
                             rates: dict) -> None:
         """The reference currency of a project's budget, and its rates."""
@@ -1663,11 +1707,17 @@ class Database:
                 'INSERT OR REPLACE INTO media_paths (media_uuid, path) '
                 'VALUES (?, ?)', list(paths.items()))
 
-    def locate(self, item: Media, root: str,
+    def locate(self, item: Media, root: str | dict[str, str],
                paths: dict[str, str] | None = None) -> Path | None:
-        """Where a media file should be on this machine (None: unknown)."""
+        """Where a media file should be on this machine (None: unknown).
+
+        `root` is the media folder, or the folder of each kind (see
+        `kind_roots`).
+        """
         if paths and item.uuid in paths:
             return Path(paths[item.uuid])
+        if isinstance(root, dict):
+            root = root.get(item.kind, '')
         if not root:
             return None
         return Path(root) / item.rel_path

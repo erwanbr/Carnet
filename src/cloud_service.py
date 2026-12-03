@@ -195,7 +195,7 @@ class CloudService(GObject.Object):
             found.append(Item('project', backup, 'project.zip', 'project',
                               backup.stat().st_size, project.updated_at))
         media = db.media(project.id)
-        root = db.media_root(project.uuid)
+        root = db.kind_roots(project.uuid)
         paths = db.media_paths(media)
         # Media already in the mirror (on the computer that has it) are
         # never sent onto themselves.

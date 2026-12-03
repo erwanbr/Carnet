@@ -26,6 +26,8 @@ from gi.repository import Adw, GLib, Gtk
 
 from .backup import BackupError, export_backup, import_backup
 from .db import Database
+from .media import (Placement, default_kind_roots, restore_roots,
+                    set_restored_roots)
 from .sync_service import forget_cache, sync_destination
 from .thumbnails import thumbnail_file
 from .vault import (MINIMUM_PASSPHRASE, SUFFIX, VaultContent, VaultError,
@@ -75,10 +77,7 @@ class BorderDialog(Adw.Dialog):
                          content_height=720)
         self.window = window
         db, project = window.db, window.project
-        root = db.media_root(project.uuid)
-        items = db.media(project.id)
-        self._files = media_files(Path(root), [m.rel_path for m in items]) \
-            if root else []
+        self._files = project_files(db, project)
         size = sum(path.stat().st_size for path, _name in self._files)
         self._folder = str(Path.home())
 
@@ -177,7 +176,11 @@ class BorderDialog(Adw.Dialog):
         # The name says nothing of the project.
         name = f'carnet-{datetime.now():%Y%m%d}-{uuid4().hex[:6]}{SUFFIX}'
         target = Path(self._folder) / name
-        root = db.media_root(project.uuid)
+        # Where they come back: the project's media folder, and the
+        # folder of each kind that had one.
+        root = db.media_root(project.uuid) or next(
+            (r for r in db.kind_roots(project.uuid).values() if r), '')
+        own = db.own_kind_roots(project.uuid)   # a photo library…
         self.close()
         window.get_application().flush_windows()
         total = 2 * sum(p.stat().st_size for p, _n in files) + 1
@@ -194,7 +197,8 @@ class BorderDialog(Adw.Dialog):
                     export_backup(thread_db, backup, [project.id])
                     thread_db.close()
                     write_vault(target, passphrase, VaultContent(
-                        project.uuid, backup, root, files), working.advance)
+                        project.uuid, backup, root, files, own),
+                        working.advance)
             except (VaultError, BackupError, OSError) as failure:
                 error = str(failure)
             GLib.idle_add(self._done, working, target, files, error)
@@ -219,6 +223,19 @@ class BorderDialog(Adw.Dialog):
             manager.toast(_('Automatic synchronisation is paused until you '
                             'switch it on again'))
         return GLib.SOURCE_REMOVE
+
+
+def project_files(db, project) -> list[tuple[Path, str]]:
+    """The project's media files on this computer (and their XMP), with
+    their name in the vault: from the folder of each kind."""
+    items = db.media(project.id)
+    found: list[tuple[Path, str]] = []
+    for kind, root in db.kind_roots(project.uuid).items():
+        if root:
+            found += [entry for entry in media_files(
+                Path(root), [m.rel_path for m in items if m.kind == kind])
+                if entry not in found]
+    return found
 
 
 def put_away(app, project, files: list[tuple[Path, str]]) -> None:
@@ -290,12 +307,21 @@ class OpenVaultDialog(Adw.Dialog):
         db_path = app.db.path
         restored = Path.home() / f'Carnet-{datetime.now():%Y%m%d-%H%M%S}'
 
-        def media_target(manifest: dict) -> Path:
+        defaults = default_kind_roots(app.db)
+
+        def media_folder(manifest: dict) -> Path:
             root = Path(manifest.get('media_root') or '')
             if root.is_absolute() and (root.is_dir()
                                        or root.parent.is_dir()):
                 return root
             return restored
+
+        def media_roots(manifest: dict) -> dict[str, Path]:
+            return restore_roots(defaults, media_folder(manifest),
+                                 manifest.get('kind_roots'))
+
+        def media_target(manifest: dict) -> Placement:
+            return Placement(media_roots(manifest), manifest['files'])
 
         def work() -> None:
             error, manifest = '', None
@@ -305,7 +331,8 @@ class OpenVaultDialog(Adw.Dialog):
                     manifest = open_vault(self.source, passphrase, backup,
                                           media_target, working.advance)
                     GLib.idle_add(self._import, working, backup, manifest,
-                                  media_target(manifest))
+                                  media_folder(manifest),
+                                  media_roots(manifest))
                     self._imported.wait()
             except (VaultError, OSError) as failure:
                 error = str(failure)
@@ -315,12 +342,12 @@ class OpenVaultDialog(Adw.Dialog):
         threading.Thread(target=work, daemon=True).start()
 
     def _import(self, working: Working, backup: Path, manifest: dict,
-                media_root: Path) -> bool:
+                media_root: Path, roots: dict[str, Path]) -> bool:
         db = self.manager.db
         try:
             db.set_hidden(manifest['project'], False)
             import_backup(db, backup, overwrite=True)
-            db.set_media_root(manifest['project'], str(media_root))
+            set_restored_roots(db, manifest['project'], media_root, roots)
         except BackupError as error:
             self._imported.set()
             self._failed(working, str(error))

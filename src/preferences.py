@@ -13,7 +13,7 @@ from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from .budget import DEFAULT_CURRENCY, is_currency
 from .budget_page import currency_row
@@ -24,14 +24,15 @@ from . import transcription, translation
 from .transcript_window import language_name
 from .db import AUDIO, PHOTO, VIDEO
 from .media import (TemplateError, author_name, base_directory,
-                    check_template, template_default)
+                    check_template, default_kind_root, project_slug,
+                    template_default)
 from .lock_window import DELAYS, PasswordDialog
 from .opening import (ASK, KINDS, applications, default_application,
                       other_applications)
 from .xmp import ADOBE, BOTH, DARKTABLE
 from .opening import kind_title as open_kind_title
-from .widgets import (mark_invalid, section_separators, sectioned_model,
-                      template_preview)
+from .widgets import (FolderRow, kind_folder_title, mark_invalid,
+                      section_separators, sectioned_model, template_preview)
 
 CARNET_CALENDAR = 'Carnet'
 CARNET_COLOR = '#c64600'
@@ -82,9 +83,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page = Adw.PreferencesPage(title=_('General'),
                                    icon_name='preferences-system-symbolic')
         defaults = Adw.PreferencesGroup(
-            title=_('New Projects'),
-            description=_('What a new project starts with; each project '
-                          'can change it (Edit Project…).'))
+            title=_('Media of New Projects'),
+            description=_('Where they are sorted; each project can change '
+                          'it (Edit Project…).'))
         self.base_row = Adw.ActionRow(
             title=_('Base Directory'), use_markup=False,
             activatable=True, subtitle_selectable=True)
@@ -92,23 +93,40 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.base_row.connect('activated', lambda _row: self._choose_base())
         defaults.add(self.base_row)
         self._show_base()
+        page.add(defaults)
+        # Apart from the Base Directory: where each kind goes.
+        defaults = Adw.PreferencesGroup()
         self.default_templates = {}
         for kind, title in ((PHOTO, _('Photos Go To')),
                             (VIDEO, _('Videos Go To')),
                             (AUDIO, _('Sounds Go To'))):
+            # A folder of its own (a photo library…), else the project's.
             row = Adw.EntryRow(title=title, show_apply_button=True)
+            folder = FolderRow(
+                kind_folder_title(kind), default_kind_root(self.db, kind),
+                _("In the project's folder"),
+                lambda path, k=kind, r=row: (self.db.set_setting(
+                    f'default_folder_{k}', path), r.emit('changed')))
+            defaults.add(folder)
             row.set_text(template_default(self.db, kind))
             row.connect('apply', self._on_template, kind)
             defaults.add(row)
             self.default_templates[kind] = row
-            template_preview(row, kind, lambda: (_('Reportage'), None))
-        self.default_currency = currency_row(_('Budget Currency'))
+            template_preview(row, kind, lambda: (_('Reportage'), None),
+                             lambda f=folder: f.path or str(
+                                 Path(base_directory(self.db))
+                                 / project_slug(_('Reportage'))))
+        page.add(defaults)
+        page.add(self._watch_group())
+
+        budget = Adw.PreferencesGroup(title=_('Budget'))
+        self.default_currency = currency_row(_('Currency of New Projects'))
         self.default_currency.set_show_apply_button(True)
         self.default_currency.set_text(
             self.db.get_setting('default_currency') or DEFAULT_CURRENCY)
         self.default_currency.connect('apply', self._on_currency)
-        defaults.add(self.default_currency)
-        page.add(defaults)
+        budget.add(self.default_currency)
+        page.add(budget)
 
         page.add(self._open_with_group())
         page.add(self._developed_group())
@@ -610,6 +628,32 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self._open_rows.append(row)
         return group
 
+    def _watch_group(self) -> Adw.PreferencesGroup:
+        """Whether files added by hand to the media folders are imported
+        (`folder_watch`)."""
+        group = Adw.PreferencesGroup(
+            title=_('Media Folders'),
+            description=_('Moved files are always followed, and missing '
+                          'ones shown.'))
+        watch = Adw.SwitchRow(
+            title=_('Import Files Added by Hand'),
+            subtitle=_('Photos, videos and sounds copied into a '
+                       "project's folders become its media"))
+        others = Adw.SwitchRow(
+            title=_("Leave Other Projects' Files"),
+            subtitle=_('In a folder shared by every project (a photo '
+                       'library), a media of another project is not '
+                       'taken'))
+        for row, key in ((watch, 'watch_folders'),
+                         (others, 'watch_skip_others')):
+            row.set_active(self.db.get_setting(key, '1') == '1')
+            row.connect('notify::active', lambda r, _p, k=key: (
+                self.db.set_setting(k, '1' if r.get_active() else '0')))
+            group.add(row)
+        watch.bind_property('active', others, 'sensitive',
+                            GObject.BindingFlags.SYNC_CREATE)
+        return group
+
     def _developed_group(self) -> Adw.PreferencesGroup:
         """Where darktable, Lightroom, RapidRaw… export the JPEGs: Carnet
         looks there for the developed version of each RAW."""
@@ -656,8 +700,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
         dialog.select_folder(self.get_root(), None, chosen)
 
     def _show_base(self) -> None:
-        self.base_row.set_subtitle(
-            _('%s/<project title>') % base_directory(self.db))
+        shown = _('%s/<project title>') % base_directory(self.db)
+        self.base_row.set_subtitle(shown)
+        self.base_row.set_tooltip_text(shown)
 
     def _set_base(self, folder: str) -> None:
         self.db.set_setting('default_media_base', folder)

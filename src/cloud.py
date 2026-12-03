@@ -665,26 +665,29 @@ def list_projects(destination: Destination,
 
 def fetch_project(destination: Destination, keys: Keys | None,
                   manifest: Manifest, backup_target: Path,
-                  media_root: Path | None,
+                  media_root: Path | Callable[[str], Path] | None,
                   cancel: threading.Event | None = None,
                   progress: Callable[[int], None] = lambda _n: None,
                   ) -> list[str]:
     """Bring back a project's backup (to `backup_target`) and its media
-    (under `media_root`, if given; existing files are kept). Returns what
+    (under `media_root`, if given, or where that function of their path
+    puts each; existing files are kept). Returns what
     could not be brought back."""
     folder = destination.root.get_child(manifest.project)
     failed = []
+    place = (lambda relative: media_root / relative) \
+        if isinstance(media_root, Path) else media_root
     entries = sorted(manifest.files.items(),
                      key=lambda pair: PRIORITY.get(pair[1].get('kind'), 9))
     for key, entry in entries:
         relative = str(entry.get('path') or '')
         if key == 'project':
             target = backup_target
-        elif media_root is None or not relative.startswith('media/') or \
+        elif place is None or not relative.startswith('media/') or \
                 '..' in relative.split('/'):
             continue
         else:
-            target = media_root / relative[len('media/'):]
+            target = place(relative[len('media/'):])
             if target.exists():
                 continue
         try:

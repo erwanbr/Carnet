@@ -21,13 +21,15 @@ from .budget import DEFAULT_CURRENCY, is_currency
 from .budget_page import currency_row
 from .covers import CoverArt, import_cover
 from .datepicker import DateRow
-from .db import AUDIO, PHOTO, VIDEO, Database, Project
-from .media import (TemplateError, check_template, effective_template,
-                    suggested_media_folder, template_default)
+from .db import AUDIO, MEDIA_KINDS, PHOTO, VIDEO, Database, Project
+from .media import (TemplateError, check_template, default_kind_root,
+                    effective_template, suggested_media_folder,
+                    template_default)
 from .places import world_places
 from .textutils import unique_names
 from .tokenentry import TokenEntryRow
-from .widgets import mark_invalid, template_preview
+from .widgets import (FolderRow, kind_folder_title, mark_invalid,
+                      template_preview)
 
 
 def _split(text: str) -> list[str]:
@@ -78,11 +80,11 @@ class ProjectDialog(Adw.Dialog):
                     self.places_row, self.tags_row):
             group.add(row)
 
-        # Media and budget: the media folder is this computer's own, the
-        # rest belongs to the project (and is synchronised with it).
+        # Media: the folders are this computer's own, the names belong to
+        # the project (and are synchronised with it).
         self._root = db.media_root(project.uuid) if editing else ''
         settings = Adw.PreferencesGroup(
-            title=_('Media and Budget'),
+            title=_('Media'),
             description=_('Fields of the names: {date} {time} {name} {ext} '
                           '{camera} {reportage_day} {project} {counter}'))
         self.root_row = Adw.ActionRow(
@@ -92,11 +94,21 @@ class ProjectDialog(Adw.Dialog):
         self.root_row.connect('activated', lambda _row: self._choose_root())
         settings.add(self.root_row)
         self.template_rows = {}
+        self.folder_rows: dict[str, FolderRow] = {}
         self._previews = []
+        own = db.own_kind_roots(project.uuid) if editing else {
+            kind: default_kind_root(db, kind) for kind in MEDIA_KINDS}
         for kind, title in ((PHOTO, _('Photos Go To')),
                             (VIDEO, _('Videos Go To')),
                             (AUDIO, _('Sounds Go To'))):
+            # A folder of this computer for that kind (a photo library…),
+            # else the media folder above.
             row = Adw.EntryRow(title=title)
+            folder = FolderRow(kind_folder_title(kind), own.get(kind, ''),
+                               _('In the media folder above'),
+                               lambda _path, r=row: r.emit('changed'))
+            settings.add(folder)
+            self.folder_rows[kind] = folder
             row.set_text(effective_template(db, project, kind) if editing
                          else template_default(db, kind))
             row.connect('changed', lambda _row: self._validate())
@@ -105,13 +117,14 @@ class ProjectDialog(Adw.Dialog):
             self._previews.append(template_preview(row, kind, lambda: (
                 self.title_row.get_text(),
                 self.start_row.value.isoformat() if self.start_row.value
-                else None)))
-        self.currency_row = currency_row(_('Budget Currency'))
+                else None), lambda f=folder: f.path or self._root_shown()))
+        budget = Adw.PreferencesGroup(title=_('Budget'))
+        self.currency_row = currency_row(_('Currency'))
         self.currency_row.set_text(
             (project.currency if editing else '')
             or db.get_setting('default_currency') or DEFAULT_CURRENCY)
         self.currency_row.connect('changed', lambda _row: self._validate())
-        settings.add(self.currency_row)
+        budget.add(self.currency_row)
 
         if editing:
             self.title_row.set_text(project.title)
@@ -150,6 +163,7 @@ class ProjectDialog(Adw.Dialog):
         content.append(cover_buttons)
         content.append(group)
         content.append(settings)
+        content.append(budget)
 
         toolbar = Adw.ToolbarView()
         toolbar.add_top_bar(header)
@@ -222,6 +236,8 @@ class ProjectDialog(Adw.Dialog):
         except GLib.Error:
             return
         self._validate()
+        for update in self._previews:
+            update()
 
     def _root_shown(self) -> str:
         """The folder chosen, or the one the Preferences suggest."""
@@ -229,6 +245,16 @@ class ProjectDialog(Adw.Dialog):
             return self._root
         draft = Project(None, self.title_row.get_text().strip())
         return suggested_media_folder(self._db, draft)
+
+    def _save_folders(self, project: Project, root: str) -> None:
+        if not project.uuid:
+            return
+        if root and root != self._db.media_root(project.uuid):
+            self._db.set_media_root(project.uuid, root)
+        own = self._db.own_kind_roots(project.uuid)
+        for kind, row in self.folder_rows.items():
+            if row.path != own.get(kind, ''):
+                self._db.set_kind_root(project.uuid, kind, row.path)
 
     def _templates_ok(self) -> bool:
         ok = True
@@ -244,6 +270,7 @@ class ProjectDialog(Adw.Dialog):
     def _validate(self) -> None:
         shown = self._root_shown()
         self.root_row.set_subtitle(shown or _('Not chosen yet'))
+        self.root_row.set_tooltip_text(shown or None)
         currency_ok = is_currency(self.currency_row.get_text().strip()
                                   .upper())
         mark_invalid(self.currency_row, not currency_ok)
@@ -287,10 +314,11 @@ class ProjectDialog(Adw.Dialog):
             project = Project(id=None, **fields)
         self._saved = True
         root = self._root_shown()
+        # Where the media are, before the window reloads them (a new
+        # project has its uuid once saved).
+        self._save_folders(project, root)
         self._on_save(project)
-        if root and project.uuid and root != self._db.media_root(
-                project.uuid):
-            self._db.set_media_root(project.uuid, root)
+        self._save_folders(project, root)
         if root:
             try:                        # ready for the first import
                 Path(root).mkdir(parents=True, exist_ok=True)

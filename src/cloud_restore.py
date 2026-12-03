@@ -26,6 +26,8 @@ from . import cloud
 from .backup import BackupError, import_backup
 from .cloud import CloudError, Manifest
 from .cloud_service import lookup_passphrase, store_passphrase
+from .media import (Placement, default_kind_roots, restore_roots,
+                    set_restored_roots)
 
 
 class RestoreDialog(Adw.Dialog):
@@ -61,6 +63,10 @@ class RestoreDialog(Adw.Dialog):
         self.projects.add(self.choice)
         self.media_row = Adw.SwitchRow(title=_('Bring the Media Back'),
                                        active=True)
+        if any(default_kind_roots(self.app.db).values()):
+            self.media_row.set_subtitle(_(
+                'The kinds with a folder of their own (Preferences › '
+                'General) go there'))
         self.projects.add(self.media_row)
         self.folder = Path.home() / _('Carnet – restored')
         self.folder_row = Adw.ActionRow(title=_('Into'),
@@ -164,11 +170,18 @@ class RestoreDialog(Adw.Dialog):
         manifest = self.manifests[index]
         destination = self._destination()
         keys = self.keys
-        media_root = None
+        media_root, roots, place = None, {}, None
         if self.media_row.get_active():
             name = (manifest.media_root or manifest.title
                     or manifest.project).replace('/', '_')
             media_root = self.folder / name
+            # Each kind into its folder of the Preferences, if it has one.
+            roots = restore_roots(default_kind_roots(self.app.db),
+                                  media_root)
+            place = Placement(roots, [
+                str(e.get('path') or '')[len('media/'):]
+                for e in manifest.files.values()
+                if str(e.get('path') or '').startswith('media/')])
         stop = threading.Event()
         task = self.app.activity.add(
             _('Bringing back %s') % (manifest.title or manifest.project),
@@ -189,17 +202,18 @@ class RestoreDialog(Adw.Dialog):
             failed, error = [], ''
             try:
                 failed = cloud.fetch_project(destination, keys, manifest,
-                                             backup, media_root, stop, moved)
+                                             backup, place, stop, moved)
             except CloudError as failure:
                 error = str(failure)
             GLib.idle_add(self._fetched, task, manifest, backup, media_root,
-                          failed, error, work_dir)
+                          roots, failed, error, work_dir)
 
         threading.Thread(target=work, daemon=True).start()
         self.close()
 
     def _fetched(self, task, manifest: Manifest, backup: Path,
-                 media_root: Path | None, failed: list[str], error: str,
+                 media_root: Path | None, roots: dict[str, Path],
+                 failed: list[str], error: str,
                  work_dir: Path) -> bool:
         task.finish()
         db = self.app.db
@@ -208,7 +222,8 @@ class RestoreDialog(Adw.Dialog):
                 db.set_hidden(manifest.project, False)
                 import_backup(db, backup)
                 if media_root is not None:
-                    db.set_media_root(manifest.project, str(media_root))
+                    set_restored_roots(db, manifest.project, media_root,
+                                       roots)
         except BackupError as failure:
             error = str(failure)
         finally:

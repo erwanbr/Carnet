@@ -636,6 +636,13 @@ job = importer.ImportJob(found_files[:1], job_root, templates, mp, thumbs, {}, l
 job.start(); loop = GLib.MainLoop(); GLib.timeout_add_seconds(60, loop.quit); loop.run()
 ok(results[0].already_there == 1 and saved[0].rel_path == 'Photos/2026-12-02/DSC_0001.JPG' and not (job_root / 'Photos/2026-12-02/DSC_0001_2.JPG').exists(), 'a file already at its place is recognised, not copied twice')
 
+# an import into a folder per kind (a photo library, a video folder)
+lib_ = Path(tempfile.mkdtemp()) / 'Photothèque'; vid_ = Path(tempfile.mkdtemp()) / 'Projets vidéo'
+results.clear(); saved.clear()
+job = importer.ImportJob(found_files, {'photo': lib_, 'video': vid_, 'audio': vid_}, {'photo': '{date}/{name}{ext}', 'video': '{project}/rush/{name}{ext}', 'audio': '{project}/audio/{name}{ext}'}, mp, thumbs, {}, lambda p: None, saved.append, finished)
+job.start(); loop = GLib.MainLoop(); GLib.timeout_add_seconds(60, loop.quit); loop.run()
+ok(results[0].imported == 3 and (lib_ / '2026-12-02' / 'DSC_0001.JPG').is_file() and any(p.name == 'DSC_0003.MOV' and p.parent.name == 'rush' for p in vid_.rglob('*')), 'import: photos into the library by day, videos into the project folder of the video folder')
+
 # dates come from the files, never from the day of the import
 os.environ['TZ'] = 'Europe/Paris'; time.tzset()
 rec = Path(tempfile.mkdtemp()) / 'H6'
@@ -1434,6 +1441,11 @@ home2.set_media_root(hp_.uuid, str(mirror2 / 'Carnet' / hp_.uuid / 'media'))
 home2.save_media(_Media(None, hp_.id, 'photo', 'P/a.jpg', 'a.jpg', 10, 'k', '', '2026-12-02T10:00:00'))
 st_ = shome.settings(hp_); st_.destination = 'nas'
 ok([i.key for i in shome.items(hp_, st_, None)] == [], 'mirror: the media already in it are not sent onto themselves')
+lib2_ = Path(tempfile.mkdtemp()); (lib2_ / 'P').mkdir(); (lib2_ / 'P' / 'a.jpg').write_bytes(b'y' * 10)
+home2.set_kind_root(hp_.uuid, 'photo', str(lib2_))
+sent_ = [i for i in shome.items(hp_, st_, None) if i.relative == 'media/P/a.jpg']
+ok(len(sent_) == 1 and sent_[0].path == lib2_ / 'P' / 'a.jpg', 'cloud: a photo of the library is sent from there')
+home2.set_kind_root(hp_.uuid, 'photo', '')
 # RAW files, videos and sounds are never modified: their metadata go
 # into an XMP file beside them; only JPEG (and alike) are written inside
 from carnet import xmp as _x
@@ -1495,4 +1507,50 @@ ok(_geo.merge(None, [_geo.Track('other', [(t, 0.0, 0.0) for t, _a, _o in _pts([8
 gpx_ = Path(tempfile.mkdtemp()) / 't.gpx'; _geo.write_gpx(r2.track, gpx_)
 back_ = _geo.read_gpx(gpx_)
 ok(back_.merged and back_.points == r2.track.points and len(back_.waypoints) == 2 and gpx_.read_text().count('<trkseg>') == 2, 'track: written as GPX and read back (segments where it stopped)')
+# a folder per kind of media, and a library shared by every projects
+kdb = Database(Path(tempfile.mkdtemp()) / 'k.db')
+kp = kdb.save_project(Project(None, 'Sahel', '2026-12-01', '2026-12-03'))
+kq = kdb.save_project(Project(None, 'Autre', '2026-12-03', '2026-12-03'))
+kbase = Path(tempfile.mkdtemp()) / 'Sahel'; klib = Path(tempfile.mkdtemp()) / 'Numérique'
+kdb.set_media_root(kp.uuid, str(kbase))
+ok(kdb.kind_roots(kp.uuid) == {'photo': str(kbase), 'video': str(kbase), 'audio': str(kbase)}, 'kinds: in the media folder by default')
+kdb.set_kind_root(kp.uuid, 'photo', str(klib))
+import dataclasses
+kdb.save_project(dataclasses.replace(kdb.get_project(kp.id), photo_template='{date}/{name}{ext}'))
+kp = kdb.get_project(kp.id)
+kph = _Media(None, kp.id, 'photo', '2026-12-02/DSC_1.NEF', 'DSC_1.NEF', 3, 'dsc_1.nef|3', uuid='kph')
+kvi = _Media(None, kp.id, 'video', 'Videos/C1.MP4', 'C1.MP4', 3, 'c1.mp4|3', uuid='kvi')
+ok(kdb.locate(kph, kdb.kind_roots(kp.uuid)) == klib / '2026-12-02/DSC_1.NEF' and kdb.locate(kvi, kdb.kind_roots(kp.uuid)) == kbase / 'Videos/C1.MP4', 'kinds: each found in its own folder')
+ok(_fw.template_folders('{date}/{name}{ext}', 'Sahel', _date(2026, 12, 1), _date(2026, 12, 3)) == ['2026-12-01', '2026-12-02', '2026-12-03'] and _fw.template_folders('{project}/rush/{name}{ext}', 'Sahel', _date(2026, 12, 1), _date(2026, 12, 3)) == ['Sahel/rush'] and _fw.template_folders('{camera}/{name}{ext}', 'S', _date(2026, 12, 1), None) is None and _fw.template_folders('{name}{ext}', 'S', _date(2026, 12, 1), None) is None, 'library: the subfolders a template gives for the days of the reportage')
+for rel, data in (('2026-12-02/DSC_1.NEF', b'abc'), ('2026-12-02/DSC_2.NEF', b'new'), ('2026-11-15/VACANCES.NEF', b'perso'), ('2026-12-03/AUTRE.NEF', b'other'), ('2026-12-03/SAHEL_3.NEF', b'mine')):
+    f_ = klib / rel; f_.parent.mkdir(parents=True, exist_ok=True); f_.write_bytes(data); import os as _os; _os.utime(f_, (time.time() - 3600,) * 2)
+(kbase / 'Videos').mkdir(parents=True); (kbase / 'Videos' / 'C1.MP4').write_bytes(b'vvv'); (kbase / 'Videos' / 'C2.MP4').write_bytes(b'v2'); _os.utime(kbase / 'Videos' / 'C2.MP4', (time.time() - 3600,) * 2)
+kdb.set_media_root(kq.uuid, str(Path(tempfile.mkdtemp()))); kdb.set_kind_root(kq.uuid, 'photo', str(klib))
+kdb.save_media(_Media(None, kq.id, 'photo', '2026-12-03/AUTRE.NEF', 'AUTRE.NEF', 5, 'autre.nef|5', uuid='kother'))
+kpl = _fw.places(kdb, kp, [kph, kvi], {})
+lib_place = [p_ for p_ in kpl if p_.root == klib][0]
+ok(lib_place.scopes is not None and klib / '2026-12-02' in lib_place.scopes and [p_ for p_ in kpl if p_.root == kbase][0].scopes is None, 'library: only the project\'s subfolders; its own folder: all of it')
+kch = _fw.look(kpl, [kph, kvi], {}, foreign=_fw.others_files(kdb, kp))
+got_ = sorted(p.relative_to(kch.roots[p]).as_posix() for p in kch.new)
+ok(got_ == ['2026-12-02/DSC_2.NEF', '2026-12-03/SAHEL_3.NEF', 'Videos/C2.MP4'], f'library: new files of the reportage days adopted; other days and other projects\' files left alone ({got_})')
+# restored media go back into the folder of their kind
+from carnet.media import Placement, restore_roots, set_restored_roots
+rfold = Path(tempfile.mkdtemp()); rlib = Path(tempfile.mkdtemp()); rown = Path(tempfile.mkdtemp())
+rr_ = restore_roots({'photo': str(rlib), 'video': '', 'audio': ''}, rfold / 'P')
+ok(rr_ == {'photo': rlib, 'video': rfold / 'P', 'audio': rfold / 'P'}, 'restore: the folders of the Preferences, else the restore folder')
+ok(restore_roots({'photo': str(rlib)}, rfold, {'photo': str(rown), 'video': '/nowhere/here'})['photo'] == rown and restore_roots({}, rfold, {'video': '/nowhere/here'})['video'] == rfold, 'restore: the project\'s own folders when still there')
+pl_ = Placement(rr_, ['2026-12-02/A.NEF', '2026-12-02/A.xmp', '2026-12-02/B.JPG.xmp', 'Sahel/rush/C.MOV', 'Sahel/rush/C.xmp', 'Sahel/audio/D.WAV'])
+ok(pl_('2026-12-02/A.NEF') == rlib / '2026-12-02/A.NEF' and pl_('2026-12-02/A.xmp') == rlib / '2026-12-02/A.xmp' and pl_('Sahel/rush/C.xmp') == rfold / 'P' / 'Sahel/rush/C.xmp' and pl_('Sahel/audio/D.WAV').parent == rfold / 'P' / 'Sahel/audio' and pl_.kind('2026-12-02/B.JPG.xmp') == 'photo', 'restore: each file, and its XMP, into the folder of its kind')
+set_restored_roots(kdb, kp.uuid, rfold / 'P', rr_)
+ok(kdb.media_root(kp.uuid) == str(rfold / 'P') and kdb.own_kind_roots(kp.uuid) == {'photo': str(rlib)}, 'restore: the kinds remembered where they came back')
+kv_ = vault.VaultContent('puuid', vdir / 'backup.zip', '/media/x', content.files, {'photo': str(rown)})
+vfile2 = vdir / 'v2.carnetvault'
+m2_ = vault.write_vault(vfile2, 'a long passphrase', kv_)
+ok(m2_['kind_roots'] == {'photo': str(rown)}, 'vault: the folders of each kind kept')
+vault.open_vault(vfile2, 'a long passphrase', vdir / 'p2.zip', lambda m: Placement(restore_roots({}, vdir / 'back2', m['kind_roots']), m['files']))
+ok((rown / 'Photos' / 'a.NEF').exists() and (rown / 'Photos' / 'a.xmp').exists() and not (vdir / 'back2' / 'Photos').exists(), 'vault: media back into their kind\'s folder')
+back3_ = Path(tempfile.mkdtemp())
+lst3_ = cl.list_projects(plain_, None)[0]
+pl3_ = Placement({'photo': back3_ / 'm', 'video': back3_ / 'v', 'audio': back3_ / 's'}, [str(e['path'])[6:] for e in lst3_.files.values() if str(e.get('path', '')).startswith('media/')])
+ok(not cl.fetch_project(plain_, None, lst3_, back3_ / 'p.zip', pl3_) and (back3_ / 's' / 'Sons' / 'son.wav').exists() and (back3_ / 'v' / 'film.mov').exists(), 'cloud: media brought back into the folder of their kind')
 print('ALL OK')

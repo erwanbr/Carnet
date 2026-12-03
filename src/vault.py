@@ -48,6 +48,9 @@ N, R, P = 2 ** 15, 8, 1
 MINIMUM_PASSPHRASE = 10
 SUFFIX = '.carnetvault'
 
+# Where a vault's media go: a folder, or a function of their path.
+Target = Path | Callable[[str], Path] | None
+
 
 class VaultError(Exception):
     """Wrong passphrase, damaged or foreign file (the message says)."""
@@ -157,6 +160,7 @@ class VaultContent:
     media_root: str = ''
     # (path on disk, path in the vault under media/)
     files: list[tuple[Path, str]] = field(default_factory=list)
+    kind_roots: dict[str, str] = field(default_factory=dict)  # own ones
 
 
 def _digest(path: Path) -> str:
@@ -180,6 +184,7 @@ def write_vault(target: Path, passphrase: str, content: VaultContent,
     manifest = {
         'format': 'carnet-vault', 'version': 1,
         'project': content.project_uuid, 'media_root': content.media_root,
+        'kind_roots': content.kind_roots,
         'files': {name: _digest(path) for path, name in content.files},
         'backup': _digest(content.backup),
     }
@@ -243,28 +248,29 @@ def check_vault(source: Path, passphrase: str, manifest: dict,
 
 
 def open_vault(source: Path, passphrase: str, backup_target: Path,
-               media_target: Callable[[dict], Path | None],
+               media_target: Callable[[dict], Target],
                progress: Callable[[int], None] = lambda _n: None) -> dict:
     """Decrypt a vault: the project's backup to `backup_target`, its
-    media under the folder `media_target(manifest)` gives (or nowhere if
-    None). Returns the manifest. Existing files are never overwritten.
+    media where `media_target(manifest)` says: under a folder, or where
+    a function of their relative path puts each (nowhere if None).
+    Returns the manifest. Existing files are never overwritten.
     """
     manifest = None
-    media_root = None
+    place = None
     for tar, member in _members(source, passphrase):
         if not member.isfile():
             continue
         handle = tar.extractfile(member)
         if member.name == 'manifest.json':
             manifest = json.loads(handle.read(1024 * 1024))
-            media_root = media_target(manifest)
+            place = placing(media_target(manifest))
         elif member.name == 'project.zip':
             _copy(handle, backup_target)
-        elif member.name.startswith('media/') and media_root is not None:
+        elif member.name.startswith('media/') and place is not None:
             relative = member.name[6:]
             if relative.startswith('/') or '..' in relative.split('/'):
                 continue
-            destination = media_root / relative
+            destination = place(relative)
             if destination.exists():
                 continue
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -273,6 +279,13 @@ def open_vault(source: Path, passphrase: str, backup_target: Path,
     if manifest is None:
         raise VaultError('not a Carnet vault')
     return manifest
+
+
+def placing(target: Target) -> Callable[[str], Path] | None:
+    """Where each file goes, from a folder or a function."""
+    if target is None or callable(target):
+        return target
+    return lambda relative: Path(target) / relative
 
 
 def _copy(handle, destination: Path) -> None:
