@@ -43,6 +43,13 @@ CARNET_CALENDAR = 'Carnet'
 CARNET_COLOR = '#c64600'
 
 
+def _line() -> Adw.PreferencesGroup:
+    """A line between groups of a page that have little in common."""
+    group = Adw.PreferencesGroup()
+    group.add(Gtk.Separator(margin_top=6, margin_bottom=6))
+    return group
+
+
 class PreferencesDialog(Adw.PreferencesDialog):
     """General (data folder) and Synchronisation pages."""
 
@@ -206,27 +213,35 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self.db.set_setting('sidecar_style', styles[r.get_selected()])))
         files.add(style_row)
         page.add(files)
-        page.add(self._captions_group())
         page.add(self._places_group())
+        page.add(_line())
+        page.add(self._captions_group())
+        page.add(_line())
         page.add(self._credentials_group())
         return page
 
     def _places_group(self) -> Adw.PreferencesGroup:
         """The town and country of the located media, from GeoNames."""
         group = Adw.PreferencesGroup(
-            title=_('Places and maps'),
+            title=_('Places'),
             description=_('The town and country of each located photo, '
                           'video or sound, found on this computer in '
-                          'GeoNames’ list of places (downloaded once): an '
-                          'empty Place is filled, and written into the '
-                          'files. The map data draws the maps of the '
-                          'PDFs. Positions never leave the computer.'))
+                          'GeoNames’ list of places (downloaded in AI '
+                          'models): an empty Place is filled, and written '
+                          'into the files. Positions never leave the '
+                          'computer.'))
         switch = Adw.SwitchRow(title=_('Name the places from the GPS'))
         switch.set_active(self.db.get_setting('places_from_gps', '1')
                           == '1')
         switch.connect('notify::active', lambda r, _p: self.db.set_setting(
             'places_from_gps', '1' if r.get_active() else '0'))
         group.add(switch)
+        return group
+
+    def _places_data_group(self) -> Adw.PreferencesGroup:
+        """GeoNames and Natural Earth, kept with the models."""
+        group = Adw.PreferencesGroup(
+            title=_('Places and maps'))
         group.add(self._download_row(
             'GeoNames', geonames.SIZE,
             lambda folder: geonames.path_of(folder)
@@ -552,6 +567,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(self._transcription_group())
         page.add(self._translation_group())
         page.add(self._speakers_group())
+        page.add(self._places_data_group())
         return page
 
     def _models_group(self) -> Adw.PreferencesGroup:
@@ -591,10 +607,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         """whisper.cpp's model and the usual language of interviews."""
         service = self.app.transcriber
         group = Adw.PreferencesGroup(
-            title=_('Transcription'),
-            description=_('Interviews are transcribed on this computer by '
-                          'whisper.cpp; nothing is sent anywhere. The model '
-                          'is downloaded once, from Hugging Face.'))
+            title=_('Transcription'))
         found = transcription.program()
         group.add(Adw.ActionRow(
             title='whisper.cpp', css_classes=['property'],
@@ -637,11 +650,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         """llama.cpp's model and the language transcripts go into."""
         service = self.app.transcriber
         group = Adw.PreferencesGroup(
-            title=_('Translation of transcripts'),
-            description=_('A transcript in another language can be read '
-                          'translated, beside the original. llama.cpp '
-                          'translates it on this computer; its model is '
-                          'downloaded once, from Hugging Face.'))
+            title=_('Translation'))
         found = translation.program()
         group.add(Adw.ActionRow(
             title='llama.cpp', css_classes=['property'],
@@ -758,12 +767,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         """sherpa-onnx and its models, downloaded into the models'
         folder: who speaks when, in an interview."""
         group = Adw.PreferencesGroup(
-            title=_('Speakers'),
-            description=_('Who speaks each sentence of an interview, '
-                          'recognised on this computer by sherpa-onnx '
-                          '(k2-fsa, on GitHub) and its two models, '
-                          'downloaded once into the folder of the '
-                          'models.'))
+            title=_('Speakers'))
         self.speakers_row = Adw.ActionRow(title='sherpa-onnx',
                                           subtitle_lines=3)
         self.speakers_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,

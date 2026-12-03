@@ -116,6 +116,23 @@ row.project-row .compact button.tag-button {
   color: @accent_color;
 }
 
+/* Tasks not done in time: a red edge and how late they are. */
+.overdue-list {
+  box-shadow: inset 0 0 0 1px alpha(var(--destructive-color), 0.6);
+}
+row.overdue {
+  background-color: alpha(var(--destructive-bg-color), 0.10);
+  box-shadow: inset 4px 0 var(--destructive-color);
+}
+.overdue-pill {
+  color: var(--destructive-fg-color);
+  background-color: var(--destructive-bg-color);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-weight: bold;
+  font-size: 0.9em;
+}
+
 row.task-done .title {
   text-decoration: line-through;
   opacity: 0.55;

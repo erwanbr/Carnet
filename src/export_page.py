@@ -857,14 +857,14 @@ class PitchDialog(Adw.Dialog):
 
     def _map_row(self) -> Adw.SwitchRow:
         """A map of where the photos were taken, before them: drawn
-        from data downloaded once (Preferences › Metadata), kept in the
-        folder of the AI models."""
+        from data downloaded once into the folder of the AI models
+        (Preferences › AI models)."""
         here = locator_map.available(self.card.app.transcriber.models_folder)
         row = self._switch(
             'map', _('Map'),
             _('Where the photos were taken, numbered, before them')
             if here else _('Download the map data first, in Preferences '
-                           '› Metadata › Places and maps'))
+                           '› AI models'))
         row.set_sensitive(here)
         if not here:
             row.set_active(False)

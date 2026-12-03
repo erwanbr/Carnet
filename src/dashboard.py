@@ -419,11 +419,28 @@ class DashboardPage(Gtk.ScrolledWindow):
     def _build_todo(self, iso: str) -> None:
         clear_box(self.todo)
         tasks = [i for i in self._items if i.kind == TASK and i.day != iso]
-        open_tasks = [t for t in tasks if not t.done]
+        today = date.today().isoformat()
+        late = [t for t in tasks if not t.done and t.day and t.day < today]
+        open_tasks = [t for t in tasks if not t.done and t not in late]
         done = [t for t in tasks if t.done]
         if not tasks:
             return
-        self.todo.append(heading(_('To do')))
+        if late:
+            # Not done in time: first, in red, before what is to come.
+            title = Gtk.Box(spacing=6)
+            title.append(Gtk.Image(icon_name='dialog-warning-symbolic',
+                                   css_classes=['error']))
+            title.append(Gtk.Label(
+                label=ngettext('%d task overdue', '%d tasks overdue',
+                               len(late)) % len(late),
+                xalign=0, css_classes=['heading', 'error']))
+            self.todo.append(title)
+            self.todo.append(self._item_list(late, show_day=True,
+                                             css_classes=['boxed-list',
+                                                          'overdue-list']))
+        if open_tasks or not late:
+            self.todo.append(heading(_('To do'),
+                                     margin_top=12 if late else 0))
         if open_tasks:
             self.todo.append(self._item_list(open_tasks, show_day=True))
         if done:
@@ -443,8 +460,8 @@ class DashboardPage(Gtk.ScrolledWindow):
 
     def _item_list(self, items: list[AgendaItem], show_day: bool,
                    **props) -> Gtk.ListBox:
-        box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
-                          css_classes=['boxed-list'], **props)
+        props.setdefault('css_classes', ['boxed-list'])
+        box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, **props)
         for item in items:
             box.append(self._item_row(item, show_day))
         return box
@@ -472,8 +489,13 @@ class DashboardPage(Gtk.ScrolledWindow):
                 css_classes=['dim-label', 'numeric'])
             if (item.kind == TASK and not item.done
                     and when < date.today()):
-                label.set_css_classes(['error', 'numeric'])
-                label.set_tooltip_text(_('Overdue'))
+                days = (date.today() - when).days
+                label = Gtk.Label(
+                    label=ngettext('%d day late', '%d days late', days)
+                    % days, valign=Gtk.Align.CENTER,
+                    tooltip_text=format_date(when),
+                    css_classes=['overdue-pill', 'numeric'])
+                row.add_css_class('overdue')
             row.add_suffix(label)
         row.add_suffix(Gtk.Image(icon_name='go-next-symbolic',
                                  css_classes=['dim-label']))
