@@ -1,4 +1,4 @@
-import contextlib, io, json, sqlite3, sys, tempfile, time, zipfile
+import contextlib, io, json, sqlite3, struct, sys, tempfile, time, zipfile
 from datetime import date
 from pathlib import Path
 
@@ -1071,15 +1071,16 @@ except vault.VaultError:
     ok(not vfile.exists(), 'too short a passphrase is refused')
 manifest = vault.write_vault(vfile, 'a long passphrase', content)
 raw = vfile.read_bytes()
-ok(raw.startswith(vault.MAGIC) and b'backup of the project' not in raw and b'Photos' not in raw and b'puuid' not in raw, 'nothing readable in the vault')
+ok(raw.startswith(vault.MAGIC2) and b'backup of the project' not in raw and b'Photos' not in raw and b'puuid' not in raw, 'nothing readable in the vault')
 ok(not list(vdir.glob('.*.part')), 'no part file left')
-for label, data in (('tampered', raw[:100_000] + bytes([raw[100_000] ^ 1]) + raw[100_001:]), ('cut short', raw[:len(raw) // 2]), ('extended', raw + b'x'), ('foreign', b'hello' * 20)):
+at_, len_ = vault.compartment(vfile, 'a long passphrase'); mid_ = at_ + len_ // 2
+for label, data in (('tampered', raw[:mid_] + bytes([raw[mid_] ^ 1]) + raw[mid_ + 1:]), ('cut short', raw[:at_ + len_ // 2]), ('header', raw[:9] + bytes([raw[9] ^ 1]) + raw[10:]), ('foreign', b'hello' * 20)):
     bad = vdir / f'{label}.carnetvault'; bad.write_bytes(data)
     try:
         vault.check_vault(bad, 'a long passphrase', manifest); ok(False, label)
     except vault.VaultError:
         pass
-ok(True, 'tampered, cut short, extended or foreign vaults are refused')
+ok(True, 'tampered, cut short, damaged headers or foreign vaults are refused')
 try:
     vault.check_vault(vfile, 'another passphrase', manifest); ok(False, 'wrong passphrase')
 except vault.VaultError:
@@ -1730,4 +1731,30 @@ ok(gdb_.get_setting('guard_alerted:laptop') == '', 'check-in: back on time, the 
 _ck.stop(ckd_, None, 'laptop', 'Portable')
 ok(_ck.guard(gdb_, ckd_, None, 'home', fake_, late_ + _td(days=5)) == [] and len(sent_) == 1, 'check-in: back home, no alert')
 ok(_ck.new_topic().startswith('https://ntfy.sh/carnet-') and len(_ck.new_topic()) > 40, 'check-in: a secret ntfy topic')
+# border vaults: a decoy for a passphrase given under pressure
+dv_ = Path(tempfile.mkdtemp())
+(dv_ / 'real.zip').write_bytes(b'PK the real reportage'); (dv_ / 'decoy.zip').write_bytes(b'PK holidays at the sea')
+real_c = vault.VaultContent('real-uuid', dv_ / 'real.zip'); decoy_c = vault.VaultContent('decoy-uuid', dv_ / 'decoy.zip')
+try:
+    vault.write_vault(dv_ / 'same.carnetvault', 'a long passphrase', real_c, decoy=('a long passphrase', decoy_c)); ok(False, 'same passphrase')
+except vault.VaultError:
+    ok(not (dv_ / 'same.carnetvault').exists(), 'decoy: its passphrase must differ from the real one')
+vault.write_vault(dv_ / 'v.carnetvault', 'the real passphrase', real_c, decoy=('the decoy passphrase', decoy_c))
+m1_ = vault.open_vault(dv_ / 'v.carnetvault', 'the real passphrase', dv_ / 'out1.zip', lambda m: None)
+m2_ = vault.open_vault(dv_ / 'v.carnetvault', 'the decoy passphrase', dv_ / 'out2.zip', lambda m: None)
+ok(m1_['project'] == 'real-uuid' and (dv_ / 'out1.zip').read_bytes() == b'PK the real reportage' and m2_['project'] == 'decoy-uuid' and (dv_ / 'out2.zip').read_bytes() == b'PK holidays at the sea', 'decoy: each passphrase opens its own compartment')
+vault.write_vault(dv_ / 'plain.carnetvault', 'the real passphrase', real_c)
+heads_ = [(dv_ / n).read_bytes()[:vault.HEADER2] for n in ('v.carnetvault', 'plain.carnetvault')]
+ok(all(h.startswith(vault.MAGIC2) and len(h) == vault.HEADER2 for h in heads_) and (dv_ / 'plain.carnetvault').stat().st_size > vault.CHUNK, 'decoy: a vault without one has two compartments too (random data)')
+try:
+    vault.open_vault(dv_ / 'v.carnetvault', 'neither of them', dv_ / 'out3.zip', lambda m: None); ok(False, 'wrong')
+except vault.VaultError:
+    ok(not (dv_ / 'out3.zip').exists(), 'decoy: another passphrase opens nothing')
+# a vault of an earlier version still opens
+old_ = dv_ / 'old.carnetvault'; salt_, pre_ = os.urandom(16), os.urandom(8)
+with open(old_, 'wb') as raw_:
+    raw_.write(vault.MAGIC + salt_ + struct.pack('<III', vault.N, vault.R, vault.P) + pre_)
+    w_ = vault._Writer(raw_, vault._key('the old passphrase', salt_, vault.N, vault.R, vault.P), pre_)
+    vault._write_tar(w_, real_c, vault._manifest(real_c), lambda _n: None)
+ok(vault.open_vault(old_, 'the old passphrase', dv_ / 'out4.zip', lambda m: None)['project'] == 'real-uuid', 'vaults of the first version still open')
 print('ALL OK')

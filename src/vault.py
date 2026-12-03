@@ -26,6 +26,7 @@ import hashlib
 import io
 import json
 import os
+import secrets
 import struct
 import tarfile
 import tempfile
@@ -62,18 +63,16 @@ def _key(passphrase: str, salt: bytes, n: int, r: int, p: int) -> bytes:
 
 
 class _Writer(io.RawIOBase):
-    """A file object that encrypts what is written to it."""
+    """A file object that encrypts what is written to it (one stream:
+    its chunks, under `key`)."""
 
-    def __init__(self, target, passphrase: str):
+    def __init__(self, target, key: bytes, prefix: bytes):
         super().__init__()
         self._target = target
-        salt = os.urandom(16)
-        self._prefix = os.urandom(8)
-        self._aes = _aes(_key(passphrase, salt, N, R, P))
+        self._prefix = prefix
+        self._aes = _aes(key)
         self._buffer = bytearray()
         self._number = 0
-        target.write(MAGIC + salt + struct.pack('<III', N, R, P)
-                     + self._prefix)
 
     def writable(self) -> bool:
         return True
@@ -98,20 +97,16 @@ class _Writer(io.RawIOBase):
 
 
 class _Reader(io.RawIOBase):
-    """A file object that decrypts a vault as it is read."""
+    """A file object that decrypts a stream as it is read; `length` (the
+    bytes of the stream) or, without it, the end of the file ends it."""
 
-    def __init__(self, source, passphrase: str):
+    def __init__(self, source, key: bytes, prefix: bytes,
+                 length: int | None = None):
         super().__init__()
         self._source = source
-        head = source.read(len(MAGIC) + 16 + 12 + 8)
-        if len(head) < len(MAGIC) + 36 or not head.startswith(MAGIC):
-            raise VaultError('not a Carnet vault')
-        salt = head[8:24]
-        n, r, p = struct.unpack('<III', head[24:36])
-        if n > 2 ** 20 or r > 32 or p > 16:
-            raise VaultError('not a Carnet vault')
-        self._prefix = head[36:44]
-        self._aes = _aes(_key(passphrase, salt, n, r, p))
+        self._prefix = prefix
+        self._aes = _aes(key)
+        self._left = length
         self._buffer = b''
         self._number = 0
         self._ended = False
@@ -119,12 +114,20 @@ class _Reader(io.RawIOBase):
     def readable(self) -> bool:
         return True
 
+    def _read(self, size: int) -> bytes:
+        if self._left is not None:
+            size = min(size, self._left)
+        data = self._source.read(size)
+        if self._left is not None:
+            self._left -= len(data)
+        return data
+
     def _next(self) -> None:
-        size = self._source.read(4)
+        size = self._read(4)
         if len(size) < 4:
             raise VaultError('the vault is cut short')
         (length,) = struct.unpack('<I', size)
-        sealed = self._source.read(length)
+        sealed = self._read(length)
         if len(sealed) < length or length > CHUNK + 16:
             raise VaultError('the vault is damaged')
         nonce = self._prefix + struct.pack('<I', self._number)
@@ -136,7 +139,8 @@ class _Reader(io.RawIOBase):
                 continue
             self._number += 1
             self._ended = last
-            if last and self._source.read(1):
+            if last and (self._left if self._left is not None
+                         else len(self._source.read(1))):
                 raise VaultError('the vault is damaged')
             return
         raise VaultError('wrong passphrase, or a damaged vault'
@@ -149,6 +153,62 @@ class _Reader(io.RawIOBase):
         target[:size] = self._buffer[:size]
         self._buffer = self._buffer[size:]
         return size
+
+
+# -- the two compartments (version 2) ---------------------------------------
+#
+# MAGIC2, scrypt's N, R, P, then two slots: salt (16), nonce (12), and
+# sealed by the key of a passphrase: the stream's key (32), nonce prefix
+# (8), offset and length (8 + 8). Then the two streams, in an order drawn
+# at random. Without a decoy the second stream holds random data, sealed
+# the same way: no one can tell a vault with a decoy from one without.
+
+MAGIC2 = b'CARNETV2'
+SLOT = 16 + 12 + 56 + 16
+HEADER2 = len(MAGIC2) + 12 + 2 * SLOT
+
+
+def _slot(passphrase: str, key: bytes, prefix: bytes, offset: int,
+          length: int) -> bytes:
+    salt, nonce = os.urandom(16), os.urandom(12)
+    sealed = _aes(_key(passphrase, salt, N, R, P)).encrypt(
+        nonce, key + prefix + struct.pack('<QQ', offset, length), MAGIC2)
+    return salt + nonce + sealed
+
+
+def _stream(raw, passphrase: str):
+    """A reader of the stream `passphrase` opens (version 1 or 2)."""
+    magic = raw.read(len(MAGIC))
+    if magic == MAGIC:                  # one stream, the key from it
+        head = raw.read(16 + 12 + 8)
+        if len(head) < 36:
+            raise VaultError('not a Carnet vault')
+        n, r, p = struct.unpack('<III', head[16:28])
+        if n > 2 ** 20 or r > 32 or p > 16:
+            raise VaultError('not a Carnet vault')
+        return _Reader(raw, _key(passphrase, head[:16], n, r, p),
+                       head[28:36])
+    if magic != MAGIC2:
+        raise VaultError('not a Carnet vault')
+    head = raw.read(12 + 2 * SLOT)
+    if len(head) < 12 + 2 * SLOT:
+        raise VaultError('not a Carnet vault')
+    n, r, p = struct.unpack('<III', head[:12])
+    if n > 2 ** 20 or n < 2 or n & (n - 1) or not 0 < r <= 32 or \
+            not 0 < p <= 16:
+        raise VaultError('not a Carnet vault')
+    for index in range(2):
+        slot = head[12 + index * SLOT:12 + (index + 1) * SLOT]
+        try:
+            opened = _aes(_key(passphrase, slot[:16], n, r, p)).decrypt(
+                slot[16:28], slot[28:], MAGIC2)
+        except InvalidTag:
+            continue
+        key, prefix = opened[:32], opened[32:40]
+        offset, length = struct.unpack('<QQ', opened[40:56])
+        raw.seek(offset)
+        return _Reader(raw, key, prefix, length)
+    raise VaultError('wrong passphrase, or a damaged vault')
 
 
 @dataclass
@@ -171,40 +231,92 @@ def _digest(path: Path) -> str:
     return digest.hexdigest()
 
 
-def write_vault(target: Path, passphrase: str, content: VaultContent,
-                progress: Callable[[int], None] = lambda _n: None) -> dict:
-    """Write and check a vault; returns its manifest.
-
-    The vault is written as a hidden part file, then read back and
-    decrypted entirely, every file compared with its original, before it
-    takes its name. Raises VaultError or OSError.
-    """
-    if len(passphrase) < MINIMUM_PASSPHRASE:
-        raise VaultError('the passphrase is too short')
-    manifest = {
-        'format': 'carnet-vault', 'version': 1,
+def _manifest(content: VaultContent) -> dict:
+    return {
+        'format': 'carnet-vault', 'version': 2,
         'project': content.project_uuid, 'media_root': content.media_root,
         'kind_roots': content.kind_roots,
         'files': {name: _digest(path) for path, name in content.files},
         'backup': _digest(content.backup),
     }
+
+
+def _write_tar(writer: _Writer, content: VaultContent, manifest: dict,
+               progress: Callable[[int], None]) -> None:
+    with tarfile.open(fileobj=writer, mode='w|') as tar:
+        data = json.dumps(manifest).encode()
+        info = tarfile.TarInfo('manifest.json')
+        info.size = len(data)
+        tar.add(content.backup, 'project.zip')
+        tar.addfile(info, io.BytesIO(data))
+        for path, name in content.files:
+            tar.add(path, f'media/{name}')
+            progress(path.stat().st_size)
+    writer.finish()
+
+
+def _write_noise(writer: _Writer) -> None:
+    """A compartment of random data (no decoy), of a plausible size."""
+    left = (1 + secrets.randbelow(8)) * CHUNK + secrets.randbelow(CHUNK)
+    while left > 0:
+        size = min(left, CHUNK)
+        writer.write(os.urandom(size))
+        left -= size
+    writer.finish()
+
+
+def write_vault(target: Path, passphrase: str, content: VaultContent,
+                progress: Callable[[int], None] = lambda _n: None,
+                decoy: tuple[str, VaultContent] | None = None) -> dict:
+    """Write and check a vault; returns its manifest.
+
+    `decoy`: another passphrase and what it opens instead (a harmless
+    project), to give under pressure. The vault is written as a hidden
+    part file, then read back and decrypted entirely, every file
+    compared with its original, before it takes its name. Raises
+    VaultError or OSError.
+    """
+    if len(passphrase) < MINIMUM_PASSPHRASE:
+        raise VaultError('the passphrase is too short')
+    if decoy is not None and (len(decoy[0]) < MINIMUM_PASSPHRASE
+                              or decoy[0] == passphrase):
+        raise VaultError('the decoy passphrase is too short, or the same')
+    manifest = _manifest(content)
+    parts = [(passphrase, content, manifest)]
+    if decoy is not None:
+        parts.append((decoy[0], decoy[1], _manifest(decoy[1])))
+    else:
+        parts.append((secrets.token_urlsafe(24), None, None))   # noise
+    order = [0, 1]
+    if secrets.randbelow(2):
+        order.reverse()
     partial = target.with_name(f'.{target.name}.part')
     try:
         with open(partial, 'wb') as raw:
-            writer = _Writer(raw, passphrase)
-            with tarfile.open(fileobj=writer, mode='w|') as tar:
-                data = json.dumps(manifest).encode()
-                info = tarfile.TarInfo('manifest.json')
-                info.size = len(data)
-                tar.add(content.backup, 'project.zip')
-                tar.addfile(info, io.BytesIO(data))
-                for path, name in content.files:
-                    tar.add(path, f'media/{name}')
-                    progress(path.stat().st_size)
-            writer.finish()
+            raw.write(bytes(HEADER2))           # the slots, written last
+            slots = [b'', b'']
+            for index in order:
+                words, what, its_manifest = parts[index]
+                key, prefix = os.urandom(32), os.urandom(8)
+                offset = raw.tell()
+                writer = _Writer(raw, key, prefix)
+                if what is None:
+                    _write_noise(writer)
+                else:
+                    _write_tar(writer, what, its_manifest,
+                               progress if index == 0 else lambda _n: None)
+                slots[index] = _slot(words, key, prefix, offset,
+                                     raw.tell() - offset)
+            if secrets.randbelow(2):
+                slots.reverse()
+            raw.seek(0)
+            raw.write(MAGIC2 + struct.pack('<III', N, R, P) + slots[0]
+                      + slots[1])
             raw.flush()
             os.fsync(raw.fileno())
         check_vault(partial, passphrase, manifest, progress)
+        if decoy is not None:
+            check_vault(partial, decoy[0], parts[1][2])
         os.replace(partial, target)
     except BaseException:
         partial.unlink(missing_ok=True)
@@ -212,9 +324,20 @@ def write_vault(target: Path, passphrase: str, content: VaultContent,
     return manifest
 
 
+def compartment(source: Path, passphrase: str) -> tuple[int, int]:
+    """Where the stream a passphrase opens is in the file (offset,
+    length); the whole file after its header for a version 1 vault."""
+    with open(source, 'rb') as raw:
+        reader = _stream(raw, passphrase)
+        offset = raw.tell()
+        length = reader._left if reader._left is not None \
+            else source.stat().st_size - offset
+    return offset, length
+
+
 def _members(source: Path, passphrase: str):
     with open(source, 'rb') as raw:
-        reader = io.BufferedReader(_Reader(raw, passphrase), CHUNK)
+        reader = io.BufferedReader(_stream(raw, passphrase), CHUNK)
         try:
             with tarfile.open(fileobj=reader, mode='r|') as tar:
                 for member in tar:

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-03 16:15+0100\n"
+"POT-Creation-Date: 2026-12-03 16:22+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -71,7 +71,7 @@ msgid "It goes on when its window is closed."
 msgstr ""
 
 #: src/activity.py:126 src/cloud_page.py:171 src/import_dialog.py:435
-#: src/preferences.py:447 src/transcript_window.py:205
+#: src/preferences.py:449 src/transcript_window.py:205
 msgid "Stop"
 msgstr ""
 
@@ -173,8 +173,8 @@ msgid "Add the FTP server your agency or newsroom gave you with +"
 msgstr ""
 
 #: src/agency_prefs.py:208 src/cloud_prefs.py:453 src/cloud_prefs.py:597
-#: src/lock_window.py:123 src/media_page.py:1058 src/preferences.py:247
-#: src/preferences.py:450 src/project_dialog.py:59
+#: src/lock_window.py:123 src/media_page.py:1058 src/preferences.py:249
+#: src/preferences.py:452 src/project_dialog.py:59
 msgid "Remove"
 msgstr ""
 
@@ -182,7 +182,7 @@ msgstr ""
 msgid "Send to an agency"
 msgstr ""
 
-#: src/agency_send.py:46 src/preferences.py:242
+#: src/agency_send.py:46 src/preferences.py:244
 msgid "None yet"
 msgstr ""
 
@@ -266,9 +266,9 @@ msgstr ""
 msgid "Border mode"
 msgstr ""
 
-#: src/border.py:86 src/border.py:277 src/budget_page.py:644
+#: src/border.py:86 src/border.py:336 src/budget_page.py:644
 #: src/import_dialog.py:85 src/lock_window.py:121 src/manager_window.py:536
-#: src/preferences.py:272 src/project_dialog.py:107 src/widgets.py:136
+#: src/preferences.py:274 src/project_dialog.py:107 src/widgets.py:136
 #: src/widgets.py:152 src/widgets.py:190
 msgid "Cancel"
 msgstr ""
@@ -285,7 +285,7 @@ msgid ""
 "“Open a border vault…” in the project list brings it back."
 msgstr ""
 
-#: src/border.py:101 src/border.py:105 src/border.py:284 src/cloud_prefs.py:120
+#: src/border.py:101 src/border.py:105 src/border.py:343 src/cloud_prefs.py:120
 #: src/cloud_prefs.py:168 src/cloud_prefs.py:171 src/cloud_restore.py:53
 msgid "Passphrase"
 msgstr ""
@@ -320,70 +320,112 @@ msgstr[1] ""
 msgid "None of them is on this computer"
 msgstr ""
 
-#: src/border.py:124 src/border.py:161
+#: src/border.py:124 src/border.py:209
 msgid "Vault saved in"
 msgstr ""
 
-#: src/border.py:132
+#: src/border.py:134
+msgid "Decoy"
+msgstr ""
+
+#: src/border.py:135
+msgid ""
+"If someone forces you to open the vault, give this other passphrase: it "
+"opens a harmless project instead (without its media). Every vault looks the "
+"same, with or without a decoy."
+msgstr ""
+
+#: src/border.py:140
+msgid "Project it opens"
+msgstr ""
+
+#: src/border.py:141 src/budget_page.py:567 src/cloud_page.py:90
+#: src/cloud_page.py:187 src/cloud_restore.py:49 src/documents_ui.py:132
+#: src/export_page.py:165
+msgid "None"
+msgstr ""
+
+#: src/border.py:143
+msgid "Decoy passphrase"
+msgstr ""
+
+#: src/border.py:145
+msgid "Decoy passphrase again"
+msgstr ""
+
+#: src/border.py:158
 msgid ""
 "The other computers keep this project; synchronisation leaves it alone on "
 "this one until it is brought back."
 msgstr ""
 
-#: src/border.py:134
+#: src/border.py:160
 msgid ""
 "Erased files can sometimes be recovered from a disk: full disk encryption "
 "protects them too."
 msgstr ""
 
-#: src/border.py:139
+#: src/border.py:165
 msgid ""
 "This computer keeps a copy of what the other computers synchronise, this "
 "project included: Carnet empties it and pauses automatic synchronisation. "
 "Switch it on again once past the border (Preferences › Cloud)."
 msgstr ""
 
-#: src/border.py:143
+#: src/border.py:169
 msgid "Good to know"
 msgstr ""
 
-#: src/border.py:187
+#: src/border.py:196
+#, python-format
+msgid "The decoy passphrase needs at least %d characters."
+msgstr ""
+
+#: src/border.py:199
+msgid "The two decoy passphrases differ."
+msgstr ""
+
+#: src/border.py:201
+msgid "The decoy passphrase must differ from the real one."
+msgstr ""
+
+#: src/border.py:239
 msgid "Putting the project away"
 msgstr ""
 
-#: src/border.py:214
+#: src/border.py:273
 #, python-format
 msgid "The vault could not be made; nothing was removed: %s"
 msgstr ""
 
-#: src/border.py:220
+#: src/border.py:279
 #, python-format
 msgid "Project put away in %s. Keep the file and its passphrase safe."
 msgstr ""
 
-#: src/border.py:223
+#: src/border.py:282
 msgid "Automatic synchronisation is paused until you switch it on again"
 msgstr ""
 
-#: src/border.py:271 src/border.py:370
+#: src/border.py:330 src/border.py:435
 msgid "Open a border vault"
 msgstr ""
 
-#: src/border.py:279 src/budget_page.py:481 src/export_page.py:609
+#: src/border.py:338 src/budget_page.py:481 src/export_page.py:609
 #: src/files_page.py:255 src/files_page.py:269 src/media_page.py:1180
 msgid "Open"
 msgstr ""
 
-#: src/border.py:304
+#: src/border.py:363
 msgid "Bringing the project back"
 msgstr ""
 
-#: src/border.py:363
+#: src/border.py:428
 #, python-format
 msgid "The vault could not be opened: %s"
 msgstr ""
 
-#: src/border.py:368
+#: src/border.py:433
 msgid "Border vaults"
 msgstr ""
 
@@ -685,11 +727,6 @@ msgstr ""
 
 #: src/budget_page.py:566 src/budget_page.py:569
 msgid "(file deleted)"
-msgstr ""
-
-#: src/budget_page.py:567 src/cloud_page.py:90 src/cloud_page.py:187
-#: src/cloud_restore.py:49 src/documents_ui.py:132 src/export_page.py:165
-msgid "None"
 msgstr ""
 
 #: src/budget_page.py:590
@@ -1010,7 +1047,7 @@ msgid ""
 "%(conflicts)d, waiting files: %(waiting)d"
 msgstr ""
 
-#: src/cli.py:211 src/preferences.py:890
+#: src/cli.py:211 src/preferences.py:892
 msgid "Carnet no longer asks for a password"
 msgstr ""
 
@@ -1198,8 +1235,8 @@ msgstr ""
 msgid "Sending: %(done)s of %(total)s"
 msgstr ""
 
-#: src/cloud_page.py:245 src/cloud_prefs.py:494 src/preferences.py:531
-#: src/preferences.py:825
+#: src/cloud_page.py:245 src/cloud_prefs.py:494 src/preferences.py:533
+#: src/preferences.py:827
 msgid "Never"
 msgstr ""
 
@@ -1983,7 +2020,7 @@ msgstr ""
 msgid "Use the folder of every project"
 msgstr ""
 
-#: src/export_page.py:234 src/preferences.py:743
+#: src/export_page.py:234 src/preferences.py:745
 msgid "Choose the folder"
 msgstr ""
 
@@ -1999,7 +2036,7 @@ msgstr ""
 msgid "Folder of developed photos"
 msgstr ""
 
-#: src/export_page.py:286 src/preferences.py:752
+#: src/export_page.py:286 src/preferences.py:754
 msgid "None chosen"
 msgstr ""
 
@@ -2129,7 +2166,7 @@ msgstr ""
 msgid "Offer to an editor"
 msgstr ""
 
-#: src/export_page.py:583 src/export_page.py:708 src/preferences.py:211
+#: src/export_page.py:583 src/export_page.py:708 src/preferences.py:213
 msgid "Captions"
 msgstr ""
 
@@ -2731,7 +2768,7 @@ msgstr[1] ""
 msgid "Carnet is locked"
 msgstr ""
 
-#: src/lock_window.py:43 src/preferences.py:815
+#: src/lock_window.py:43 src/preferences.py:817
 msgid "Password"
 msgstr ""
 
@@ -2977,7 +3014,7 @@ msgstr ""
 msgid "The whole map"
 msgstr ""
 
-#: src/map_page.py:151 src/preferences.py:855
+#: src/map_page.py:151 src/preferences.py:857
 msgid "Map"
 msgstr ""
 
@@ -3930,82 +3967,82 @@ msgstr ""
 msgid "In the project's folder"
 msgstr ""
 
-#: src/preferences.py:134 src/project_dialog.py:84 src/search_dialog.py:29
+#: src/preferences.py:136 src/project_dialog.py:84 src/search_dialog.py:29
 #: src/window.py:66
 msgid "Budget"
 msgstr ""
 
-#: src/preferences.py:135
+#: src/preferences.py:137
 msgid "Currency of new projects"
 msgstr ""
 
-#: src/preferences.py:149
+#: src/preferences.py:151
 msgid "Metadata"
 msgstr ""
 
-#: src/preferences.py:151 src/preferences.py:152
+#: src/preferences.py:153 src/preferences.py:154
 msgid "Author"
 msgstr ""
 
-#: src/preferences.py:158
+#: src/preferences.py:160
 msgid "Copyright notice"
 msgstr ""
 
-#: src/preferences.py:165
+#: src/preferences.py:167
 msgid "Agency or collective (credit line: author / agency)"
 msgstr ""
 
-#: src/preferences.py:173
+#: src/preferences.py:175
 msgid "IPTC/XMP"
 msgstr ""
 
-#: src/preferences.py:174
+#: src/preferences.py:176
 msgid ""
 "RAW files, videos and sounds are never modified: their metadata go into a "
 "small XMP file beside them."
 msgstr ""
 
-#: src/preferences.py:178
+#: src/preferences.py:180
 msgid "Write it with the media"
 msgstr ""
 
-#: src/preferences.py:179
+#: src/preferences.py:181
 msgid "As soon as you change a caption, tags, place, people or a rating"
 msgstr ""
 
-#: src/preferences.py:181
+#: src/preferences.py:183
 msgid "Inside JPEG files"
 msgstr ""
 
-#: src/preferences.py:182
+#: src/preferences.py:184
 msgid ""
 "As agencies expect. Off: in an XMP file beside the JPEG, which stays as it "
 "was"
 msgstr ""
 
-#: src/preferences.py:191
+#: src/preferences.py:193
 msgid "XMP files"
 msgstr ""
 
-#: src/preferences.py:192
+#: src/preferences.py:194
 msgid "Each program uses its own format"
 msgstr ""
 
 #. Lightroom and RapidRAW read DSC_0042.xmp, darktable
 #. DSC_0042.NEF.xmp.
-#: src/preferences.py:195
+#: src/preferences.py:197
 msgid "Both"
 msgstr ""
 
-#: src/preferences.py:195
+#: src/preferences.py:197
 msgid "Lightroom style"
 msgstr ""
 
-#: src/preferences.py:196
+#: src/preferences.py:198
 msgid "darktable style"
 msgstr ""
 
-#: src/preferences.py:212
+#: src/preferences.py:214
 #, python-brace-format
 msgid ""
 "Fields: {caption} {place} {city} {country} {date} {people} {author} {agency} "
@@ -4013,332 +4050,332 @@ msgid ""
 "between = signs: =pm=."
 msgstr ""
 
-#: src/preferences.py:216
+#: src/preferences.py:218
 msgid "Caption of the delivered photos"
 msgstr ""
 
-#: src/preferences.py:219
+#: src/preferences.py:221
 #, python-brace-format
 msgid "For example: {CITY}, {country} — {date}: {caption} ({credit})"
 msgstr ""
 
-#: src/preferences.py:224 src/shortcuts-dialog.ui:6
+#: src/preferences.py:226 src/shortcuts-dialog.ui:6
 msgid "Shortcuts"
 msgstr ""
 
-#: src/preferences.py:226 src/preferences.py:265
+#: src/preferences.py:228 src/preferences.py:267
 msgid "Add a shortcut"
 msgstr ""
 
-#: src/preferences.py:241
+#: src/preferences.py:243
 #, python-format
 msgid "%d shortcut"
 msgid_plural "%d shortcuts"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.py:267
+#: src/preferences.py:269
 msgid "Code (pm)"
 msgstr ""
 
-#: src/preferences.py:268
+#: src/preferences.py:270
 msgid "Becomes (Prime Minister)"
 msgstr ""
 
-#: src/preferences.py:273 src/widgets.py:193
+#: src/preferences.py:275 src/widgets.py:193
 msgid "Add"
 msgstr ""
 
-#: src/preferences.py:287 src/preferences.py:331
+#: src/preferences.py:289 src/preferences.py:333
 msgid "Transcription"
 msgstr ""
 
-#: src/preferences.py:296
+#: src/preferences.py:298
 msgid "Models"
 msgstr ""
 
-#: src/preferences.py:298 src/preferences.py:309
+#: src/preferences.py:300 src/preferences.py:311
 msgid "Folder of the models"
 msgstr ""
 
-#: src/preferences.py:332
+#: src/preferences.py:334
 msgid ""
 "Interviews are transcribed on this computer by whisper.cpp; nothing is sent "
 "anywhere. The model is downloaded once, from Hugging Face."
 msgstr ""
 
-#: src/preferences.py:338
+#: src/preferences.py:340
 msgid "Not installed: install the package whisper.cpp-tools"
 msgstr ""
 
-#: src/preferences.py:342
+#: src/preferences.py:344
 msgid "Model"
 msgstr ""
 
-#: src/preferences.py:343
+#: src/preferences.py:345
 msgid "Larger models are more accurate, and slower"
 msgstr ""
 
-#: src/preferences.py:352
+#: src/preferences.py:354
 msgid "Model file"
 msgstr ""
 
-#: src/preferences.py:363
+#: src/preferences.py:365
 msgid "Language of the interviews"
 msgstr ""
 
-#: src/preferences.py:377
+#: src/preferences.py:379
 msgid "Translation of transcripts"
 msgstr ""
 
-#: src/preferences.py:378
+#: src/preferences.py:380
 msgid ""
 "A transcript in another language can be read translated, beside the "
 "original. llama.cpp translates it on this computer; its model is downloaded "
 "once, from Hugging Face."
 msgstr ""
 
-#: src/preferences.py:385
+#: src/preferences.py:387
 msgid "Not installed: install the package llama.cpp-tools"
 msgstr ""
 
-#: src/preferences.py:390
+#: src/preferences.py:392
 msgid "Translate into"
 msgstr ""
 
-#: src/preferences.py:401
+#: src/preferences.py:403
 #, python-format
 msgid "Model: %s"
 msgstr ""
 
-#: src/preferences.py:445
+#: src/preferences.py:447
 msgid "Downloading… it goes on when this window is closed"
 msgstr ""
 
-#: src/preferences.py:452
+#: src/preferences.py:454
 msgid "Not downloaded"
 msgstr ""
 
-#: src/preferences.py:453
+#: src/preferences.py:455
 #, python-format
 msgid "Download (%s)"
 msgstr ""
 
-#: src/preferences.py:480
+#: src/preferences.py:482
 msgid "GNOME Calendar"
 msgstr ""
 
-#: src/preferences.py:483
+#: src/preferences.py:485
 msgid "Events"
 msgstr ""
 
-#: src/preferences.py:483
+#: src/preferences.py:485
 msgid "Tasks"
 msgstr ""
 
-#: src/preferences.py:487
+#: src/preferences.py:489
 msgid "Loading…"
 msgstr ""
 
-#: src/preferences.py:490
+#: src/preferences.py:492
 msgid "No reminder"
 msgstr ""
 
-#: src/preferences.py:490
+#: src/preferences.py:492
 msgid "When it starts"
 msgstr ""
 
-#: src/preferences.py:491
+#: src/preferences.py:493
 msgid "15 minutes before"
 msgstr ""
 
-#: src/preferences.py:492
+#: src/preferences.py:494
 msgid "30 minutes before"
 msgstr ""
 
-#: src/preferences.py:493
+#: src/preferences.py:495
 msgid "1 hour before"
 msgstr ""
 
-#: src/preferences.py:493
+#: src/preferences.py:495
 msgid "2 hours before"
 msgstr ""
 
-#: src/preferences.py:494
+#: src/preferences.py:496
 msgid "1 day before"
 msgstr ""
 
-#: src/preferences.py:497
+#: src/preferences.py:499
 msgid "Reminder"
 msgstr ""
 
-#: src/preferences.py:498
+#: src/preferences.py:500
 msgid "Before events; those of a whole day: at 18:00 the day before"
 msgstr ""
 
-#: src/preferences.py:514
+#: src/preferences.py:516
 msgid "Calendar name"
 msgstr ""
 
-#: src/preferences.py:525
+#: src/preferences.py:527
 msgid "Calendar colour"
 msgstr ""
 
-#: src/preferences.py:530 src/preferences.py:667
+#: src/preferences.py:532 src/preferences.py:669
 msgid "Last copy"
 msgstr ""
 
-#: src/preferences.py:535
+#: src/preferences.py:537
 msgid ""
 "To copy the agenda into GNOME’s calendars (those of the online accounts "
 "included), install Evolution Data Server’s introspection data: the packages "
 "gir1.2-ecal-2.0, gir1.2-edataserver-1.2 and gir1.2-ical-3.0."
 msgstr ""
 
-#: src/preferences.py:541
+#: src/preferences.py:543
 msgid "Unavailable"
 msgstr ""
 
-#: src/preferences.py:566
+#: src/preferences.py:568
 msgid "Do not copy"
 msgstr ""
 
-#: src/preferences.py:570
+#: src/preferences.py:572
 #, python-format
 msgid "%s — this computer"
 msgstr ""
 
-#: src/preferences.py:575
+#: src/preferences.py:577
 msgid "A calendar that is gone"
 msgstr ""
 
-#: src/preferences.py:586 src/preferences.py:661
+#: src/preferences.py:588 src/preferences.py:663
 msgid "Error"
 msgstr ""
 
-#: src/preferences.py:615
+#: src/preferences.py:617
 #, python-format
 msgid "Use the calendar “%(name)s” of %(account)s"
 msgstr ""
 
-#: src/preferences.py:617
+#: src/preferences.py:619
 msgid "This computer"
 msgstr ""
 
-#: src/preferences.py:618
+#: src/preferences.py:620
 msgid "Create a “Carnet” calendar on this computer"
 msgstr ""
 
-#: src/preferences.py:669
+#: src/preferences.py:671
 #, python-format
 msgid "%(new)d added, %(changed)d changed, %(gone)d removed"
 msgstr ""
 
-#: src/preferences.py:675
+#: src/preferences.py:677
 msgid "Open media with"
 msgstr ""
 
-#: src/preferences.py:678
+#: src/preferences.py:680
 #, python-format
 msgid "Default application (%s)"
 msgstr ""
 
-#: src/preferences.py:680
+#: src/preferences.py:682
 msgid "Default application"
 msgstr ""
 
-#: src/preferences.py:681
+#: src/preferences.py:683
 msgid "Ask every time"
 msgstr ""
 
-#: src/preferences.py:708
+#: src/preferences.py:710
 msgid "Media folders"
 msgstr ""
 
-#: src/preferences.py:709
+#: src/preferences.py:711
 msgid "Moved files are always followed, and missing ones shown."
 msgstr ""
 
-#: src/preferences.py:712
+#: src/preferences.py:714
 msgid "Import files added by hand"
 msgstr ""
 
-#: src/preferences.py:713
+#: src/preferences.py:715
 msgid ""
 "Photos, videos and sounds copied into a project's folders become its media"
 msgstr ""
 
-#: src/preferences.py:716
+#: src/preferences.py:718
 msgid "Leave other projects' files"
 msgstr ""
 
-#: src/preferences.py:717
+#: src/preferences.py:719
 msgid ""
 "In a folder shared by every project (a photo library), a media of another "
 "project is not taken"
 msgstr ""
 
-#: src/preferences.py:734 src/preferences.py:760
+#: src/preferences.py:736 src/preferences.py:762
 msgid "Folder of the exported JPEGs"
 msgstr ""
 
-#: src/preferences.py:738
+#: src/preferences.py:740
 msgid "No folder"
 msgstr ""
 
-#: src/preferences.py:774
+#: src/preferences.py:776
 #, python-format
 msgid "%s/<project title>"
 msgstr ""
 
-#: src/preferences.py:783
+#: src/preferences.py:785
 msgid "Media folders go in"
 msgstr ""
 
-#: src/preferences.py:812
+#: src/preferences.py:814
 msgid "Privacy"
 msgstr ""
 
-#: src/preferences.py:816
+#: src/preferences.py:818
 msgid "Asked at start-up and when Carnet locks (Ctrl+L)."
 msgstr ""
 
-#: src/preferences.py:818
+#: src/preferences.py:820
 msgid "Lock Carnet with a password"
 msgstr ""
 
-#: src/preferences.py:822
+#: src/preferences.py:824
 msgid "Change the password…"
 msgstr ""
 
-#: src/preferences.py:826
+#: src/preferences.py:828
 #, python-format
 msgid "After %d minute"
 msgid_plural "After %d minutes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.py:828
+#: src/preferences.py:830
 msgid "Lock when not used"
 msgstr ""
 
-#: src/preferences.py:839
+#: src/preferences.py:841
 msgid "Lock with the screen"
 msgstr ""
 
-#: src/preferences.py:840
+#: src/preferences.py:842
 msgid "When the computer’s screen locks"
 msgstr ""
 
-#: src/preferences.py:849
+#: src/preferences.py:851
 msgid "Load map tiles from the internet"
 msgstr ""
 
-#: src/preferences.py:850
+#: src/preferences.py:852
 msgid "OpenStreetMap sees which areas you look at"
 msgstr ""
 
-#: src/preferences.py:889
+#: src/preferences.py:891
 msgid "Carnet now asks for its password"
 msgstr ""
 

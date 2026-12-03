@@ -128,6 +128,32 @@ class BorderDialog(Adw.Dialog):
         what.add(self.place_row)
         page.add(what)
 
+        # Under pressure, another passphrase opens a harmless project.
+        self._decoys = [p for p in db.list_projects() if p.id != project.id]
+        decoy = Adw.PreferencesGroup(
+            title=_('Decoy'),
+            description=_('If someone forces you to open the vault, give '
+                          'this other passphrase: it opens a harmless '
+                          'project instead (without its media). Every '
+                          'vault looks the same, with or without a decoy.'))
+        self.decoy_row = Adw.ComboRow(
+            title=_('Project it opens'), model=Gtk.StringList.new(
+                [_('None')] + [p.title for p in self._decoys]),
+            sensitive=bool(self._decoys))
+        self.decoy_first = Adw.PasswordEntryRow(title=_('Decoy passphrase'))
+        self.decoy_again = Adw.PasswordEntryRow(
+            title=_('Decoy passphrase again'))
+        self.decoy_row.connect('notify::selected',
+                               lambda *_a: self._validate())
+        decoy.add(self.decoy_row)
+        for row in (self.decoy_first, self.decoy_again):
+            row.connect('changed', lambda _r: self._validate())
+            decoy.add(row)
+        self.decoy_status = Gtk.Label(wrap=True, xalign=0, margin_top=6,
+                                      css_classes=['caption', 'error'])
+        decoy.add(self.decoy_status)
+        page.add(decoy)
+
         warnings = [
             _('The other computers keep this project; synchronisation '
               'leaves it alone on this one until it is brought back.'),
@@ -152,10 +178,32 @@ class BorderDialog(Adw.Dialog):
         self.set_child(toolbar)
         self.set_focus(self.first)
 
+    def _decoy(self):
+        index = self.decoy_row.get_selected()
+        return self._decoys[index - 1] if index > 0 else None
+
     def _validate(self) -> None:
         first = self.first.get_text()
-        self.go.set_sensitive(len(first) >= MINIMUM_PASSPHRASE
-                              and first == self.again.get_text())
+        ok = len(first) >= MINIMUM_PASSPHRASE and \
+            first == self.again.get_text()
+        decoy = self._decoy() is not None
+        for row in (self.decoy_first, self.decoy_again):
+            row.set_visible(decoy)
+        problem = ''
+        if decoy:
+            other = self.decoy_first.get_text()
+            if len(other) < MINIMUM_PASSPHRASE:
+                problem = _('The decoy passphrase needs at least %d '
+                            'characters.') % MINIMUM_PASSPHRASE
+            elif other != self.decoy_again.get_text():
+                problem = _('The two decoy passphrases differ.')
+            elif other == first:
+                problem = _('The decoy passphrase must differ from the '
+                            'real one.')
+        self.decoy_status.set_text(problem)
+        self.decoy_status.set_visible(bool(problem) and bool(
+            self.decoy_first.get_text()))
+        self.go.set_sensitive(ok and not problem)
 
     def _choose_place(self) -> None:
         dialog = Gtk.FileDialog(title=_('Vault saved in'))
@@ -181,6 +229,10 @@ class BorderDialog(Adw.Dialog):
         root = db.media_root(project.uuid) or next(
             (r for r in db.kind_roots(project.uuid).values() if r), '')
         own = db.own_kind_roots(project.uuid)   # a photo library…
+        decoy = self._decoy()
+        decoy_words = self.decoy_first.get_text() if decoy else ''
+        decoy_places = (db.media_root(decoy.uuid),
+                        db.own_kind_roots(decoy.uuid)) if decoy else None
         self.close()
         window.get_application().flush_windows()
         total = 2 * sum(p.stat().st_size for p, _n in files) + 1
@@ -195,10 +247,17 @@ class BorderDialog(Adw.Dialog):
                 with temporary_dir(path.parent) as folder:
                     backup = Path(folder) / 'project.zip'
                     export_backup(thread_db, backup, [project.id])
+                    harmless = None
+                    if decoy is not None:     # its data, never its media
+                        other = Path(folder) / 'decoy.zip'
+                        export_backup(thread_db, other, [decoy.id])
+                        harmless = (decoy_words, VaultContent(
+                            decoy.uuid, other, decoy_places[0], [],
+                            decoy_places[1]))
                     thread_db.close()
                     write_vault(target, passphrase, VaultContent(
                         project.uuid, backup, root, files, own),
-                        working.advance)
+                        working.advance, harmless)
             except (VaultError, BackupError, OSError) as failure:
                 error = str(failure)
             GLib.idle_add(self._done, working, target, files, error)
@@ -345,9 +404,15 @@ class OpenVaultDialog(Adw.Dialog):
                 media_root: Path, roots: dict[str, Path]) -> bool:
         db = self.manager.db
         try:
-            db.set_hidden(manifest['project'], False)
-            import_backup(db, backup, overwrite=True)
-            set_restored_roots(db, manifest['project'], media_root, roots)
+            uuid = manifest['project']
+            # A project put away comes back whole; one still here (the
+            # decoy, opened under pressure) is only shown, as it is.
+            away = uuid in db.hidden_projects() or \
+                db.find_project_by_uuid(uuid) is None
+            db.set_hidden(uuid, False)
+            import_backup(db, backup, overwrite=away)
+            if away:
+                set_restored_roots(db, uuid, media_root, roots)
         except BackupError as error:
             self._imported.set()
             self._failed(working, str(error))
