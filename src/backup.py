@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import tempfile
 import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -133,6 +134,11 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
                                for d in db.personal_documents()]
         if everything else [],
     }
+    if everything:
+        for document in db.personal_documents():
+            scan = db.personal_scan(document)
+            if scan is not None:
+                files.append((scan, f'personal/{document.uuid}/{scan.name}'))
     return data, files
 
 
@@ -210,7 +216,7 @@ def _document_entry(document) -> dict:
     return {'uuid': document.uuid, 'kind': document.kind,
             'title': document.title, 'number': document.number,
             'expires': document.expires, 'notes': document.notes,
-            'updated_at': document.updated_at}
+            'scan': document.scan, 'updated_at': document.updated_at}
 
 
 def _document_values(item: dict) -> dict:
@@ -218,7 +224,26 @@ def _document_values(item: dict) -> dict:
             'title': _text(item.get('title')),
             'number': _text(item.get('number')),
             'expires': _clean_date(item.get('expires')) or '',
-            'notes': _text(item.get('notes'))}
+            'notes': _text(item.get('notes')),
+            'scan': _text(item.get('scan'))}
+
+
+def _restore_scan(db: Database, archive: zipfile.ZipFile,
+                  document: PersonalDocument) -> None:
+    """The scan of one's own document, if the backup holds it."""
+    name = Path(document.scan).name
+    document.scan = ''
+    if not name:
+        return
+    try:
+        info = archive.getinfo(f'personal/{document.uuid}/{name}')
+    except KeyError:
+        return
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / name
+        with archive.open(info) as reader, open(source, 'wb') as writer:
+            shutil.copyfileobj(reader, writer)
+        db.set_personal_scan(document, source)
 
 
 def export_backup(db: Database, dest: str | Path,
@@ -357,10 +382,12 @@ def import_backup(db: Database, source: str | Path, *,
             if local is not None and local.updated_at >= _text(
                     item.get('updated_at')):
                 continue                # the one here is as recent
-            db.save_personal_document(PersonalDocument(
+            document = PersonalDocument(
                 local.id if local else None, **_document_values(item),
                 uuid=_text(item['uuid']),
-                updated_at=_text(item.get('updated_at'))), stamp=False)
+                updated_at=_text(item.get('updated_at')))
+            _restore_scan(db, archive, document)
+            db.save_personal_document(document, stamp=False)
 
         for entry in data.get('projects', []):
             if not isinstance(entry, dict) or not _text(entry.get('title')):

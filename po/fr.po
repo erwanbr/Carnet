@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-03 14:41+0100\n"
+"POT-Creation-Date: 2026-12-03 14:52+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -172,7 +172,7 @@ msgstr ""
 msgid "Add the FTP server your agency or newsroom gave you with +"
 msgstr ""
 
-#: src/agency_prefs.py:208 src/cloud_prefs.py:448 src/cloud_prefs.py:592
+#: src/agency_prefs.py:208 src/cloud_prefs.py:453 src/cloud_prefs.py:597
 #: src/lock_window.py:123 src/media_page.py:1057 src/preferences.py:243
 #: src/preferences.py:446 src/project_dialog.py:62
 msgid "Remove"
@@ -478,7 +478,7 @@ msgid "Currency"
 msgstr ""
 
 #: src/budget.py:178 src/budget.py:356 src/budget_page.py:477
-#: src/documents_ui.py:42 src/map_page.py:602 src/people_page.py:170
+#: src/documents_ui.py:86 src/map_page.py:602 src/people_page.py:170
 #: src/window.py:67
 msgid "Notes"
 msgstr ""
@@ -688,7 +688,7 @@ msgid "(file deleted)"
 msgstr ""
 
 #: src/budget_page.py:567 src/cloud_page.py:90 src/cloud_page.py:187
-#: src/cloud_restore.py:49 src/export_page.py:165
+#: src/cloud_restore.py:49 src/documents_ui.py:132 src/export_page.py:165
 msgid "None"
 msgstr ""
 
@@ -917,7 +917,7 @@ msgid ""
 "the videos."
 msgstr ""
 
-#: src/cloud_page.py:77 src/cloud_prefs.py:418
+#: src/cloud_page.py:77 src/cloud_prefs.py:423
 msgid "No server yet"
 msgstr ""
 
@@ -984,7 +984,7 @@ msgstr ""
 msgid "Sending: %(done)s of %(total)s"
 msgstr ""
 
-#: src/cloud_page.py:245 src/cloud_prefs.py:489 src/preferences.py:527
+#: src/cloud_page.py:245 src/cloud_prefs.py:494 src/preferences.py:527
 #: src/preferences.py:823
 msgid "Never"
 msgstr ""
@@ -1129,7 +1129,7 @@ msgstr ""
 msgid "The passphrase given on the other computer, for %s."
 msgstr ""
 
-#: src/cloud_prefs.py:217 src/cloud_prefs.py:551
+#: src/cloud_prefs.py:217 src/cloud_prefs.py:556
 msgid "Folder of the mirror"
 msgstr ""
 
@@ -1156,123 +1156,123 @@ msgid ""
 "chooses its server in its Cloud tab."
 msgstr ""
 
-#: src/cloud_prefs.py:333
+#: src/cloud_prefs.py:338
 msgid "My computers"
 msgstr ""
 
-#: src/cloud_prefs.py:334
+#: src/cloud_prefs.py:339
 msgid ""
 "The same reportages on each of your computers, through one of the servers "
 "above: notes, agenda, budget… and, through a mirror, the media."
 msgstr ""
 
-#: src/cloud_prefs.py:338
+#: src/cloud_prefs.py:343
 msgid "Synchronise my computers"
 msgstr ""
 
-#: src/cloud_prefs.py:341
+#: src/cloud_prefs.py:346
 msgid "Through"
 msgstr ""
 
-#: src/cloud_prefs.py:345
+#: src/cloud_prefs.py:350
 msgid "Last synchronisation"
 msgstr ""
 
-#: src/cloud_prefs.py:348
+#: src/cloud_prefs.py:353
 msgid "Synchronise now"
 msgstr ""
 
-#: src/cloud_prefs.py:354
+#: src/cloud_prefs.py:359
 msgid "Name of this computer"
 msgstr ""
 
-#: src/cloud_prefs.py:360
+#: src/cloud_prefs.py:365
 #, python-format
 msgid "Use the computer’s name (%s)"
 msgstr ""
 
-#: src/cloud_prefs.py:371
+#: src/cloud_prefs.py:376
 msgid "Options"
 msgstr ""
 
-#: src/cloud_prefs.py:373
+#: src/cloud_prefs.py:378
 msgid "Also on metered connections"
 msgstr ""
 
-#: src/cloud_prefs.py:374
+#: src/cloud_prefs.py:379
 msgid "A phone’s hotspot, a satellite link"
 msgstr ""
 
-#: src/cloud_prefs.py:381
+#: src/cloud_prefs.py:386
 msgid "Speed limit"
 msgstr ""
 
-#: src/cloud_prefs.py:389
+#: src/cloud_prefs.py:394
 msgid "Send the thumbnails to my other computers"
 msgstr ""
 
-#: src/cloud_prefs.py:390
+#: src/cloud_prefs.py:395
 msgid "They show the media before having them"
 msgstr ""
 
-#: src/cloud_prefs.py:405
+#: src/cloud_prefs.py:410
 #, python-format
 msgid "Encrypted · %s"
 msgstr ""
 
-#: src/cloud_prefs.py:408
+#: src/cloud_prefs.py:413
 #, python-format
 msgid "Mirror · on this computer: %s"
 msgstr ""
 
-#: src/cloud_prefs.py:409
+#: src/cloud_prefs.py:414
 #, python-format
 msgid "Mirror · %s"
 msgstr ""
 
-#: src/cloud_prefs.py:419
+#: src/cloud_prefs.py:424
 msgid "One of your computers, your NAS, or a hosting service: add it with +"
 msgstr ""
 
-#: src/cloud_prefs.py:431
+#: src/cloud_prefs.py:436
 msgid "Passphrase…"
 msgstr ""
 
-#: src/cloud_prefs.py:442
+#: src/cloud_prefs.py:447
 msgid "This mirror is also a folder of this computer…"
 msgstr ""
 
-#: src/cloud_prefs.py:466
+#: src/cloud_prefs.py:471
 msgid "Add a server first"
 msgstr ""
 
-#: src/cloud_prefs.py:485
+#: src/cloud_prefs.py:490
 msgid "Synchronising…"
 msgstr ""
 
-#: src/cloud_prefs.py:487
+#: src/cloud_prefs.py:492
 #, python-format
 msgid "Failed: %s"
 msgstr ""
 
-#: src/cloud_prefs.py:505
+#: src/cloud_prefs.py:510
 #, python-format
 msgid "Last change sent: %s"
 msgstr ""
 
-#: src/cloud_prefs.py:565
+#: src/cloud_prefs.py:570
 #, python-format
 msgid "The media of %d project are found there"
 msgid_plural "The media of %d projects are found there"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/cloud_prefs.py:590
+#: src/cloud_prefs.py:595
 #, python-format
 msgid "Remove %s?"
 msgstr ""
 
-#: src/cloud_prefs.py:591
+#: src/cloud_prefs.py:596
 msgid "Carnet stops using it. What it holds stays there."
 msgstr ""
 
@@ -1536,70 +1536,99 @@ msgstr ""
 msgid "%(name)s expires on %(date)s"
 msgstr ""
 
-#: src/documents_ui.py:34
+#: src/documents_ui.py:50 src/documents_ui.py:97
+msgid "Open the scan"
+msgstr ""
+
+#: src/documents_ui.py:76
 msgid "Document"
 msgstr ""
 
-#: src/documents_ui.py:37
+#. the one kept now
+#. '' to remove it
+#: src/documents_ui.py:81
 msgid "Kind"
 msgstr ""
 
-#: src/documents_ui.py:39
+#: src/documents_ui.py:83
 msgid "Name (optional)"
 msgstr ""
 
-#: src/documents_ui.py:40
+#: src/documents_ui.py:84
 msgid "Number"
 msgstr ""
 
-#: src/documents_ui.py:41
+#: src/documents_ui.py:85
 msgid "Expires on"
 msgstr ""
 
-#: src/documents_ui.py:72
+#. A scan of it, always at hand (in the project's Files, or kept
+#. apart for one's own documents).
+#: src/documents_ui.py:94 src/documents_ui.py:144
+msgid "Scan"
+msgstr ""
+
+#: src/documents_ui.py:102
+msgid "No scan"
+msgstr ""
+
+#: src/documents_ui.py:106
+msgid "Choose the scan (image or PDF)"
+msgstr ""
+
+#: src/documents_ui.py:141
+msgid "Images and PDF"
+msgstr ""
+
+#: src/documents_ui.py:169
 msgid "Does not expire"
 msgstr ""
 
-#: src/documents_ui.py:73
+#: src/documents_ui.py:170
 #, python-format
 msgid "Expires on %s"
 msgstr ""
 
-#: src/documents_ui.py:99
+#: src/documents_ui.py:196 src/documents_ui.py:278
 msgid "Documents"
 msgstr ""
 
-#: src/documents_ui.py:102
+#: src/documents_ui.py:199
 msgid "Add a document of this reportage (visa, accreditation…)"
 msgstr ""
 
-#: src/documents_ui.py:143
+#: src/documents_ui.py:240
 msgid "Mine"
 msgstr ""
 
-#: src/documents_ui.py:156 src/documents_ui.py:215
+#: src/documents_ui.py:256 src/documents_ui.py:331
 msgid "No document yet"
 msgstr ""
 
-#: src/documents_ui.py:157
+#: src/documents_ui.py:257
 msgid "Visa, accreditation… and your passport (Preferences › Safety)"
 msgstr ""
 
-#: src/documents_ui.py:193
+#: src/documents_ui.py:281
+#, python-format
+msgid "The scan could not be kept: %s"
+msgstr ""
+
+#: src/documents_ui.py:309
 msgid "My documents"
 msgstr ""
 
-#: src/documents_ui.py:194
+#: src/documents_ui.py:310
 msgid ""
 "Checked for every reportage: Carnet says what would expire before the end of "
 "the field work, and a passport valid less than six months after the return."
 msgstr ""
 
-#: src/documents_ui.py:202
+#: src/documents_ui.py:318
 msgid "Add a document"
 msgstr ""
 
-#: src/documents_ui.py:216
+#: src/documents_ui.py:332
 msgid "Passport, press card, insurance…: add them with +"
 msgstr ""
 
@@ -3367,7 +3396,7 @@ msgstr ""
 msgid "Camera"
 msgstr ""
 
-#: src/notes_page.py:31 src/sync.py:819
+#: src/notes_page.py:31 src/sync.py:849
 msgid "Untitled note"
 msgstr ""
 
@@ -4307,7 +4336,7 @@ msgid ""
 "The shared folder must not hold Carnet’s own data folder, nor be inside it"
 msgstr ""
 
-#: src/sync.py:821
+#: src/sync.py:851
 #, python-format
 msgid "%(title)s (conflict, %(device)s)"
 msgstr ""

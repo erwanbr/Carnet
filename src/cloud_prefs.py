@@ -322,9 +322,14 @@ class CloudPrefs:
             self.app, self._added).present(self.dialog))
         self.servers.set_header_suffix(add)
         page.add(self.servers)
-        page.add(AgenciesGroup(self.dialog))
         page.add(self._sync_group())
         page.add(self._options_group())
+        # Sending photos to an agency has nothing to do with the copies
+        # above: apart, under a line.
+        line = Adw.PreferencesGroup()
+        line.add(Gtk.Separator(margin_top=6, margin_bottom=6))
+        page.add(line)
+        page.add(AgenciesGroup(self.dialog))
         self.show()
         return page
 

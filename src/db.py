@@ -403,6 +403,12 @@ MIGRATIONS = [
         updated_at TEXT NOT NULL DEFAULT ''
     );
     """,
+    # A scan of a document: a file of the project's Files (its uuid), or
+    # for one's own documents a file kept apart (its name).
+    """
+    ALTER TABLE documents ADD COLUMN scan TEXT NOT NULL DEFAULT '';
+    ALTER TABLE personal_documents ADD COLUMN scan TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 
@@ -657,6 +663,7 @@ class Document:
     notes: str = ''
     uuid: str = ''
     updated_at: str = ''
+    scan: str = ''              # uuid of a file of the project's Files
 
 
 @dataclass
@@ -672,6 +679,7 @@ class PersonalDocument:
     notes: str = ''
     uuid: str = ''
     updated_at: str = ''
+    scan: str = ''              # name of its scan (`personal_scan`)
 
 
 @dataclass
@@ -1877,6 +1885,36 @@ class Database:
                 self.conn.execute(
                     'DELETE FROM personal_documents WHERE id = ?',
                     (document_id,))
+        if row is not None and self.files_dir is not None:
+            shutil.rmtree(self.files_dir / 'personal' / row['uuid'],
+                          ignore_errors=True)
+
+    def personal_scan(self, document: PersonalDocument) -> Path | None:
+        """Where the scan of one's own document is (None if none)."""
+        if not document.scan or self.files_dir is None:
+            return None
+        path = self.files_dir / 'personal' / document.uuid / \
+            safe_filename(document.scan)
+        return path if path.is_file() else None
+
+    def set_personal_scan(self, document: PersonalDocument,
+                          source: Path | None) -> None:
+        """Keep a copy of `source` as the document's scan (None: no
+        scan any more); the caller saves the document."""
+        if self.files_dir is None:
+            return
+        if not document.uuid:
+            document.uuid = uuid4().hex
+        folder = self.files_dir / 'personal' / document.uuid
+        shutil.rmtree(folder, ignore_errors=True)
+        document.scan = ''
+        if source is None:
+            return
+        name = safe_filename(Path(source).name)
+        folder.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, folder / f'.{name}.part')
+        os.replace(folder / f'.{name}.part', folder / name)
+        document.scan = name
 
     # -- transcripts ------------------------------------------------------
 

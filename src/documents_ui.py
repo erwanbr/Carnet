@@ -12,16 +12,57 @@ or change one (see `documents`)."""
 from __future__ import annotations
 
 import dataclasses
+import sys
 from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
 
-from gi.repository import Adw, Gtk, Pango
+from pathlib import Path
+
+from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 from . import documents
 from .datepicker import DateRow
-from .db import Document, PersonalDocument
+from .db import Document, PersonalDocument, StoredFile
+from .files_store import add_file
 from .widgets import RecordDialog, clear_box
+
+
+def scan_path(db, document) -> Path | None:
+    """Where the scan of a document is on this computer."""
+    if isinstance(document, PersonalDocument):
+        return db.personal_scan(document)
+    if not document.scan:
+        return None
+    stored = db.record_by_uuid(StoredFile, 'files', document.scan)
+    path = db.stored_path(stored) if stored is not None else None
+    return path if path is not None and path.is_file() else None
+
+
+def open_file(parent: Gtk.Widget, path: Path) -> None:
+    Gtk.FileLauncher.new(Gio.File.new_for_path(str(path))).launch(
+        parent.get_root(), None, None)
+
+
+def scan_button(parent: Gtk.Widget, path: Path) -> Gtk.Button:
+    button = Gtk.Button(icon_name='image-x-generic-symbolic',
+                        valign=Gtk.Align.CENTER, css_classes=['flat'],
+                        tooltip_text=_('Open the scan'))
+    button.connect('clicked', lambda _b: open_file(parent, path))
+    return button
+
+
+def save_personal(db, answer: tuple) -> None:
+    """Save one's own document, and its scan kept apart."""
+    document, scan = answer
+    try:
+        if isinstance(scan, Path):
+            db.set_personal_scan(document, scan)
+        elif scan == '':
+            db.set_personal_scan(document, None)
+    except OSError as error:
+        print(f'carnet: cannot keep the scan: {error}', file=sys.stderr)
+    db.save_personal_document(document)
 
 
 class DocumentDialog(RecordDialog):
@@ -29,11 +70,14 @@ class DocumentDialog(RecordDialog):
 
     def __init__(self, document, kinds: tuple[str, ...],
                  on_save: Callable[[object], None],
-                 on_delete: Callable[[], None] | None = None):
+                 on_delete: Callable[[], None] | None = None,
+                 scan: Path | None = None):
         editing = document.id is not None
         super().__init__(_('Document'), editing, on_save, on_delete)
         self._document = document
         self._kinds = kinds
+        self._scan = scan           # the one kept now
+        self._new_scan: Path | str | None = None    # '' to remove it
         self.kind = Adw.ComboRow(title=_('Kind'), model=Gtk.StringList.new(
             [documents.kind_name(k) for k in kinds]))
         self.title_row = Adw.EntryRow(title=_('Name (optional)'))
@@ -45,6 +89,28 @@ class DocumentDialog(RecordDialog):
                     self.notes):
             group.add(row)
         self.content.append(group)
+        # A scan of it, always at hand (in the project's Files, or kept
+        # apart for one's own documents).
+        self.scan_row = Adw.ActionRow(title=_('Scan'), use_markup=False)
+        self.open_scan = Gtk.Button(
+            icon_name='image-x-generic-symbolic', valign=Gtk.Align.CENTER,
+            css_classes=['flat'], tooltip_text=_('Open the scan'))
+        self.open_scan.connect('clicked', lambda _b: open_file(
+            self, self._shown_scan()))
+        self.clear_scan = Gtk.Button(
+            icon_name='edit-clear-symbolic', valign=Gtk.Align.CENTER,
+            css_classes=['flat'], tooltip_text=_('No scan'))
+        self.clear_scan.connect('clicked', lambda _b: self._set_scan(''))
+        choose = Gtk.Button(icon_name='document-open-symbolic',
+                            valign=Gtk.Align.CENTER, css_classes=['flat'],
+                            tooltip_text=_('Choose the scan (image or PDF)'))
+        choose.connect('clicked', lambda _b: self._choose_scan())
+        for button in (self.open_scan, self.clear_scan, choose):
+            self.scan_row.add_suffix(button)
+        scans = Adw.PreferencesGroup()
+        scans.add(self.scan_row)
+        self.content.append(scans)
+        self._show_scan()
         if document.kind in kinds:
             self.kind.set_selected(kinds.index(document.kind))
         self.title_row.set_text(document.title)
@@ -54,17 +120,48 @@ class DocumentDialog(RecordDialog):
         self.notes.set_text(document.notes)
         self.refresh()
 
+    def _shown_scan(self) -> Path | None:
+        if self._new_scan == '':
+            return None
+        return self._new_scan if isinstance(self._new_scan, Path) \
+            else self._scan
+
+    def _show_scan(self) -> None:
+        shown = self._shown_scan()
+        self.scan_row.set_subtitle(shown.name if shown is not None
+                                   else _('None'))
+        self.open_scan.set_visible(shown is not None)
+        self.clear_scan.set_visible(shown is not None)
+
+    def _set_scan(self, scan: Path | str) -> None:
+        self._new_scan = scan
+        self._show_scan()
+
+    def _choose_scan(self) -> None:
+        kinds = Gtk.FileFilter(name=_('Images and PDF'))
+        kinds.add_mime_type('image/*')
+        kinds.add_mime_type('application/pdf')
+        dialog = Gtk.FileDialog(title=_('Scan'), default_filter=kinds)
+
+        def chosen(source, result) -> None:
+            try:
+                self._set_scan(Path(source.open_finish(result).get_path()))
+            except GLib.Error:
+                return
+        dialog.open(self.get_root(), None, chosen)
+
     def validate(self) -> bool:
         return True
 
     def collect(self):
+        """(the document, the scan's change: None, a file, '' none)."""
         value = self.expires.value
         return dataclasses.replace(
             self._document, kind=self._kinds[self.kind.get_selected()],
             title=self.title_row.get_text().strip(),
             number=self.number.get_text().strip(),
             expires=value.isoformat() if value else '',
-            notes=self.notes.get_text().strip())
+            notes=self.notes.get_text().strip()), self._new_scan
 
 
 def _expiry(document) -> str:
@@ -149,6 +246,9 @@ class DocumentsCard(Gtk.Box):
             if id(document) in failing:
                 row.add_suffix(Gtk.Image(icon_name='dialog-warning-symbolic',
                                          css_classes=['error']))
+            scan = scan_path(self.db, document)
+            if scan is not None:
+                row.add_suffix(scan_button(self, scan))
             row.connect('activated', lambda _r, d=document: self._edit(d))
             self.list.append(row)
         if not own and not mine:
@@ -166,9 +266,25 @@ class DocumentsCard(Gtk.Box):
         if document.id is not None:
             delete = (lambda: self._delete_personal(document)) if personal \
                 else (lambda: self._delete(document))
-        DocumentDialog(document, kinds, save, delete).present(self.window)
+        DocumentDialog(document, kinds, save, delete,
+                       scan_path(self.db, document)).present(self.window)
 
-    def _save(self, document: Document) -> None:
+    def _save(self, answer: tuple) -> None:
+        document, scan = answer
+        if isinstance(scan, Path):
+            # Kept in the project's Files, folder Documents.
+            try:
+                stored = add_file(
+                    self.db, self.project, scan, _('Documents'),
+                    name=f'{documents.title_of(document)} – {scan.name}')
+            except OSError as error:
+                self.window.toast(_('The scan could not be kept: %s')
+                                  % error.strerror)
+            else:
+                document.scan = stored.uuid
+                self.window.files.refresh()
+        elif scan == '':
+            document.scan = ''          # the file stays in Files
         self.db.save_document(document)
         self.refresh()
 
@@ -176,8 +292,8 @@ class DocumentsCard(Gtk.Box):
         self.db.delete_document(document.id)
         self.refresh()
 
-    def _save_personal(self, document: PersonalDocument) -> None:
-        self.db.save_personal_document(document)
+    def _save_personal(self, answer: tuple) -> None:
+        save_personal(self.db, answer)
         self.refresh()
 
     def _delete_personal(self, document: PersonalDocument) -> None:
@@ -223,6 +339,9 @@ class PersonalDocumentsGroup(Adw.PreferencesGroup):
                                 use_markup=False, activatable=True)
             row.add_prefix(Gtk.Image(icon_name=documents.KINDS.get(
                 document.kind, documents.KINDS['other'])[1]))
+            scan = self.db.personal_scan(document)
+            if scan is not None:
+                row.add_suffix(scan_button(self, scan))
             row.add_suffix(Gtk.Image(icon_name='go-next-symbolic',
                                      css_classes=['dim-label']))
             row.connect('activated', lambda _r, d=document: self._edit(d))
@@ -235,9 +354,10 @@ class PersonalDocumentsGroup(Adw.PreferencesGroup):
             delete = lambda: self._done(  # noqa: E731
                 self.db.delete_personal_document(document.id))
         DocumentDialog(document, documents.PERSONAL_KINDS,
-                       lambda d: self._done(
-                           self.db.save_personal_document(d)),
-                       delete).present(self.dialog)
+                       lambda answer: self._done(
+                           save_personal(self.db, answer)),
+                       delete, self.db.personal_scan(document)).present(
+                           self.dialog)
 
     def _done(self, _result=None) -> None:
         self.show()

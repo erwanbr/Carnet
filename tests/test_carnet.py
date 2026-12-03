@@ -1685,4 +1685,18 @@ ok(json.loads(zipfile.ZipFile(dz2_).read('carnet.json'))['personal_documents'] =
 # translation: llama.cpp's end mark is not part of the last line
 from carnet import translation as _tr
 ok(_tr.parse_answer('1. Bonjour.\n2. Comment allez-vous ? [end of text]', 2) == ['Bonjour.', 'Comment allez-vous ?'], 'translation: llama.cpp\'s end mark left out')
+# scans of one's own documents: kept, synchronised, backed up
+sdb = Database(tmp / 'scan_a' / 'carnet.db'); tdb = Database(tmp / 'scan_b' / 'carnet.db')
+scan_src = Path(tempfile.mkdtemp()) / 'passeport scan.pdf'; scan_src.write_bytes(b'%PDF ' + os.urandom(3000))
+pd_ = _PDoc(None, 'passport', expires='2030-01-01'); sdb.set_personal_scan(pd_, scan_src); sdb.save_personal_document(pd_)
+ok(sdb.personal_scan(pd_) is not None and sdb.personal_scan(pd_).read_bytes() == scan_src.read_bytes() and pd_.scan == 'passeport scan.pdf', 'scans: one\'s own kept apart')
+ssh_ = Path(tempfile.mkdtemp())
+sync.synchronize(sdb, ssh_); sync.synchronize(tdb, ssh_)
+got_ = tdb.personal_documents()
+ok(len(got_) == 1 and tdb.personal_scan(got_[0]) is not None and tdb.personal_scan(got_[0]).read_bytes() == scan_src.read_bytes(), 'scans: reach the other computer with the document')
+sz_ = Path(tempfile.mkdtemp()) / 's.zip'; backup.export_backup(sdb, sz_)
+udb = Database(tmp / 'scan_c' / 'carnet.db'); backup.import_backup(udb, sz_)
+ok(udb.personal_scan(udb.personal_documents()[0]).read_bytes() == scan_src.read_bytes(), 'scans: in a backup of everything')
+sdb.delete_personal_document(pd_.id)
+ok(not (sdb.files_dir / 'personal' / pd_.uuid).exists(), 'scans: removed with their document')
 print('ALL OK')

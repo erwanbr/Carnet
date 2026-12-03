@@ -197,7 +197,8 @@ def _document_fields(data: dict) -> dict:
             'title': _text(data.get('title')),
             'number': _text(data.get('number')),
             'expires': _clean_date(data.get('expires')) or '',
-            'notes': _text(data.get('notes'))}
+            'notes': _text(data.get('notes')),
+            'scan': _text(data.get('scan'))}
 
 
 def _personal_data(document) -> dict:
@@ -230,6 +231,13 @@ def build_state(db: Database) -> tuple[dict, list, list]:
                       for row in db.deletions()],
     }
     blobs, covers = [], []
+    # The scans of one's own documents travel like the files of Files.
+    for document, data in zip(db.personal_documents(),
+                              state['personal_documents']):
+        scan = db.personal_scan(document)
+        if scan is not None:
+            blobs.append((scan, document.uuid, scan.name))
+            data['scan_size'] = scan.stat().st_size
     for project in db.list_projects():
         cover = ''
         if project.cover_path and Path(project.cover_path).is_file():
@@ -509,13 +517,35 @@ class _Merger:
             if self.db.deleted_at(uuid) >= when:
                 continue
             local = mine.get(uuid)
+            size = _number(data.get('scan_size'), int, -1)
             if local is not None and not _newer(
-                    data, _personal_data(local)):
+                    data, {**_personal_data(local),
+                           'scan_size': data.get('scan_size')}):
+                if local.scan and self.db.personal_scan(local) is None:
+                    self._take_scan(local, size)    # arrived since
                 continue
-            self.db.save_personal_document(PersonalDocument(
+            document = PersonalDocument(
                 local.id if local else None, **_document_fields(data),
-                uuid=uuid, updated_at=when), stamp=False)
+                uuid=uuid, updated_at=when)
+            document.scan = safe_filename(document.scan) \
+                if document.scan else ''
+            self._take_scan(document, size)
+            self.db.save_personal_document(document, stamp=False)
             self.report.changed.add(('', 'personal_document'))
+
+    def _take_scan(self, document: PersonalDocument, size: int) -> None:
+        """Copy the scan the other machine shared, whole only."""
+        if not document.scan:
+            self.db.set_personal_scan(document, None)
+            return
+        name = document.scan
+        shared = self.dir / 'files' / document.uuid / name
+        here = self.db.personal_scan(document)
+        if here is not None and here.stat().st_size == size:
+            return
+        if shared.is_file() and shared.stat().st_size == size:
+            self.db.set_personal_scan(document, shared)
+        document.scan = name    # not arrived yet: taken the next time
 
     def _projects(self) -> None:
         for data in _dicts(self.state.get('projects')):
