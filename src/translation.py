@@ -60,8 +60,9 @@ def program() -> str | None:
     return None
 
 
-def find_model(data_dir: Path, name: str = DEFAULT_MODEL) -> Path | None:
-    return model_path(data_dir, name, GGUF_MAGIC)
+def find_model(folder: Path, name: str = DEFAULT_MODEL) -> Path | None:
+    """The model in the models' folder, if it is there."""
+    return model_path(folder, name, GGUF_MAGIC)
 
 
 def user_language() -> str:

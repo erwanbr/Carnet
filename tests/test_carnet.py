@@ -797,10 +797,15 @@ ok(desktop.find_project_by_uuid(lp.uuid) is None and lp.uuid in r7.deleted_proje
 sync.synchronize(laptop, shared)
 ok(laptop.find_project_by_uuid(lp.uuid) is None, 'and it does not come back')
 # the command line
-code, out, err = run('sync', '--db', str(tmp / 'desktop' / 'carnet.db'), '--folder', str(shared))
-ok(code == 0 and 'conflicts: 0' in out and 'portable' in out, 'carnet sync')
+os.environ['XDG_CACHE_HOME'] = tempfile.mkdtemp()
+shared_cli = Path(tempfile.mkdtemp())
+code, out, err = run('sync', '--db', str(tmp / 'laptop' / 'carnet.db'), '--folder', str(shared_cli))
+code, out, err = run('sync', '--db', str(tmp / 'desktop' / 'carnet.db'), '--folder', str(shared_cli))
+ok(code == 0 and 'conflicts: 0' in out and 'portable' in out, 'carnet sync (through a folder, now a server)')
 code, out, err = run('sync', '--db', str(tmp / 'nofolder' / 'carnet.db'))
-ok(code == 1 and 'No shared folder' in err, 'carnet sync without a folder: exit 1')
+ok(code == 1 and 'no server' in err, 'carnet sync without a server: exit 1')
+from carnet import cli as _cli
+ok({'sync', 'password'} <= set(_cli.COMMANDS), 'every command reaches the command line, not the window')
 
 # currencies, conversion, defaults, automatic backups (phase 4, part 2) --
 names = dict(budget.currency_names())
@@ -840,7 +845,7 @@ ok(cur2.find_project_by_uuid(cp.uuid).currency == 'USD' and cur2.find_project_by
 ok(med.template_default(cur, 'video') == med.default_template('video'), 'built-in template by default')
 cur.set_setting('default_template_video', 'rush/{date}/{name}{ext}')
 ok(med.effective_template(cur, cp, 'video') == 'rush/{date}/{name}{ext}' and med.effective_template(cur, Project(None, 'x', video_template='v/{name}'), 'video') == 'v/{name}', 'templates: the project’s, else this machine’s default')
-ok(med.suggested_media_folder(cur, cur.get_project(cp.id)) == '', 'no media folder suggested without a default')
+ok(med.suggested_media_folder(cur, cur.get_project(cp.id)).endswith('Carnet/' + med.project_slug(cur.get_project(cp.id).title)), 'without a Base Directory: Carnet in the Pictures folder')
 cur.set_setting('default_media_base', '/srv/Reportages')
 ok(med.suggested_media_folder(cur, cur.get_project(cp.id)) == '/srv/Reportages/Kyiv' and (cur.set_media_root(cp.uuid, '/nas/Kyiv') or med.suggested_media_folder(cur, cur.get_project(cp.id)) == '/nas/Kyiv'), 'media folder: this machine’s, else the default folder + title')
 # host name and thumbnails
@@ -1146,20 +1151,20 @@ model_dir = wdir / 'data'
 (model_dir / 'models').mkdir(parents=True)
 (model_dir / 'models' / 'ggml-small.bin').write_bytes(b'lmgg' + b'\0' * 10)
 (model_dir / 'models' / 'ggml-base.bin').write_bytes(b'nope')
-ok(tr.model_path(model_dir) is not None and tr.model_path(model_dir, 'ggml-base.bin') is None and [m.name for m in tr.installed_models(model_dir)] == ['ggml-small.bin'], 'transcription: models recognised by their signature')
+ok(tr.model_path(model_dir / 'models') is not None and tr.model_path(model_dir / 'models', 'ggml-base.bin') is None and [m.name for m in tr.installed_models(model_dir / 'models')] == ['ggml-small.bin'], 'transcription: models recognised by their signature')
 os.environ['CARNET_WHISPER'] = str(fake)
 seen = []
-got = tr.transcribe(sound, tr.model_path(model_dir), 'fr', seen.append, work_dir=wdir)
+got = tr.transcribe(sound, tr.model_path(model_dir / 'models'), 'fr', seen.append, work_dir=wdir)
 ok(got == ('fr', [(0, 1000, 'Hello.')]) and seen[-1] == 1.0 and any(0.5 < f < 0.6 for f in seen), 'transcription: sound converted to 16 kHz mono, progress, result')
 ok(not list(wdir.glob('.transcribe-*')), 'transcription: the converted sound is removed')
 import threading as _th
 stop_ = _th.Event(); stop_.set()
 try:
-    tr.transcribe(sound, tr.model_path(model_dir), cancel=stop_, work_dir=wdir); ok(False, 'cancel')
+    tr.transcribe(sound, tr.model_path(model_dir / 'models'), cancel=stop_, work_dir=wdir); ok(False, 'cancel')
 except tr.Cancelled:
     ok(True, 'transcription: can be stopped')
 try:
-    tr.transcribe(wdir / 'missing.wav', tr.model_path(model_dir), work_dir=wdir); ok(False, 'missing')
+    tr.transcribe(wdir / 'missing.wav', tr.model_path(model_dir / 'models'), work_dir=wdir); ok(False, 'missing')
 except tr.TranscriptionError:
     ok(True, 'transcription: a missing file is an error')
 del os.environ['CARNET_WHISPER']
@@ -1205,7 +1210,7 @@ fake_llama = wdir / 'fake-llama'
 fake_llama.write_text('#!/usr/bin/env python3\nimport re, sys\na = sys.argv\np = a[a.index("-p") + 1]\nassert "--no-display-prompt" in a\nlines = re.findall(r"^(\\d+)\\. (.*)$", p, re.M)\nprint("\\n".join(f"{n}. FR:{t}" for n, t in lines if n != "2"))\n')
 fake_llama.chmod(0o755)
 gg = wdir / 'data' / 'models' / 'gemma-3-4b-it-Q4_K_M.gguf'; gg.write_bytes(b'GGUF' + b'\0' * 8)
-ok(tl.find_model(wdir / 'data') == gg and tl.find_model(wdir / 'data', 'ggml-small.bin') is None, 'translation: model found by its GGUF signature')
+ok(tl.find_model(wdir / 'data' / 'models') == gg and tl.find_model(wdir / 'data' / 'models', 'ggml-small.bin') is None, 'translation: model found by its GGUF signature')
 os.environ['CARNET_LLAMA'] = str(fake_llama)
 texts_ = [f'line {i}' for i in range(15)]
 marks_ = []
@@ -1254,7 +1259,7 @@ ok(dv._named_after('dsc_0042-2', 'dsc_0042') and dv._named_after('dsc_0042 (copi
 found_ = dv.find_developed([raw_a, raw_b, raw_c], dev)
 ok(sorted(found_) == ['ra', 'rb'] and sorted(p.name for p in found_['ra']) == ['DSC_0042.jpg', 'DSC_0042_01.jpg'] and [p.name for p in found_['rb']] == ['Reportage-007.jpg'], 'delivery: by name and date (two cards with a DSC_0042 told apart), by the name the editor wrote, hidden folders skipped')
 sel = dv.Selection(3)
-ok(sel.wants(raw_a) and not sel.wants(raw_b) and dv.Selection(3, ('red',)).wants(raw_b) and not dv.Selection().wants(raw_c), 'delivery: chosen by stars or label, never the rejected')
+ok(sel.wants(raw_a) and not sel.wants(raw_b) and dv.Selection(2, ('red',)).wants(raw_b) and not dv.Selection(3, ('red',)).wants(raw_b) and dv.Selection(0, ('red',)).wants(raw_b) and not dv.Selection(0, ('red',)).wants(raw_a) and not dv.Selection().wants(raw_c), 'delivery: chosen by stars and colour label, never the rejected')
 items_ = dv.delivery_names([(raw_b, found_['rb'][0])] + [(raw_a, p) for p in sorted(found_['ra'])])
 ok([i.name for i in items_] == ['01a_DSC_0042.jpg', '01b_DSC_0042_01.jpg', '02_Reportage-007.jpg'], 'delivery: numbered in shooting order, versions lettered')
 raw_a.caption = 'Un orpailleur, "puits" n°12'
@@ -1381,4 +1386,41 @@ pshared_ = Path(tempfile.mkdtemp()); sync.synchronize(pa_, pshared_); sync.synch
 ok(pb_.find_project_by_uuid(pp_.uuid).pitch_title == 'La route de l’or', 'pitch: synchronised')
 pz_ = tmp / 'pitch.zip'; backup.export_backup(pa_, pz_); pc_ = Database(tmp / 'pitch_c' / 'carnet.db'); backup.import_backup(pc_, pz_)
 ok(pc_.find_project_by_uuid(pp_.uuid).pitch_title == 'La route de l’or' and '**texte**' in pc_.find_project_by_uuid(pp_.uuid).summary, 'pitch: in backups')
+# synchronisation through a server of the Cloud (encrypted, or a mirror)
+os.environ['XDG_CACHE_HOME'] = tempfile.mkdtemp()
+from carnet import cloud_sync
+from carnet.sync_service import adopt_shared_folder, sync_destination
+for enc_ in (True, False):
+    srv_s = Path(tempfile.mkdtemp())
+    sa_ = Database(tmp / f'csa{enc_}' / 'carnet.db'); sb_ = Database(tmp / f'csb{enc_}' / 'carnet.db')
+    dsa_ = cl.Destination(f'a{enc_}', 'S', srv_s.as_uri(), enc_); dsb_ = cl.Destination(f'b{enc_}', 'S', srv_s.as_uri(), enc_)
+    ksa_ = cl.open_keys(dsa_, 'une longue phrase', create=True) if enc_ else None
+    ksb_ = cl.open_keys(dsb_, 'une longue phrase') if enc_ else None
+    sp_ = sa_.save_project(Project(None, 'Odessa'))
+    sa_.save_note(Note(None, sp_.id, '2026-12-01', 'Source', 'Rencontre confidentielle'))
+    secret_doc = tmp / 'Contrat_source.pdf'; secret_doc.write_bytes(b'%PDF contrat')
+    from carnet.files_store import add_file as _add_file
+    _add_file(sa_, sp_, secret_doc, 'Documents')
+    cloud_sync.synchronize_via(sa_, dsa_, ksa_); cloud_sync.synchronize_via(sb_, dsb_, ksb_)
+    spb_ = sb_.find_project_by_uuid(sp_.uuid)
+    ok(spb_ is not None and [n.title for n in sb_.notes(spb_.id)] == ['Source'] and [f.name for f in sb_.files(spb_.id)] == ['Contrat_source.pdf'] and sb_.stored_path(sb_.files(spb_.id)[0]).read_bytes() == b'%PDF contrat', f'sync via a server ({"encrypted" if enc_ else "mirror"}): project, notes and documents reach the other computer')
+    on_server = b''.join(x.read_bytes() for x in srv_s.rglob('*') if x.is_file())
+    names_ = ' '.join(x.name for x in srv_s.rglob('*'))
+    if enc_:
+        ok(b'Rencontre' not in on_server and 'Contrat' not in names_, 'sync via an encrypted server: nothing readable there, names included')
+    sb_.save_note(Note(None, spb_.id, '2026-12-02', 'De B', 'x'))
+    cloud_sync.synchronize_via(sb_, dsb_, ksb_); cloud_sync.synchronize_via(sa_, dsa_, ksa_)
+    ok('De B' in [n.title for n in sa_.notes(sp_.id)] and cloud_sync.push(dsa_, ksa_, cloud_sync.cache_dir(dsa_), sync.device_id(sa_)) == 0, 'sync via a server: back the other way, and nothing sent when nothing changed')
+old_ = Database(tmp / 'oldsync' / 'carnet.db'); old_.set_setting('sync_folder', str(tmp / 'Carnet-Sync'))
+adopt_shared_folder(old_)
+ok(sync_destination(old_) is not None and sync_destination(old_).uri.endswith('Carnet-Sync') and not sync_destination(old_).encrypt and old_.get_setting('sync_folder') == '', 'the shared folder of earlier versions becomes a server')
+# pins sorted by category: kept, synchronised, backed up
+from carnet.db import Pin as _Pin
+pa2 = Database(tmp / 'pins_a' / 'carnet.db'); pb2 = Database(tmp / 'pins_b' / 'carnet.db')
+pp2 = pa2.save_project(Project(None, 'Lviv'))
+pa2.save_pin(_Pin(None, pp2.id, 49.84, 24.03, 'Checkpoint nord', 'Fermé la nuit', category='danger'))
+psh = Path(tempfile.mkdtemp()); sync.synchronize(pa2, psh); sync.synchronize(pb2, psh)
+ok([p.category for p in pb2.pins(pb2.find_project_by_uuid(pp2.uuid).id)] == ['danger'], 'pins: their category synchronised')
+pz2 = tmp / 'pins.zip'; backup.export_backup(pa2, pz2); pc2 = Database(tmp / 'pins_c' / 'carnet.db'); backup.import_backup(pc2, pz2)
+ok([p.category for p in pc2.pins(pc2.find_project_by_uuid(pp2.uuid).id)] == ['danger'], 'pins: their category in backups')
 print('ALL OK')

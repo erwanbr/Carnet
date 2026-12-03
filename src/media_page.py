@@ -29,8 +29,8 @@ from .dates import day_label, day_number, format_date, format_day
 from .db import AUDIO, LABELS, PHOTO, VIDEO, Media
 from .import_dialog import ImportDialog, ProgressDialog
 from .importer import removable_sources
-from .media import (Cancelled, categories_for, category_label, checksum,
-                    duration_text, find_media, looks_like_card)
+from .media import (CATEGORIES, Cancelled, categories_for, category_label,
+                    checksum, duration_text, find_media, looks_like_card)
 from .opening import kind_of_media, open_media
 from .places import world_places
 from .textutils import fold, unique_names
@@ -188,6 +188,12 @@ class MediaPage(Gtk.Stack):
             [_('All Cameras')])
         self.camera_filter.connect('notify::selected',
                                    lambda *_a: self._refilter())
+        self.category_filter = Gtk.DropDown.new_from_strings(
+            [_('All Categories')])
+        self._categories: list[str] = []
+        self._categories_shown: list[str] = []
+        self.category_filter.connect('notify::selected',
+                                     lambda *_a: self._refilter())
         self.person_filter = Gtk.DropDown.new_from_strings([_('Everyone')])
         self.person_filter.connect('notify::selected',
                                    lambda *_a: self._on_person_filter())
@@ -213,8 +219,9 @@ class MediaPage(Gtk.Stack):
 
         filters = Gtk.Box(spacing=6, margin_top=12, margin_bottom=6,
                           margin_start=12, margin_end=12)
-        for widget in (self.search, self.kind_filter, self.camera_filter,
-                       self.person_filter, import_small, more):
+        for widget in (self.search, self.kind_filter, self.category_filter,
+                       self.camera_filter, self.person_filter, import_small,
+                       more):
             filters.append(widget)
         self.title = Gtk.Label(xalign=0, css_classes=['title-3'],
                                hexpand=True, ellipsize=Pango.EllipsizeMode.END)
@@ -383,6 +390,22 @@ class MediaPage(Gtk.Stack):
         self.camera_filter.set_model(Gtk.StringList.new(
             [_('All Cameras'), *self._cameras]))
         self.camera_filter.set_visible(len(self._cameras) > 1)
+        # The categories given to media of the project, in their order.
+        used = {item.media.category for item in self._items
+                if item.media.category}
+        self._categories = [k for k in CATEGORIES if k in used] + sorted(
+            used - set(CATEGORIES))
+        chosen = self.category_filter.get_selected()
+        previous = self._categories_shown[chosen - 1] \
+            if 0 < chosen <= len(self._categories_shown) else None
+        self.category_filter.set_model(Gtk.StringList.new(
+            [_('All Categories'),
+             *[category_label(k) for k in self._categories]]))
+        self.category_filter.set_selected(
+            1 + self._categories.index(previous)
+            if previous in self._categories else 0)
+        self._categories_shown = list(self._categories)
+        self.category_filter.set_visible(bool(self._categories))
         self._person_ids = sorted(self._people,
                                   key=lambda pid: fold(self._people[pid]))
         self.person_filter.set_model(Gtk.StringList.new(
@@ -439,6 +462,10 @@ class MediaPage(Gtk.Stack):
         camera = self.camera_filter.get_selected()
         if 0 < camera <= len(self._cameras) and \
                 fold(media.camera) != fold(self._cameras[camera - 1]):
+            return False
+        category = self.category_filter.get_selected()
+        if 0 < category <= len(self._categories) and \
+                media.category != self._categories[category - 1]:
             return False
         if self._person is not None and self._person not in media.people:
             return False
@@ -770,7 +797,7 @@ class MediaPage(Gtk.Stack):
             item.version += 1           # redraw the cells
         self._refilter()
         self.window.people.refresh()   # how many media each person is in
-        if write or self.db.get_setting('write_metadata_auto') == '1':
+        if write or self.db.get_setting('write_metadata_auto', '1') == '1':
             self.write_metadata(items, quiet=True)
         self.panel.refresh_if_showing(items)
 
@@ -1118,7 +1145,7 @@ class MediaPanel(Gtk.ScrolledWindow):
         self._category_keys += [k for k in sorted(current)
                                 if k and k not in self._category_keys]
         self.category = Adw.ComboRow(
-            title=_('Kind of Shot'), use_markup=False,
+            title=_('Category'), use_markup=False,
             model=Gtk.StringList.new(
                 ['—' if single else _('Unchanged'),
                  *[category_label(key) for key in self._category_keys]]))

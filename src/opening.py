@@ -59,6 +59,29 @@ def applications(kind: str) -> list[Gio.AppInfo]:
     return sorted(found.values(), key=lambda info: info.get_name().lower())
 
 
+def other_applications(kind: str) -> list[Gio.AppInfo]:
+    """The other installed applications (some, such as RapidRAW, do not
+    say which files they open)."""
+    known = {info.get_id() for info in applications(kind)}
+    found = [info for info in Gio.AppInfo.get_all()
+             if info.should_show() and info.get_id()
+             and info.get_id() not in known]
+    return sorted(found, key=lambda info: info.get_name().lower())
+
+
+def _with_file(info: Gio.AppInfo) -> Gio.AppInfo:
+    """An application whose command line does not take a file (RapidRAW):
+    the file is given as its argument all the same."""
+    line = info.get_commandline() or ''
+    if any(code in line for code in ('%f', '%F', '%u', '%U')):
+        return info
+    try:
+        return Gio.AppInfo.create_from_commandline(
+            line, info.get_name(), Gio.AppInfoCreateFlags.NONE)  # adds %f
+    except GLib.Error:
+        return info
+
+
 def default_application(kind: str) -> Gio.AppInfo | None:
     info = Gio.AppInfo.get_default_for_type(KINDS[kind][0], False)
     return info
@@ -66,21 +89,25 @@ def default_application(kind: str) -> Gio.AppInfo | None:
 
 def open_media(window: Gtk.Window, path: Path, kind: str,
                choice: str) -> None:
-    """Open a media file with the application chosen for its kind."""
+    """Open a media file with the application chosen for its kind (or
+    the default one for its type, launched directly: no chooser)."""
     file = Gio.File.new_for_path(str(path))
+    info = None
     if choice and choice != ASK:
-        info = None
         try:
             info = Gio.DesktopAppInfo.new(choice)
         except TypeError:
             info = None
-        if info is not None:
-            context = window.get_display().get_app_launch_context()
-            try:
-                info.launch([file], context)
-                return
-            except GLib.Error:
-                pass        # gone, or broken: the default one then
+    elif not choice:
+        content_type, _uncertain = Gio.content_type_guess(str(path), None)
+        info = Gio.AppInfo.get_default_for_type(content_type, False)
+    if info is not None:
+        context = window.get_display().get_app_launch_context()
+        try:
+            _with_file(info).launch([file], context)
+            return
+        except GLib.Error:
+            pass            # gone, or broken: the system's way then
     launcher = Gtk.FileLauncher.new(file)
     launcher.set_always_ask(choice == ASK)
     launcher.launch(window, None, None)

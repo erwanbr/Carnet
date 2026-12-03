@@ -218,9 +218,8 @@ class CloudPrefs:
         page.add(Adw.PreferencesGroup(description=_(
             'A copy of the projects on a server of yours, sent during '
             'the reportage, so that the disk you carry is not the only '
-            'one: the project’s data first, then the interviews, the '
-            'chosen photos, the other photos, the videos. Each project '
-            'chooses its server in its Cloud tab.')))
+            'one, and the synchronisation of your computers through it. '
+            'Each project chooses its server in its Cloud tab.')))
         self.servers = Adw.PreferencesGroup(title=_('Servers'))
         add = Gtk.Button(icon_name='list-add-symbolic',
                          tooltip_text=_('Add a Server'),
@@ -325,11 +324,17 @@ class CloudPrefs:
 
         dialog.select_folder(self.dialog.get_root(), None, chosen)
 
+    def _servers_changed(self) -> None:
+        refill = getattr(self.dialog, 'fill_sync_servers', None)
+        if refill is not None:
+            refill()
+
     def _added(self, destination: Destination) -> None:
         destinations = [d for d in self.app.cloud.destinations()
                         if d.id != destination.id] + [destination]
         cloud.save_destinations(self.db, destinations)
         self._show_servers()
+        self._servers_changed()
         self.app.cloud.soon()
 
     def _remove(self, destination: Destination) -> None:
@@ -338,7 +343,10 @@ class CloudPrefs:
                 d for d in self.app.cloud.destinations()
                 if d.id != destination.id])
             forget_passphrase(destination)
+            if self.db.get_setting('sync_destination') == destination.id:
+                self.app.sync.set_destination('')
             self._show_servers()
+            self._servers_changed()
 
         confirm(self.dialog, _('Remove %s?') % destination.name,
                 _('Carnet stops sending to it. What it holds stays there.'),

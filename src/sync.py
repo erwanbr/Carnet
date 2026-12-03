@@ -669,7 +669,8 @@ class _Merger:
                                                   and -180 <= lon <= 180):
                 return None
             return Pin(record_id, pid, lat, lon, _text(data.get('title')),
-                       _text(data.get('notes')), uuid, updated)
+                       _text(data.get('notes')), uuid, updated,
+                       _text(data.get('category'))[:40])
         if kind == 'transcript':
             media_uuid = _text(data.get('media_uuid'))
             if uuid != transcript_uuid(media_uuid):

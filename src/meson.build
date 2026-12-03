@@ -44,6 +44,7 @@ carnet_sources = [
   'cloud_prefs.py',
   'cloud_restore.py',
   'cloud_service.py',
+  'cloud_sync.py',
   'covers.py',
   'dashboard.py',
   'datepicker.py',

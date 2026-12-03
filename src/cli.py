@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 from datetime import date
@@ -21,9 +22,9 @@ from pathlib import Path
 
 from .backup import BackupError, export_backup, import_backup
 from .db import STATUSES, Database, Project, default_db_path
-from .sync import SyncError, synchronize
+from .sync import SyncError
 
-COMMANDS = ('list', 'show', 'export', 'import')
+COMMANDS = ('list', 'show', 'export', 'import', 'sync', 'password')
 
 
 class CliError(Exception):
@@ -109,9 +110,30 @@ def cmd_import(db: Database, args: argparse.Namespace) -> int:
 
 
 def cmd_sync(db: Database, args: argparse.Namespace) -> int:
+    # Imported here: GIO and the keyring, never GTK.
+    from .cloud import CloudError
+    from .cloud_service import lookup_passphrase
+    from .sync_service import (adopt_shared_folder, sync_destination,
+                               synchronise)
     if args.folder:
+        db.set_setting('sync_destination', '')
         db.set_setting('sync_folder', str(Path(args.folder).resolve()))
-    report = synchronize(db)
+    adopt_shared_folder(db)
+    destination = sync_destination(db)
+    if destination is None:
+        raise CliError(_('no server to synchronise through: choose one in '
+                         'Preferences › Cloud, or give --folder'))
+    passphrase = ''
+    if destination.encrypt:
+        passphrase = (os.environ.get('CARNET_PASSPHRASE')
+                      or lookup_passphrase(destination))
+        if not passphrase:
+            raise CliError(_('the passphrase of this server is neither in '
+                             'the keyring nor in CARNET_PASSPHRASE'))
+    try:
+        report = synchronise(db, destination, passphrase)
+    except CloudError as error:
+        raise CliError(str(error)) from error
     for error in report.errors:
         print(f'carnet: warning: {error}', file=sys.stderr)
     changed = len(report.projects_changed - {''})
@@ -177,10 +199,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = commands.add_parser(
         'sync', parents=[common],
-        help=_('synchronise with the other machines through the shared '
-               'folder'))
+        help=_('synchronise with the other computers through the server '
+               'chosen in Preferences › Cloud'))
     sub.add_argument('--folder', metavar='DIR',
-                     help=_('use (and remember) this shared folder'))
+                     help=_('synchronise through this folder instead (and '
+                            'remember it)'))
     sub.set_defaults(func=cmd_sync)
 
     sub = commands.add_parser(

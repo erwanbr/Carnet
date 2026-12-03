@@ -26,7 +26,7 @@ from gi.repository import Adw, GLib, Gtk
 
 from .backup import BackupError, export_backup, import_backup
 from .db import Database
-from .sync import sync_folder
+from .sync_service import forget_cache, sync_destination
 from .thumbnails import thumbnail_file
 from .vault import (MINIMUM_PASSPHRASE, SUFFIX, VaultContent, VaultError,
                     media_files, open_vault, temporary_dir, write_vault)
@@ -135,12 +135,12 @@ class BorderDialog(Adw.Dialog):
             _('Erased files can sometimes be recovered from a disk: full '
               'disk encryption protects them too.'),
         ]
-        if sync_folder(db):
+        if sync_destination(db) is not None:
             warnings.insert(0, _(
-                'This computer holds the shared synchronisation folder, '
-                'where the other computers’ copies of this project are. '
-                'Pause Syncthing and leave that folder home, or remove it '
-                'from this computer, before the border.'))
+                'This computer keeps a copy of what the other computers '
+                'synchronise, this project included: Carnet empties it and '
+                'pauses automatic synchronisation. Switch it on again once '
+                'past the border (Preferences › Cloud).'))
         group = Adw.PreferencesGroup(title=_('Good to Know'))
         for text in warnings:
             group.add(Gtk.Label(label=text, wrap=True, xalign=0,
@@ -215,13 +215,15 @@ class BorderDialog(Adw.Dialog):
         manager = app.show_manager()
         manager.toast(_('Project put away in %s. Keep the file and its '
                         'passphrase safe.') % target.name)
-        if sync_folder(app.db):
-            app.sync.run()
+        if sync_destination(app.db) is not None:
+            manager.toast(_('Automatic synchronisation is paused until you '
+                            'switch it on again'))
         return GLib.SOURCE_REMOVE
 
 
 def put_away(app, project, files: list[tuple[Path, str]]) -> None:
-    """Remove a project from this computer only (its vault is checked)."""
+    """Remove a project from this computer only (its vault is checked),
+    with the copy of the others' synchronised data, which holds it too."""
     db = app.db
     media = db.media(project.id)
     db.set_hidden(project.uuid, True)
@@ -232,6 +234,9 @@ def put_away(app, project, files: list[tuple[Path, str]]) -> None:
             thumb.unlink(missing_ok=True)
     db.delete_project(project.id, remember=False)
     db.remove_cover(project.cover_path)
+    if sync_destination(db) is not None:
+        app.sync.set_automatic(False)
+        forget_cache(db)
     if app.calendar is not None:
         app.calendar.changed()      # its agenda leaves GNOME's calendar
     for path, _name in files:

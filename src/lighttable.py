@@ -334,9 +334,15 @@ class LightTable(Adw.Window):
     def _zoom(self, step: int) -> None:
         self._size_index = max(0, min(FILL, self._size_index + step))
         self._redraw()
+        # Once the grid is laid out again: the chosen print in view (at
+        # the last step, it is the one filling the window).
+        GLib.timeout_add(80, self._scroll_to_selected)
+
+    def _scroll_to_selected(self) -> bool:
         position = self._first_selected()
-        if position is not None:        # keep the chosen print in view
-            self.grid.scroll_to(position, Gtk.ListScrollFlags.NONE, None)
+        if position is not None:
+            self.grid.scroll_to(position, Gtk.ListScrollFlags.FOCUS, None)
+        return GLib.SOURCE_REMOVE
 
     def _first_selected(self) -> int | None:
         bitset = self.selection.get_selection()

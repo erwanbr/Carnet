@@ -241,10 +241,10 @@ class MapPage(Gtk.Box):
         self.pin_layer.remove_all()
         self._pins = self.db.pins(self.project.id)
         for pin in self._pins:
+            key, _label, icon = pin_category(pin.category)
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                          css_classes=['map-pin'])
-            box.append(Gtk.Image(icon_name='mark-location-symbolic',
-                                 pixel_size=28))
+                          css_classes=['map-pin', f'pin-{key or "place"}'])
+            box.append(Gtk.Image(icon_name=icon, pixel_size=28))
             if pin.title:
                 box.append(Gtk.Label(label=pin.title,
                                      css_classes=['map-pin-label'],
@@ -312,9 +312,14 @@ class MapPage(Gtk.Box):
             box = Gtk.ListBox(css_classes=['boxed-list'],
                               selection_mode=Gtk.SelectionMode.NONE)
             for pin in self._pins:
-                row = plain_row(pin.title or _('Pin'), pin.notes,
-                                activatable=True)
-                row.add_prefix(Gtk.Image(icon_name='mark-location-symbolic'))
+                key, label, icon = pin_category(pin.category)
+                row = plain_row(pin.title or _('Pin'), ' · '.join(
+                    t for t in (label if key else '', pin.notes) if t),
+                    activatable=True)
+                mark = Gtk.Box(valign=Gtk.Align.CENTER, css_classes=[
+                    'map-pin', f'pin-{key or "place"}'])
+                mark.append(Gtk.Image(icon_name=icon))
+                row.add_prefix(mark)
                 row.connect('activated', lambda _r, p=pin: self._go_to(
                     p.latitude, p.longitude, 14))
                 box.append(row)
@@ -377,6 +382,13 @@ class MapPage(Gtk.Box):
         self.window.media.select_uuid(uuid)
         self.window.present()
 
+    def _toast(self, message: str) -> None:
+        """In the window the map is in (the big map's, or the project's).
+        """
+        root = self.get_root()
+        target = root if hasattr(root, 'toast') else self.window
+        target.toast(message)
+
     def _expand(self) -> None:
         """The whole map, with its pins and tracks, in a window."""
         MapWindow(self.window).present()
@@ -396,10 +408,11 @@ class MapPage(Gtk.Box):
             self.map.get_map(), x, y)
         self.add_pin.set_active(False)
         PinDialog(Pin(None, self.project.id, lat, lon), self._save_pin,
-                  None).present(self.window)
+                  None).present(self.get_root())
 
     def _edit_pin(self, pin: Pin) -> None:
-        PinDialog(pin, self._save_pin, self._delete_pin).present(self.window)
+        PinDialog(pin, self._save_pin,
+                  self._delete_pin).present(self.get_root())
 
     def _save_pin(self, pin: Pin) -> None:
         self.db.save_pin(pin)
@@ -408,7 +421,7 @@ class MapPage(Gtk.Box):
     def _delete_pin(self, pin: Pin) -> None:
         self.db.delete_pin(pin.id)
         self.refresh()
-        self.window.toast(_('Pin removed'))
+        self._toast(_('Pin removed'))
 
     # -- tracks ---------------------------------------------------------
 
@@ -418,7 +431,7 @@ class MapPage(Gtk.Box):
         tracks.add_pattern('*.GPX')
         dialog = Gtk.FileDialog(title=_('Import a GPS Track'),
                                 default_filter=tracks)
-        dialog.open(self.window, None, self._on_gpx_chosen)
+        dialog.open(self.get_root(), None, self._on_gpx_chosen)
 
     def _on_gpx_chosen(self, dialog, result) -> None:
         try:
@@ -433,23 +446,23 @@ class MapPage(Gtk.Box):
             track = geo.read_gpx(path)
         except ValueError as error:
             print(f'carnet: {path}: {error}', file=sys.stderr)
-            self.window.toast(_('This is not a GPS track (GPX)'))
+            self._toast(_('This is not a GPS track (GPX)'))
             return
         try:
             add_file(self.db, self.project, path, tracks_folder(),
                      tags=[_('GPS')])
         except OSError as error:
             print(f'carnet: cannot copy {path}: {error}', file=sys.stderr)
-            self.window.toast(_('The track could not be copied'))
+            self._toast(_('The track could not be copied'))
             return
         for name, lat, lon in track.waypoints:
             self.db.save_pin(Pin(None, self.project.id, lat, lon, name))
         self.window.files.refresh()
         self.refresh()
         self._fit(self._coordinates())
-        self.window.toast(ngettext('Track imported: %d point',
-                                   'Track imported: %d points',
-                                   len(track.points)) % len(track.points))
+        self._toast(ngettext('Track imported: %d point',
+                             'Track imported: %d points',
+                             len(track.points)) % len(track.points))
 
     def _locate_dialog(self) -> None:
         LocateDialog(self, [t for _s, t in self._tracks]).present(
@@ -466,9 +479,33 @@ class MapPage(Gtk.Box):
             self.window.media.save(items, write=True)
         self.refresh()
         self._fit(self._coordinates())
-        self.window.toast(ngettext('%d media located and written',
-                                   '%d media located and written',
-                                   len(items)) % len(items))
+        self._toast(ngettext('%d media located and written',
+                             '%d media located and written',
+                             len(items)) % len(items))
+
+
+def N_(message: str) -> str:  # noqa: N802
+    """Marks a string to translate where it is shown."""
+    return message
+
+
+# key, name, icon; the colour comes from the style sheet (.pin-<key>).
+PIN_CATEGORIES = (
+    ('', N_('Place'), 'mark-location-symbolic'),
+    ('important', N_('Important'), 'emblem-important-symbolic'),
+    ('visit', N_('To Visit'), 'find-location-symbolic'),
+    ('meeting', N_('Meeting Point'), 'system-users-symbolic'),
+    ('danger', N_('Danger, Checkpoint'), 'dialog-warning-symbolic'),
+    ('lodging', N_('Lodging'), 'user-home-symbolic'),
+)
+
+
+def pin_category(key: str) -> tuple[str, str, str]:
+    """(key, translated name, icon) of a pin's category."""
+    for found, label, icon in PIN_CATEGORIES:
+        if found == key:
+            return found, _(label), icon
+    return '', _('Place'), 'mark-location-symbolic'
 
 
 class PinDialog(RecordDialog):
@@ -482,10 +519,17 @@ class PinDialog(RecordDialog):
                          else None)
         self._pin = pin
         self.title_row = Adw.EntryRow(title=_('Name'), text=pin.title)
+        self.category_row = Adw.ComboRow(
+            title=_('Category'), model=Gtk.StringList.new(
+                [_(label) for _k, label, _i in PIN_CATEGORIES]))
+        keys = [key for key, _l, _i in PIN_CATEGORIES]
+        self.category_row.set_selected(keys.index(pin.category)
+                                       if pin.category in keys else 0)
         self.notes_row = Adw.EntryRow(title=_('Notes'), text=pin.notes)
         group = Adw.PreferencesGroup(
             description=f'{pin.latitude:.5f}, {pin.longitude:.5f}')
         group.add(self.title_row)
+        group.add(self.category_row)
         group.add(self.notes_row)
         self.content.append(group)
         self.title_row.connect('entry-activated', lambda _r: self.save())
@@ -498,6 +542,8 @@ class PinDialog(RecordDialog):
     def collect(self) -> Pin:
         self._pin.title = self.title_row.get_text().strip()
         self._pin.notes = self.notes_row.get_text().strip()
+        self._pin.category = PIN_CATEGORIES[
+            self.category_row.get_selected()][0]
         return self._pin
 
 
@@ -574,6 +620,9 @@ def _utc(minutes: int) -> str:
 class MapWindow(Adw.Window):
     """The project's map, large, beside its pins and tracks."""
 
+    def toast(self, message: str) -> None:
+        self.toasts.add_toast(Adw.Toast(title=message))
+
     def __init__(self, window):
         super().__init__(application=window.get_application(),
                          transient_for=window, modal=False,
@@ -583,7 +632,8 @@ class MapWindow(Adw.Window):
         self.page = MapPage(window, vexpand=True)
         view = Adw.ToolbarView(content=self.page)
         view.add_top_bar(Adw.HeaderBar())
-        self.set_content(view)
+        self.toasts = Adw.ToastOverlay(child=view)
+        self.set_content(self.toasts)
         window.get_application().guard.watch(self)
         # What changed here shows on the dashboard's map.
         self.connect('close-request', lambda _w: (

@@ -144,7 +144,7 @@ class ExportCard(Gtk.Box):
                 [_('Any')] + [_('%s or More') % ('★' * n)
                               for n in range(1, 6)]))
         self.label_row = Adw.ComboRow(
-            title=_('Or Colour Label'), model=Gtk.StringList.new(
+            title=_('And Colour Label'), model=Gtk.StringList.new(
                 [_('None')] + [label_name(label) for label in LABELS]))
         self.chosen_row = Adw.ActionRow(title=_('Photos'),
                                         css_classes=['property'])
@@ -323,8 +323,9 @@ class ExportCard(Gtk.Box):
         else:
             deliver = pitch = _('None of the chosen photos is developed '
                                 'yet')
-        self.card_rows['deliver'].set_subtitle(deliver)
-        self.card_rows['pitch'].set_subtitle(pitch)
+        # No subtitle (the column is narrow): why it cannot, as a tip.
+        for key, why in (('deliver', deliver), ('pitch', pitch)):
+            self.card_rows[key].set_tooltip_text(None if ready else why)
 
     def deliverable(self) -> list[tuple[Media, Path]]:
         return [(media, jpeg) for media, path in self.chosen()

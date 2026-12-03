@@ -11,7 +11,7 @@ from __future__ import annotations
 from gettext import gettext as _
 from pathlib import Path
 
-from gi.repository import Adw, Gio, GLib, GObject, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from .activity import ActivityButton
 from .cloud_page import CloudPage
@@ -81,9 +81,6 @@ class CarnetWindow(Adw.ApplicationWindow):
 
         # Narrow window: the dashboard shows its two columns one above the
         # other (and the switcher moves to the bottom, see window.ui).
-        vertical = GObject.Value(Gtk.Orientation, Gtk.Orientation.VERTICAL)
-        self.narrow.add_setter(self.dashboard.columns, 'orientation',
-                               vertical)
         self.narrow.connect('apply',
                             lambda _bp: self.dashboard.set_narrow(True))
         self.narrow.connect('unapply',

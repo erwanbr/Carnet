@@ -291,4 +291,9 @@ class ProjectDialog(Adw.Dialog):
         if root and project.uuid and root != self._db.media_root(
                 project.uuid):
             self._db.set_media_root(project.uuid, root)
+        if root:
+            try:                        # ready for the first import
+                Path(root).mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
         self.close()

@@ -4,7 +4,8 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Runs the synchronisation (see `sync`) while Carnet is open.
+"""Runs the synchronisation (see `sync` and `cloud_sync`) while Carnet is
+open, through one of the Cloud's servers (`sync_destination`).
 
 When it is switched on, Carnet synchronises shortly after starting, then
 every minute, and when it quits. The work happens in a worker thread with
@@ -13,16 +14,59 @@ its own database connection; the windows are told what changed.
 
 from __future__ import annotations
 
+import shutil
 import sys
 import threading
+from gettext import gettext as _
+from pathlib import Path
+from uuid import uuid4
 
 from gi.repository import GLib, GObject
 
+from . import cloud, cloud_sync
+from .cloud import CloudError, Destination
+from .cloud_service import lookup_passphrase
 from .db import Database
-from .sync import SyncError, SyncReport, sync_folder, synchronize
+from .sync import SyncError, SyncReport
 
 INTERVAL_SECONDS = 60
 FIRST_DELAY_SECONDS = 3
+
+
+def sync_destination(db: Database) -> Destination | None:
+    """The server the computers synchronise through, if one is chosen."""
+    uid = db.get_setting('sync_destination')
+    return next((d for d in cloud.load_destinations(db) if d.id == uid),
+                None)
+
+
+def adopt_shared_folder(db: Database) -> None:
+    """The shared folder of earlier versions (Syncthing) becomes a server
+    of the Cloud: a folder of this computer, without encryption."""
+    folder = db.get_setting('sync_folder')
+    if not folder or db.get_setting('sync_destination'):
+        return
+    destination = Destination(uuid4().hex, _('Shared Folder'),
+                              Path(folder).as_uri(), False)
+    cloud.save_destinations(db, cloud.load_destinations(db)
+                            + [destination])
+    db.set_setting('sync_destination', destination.id)
+    db.set_setting('sync_folder', '')
+
+
+def synchronise(db: Database, destination: Destination,
+                passphrase: str) -> SyncReport:
+    """One synchronisation (blocking). Raises CloudError or SyncError."""
+    keys = cloud.open_keys(destination, passphrase, create=True)
+    return cloud_sync.synchronize_via(db, destination, keys)
+
+
+def forget_cache(db: Database) -> None:
+    """Remove this computer's copy of what the others published (before
+    a border: it holds their copies of every project)."""
+    destination = sync_destination(db)
+    if destination is not None:
+        shutil.rmtree(cloud_sync.cache_dir(destination), ignore_errors=True)
 
 
 class SyncService(GObject.Object):
@@ -41,15 +85,25 @@ class SyncService(GObject.Object):
         self.last_report: SyncReport | None = None
         self.last_error = ''
         self._timer = 0
+        adopt_shared_folder(app.db)
 
     @property
     def db(self) -> Database:
         return self.app.db
 
     @property
+    def destination(self) -> Destination | None:
+        return sync_destination(self.db)
+
+    def set_destination(self, uid: str) -> None:
+        self.db.set_setting('sync_destination', uid)
+        self.last_error = ''
+        self.start()
+
+    @property
     def automatic(self) -> bool:
         return (self.db.get_setting('sync_auto') == '1'
-                and bool(sync_folder(self.db)))
+                and self.destination is not None)
 
     def set_automatic(self, value: bool) -> None:
         self.db.set_setting('sync_auto', '1' if value else '0')
@@ -74,9 +128,22 @@ class SyncService(GObject.Object):
             self.run()
         return GLib.SOURCE_CONTINUE
 
+    def _passphrase(self, destination: Destination) -> str | None:
+        """The server's passphrase ('' for a mirror), None if missing."""
+        if not destination.encrypt:
+            return ''
+        return lookup_passphrase(destination) or None
+
     def run(self) -> None:
         """Synchronise now, in a worker thread."""
-        if self.running or self.db.path is None:
+        destination = self.destination
+        if self.running or self.db.path is None or destination is None:
+            return
+        passphrase = self._passphrase(destination)
+        if passphrase is None:
+            self._done(None, _('The passphrase of this server is not in '
+                               'the keyring: give it in Preferences › '
+                               'Cloud.'))
             return
         self.app.flush_windows()
         self.running = True
@@ -88,10 +155,10 @@ class SyncService(GObject.Object):
             try:
                 db = Database(path)
                 try:
-                    report = synchronize(db)
+                    report = synchronise(db, destination, passphrase)
                 finally:
                     db.close()
-            except (SyncError, OSError) as failure:
+            except (SyncError, CloudError, OSError) as failure:
                 error = str(failure)
             except Exception as failure:   # noqa: BLE001 - keep Carnet up
                 error = f'{type(failure).__name__}: {failure}'
@@ -112,14 +179,18 @@ class SyncService(GObject.Object):
         return GLib.SOURCE_REMOVE
 
     def run_before_quitting(self) -> None:
-        """Write this machine's last changes for the others (blocking)."""
+        """Send this machine's last changes to the others (blocking)."""
         if self._timer:
             GLib.source_remove(self._timer)
             self._timer = 0
-        if not self.automatic:
+        destination = self.destination
+        if not self.automatic or destination is None:
+            return
+        passphrase = self._passphrase(destination)
+        if passphrase is None:
             return
         try:
-            synchronize(self.db)
-        except (SyncError, OSError) as error:
+            synchronise(self.db, destination, passphrase)
+        except (SyncError, CloudError, OSError) as error:
             print(f'carnet: last synchronisation failed: {error}',
                   file=sys.stderr)

@@ -65,8 +65,9 @@ class Exported:
 
 @dataclass
 class Selection:
-    """Which photos are delivered: at least `stars`, or one of the
-    `labels` (both empty: every photo but the rejected ones)."""
+    """Which photos are delivered: at least `stars`, and one of the
+    `labels` if any are given (neither: every photo but the rejected
+    ones)."""
 
     stars: int = 0
     labels: tuple[str, ...] = ()
@@ -74,10 +75,9 @@ class Selection:
     def wants(self, media: Media) -> bool:
         if media.kind != PHOTO or media.rating == REJECTED:
             return False
-        if not self.stars and not self.labels:
-            return True
-        return (bool(self.stars) and media.rating >= self.stars) or \
-            media.label in self.labels
+        if self.stars and media.rating < self.stars:
+            return False
+        return not self.labels or media.label in self.labels
 
 
 def _xmp_packet(data: bytes) -> str:

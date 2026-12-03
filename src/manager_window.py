@@ -30,8 +30,7 @@ from .widgets import status_badge
 MIN_TILE = 320
 MAX_TILE = 800
 DEFAULT_TILE = MIN_TILE
-COVER_RATIO = 0.275           # cover height relative to the tile width:
-#                               wide tiles, covers as high as before
+COVER_RATIO = 0.55            # cover height relative to the tile width
 TEXT_WIDTH_CHARS = 20         # keeps wrapped labels from widening tiles
 
 

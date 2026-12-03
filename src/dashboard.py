@@ -23,8 +23,8 @@ from .datepicker import DateRow
 from .dates import (day_number, default_day, format_date, format_day,
                     format_period, parse_time)
 from .db import EVENT, TASK, AgendaItem
-from .widgets import (RecordDialog, clear_box, heading, mark_invalid,
-                      plain_row, status_badge)
+from .widgets import (RecordDialog, SplitColumns, clear_box, heading,
+                      mark_invalid, plain_row, status_badge)
 
 SAVE_DELAY_MS = 600     # wait for a pause in typing before saving
 COMING_UP = 6           # events listed after the selected day
@@ -76,11 +76,13 @@ class DashboardPage(Gtk.ScrolledWindow):
         for widget in (self.day_panel, self.todo, self.coming, self.map):
             main.append(widget)
 
-        self.columns = Gtk.Box(spacing=24, margin_top=24, margin_bottom=24,
-                               margin_start=24, margin_end=24)
+        # A quarter for the project, the rest for the day; in a narrow
+        # window, one above the other.
+        side.set_size_request(-1, -1)
         self.side, self.main = side, main
-        self.columns.append(side)
-        self.columns.append(main)
+        self.columns = SplitColumns(side, main, 0.25, 24, margin_top=24,
+                                    margin_bottom=24, margin_start=24,
+                                    margin_end=24)
         self.set_child(Adw.Clamp(maximum_size=1200, child=self.columns))
 
         self.refresh()
@@ -95,10 +97,7 @@ class DashboardPage(Gtk.ScrolledWindow):
 
     def set_narrow(self, narrow: bool) -> None:
         """In one column, the agenda of the day comes first."""
-        if narrow:
-            self.columns.reorder_child_after(self.side, self.main)
-        else:
-            self.columns.reorder_child_after(self.main, self.side)
+        self.columns.set_stacked(narrow)
 
     @property
     def project(self):

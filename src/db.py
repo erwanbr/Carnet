@@ -358,6 +358,10 @@ MIGRATIONS = [
     """
     ALTER TABLE projects ADD COLUMN pitch_title TEXT NOT NULL DEFAULT '';
     """,
+    # Pins sorted by category (important, to visit, meeting point…).
+    """
+    ALTER TABLE pins ADD COLUMN category TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 
@@ -596,6 +600,7 @@ class Pin:
     notes: str = ''
     uuid: str = ''
     updated_at: str = ''
+    category: str = ''          # map_page.PIN_CATEGORIES ('' a place)
 
 
 @dataclass

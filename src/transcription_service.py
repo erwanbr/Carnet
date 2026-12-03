@@ -77,6 +77,13 @@ class TranscriptionService(GObject.Object):
         self.download_error = ''
 
     @property
+    def models_folder(self) -> Path:
+        """Where the models are downloaded (a setting of this computer:
+        they are big; by default in Carnet's data folder)."""
+        chosen = self.app.db.get_setting('models_folder')
+        return Path(chosen) if chosen else self.data_dir / 'models'
+
+    @property
     def data_dir(self) -> Path:
         path = self.app.db.path
         return path.parent if path is not None else Path.home()
@@ -91,7 +98,7 @@ class TranscriptionService(GObject.Object):
         return value if value in LANGUAGES else 'auto'
 
     def model(self) -> Path | None:
-        return model_path(self.data_dir, self.model_name)
+        return model_path(self.models_folder, self.model_name)
 
     def ready(self) -> str:
         """'' when transcribing is possible, else what is missing."""
@@ -111,7 +118,7 @@ class TranscriptionService(GObject.Object):
                                        translation.DEFAULT_MODEL)
 
     def translation_model(self) -> Path | None:
-        return translation.find_model(self.data_dir,
+        return translation.find_model(self.models_folder,
                                       self.translation_model_name)
 
     @property
@@ -253,7 +260,7 @@ class TranscriptionService(GObject.Object):
         task = self.app.activity.add(_('Downloading %s') % model.title,
                                      stop.set)
         task.update(0.0, GLib.format_size(model.size))
-        data_dir = self.data_dir
+        folder = self.models_folder
 
         def moved(done: int, total: int) -> None:
             GLib.idle_add(self._downloading, model.name, task,
@@ -262,7 +269,7 @@ class TranscriptionService(GObject.Object):
         def work() -> None:
             error = ''
             try:
-                download_model(data_dir, model, moved, stop)
+                download_model(folder, model, moved, stop)
             except Cancelled:
                 error = _('Stopped')
             except TranscriptionError as failure:

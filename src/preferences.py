@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import socket
 import threading
 from datetime import datetime
 from gettext import gettext as _
@@ -27,32 +26,19 @@ from . import transcription, translation
 from .transcript_window import language_name
 from .dates import format_date
 from .db import AUDIO, PHOTO, VIDEO
-from .media import TemplateError, check_template, template_default
-from .sync import (SyncError, check_folder, device_id, device_name,
-                   host_name, list_devices, sync_folder)
+from .media import (TemplateError, base_directory, check_template,
+                    template_default)
+from . import cloud_sync
+from .sync import device_id, device_name, host_name, list_devices
 from .lock_window import DELAYS, PasswordDialog
-from .opening import ASK, KINDS, applications, default_application
+from .opening import (ASK, KINDS, applications, default_application,
+                      other_applications)
 from .xmp import ADOBE, BOTH, DARKTABLE
 from .opening import kind_title as open_kind_title
 from .widgets import mark_invalid, template_preview
 
 CARNET_CALENDAR = 'Carnet'
 CARNET_COLOR = '#c64600'
-SYNCTHING_ADDRESS = ('127.0.0.1', 8384)
-SYNCTHING_URL = 'http://127.0.0.1:8384'
-SYNCTHING_DOWNLOAD = 'https://syncthing.net/downloads/'
-SYNCTHINGY = 'https://flathub.org/apps/com.github.zocker_160.SyncThingy'
-
-
-def _folder_size(folder: Path) -> int:
-    total = 0
-    for path in folder.rglob('*'):
-        try:
-            if path.is_file():
-                total += path.stat().st_size
-        except OSError:
-            pass
-    return total
 
 
 def when_text(stamp: str) -> str:
@@ -70,10 +56,6 @@ def _real_name() -> str:
     return '' if not name or name == 'Unknown' else name
 
 
-def _launch(widget: Gtk.Widget, uri: str) -> None:
-    Gtk.UriLauncher.new(uri).launch(widget.get_root(), None, None)
-
-
 class PreferencesDialog(Adw.PreferencesDialog):
     """General (data folder) and Synchronisation pages."""
 
@@ -82,12 +64,19 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.app = app
         self.db = app.db
         self.add(self._general_page())
+        self.add(self._author_page())
+        self.add(self._transcription_page())
         self.add(self._backup_page())
-        self.sync_page_widget = self._sync_page()
-        self.add(self.sync_page_widget)
         self.privacy_page_widget = self._privacy_page()
         self.add(self.privacy_page_widget)
-        self.add(CloudPrefs(self).page())
+        # Copies on a server, mirror of the media, and synchronisation
+        # between computers: one page.
+        self.cloud_prefs = CloudPrefs(self)
+        cloud_page = self.cloud_prefs.page()
+        for group in self._sync_groups():
+            cloud_page.add(group)
+        self.add(cloud_page)
+        self.sync_page_widget = cloud_page
         self._handlers = [
             (app.sync, app.sync.connect('started',
                                         lambda *_a: self._show_status())),
@@ -105,7 +94,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.connect('closed', self._on_closed)
         self._show_status()
         self._show_backup()
-        self._detect_syncthing()
 
     def _on_closed(self, _dialog) -> None:
         for service, handler in self._handlers:
@@ -119,45 +107,15 @@ class PreferencesDialog(Adw.PreferencesDialog):
     # -- general ----------------------------------------------------------
 
     def _general_page(self) -> Adw.PreferencesPage:
-        data_dir = self.db.path.parent if self.db.path else None
         page = Adw.PreferencesPage(title=_('General'),
                                    icon_name='preferences-system-symbolic')
-        data = Adw.PreferencesGroup(
-            title=_('Data'),
-            description=_('The database, the cover images and the files of '
-                          'the projects. Photos and videos stay in the '
-                          'folders you choose for each project.'))
-        folder_row = Adw.ActionRow(
-            title=_('Data Folder'), use_markup=False,
-            subtitle=str(data_dir) if data_dir else _('In memory only'),
-            subtitle_selectable=True, css_classes=['property'])
-        if data_dir is not None:
-            open_button = Gtk.Button(icon_name='folder-open-symbolic',
-                                     valign=Gtk.Align.CENTER,
-                                     tooltip_text=_('Open the Folder'),
-                                     css_classes=['flat'])
-            open_button.connect('clicked', lambda _btn: self._open_folder(
-                data_dir))
-            folder_row.add_suffix(open_button)
-        data.add(folder_row)
-        if data_dir is not None and data_dir.is_dir():
-            data.add(Adw.ActionRow(
-                title=_('Space Used'), css_classes=['property'],
-                subtitle=GLib.format_size(_folder_size(data_dir))))
-        page.add(data)
-
         defaults = Adw.PreferencesGroup(
             title=_('New Projects'),
             description=_('What a new project starts with; each project '
                           'can change it (Edit Project…).'))
         self.base_row = Adw.ActionRow(
-            title=_('Media Folders Go In'), use_markup=False,
+            title=_('Base Directory'), use_markup=False,
             activatable=True, subtitle_selectable=True)
-        clear = Gtk.Button(icon_name='edit-clear-symbolic',
-                           valign=Gtk.Align.CENTER, css_classes=['flat'],
-                           tooltip_text=_('No Default Folder'))
-        clear.connect('clicked', lambda _b: self._set_base(''))
-        self.base_row.add_suffix(clear)
         self.base_row.add_suffix(Gtk.Image(icon_name='folder-open-symbolic'))
         self.base_row.connect('activated', lambda _row: self._choose_base())
         defaults.add(self.base_row)
@@ -180,6 +138,14 @@ class PreferencesDialog(Adw.PreferencesDialog):
         defaults.add(self.default_currency)
         page.add(defaults)
 
+        page.add(self._open_with_group())
+        page.add(self._calendar_group())
+        return page
+
+    def _author_page(self) -> Adw.PreferencesPage:
+        """Who signs the photos, and what goes into the files."""
+        page = Adw.PreferencesPage(title=_('Author'),
+                                   icon_name='avatar-default-symbolic')
         author = Adw.PreferencesGroup(
             title=_('Captions in the Files'),
             description=_('Caption, tags, place, people, rating and the '
@@ -210,7 +176,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         author.add(self.agency_row)
         for key, title, subtitle, default in (
                 ('write_metadata_auto', _('Write Automatically'),
-                 _('Each time a media is described'), '0'),
+                 _('Each time a media is described'), '1'),
                 ('write_inside', _('Inside JPEG Files'),
                  _('Agencies expect it; off, JPEG files get an XMP file '
                    'beside them too, and stay untouched'), '1')):
@@ -233,11 +199,47 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self.db.set_setting('sidecar_style', styles[r.get_selected()])))
         author.add(style_row)
         page.add(author)
-        page.add(self._open_with_group())
-        page.add(self._calendar_group())
+        return page
+
+    def _transcription_page(self) -> Adw.PreferencesPage:
+        page = Adw.PreferencesPage(
+            title=_('Transcription'),
+            icon_name='audio-input-microphone-symbolic')
+        page.add(self._models_group())         # where, before downloading
         page.add(self._transcription_group())
         page.add(self._translation_group())
         return page
+
+    def _models_group(self) -> Adw.PreferencesGroup:
+        """Where the models are kept (they weigh hundreds of MB)."""
+        group = Adw.PreferencesGroup(title=_('Models'))
+        self.models_row = Adw.ActionRow(
+            title=_('Folder of the Models'), use_markup=False,
+            activatable=True, subtitle_selectable=True)
+        self.models_row.add_suffix(Gtk.Image(
+            icon_name='folder-open-symbolic'))
+        self.models_row.connect('activated',
+                                lambda _r: self._choose_models_folder())
+        self.models_row.set_subtitle(str(self.app.transcriber.models_folder))
+        group.add(self.models_row)
+        return group
+
+    def _choose_models_folder(self) -> None:
+        dialog = Gtk.FileDialog(title=_('Folder of the Models'))
+        current = self.app.transcriber.models_folder
+        if current.is_dir():
+            dialog.set_initial_folder(Gio.File.new_for_path(str(current)))
+
+        def chosen(source, result) -> None:
+            try:
+                folder = source.select_folder_finish(result).get_path()
+            except GLib.Error:
+                return
+            self.db.set_setting('models_folder', folder)
+            self.models_row.set_subtitle(folder)
+            self._show_models()
+
+        dialog.select_folder(self.get_root(), None, chosen)
 
     # -- transcription ----------------------------------------------------
 
@@ -353,7 +355,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
                        bar: Gtk.ProgressBar, button: Gtk.Button) -> None:
         """A model's row: downloaded, downloading or to download."""
         service = self.app.transcriber
-        path = transcription.model_path(service.data_dir, model.name,
+        path = transcription.model_path(service.models_folder, model.name,
                                         model.magic)
         state = service.downloads.get(model.name)
         bar.set_visible(state is not None)
@@ -375,7 +377,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         if model.name in service.downloads:
             service.stop_download(model.name)
             return
-        path = transcription.model_path(service.data_dir, model.name,
+        path = transcription.model_path(service.models_folder, model.name,
                                         model.magic)
         if path is not None:
             path.unlink(missing_ok=True)
@@ -406,8 +408,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._calendar_rows = {}
         self._calendar_handlers = []
         for kind, title in ((EVENTS, _('Events')), (TASKS, _('Tasks'))):
+            # The calendar's name under the title, on the whole width.
             row = Adw.ComboRow(title=title, use_markup=False,
-                               sensitive=False,
+                               use_subtitle=True, sensitive=False,
                                model=Gtk.StringList.new([_('Loading…')]))
             group.add(row)
             self._calendar_rows[kind] = row
@@ -615,6 +618,10 @@ class PreferencesDialog(Adw.PreferencesDialog):
                        (ASK, _('Ask Every Time'))]
             choices += [(info.get_id(), info.get_name())
                         for info in applications(kind)]
+            # Then every other application (RapidRAW does not say it
+            # opens RAW files).
+            choices += [(info.get_id(), '   ' + info.get_name())
+                        for info in other_applications(kind)]
             current = self.db.get_setting(f'open_with_{kind}')
             ids = [value for value, _label in choices]
             if current and current not in ids:
@@ -632,10 +639,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         return group
 
     def _show_base(self) -> None:
-        base = self.db.get_setting('default_media_base')
         self.base_row.set_subtitle(
-            _('%s/<project title>') % base if base
-            else _('None: chosen at the first import of each project'))
+            _('%s/<project title>') % base_directory(self.db))
 
     def _set_base(self, folder: str) -> None:
         self.db.set_setting('default_media_base', folder)
@@ -793,9 +798,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
                                    icon_name='system-lock-screen-symbolic')
         group = Adw.PreferencesGroup(
             title=_('Password'),
-            description=_('Carnet asks for it when it starts, and hides its '
-                          'windows when it locks (Ctrl+L, after a while '
-                          'without use, or with the screen).'))
+            description=_('Asked at start-up and when Carnet locks '
+                          '(Ctrl+L).'))
         self.lock_row = Adw.SwitchRow(title=_('Lock Carnet With a Password'))
         self.lock_row.set_active(self.app.guard.enabled)
         self.lock_row.connect('notify::active', self._on_lock_switch)
@@ -828,9 +832,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(group)
         tiles = Adw.SwitchRow(
             title=_('Load Map Tiles From the Internet'),
-            subtitle=_('From OpenStreetMap: their servers see which areas '
-                       'you look at. Off, the map shows only your photos, '
-                       'pins and tracks.'))
+            subtitle=_('OpenStreetMap sees which areas you look at'))
         tiles.set_active(self.db.get_setting('map_tiles', '1') == '1')
         tiles.connect('notify::active', lambda r, _p: (
             self.db.set_setting('map_tiles', '1' if r.get_active()
@@ -838,18 +840,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
         map_group = Adw.PreferencesGroup(title=_('Map'))
         map_group.add(tiles)
         page.add(map_group)
-        page.add(Adw.PreferencesGroup(
-            title=_('What a Password Does Not Do'),
-            description=_(
-                'The password keeps people who use this computer out of '
-                'Carnet, but the data on the disk is not encrypted: anyone '
-                'who takes the disk can read it, and so can other programs '
-                'of your account. To protect your sources if the laptop is '
-                'lost, stolen or seized, encrypt the whole disk (Debian '
-                'offers it when installing: “encrypted LVM”), switch the '
-                'computer off at borders and checkpoints, and keep the '
-                'backup and media disks encrypted too (Disks › Format › '
-                'Password protect volume).')))
         self._show_lock()
         return page
 
@@ -887,18 +877,49 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
     # -- synchronisation --------------------------------------------------
 
-    def _sync_page(self) -> Adw.PreferencesPage:
-        page = Adw.PreferencesPage(title=_('Synchronisation'),
-                                   icon_name='mail-send-receive-symbolic')
-
-        intro = Adw.PreferencesGroup(description=_(
-            'Work on the same reportages from several computers: a laptop '
-            'in the field, a desktop back home. Carnet writes what changes '
-            'into a shared folder that a tool such as Syncthing copies '
-            'between them, and merges what the others wrote. Every '
-            'computer can edit everything; when the same note is changed '
-            'on two of them, both versions are kept.'))
-        page.add(intro)
+    def _sync_groups(self) -> list[Adw.PreferencesGroup]:
+        """Synchronisation between computers, through a server above."""
+        sync = Adw.PreferencesGroup(
+            title=_('Between My Computers'),
+            description=_(
+                'Work on the same reportages from several computers: each '
+                'one sends what changes to the server chosen here and '
+                'merges what the others sent. Every computer can edit '
+                'everything; a note changed on two of them keeps both '
+                'versions. With a mirror server, the media follow too.'))
+        self.sync_server_row = Adw.ComboRow(title=_('Synchronise Through'))
+        self._sync_ids: list[str] = []
+        self._sync_loading = False
+        self.sync_server_row.connect('notify::selected',
+                                     lambda *_a: self._on_sync_server())
+        sync.add(self.sync_server_row)
+        self.auto_row = Adw.SwitchRow(
+            title=_('Synchronise Automatically'),
+            subtitle=_('When Carnet starts, every minute, and when it '
+                       'quits'))
+        self.auto_row.set_active(self.db.get_setting('sync_auto') == '1')
+        self.auto_row.connect('notify::active', self._on_auto)
+        sync.add(self.auto_row)
+        self.thumbs_row = Adw.SwitchRow(
+            title=_('Share the Thumbnails'),
+            subtitle=_('The other computers show the media imported here '
+                       'before they have them (about 50 KB each)'))
+        self.thumbs_row.set_active(
+            self.db.get_setting('sync_thumbnails') == '1')
+        self.thumbs_row.connect('notify::active', lambda row, _p: (
+            self.db.set_setting('sync_thumbnails',
+                                '1' if row.get_active() else '0')))
+        sync.add(self.thumbs_row)
+        self.status_row = Adw.ActionRow(title=_('Last Synchronisation'),
+                                        use_markup=False,
+                                        css_classes=['property'])
+        self.spinner = Adw.Spinner(visible=False)
+        self.sync_button = Gtk.Button(label=_('Synchronise Now'),
+                                      valign=Gtk.Align.CENTER)
+        self.sync_button.connect('clicked', lambda _b: self.app.sync.run())
+        self.status_row.add_suffix(self.spinner)
+        self.status_row.add_suffix(self.sync_button)
+        sync.add(self.status_row)
 
         machine = Adw.PreferencesGroup(title=_('This Computer'))
         self.name_row = Adw.EntryRow(title=_('Name Shown to the Others'))
@@ -912,122 +933,35 @@ class PreferencesDialog(Adw.PreferencesDialog):
         reset.connect('clicked', lambda _b: self._reset_name())
         self.name_row.add_suffix(reset)
         machine.add(self.name_row)
-        page.add(machine)
-
-        shared = Adw.PreferencesGroup(title=_('Shared Folder'))
-        self.folder_row = Adw.EntryRow(title=_('Folder'),
-                                       show_apply_button=True)
-        self.folder_row.set_text(sync_folder(self.db))
-        self.folder_row.connect('apply', lambda _r: self._apply_folder())
-        browse = Gtk.Button(icon_name='folder-open-symbolic',
-                            valign=Gtk.Align.CENTER, css_classes=['flat'],
-                            tooltip_text=_('Choose a Folder'))
-        browse.connect('clicked', lambda _b: self._browse(
-            _('Shared Folder'), self.folder_row, self._apply_folder))
-        self.folder_row.add_suffix(browse)
-        shared.add(self.folder_row)
-        self.auto_row = Adw.SwitchRow(
-            title=_('Synchronise Automatically'),
-            subtitle=_('When Carnet starts, every minute, and when it '
-                       'quits'))
-        self.auto_row.set_active(self.db.get_setting('sync_auto') == '1')
-        self.auto_row.connect('notify::active', self._on_auto)
-        shared.add(self.auto_row)
-        self.thumbs_row = Adw.SwitchRow(
-            title=_('Share the Thumbnails'),
-            subtitle=_('The other computers show the media imported here '
-                       'before they are linked (about 50 KB each)'))
-        self.thumbs_row.set_active(
-            self.db.get_setting('sync_thumbnails') == '1')
-        self.thumbs_row.connect('notify::active', lambda row, _p: (
-            self.db.set_setting('sync_thumbnails',
-                                '1' if row.get_active() else '0')))
-        shared.add(self.thumbs_row)
-        self.status_row = Adw.ActionRow(title=_('Last Synchronisation'),
-                                        use_markup=False,
-                                        css_classes=['property'])
-        self.spinner = Adw.Spinner(visible=False)
-        self.sync_button = Gtk.Button(label=_('Synchronise Now'),
-                                      valign=Gtk.Align.CENTER)
-        self.sync_button.connect('clicked', lambda _b: self.app.sync.run())
-        self.status_row.add_suffix(self.spinner)
-        self.status_row.add_suffix(self.sync_button)
-        shared.add(self.status_row)
-        page.add(shared)
 
         self.devices = Adw.PreferencesGroup(title=_('Other Computers'))
-        page.add(self.devices)
         self._device_rows: list[Gtk.Widget] = []
+        self.fill_sync_servers()
+        return [sync, machine, self.devices]
 
-        guide = Adw.PreferencesGroup(
-            title=_('Setting Up Syncthing'),
-            description=_('Syncthing copies a folder between your computers, '
-                          'directly, over the local network or the '
-                          'internet, without any account or cloud. Do this '
-                          'once on each computer.'))
-        self.syncthing_row = Adw.ActionRow(
-            title=_('Syncthing on This Computer'), use_markup=False,
-            subtitle=_('Looking for it…'))
-        self.open_syncthing = Gtk.Button(label=_('Open Syncthing'),
-                                         valign=Gtk.Align.CENTER,
-                                         visible=False)
-        self.open_syncthing.connect(
-            'clicked', lambda _b: _launch(self, SYNCTHING_URL))
-        self.get_syncthing = Gtk.Button(label=_('Get Syncthing'),
-                                        valign=Gtk.Align.CENTER,
-                                        visible=False)
-        self.get_syncthing.connect(
-            'clicked', lambda _b: _launch(self, SYNCTHINGY))
-        self.syncthing_row.add_suffix(self.open_syncthing)
-        self.syncthing_row.add_suffix(self.get_syncthing)
-        guide.add(self.syncthing_row)
-        steps = (
-            (_('Install Syncthing'),
-             _('On each computer. On GNOME, the simplest is SyncThingy from '
-               'Flathub, which keeps Syncthing running in the background. '
-               'On Debian: sudo apt install syncthing, then start it with '
-               'systemctl --user enable --now syncthing.')),
-            (_('Introduce the computers to each other'),
-             _('Open Syncthing (it opens in a web browser, at '
-               '127.0.0.1:8384). On one computer, Actions › Show ID gives '
-               'its identity; on the other, Add Remote Device and paste '
-               'it. Accept the request on the first one.')),
-            (_('Share a folder'),
-             _('Create an empty folder, for example “Carnet-Sync” in your '
-               'home folder, then in Syncthing Add Folder with that path '
-               'and, in its Sharing tab, tick the other computer. Accept '
-               'it on the other computer, at the place you prefer.')),
-            (_('Choose it in Carnet'),
-             _('Above, on each computer, choose that folder and switch on '
-               'automatic synchronisation. That is all.')),
-        )
-        for number, (title, text) in enumerate(steps, start=1):
-            row = Adw.ExpanderRow(title=f'{number}. {title}',
-                                  use_markup=False)
-            row.add_row(Gtk.Label(label=text, wrap=True, xalign=0,
-                                  selectable=True, margin_top=12,
-                                  margin_bottom=12, margin_start=12,
-                                  margin_end=12))
-            guide.add(row)
-        page.add(guide)
+    def fill_sync_servers(self) -> None:
+        """The servers one can synchronise through (after any change)."""
+        destinations = self.app.cloud.destinations()
+        self._sync_ids = [''] + [d.id for d in destinations]
+        current = self.db.get_setting('sync_destination')
+        self._sync_loading = True
+        self.sync_server_row.set_model(Gtk.StringList.new(
+            [_('Not Synchronised')] + [d.name for d in destinations]))
+        self.sync_server_row.set_selected(
+            self._sync_ids.index(current) if current in self._sync_ids
+            else 0)
+        self._sync_loading = False
 
-        notes = Adw.PreferencesGroup(
-            title=_('Good to Know'),
-            description=_(
-                'Never share Carnet’s own data folder: only the folder '
-                'chosen above. Photos and videos are not copied by Carnet: '
-                'their descriptions, tags and people are, and each '
-                'computer links them to where it keeps them (Media › Link '
-                'Media…), for instance a NAS. The computers do not need to '
-                'be on at the same time: each one picks up what changed '
-                'the next time it synchronises.'))
-        page.add(notes)
-        get = Adw.ActionRow(title=_('Syncthing Website'), activatable=True)
-        get.add_suffix(Gtk.Image(icon_name='adw-external-link-symbolic'))
-        get.connect('activated',
-                    lambda _r: _launch(self, SYNCTHING_DOWNLOAD))
-        notes.add(get)
-        return page
+    def _on_sync_server(self) -> None:
+        if self._sync_loading:
+            return
+        index = self.sync_server_row.get_selected()
+        uid = self._sync_ids[index] if 0 <= index < len(self._sync_ids) \
+            else ''
+        self.app.sync.set_destination(uid)
+        self._show_status()
+        if uid:
+            self.app.sync.run()
 
     def _save_name(self) -> None:
         name = self.name_row.get_text().strip()
@@ -1038,33 +972,17 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.db.set_setting('device_name', '')
         self.name_row.set_text(host_name())
 
-    def _apply_folder(self) -> None:
-        folder = self.folder_row.get_text().strip()
-        if folder:
-            folder = str(Path(folder).expanduser())
-            try:
-                check_folder(folder, self.db)
-            except SyncError as error:
-                mark_invalid(self.folder_row, True)
-                self.add_toast(Adw.Toast(title=str(error)))
-                return
-        mark_invalid(self.folder_row, False)
-        self.folder_row.set_text(folder)
-        self.db.set_setting('sync_folder', folder)
-        self._show_status()
-        self.app.sync.start()
-        if folder:
-            self.app.sync.run()
-
     def _on_auto(self, row: Adw.SwitchRow, _param) -> None:
         self.app.sync.set_automatic(row.get_active())
 
     def _show_status(self) -> None:
-        folder = sync_folder(self.db)
-        self.auto_row.set_sensitive(bool(folder))
+        destination = self.app.sync.destination
+        self.auto_row.set_sensitive(destination is not None)
+        self.thumbs_row.set_sensitive(destination is not None)
         service = self.app.sync
         self.spinner.set_visible(service.running)
-        self.sync_button.set_sensitive(bool(folder) and not service.running)
+        self.sync_button.set_sensitive(destination is not None
+                                       and not service.running)
         last = self.db.get_setting('last_sync')
         if service.running:
             text = _('Synchronising…')
@@ -1085,18 +1003,19 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self.status_row.add_css_class('error')
         else:
             self.status_row.remove_css_class('error')
-        self._show_devices(folder)
+        self._show_devices(destination)
 
-    def _show_devices(self, folder: str) -> None:
+    def _show_devices(self, destination) -> None:
         for row in self._device_rows:
             self.devices.remove(row)
         self._device_rows = []
-        devices = list_devices(folder, device_id(self.db)) if folder else []
+        devices = list_devices(cloud_sync.cache_dir(destination),
+                               device_id(self.db)) if destination else []
         if not devices:
             row = Adw.ActionRow(
                 title=_('None yet'), use_markup=False,
-                subtitle=_('They appear once they synchronised with the '
-                           'shared folder'))
+                subtitle=_('They appear once they synchronised through '
+                           'the same server'))
             self.devices.add(row)
             self._device_rows.append(row)
         for device in devices:
@@ -1107,22 +1026,3 @@ class PreferencesDialog(Adw.PreferencesDialog):
             row.add_prefix(Gtk.Image(icon_name='computer-symbolic'))
             self.devices.add(row)
             self._device_rows.append(row)
-
-    def _detect_syncthing(self) -> None:
-        def work() -> None:
-            try:
-                with socket.create_connection(SYNCTHING_ADDRESS,
-                                              timeout=0.5):
-                    found = True
-            except OSError:
-                found = False
-            GLib.idle_add(self._syncthing_found, found)
-        threading.Thread(target=work, daemon=True).start()
-
-    def _syncthing_found(self, found: bool) -> bool:
-        self.syncthing_row.set_subtitle(
-            _('Running: its settings open in your web browser') if found
-            else _('Not detected (not installed, or not running)'))
-        self.open_syncthing.set_visible(found)
-        self.get_syncthing.set_visible(not found)
-        return GLib.SOURCE_REMOVE

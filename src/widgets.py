@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
 
-from gi.repository import Adw, GLib, GObject, Gtk
+from gi.repository import Adw, GLib, GObject, Graphene, Gsk, Gtk
 
 from .dates import format_date
 from .db import FINISHED, IN_PROGRESS, UPCOMING
@@ -334,3 +334,78 @@ def _fit_screen_when_shown(window: Gtk.Window) -> None:
             window.set_default_size(*_share_of(monitor))
 
     handler = surface.connect('enter-monitor', entered)
+
+
+class SplitColumns(Gtk.Widget):
+    """Two columns sharing the width (`share` for the first: 0.25 is a
+    quarter), each keeping at least its minimum; or, `stacked`, one above
+    the other (the second first, as the main content)."""
+
+    __gtype_name__ = 'CarnetSplitColumns'
+
+    def __init__(self, first: Gtk.Widget, second: Gtk.Widget,
+                 share: float = 0.25, spacing: int = 24, **kwargs):
+        super().__init__(**kwargs)
+        self.first, self.second = first, second
+        self.share, self.spacing = share, spacing
+        self.stacked = False
+        first.set_parent(self)
+        second.set_parent(self)
+
+    def set_stacked(self, stacked: bool) -> None:
+        self.stacked = stacked
+        self.queue_resize()
+
+    def do_dispose(self):
+        for child in (self.first, self.second):
+            if child.get_parent() is self:
+                child.unparent()
+
+    def _order(self) -> tuple[Gtk.Widget, Gtk.Widget]:
+        return (self.second, self.first) if self.stacked \
+            else (self.first, self.second)
+
+    def _widths(self, width: int) -> tuple[int, int]:
+        horizontal = Gtk.Orientation.HORIZONTAL
+        first_min = self.first.measure(horizontal, -1)[0]
+        second_min = self.second.measure(horizontal, -1)[0]
+        room = max(0, width - self.spacing)
+        first = max(first_min, int(room * self.share))
+        first = min(first, max(first_min, room - second_min))
+        return first, max(second_min, room - first)
+
+    def do_measure(self, orientation, for_size):
+        horizontal = orientation == Gtk.Orientation.HORIZONTAL
+        children = self._order()
+        if self.stacked:
+            sizes = [c.measure(orientation, for_size) for c in children]
+            if horizontal:
+                return (max(s[0] for s in sizes), max(s[1] for s in sizes),
+                        -1, -1)
+            return (sum(s[0] for s in sizes) + self.spacing,
+                    sum(s[1] for s in sizes) + self.spacing, -1, -1)
+        if horizontal:
+            sizes = [c.measure(orientation, -1) for c in children]
+            return (sizes[0][0] + sizes[1][0] + self.spacing,
+                    max(sizes[0][1] / self.share,
+                        sizes[1][1] / (1 - self.share)) + self.spacing,
+                    -1, -1)
+        widths = self._widths(for_size) if for_size >= 0 else (-1, -1)
+        sizes = [c.measure(orientation, w)
+                 for c, w in zip(children, widths)]
+        return (max(s[0] for s in sizes), max(s[1] for s in sizes), -1, -1)
+
+    def do_size_allocate(self, width, height, baseline):
+        if self.stacked:
+            y = 0
+            for child in self._order():
+                child_height = child.measure(Gtk.Orientation.VERTICAL,
+                                             width)[1]
+                child.allocate(width, child_height, -1, Gsk.Transform.new(
+                ).translate(Graphene.Point().init(0, y)))
+                y += child_height + self.spacing
+            return
+        first, second = self._widths(width)
+        self.first.allocate(first, height, -1, None)
+        self.second.allocate(second, height, -1, Gsk.Transform.new(
+        ).translate(Graphene.Point().init(first + self.spacing, 0)))

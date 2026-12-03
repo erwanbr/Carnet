@@ -14,6 +14,7 @@ src/cloud_page.py
 src/cloud_prefs.py
 src/cloud_restore.py
 src/cloud_service.py
+src/cloud_sync.py
 src/dashboard.py
 src/datepicker.py
 src/dates.py
@@ -38,6 +39,7 @@ src/search_dialog.py
 src/searchfield.py
 src/shortcuts-dialog.ui
 src/sync.py
+src/sync_service.py
 src/transcript_window.py
 src/transcription_service.py
 src/widgets.py

@@ -162,7 +162,8 @@ def _project_content(db: Database, project: Project,
                   for item in db.media(project.id)],
         'pins': [{'uuid': pin.uuid, 'latitude': pin.latitude,
                   'longitude': pin.longitude, 'title': pin.title,
-                  'notes': pin.notes} for pin in db.pins(project.id)],
+                  'notes': pin.notes, 'category': pin.category}
+                 for pin in db.pins(project.id)],
         'transcripts': [{
             'media_uuid': said.media_uuid, 'language': said.language,
             'model': said.model, 'segments': said.parts(),
@@ -448,7 +449,8 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
         if lat is not None and lon is not None and -90 <= lat <= 90 \
                 and -180 <= lon <= 180:
             db.save_pin(Pin(None, pid, lat, lon, _text(item.get('title')),
-                            _text(item.get('notes')), uuid(item, 'pins')),
+                            _text(item.get('notes')), uuid(item, 'pins'),
+                            category=_text(item.get('category'))[:40]),
                         touch=False)
 
     for item in _entries(entry, 'transcripts'):

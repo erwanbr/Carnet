@@ -74,14 +74,11 @@ def program() -> str | None:
     return None
 
 
-def models_dir(data_dir: Path) -> Path:
-    return data_dir / 'models'
-
-
-def model_path(data_dir: Path, name: str = DEFAULT_MODEL,
+def model_path(folder: Path, name: str = DEFAULT_MODEL,
                magic: bytes = GGML_MAGIC) -> Path | None:
-    """The model file, if it is there and looks like one."""
-    path = models_dir(data_dir) / Path(name).name
+    """The model file in the models' folder, if it is there and looks
+    like one."""
+    path = Path(folder) / Path(name).name
     try:
         with open(path, 'rb') as handle:
             return path if handle.read(4) == magic else None
@@ -89,11 +86,11 @@ def model_path(data_dir: Path, name: str = DEFAULT_MODEL,
         return None
 
 
-def installed_models(data_dir: Path) -> list[Model]:
-    return [m for m in MODELS if model_path(data_dir, m.name) is not None]
+def installed_models(folder: Path) -> list[Model]:
+    return [m for m in MODELS if model_path(folder, m.name) is not None]
 
 
-def download_model(data_dir: Path, model: Model,
+def download_model(folder: Path, model: Model,
                    progress: Callable[[int, int], None] = lambda _d, _t: 0,
                    cancel: threading.Event | None = None) -> Path:
     """Download a model (into a part file, renamed when complete).
@@ -101,7 +98,7 @@ def download_model(data_dir: Path, model: Model,
     Only the model's name is sent, to huggingface.co where the models
     are published. Raises TranscriptionError or Cancelled.
     """
-    folder = models_dir(data_dir)
+    folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / model.name
     partial = folder / f'.{model.name}.part'

@@ -593,13 +593,25 @@ def effective_template(db, project, kind: str) -> str:
     return project.template(kind) or template_default(db, kind)
 
 
+def base_directory(db) -> str:
+    """Where new projects get their media folder: the Preferences' Base
+    Directory, else Carnet in the computer's Pictures folder."""
+    base = db.get_setting('default_media_base')
+    if base:
+        return base
+    from gi.repository import GLib
+    pictures = GLib.get_user_special_dir(
+        GLib.UserDirectory.DIRECTORY_PICTURES) or str(Path.home())
+    return str(Path(pictures) / 'Carnet')
+
+
 def suggested_media_folder(db, project) -> str:
-    """This machine's media folder for a project, or the one the default
-    folder of the Preferences suggests ('' if neither)."""
+    """This machine's media folder for a project, or a folder named after
+    it in the Base Directory."""
     root = db.media_root(project.uuid) if project.uuid else ''
     if root:
         return root
-    base = db.get_setting('default_media_base')
+    base = base_directory(db)
     if base and project.title.strip():
         return str(Path(base) / project_slug(project.title))
     return ''

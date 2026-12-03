@@ -383,8 +383,17 @@ gridview.lighttable-grid > child:selected .print {
 }
 
 .map-pin image {
-  color: #e01b24;
+  color: #c01c28;
+  -gtk-icon-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
 }
+
+/* Pins by category. */
+.pin-important image { color: #e01b24; }
+.pin-visit image { color: #1c71d8; }
+.pin-meeting image { color: #26a269; }
+.pin-danger image { color: #e66100; }
+.pin-lodging image { color: #813d9c; }
+.pin-place image { color: #c01c28; }
 
 .map-pin-label {
   padding: 1px 6px;
