@@ -1020,16 +1020,15 @@ class MediaPage(Gtk.Stack):
         menu.append_section(None, sorting)
         files = Gio.Menu()
         if here:
-            files.append(ngettext('Write the metadata into the file',
-                                  'Write the metadata into the files',
-                                  len(here)), 'item.write')
+            files.append(_('Write metadata'), 'item.write')
         problems = {i.media.uuid for i, _s in self._problems}
         if any(i.media.uuid in problems for i in here):
             files.append(_('Accept the file as it is'), 'item.accept')
-        files.append(_('Remove from the project…') if single is not None
-                     else ngettext('Remove %d media from the project…',
-                                   'Remove %d media from the project…',
-                                   len(items)) % len(items), 'item.forget')
+        # Removing is drawn in red (a widget of its own: a menu's items
+        # cannot be coloured).
+        forget = Gio.MenuItem()
+        forget.set_attribute_value('custom', GLib.Variant('s', 'forget'))
+        files.append_item(forget)
         menu.append_section(None, files)
 
         group = Gio.SimpleActionGroup()
@@ -1053,9 +1052,18 @@ class MediaPage(Gtk.Stack):
         add('write', lambda _v: self.write_metadata(here))
         add('accept', lambda _v: [self._accept_quietly(i) for i in here
                                   if i.media.uuid in problems])
-        add('forget', lambda _v: self.forget(items))
         popover = Gtk.PopoverMenu.new_from_model(menu)
         popover.insert_action_group('item', group)
+        remove = Gtk.Button(
+            child=Gtk.Label(
+                label=_('Remove from the project…') if single is not None
+                else ngettext('Remove %d media from the project…',
+                              'Remove %d media from the project…',
+                              len(items)) % len(items), xalign=0),
+            css_classes=['flat', 'menu-destructive'], hexpand=True)
+        remove.connect('clicked', lambda _b: (popover.popdown(),
+                                              self.forget(items)))
+        popover.add_child(remove, 'forget')
         popover.set_parent(cell)
         popover.set_has_arrow(False)
         rect = Gdk.Rectangle()
@@ -2050,6 +2058,15 @@ def _details(media: Media, item: MediaItem) -> list[tuple[str, str]]:
     rows.append((_('Size'), ' · '.join(size)))
     if media.original_name != Path(media.rel_path).name:
         rows.append((_('Original name'), media.original_name))
-    rows.append((_('File'), str(item.path) if item.path
+    rows.append((_('File'), home_relative(item.path) if item.path
                  else media.rel_path))
     return rows
+
+
+def home_relative(path: Path) -> str:
+    """'~/Pictures/…' for a file of the home folder, as GNOME shows it."""
+    home = Path(GLib.get_home_dir())
+    try:
+        return str(Path('~') / path.relative_to(home))
+    except ValueError:
+        return str(path)

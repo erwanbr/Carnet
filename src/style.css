@@ -502,3 +502,15 @@ popover listview > header > separator {
   font-weight: normal;
 }
 .report-photo { padding: 0; border-radius: 8px; }
+
+/* A destructive line of a context menu (Remove from the project…). */
+button.menu-destructive {
+  color: var(--destructive-color);
+  font-weight: normal;
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+}
+button.menu-destructive:hover {
+  background-color: alpha(var(--destructive-color), 0.1);
+}

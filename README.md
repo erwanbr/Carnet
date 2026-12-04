@@ -7,6 +7,19 @@ the field, and never sends anything anywhere unless asked to.
 
 ![The Dashboard of a reportage: the day's agenda, its report with the best photos, overdue tasks](data/screenshots/dashboard.png)
 
+<table>
+  <tr>
+    <td align="center"><a href="data/screenshots/media.png"><img src="data/screenshots/media.png" width="260" alt="The media of a reportage, and the details of a photo"></a></td>
+    <td align="center"><a href="data/screenshots/map.png"><img src="data/screenshots/map.png" width="260" alt="The map of a reportage: pins, the GPS track and the photos"></a></td>
+    <td align="center"><a href="data/screenshots/lighttable.png"><img src="data/screenshots/lighttable.png" width="260" alt="The light table, culling the photos of a day"></a></td>
+  </tr>
+  <tr>
+    <td align="center">Media</td>
+    <td align="center">Map</td>
+    <td align="center">Light table</td>
+  </tr>
+</table>
+
 ## Preparing the reportage
 
 - **Projects** with dates, places, tags and a cover; tiles or a list,
