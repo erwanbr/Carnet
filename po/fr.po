@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-04 19:22+0100\n"
+"POT-Creation-Date: 2026-12-04 19:33+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -5973,8 +5973,9 @@ msgid "How near the question"
 msgstr ""
 
 #: src/geonames.py:123
-#, python-format
-msgid ""
-"The connection to %s is not trusted: its certificate is not the site’s. A "
-"proxy, a network filter or a VPN may be in the way; try another network."
+msgid "Connection not trusted"
+msgstr ""
+
+#: src/geonames.py:124
+msgid "Connection error"
 msgstr ""

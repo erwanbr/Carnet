@@ -120,11 +120,8 @@ def download(data_dir: Path,
 def network_error(error: urllib.error.URLError, url: str) -> str:
     """What to tell of a download that failed on the network."""
     if isinstance(error.reason, ssl.SSLCertVerificationError):
-        return _('The connection to %s is not trusted: its certificate is '
-                 'not the site’s. A proxy, a network filter or a VPN may be '
-                 'in the way; try another network.') % \
-            urllib.parse.urlparse(url).hostname
-    return str(error.reason)
+        return _('Connection not trusted')
+    return _('Connection error')
 
 
 def _km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:

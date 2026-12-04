@@ -2178,7 +2178,7 @@ ok([p.key for _s, p in _mn.nearest([1.0, 0.1, 0.0], _mps, _mv)] == ['a', 'c'] an
 _mst.close()
 # a download that fails on the network says why, plainly
 import ssl as _ssl, urllib.error as _ue
-ok('is not trusted' in _gn.network_error(_ue.URLError(_ssl.SSLCertVerificationError(1, 'Hostname mismatch')), _gn.URL) and _gn.network_error(_ue.URLError('timed out'), _gn.URL) == 'timed out', 'downloads: a certificate that is not the site\'s explained')
+ok(_gn.network_error(_ue.URLError(_ssl.SSLCertVerificationError(1, 'Hostname mismatch')), _gn.URL) == 'Connection not trusted' and _gn.network_error(_ue.URLError('timed out'), _gn.URL) == 'Connection error', 'downloads: a failure on the network told shortly')
 # the report of a day
 from carnet import day_report as _drp
 from carnet.db import Transaction as _Tx, Note as _Nt
