@@ -10,12 +10,13 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from gettext import gettext as _
+from pathlib import Path
 
-from gi.repository import Adw, GLib, Gtk, Pango
+from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 from .dates import day_number, default_day, format_date
 from .db import Note
-from . import voice_memo
+from . import notes_export, voice_memo
 from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, load, to_markdown, to_plain
 from .textutils import fold
@@ -96,9 +97,13 @@ class NotesPage(Gtk.Stack):
                             tooltip_text=_('Delete note'),
                             css_classes=['flat'])
         delete.connect('clicked', lambda _btn: self._delete())
+        export = Gtk.Button(icon_name='document-save-symbolic',
+                            tooltip_text=_('Export this note…'),
+                            css_classes=['flat'])
+        export.connect('clicked', lambda _btn: self._export())
         bar = Gtk.Box(spacing=12)
         for widget in (self.day_button, self.day_label, self.edited_label,
-                       delete):
+                       export, delete):
             bar.append(widget)
 
         self.title = Gtk.Entry(placeholder_text=_('Title'),
@@ -130,6 +135,13 @@ class NotesPage(Gtk.Stack):
     @property
     def db(self):
         return self.window.db
+
+    def _export(self) -> None:
+        """The note shown as a document (saved first)."""
+        if self._note is None:
+            return
+        self.flush()
+        ExportNoteDialog(self, self._note).present(self.window)
 
     def record_memo(self) -> None:
         """A voice memo, written down in the day's note."""
@@ -337,3 +349,73 @@ class NotesPage(Gtk.Stack):
         self._note = None
         self.refresh()
         self.window.toast(_('Note deleted'))
+
+
+class ExportNoteDialog(Adw.Dialog):
+    """A note as a document, to write the story from (see
+    `notes_export`)."""
+
+    FORMATS = (('odt', '.odt'), ('md', '.md'))
+
+    def __init__(self, page: NotesPage, note: Note):
+        super().__init__(title=_('Export this note'), content_width=460)
+        self.page = page
+        self.note = note
+        db = page.db
+        group = Adw.PreferencesGroup()
+        self.format_row = Adw.ComboRow(
+            title=_('Format'), model=Gtk.StringList.new(
+                [_('LibreOffice (.odt)'), _('Markdown (.md)')]))
+        self.format_row.set_selected(
+            1 if db.get_setting('notes_export_format') == 'md' else 0)
+        group.add(self.format_row)
+        self.captions_row = Adw.SwitchRow(
+            title=_('Captions of the photos kept'),
+            subtitle=_('Those of the note’s day, after it'),
+            active=db.get_setting('notes_export_captions', '1') == '1',
+            sensitive=bool(note.day))
+        group.add(self.captions_row)
+        export = Gtk.Button(label=_('Export…'), halign=Gtk.Align.CENTER,
+                            css_classes=['suggested-action', 'pill'])
+        export.connect('clicked', lambda _b: self._choose())
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                      margin_top=12, margin_bottom=18, margin_start=18,
+                      margin_end=18)
+        box.append(group)
+        box.append(export)
+        view = Adw.ToolbarView(content=box)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_child(view)
+
+    def _choose(self) -> None:
+        db = self.page.db
+        key, extension = self.FORMATS[self.format_row.get_selected()]
+        captions = self.captions_row.get_active() and bool(self.note.day)
+        db.set_setting('notes_export_format', key)
+        db.set_setting('notes_export_captions',
+                       '1' if self.captions_row.get_active() else '0')
+        name = (note_title(self.note) + extension).replace('/', '-')
+        dialog = Gtk.FileDialog(title=_('Export this note'),
+                                initial_name=name)
+        window = self.page.window
+        self.close()
+        dialog.save(window, None, lambda d, r: self._save(d, r, captions))
+
+    def _save(self, dialog, result, captions: bool) -> None:
+        try:
+            target = Path(dialog.save_finish(result).get_path())
+        except GLib.Error:
+            return
+        page = self.page
+        try:
+            notes_export.write(notes_export.gather_note(
+                page.db, page.project, self.note, captions), target)
+        except OSError as error:
+            page.window.toast(_('The note could not be exported: %s')
+                              % error)
+            return
+        toast = Adw.Toast(title=_('Note exported'), button_label=_('Open'))
+        toast.connect('button-clicked', lambda _t: Gtk.FileLauncher.new(
+            Gio.File.new_for_path(str(target))).launch(page.window, None,
+                                                       None))
+        page.window.toast_overlay.add_toast(toast)

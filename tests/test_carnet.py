@@ -2026,6 +2026,59 @@ if _cu.available():
     _s1, _s2 = _cu.sharpness(_sp), _cu.sharpness(_bp)
     ok(_s1 > 1.2 and _s2 < _cu.SOFT and _cu.sharpness(_fp) is None and _cu.sharpness(tmp / 'missing.jpg') is None, f'culling: sharp, blurred, flat (nothing to judge) ({_s1:.2f}, {_s2:.2f})')
     ok(_cu.soft({'a': 1.4, 'b': 0.6, 'c': 1.0, 'd': 1.35}, [[_cms[0]], [_cm('c', ''), _cm('d', '')]]) == {'b', 'c'}, 'culling: soft alone, or much softer than its burst\'s best')
+# the notes as one document
+from carnet import notes_export as _ne
+from carnet.richtext import parse_markdown as _pm
+_nd = _ne.Document('Sahel', '28 Nov → 8 Dec 2026', [_ne.Day('Day 1 · Saturday 28 November', [_ne.Written('Arrival', _pm('**Hot** day\n- one\n- two\n1. first\n- [x] done\n> said'))], [_ne.Caption('A.JPG', 'A caption', 'Agadez')])], 'Photos')
+_nm = _ne.markdown(_nd)
+ok(_nm.startswith('# Sahel\n\n_28 Nov → 8 Dec 2026_\n\n## Day 1') and '### Arrival\n\n**Hot** day' in _nm and '- **A.JPG** — A caption (Agadez)' in _nm, 'notes export: Markdown, day by day')
+_no = tmp / 'notes.odt'
+_ne.write(_nd, _no)
+with zipfile.ZipFile(_no) as _nz:
+    _ninfo = _nz.infolist()
+    _ncontent = _nz.read('content.xml').decode()
+    import xml.dom.minidom as _mdom
+    for _nn in ('content.xml', 'styles.xml', 'meta.xml', 'META-INF/manifest.xml'):
+        _mdom.parseString(_nz.read(_nn))
+ok(_ninfo[0].filename == 'mimetype' and _ninfo[0].compress_type == zipfile.ZIP_STORED and 'T_bold' in _ncontent and '<text:list text:style-name="Bullets">' in _ncontent and '☑ done' in _ncontent and 'Quotations' in _ncontent, 'notes export: an OpenDocument text, well formed')
+from carnet.db import Note as _NN
+_ndb = Database(tmp / 'ne' / 'carnet.db')
+_npr = _ndb.save_project(Project(None, 'Sahel', '2026-11-28', '2026-11-30'))
+for _day, _title in (('2026-11-30', 'Last'), (None, 'Undated'), ('2026-11-28', 'First')):
+    _ndb.save_note(_NN(None, _npr.id, _day, _title, 'text', body_format='markdown'))
+_ndb.save_media([_Media(None, _npr.id, 'photo', 'P1.JPG', 'P1.JPG', 1, 'k1', captured_at='2026-11-28T10:00:00', rating=4, caption='Kept', uuid='n1'),
+                 _Media(None, _npr.id, 'photo', 'P2.JPG', 'P2.JPG', 1, 'k2', captured_at='2026-11-28T11:00:00', rating=1, caption='Not kept', uuid='n2')])
+_nn1 = [n for n in _ndb.notes(_npr.id) if n.title == 'First'][0]
+_ngn = _ne.gather_note(_ndb, _npr, _nn1, True)
+ok(_ngn.title == 'First' and _ngn.subtitle.startswith('Day 1 · ') and _ngn.subtitle.endswith(' — Sahel') and [c.caption for c in _ngn.days[0].captions] == ['Kept'] and _ne.markdown(_ngn) == f'# First\n\n_{_ngn.subtitle}_\n\ntext\n\n#### Photos\n\n- **P1.JPG** — Kept\n', f'notes export: one note, its day and reportage, the day\'s captions ({_ne.markdown(_ngn)!r})')
+# copies of the media: no photo in one place only
+from carnet import copies as _cp
+_cpdb = Database(tmp / 'cp' / 'carnet.db')
+_cpd = tmp / 'ssd'
+_cpd.mkdir()
+_disk = _cp.new_disk(str(_cpd))
+_cp.save_disks(_cpdb, [_disk])
+ok([d.path for d in _cp.load_disks(_cpdb)] == [str(_cpd)] and _cp.load_disks(_cpdb)[0].here, 'copies: a backup disk declared, plugged in')
+_cproot = tmp / 'cpmedia'
+(_cproot / 'Photos').mkdir(parents=True)
+_cpf = []
+for _i in range(3):
+    _f = _cproot / 'Photos' / f'P{_i}.NEF'
+    _f.write_bytes(b'raw' * (100 + _i))
+    _cpf.append(_f)
+(_cproot / 'Photos' / 'P0.xmp').write_text('<x/>')
+_cpproj = Project(None, 'Agadez: market', uuid='cpproj')
+_cpm = [_cp.Media(f'u{_i}', f'Photos/P{_i}.NEF', _f.stat().st_size, _f, [_cproot / 'Photos' / f'P{_i}.xmp'] if _i == 0 else []) for _i, _f in enumerate(_cpf)]
+_cpm.append(_cp.Media('gone', 'Photos/P9.NEF', 10, None))
+_have, _errs = _cp.copy_missing(_disk, _cpproj, _cpm[:2], {})
+_cdir = _disk.folder(_cpproj)
+ok(_errs == [] and set(_have) == {'u0', 'u1'} and (_cdir / 'Photos' / 'P0.NEF').read_bytes() == _cpf[0].read_bytes() and (_cdir / 'Photos' / 'P0.xmp').exists() and _cdir.name == 'Agadez market', f'copies: copied onto the disk, verified, with the XMP ({_cdir})')
+ok(_cp.scan(_disk, _cpproj, _cpm) == _have, 'copies: a disk looked at again finds what it holds (by size)')
+_cp.set_seen(_cpdb, _disk, _cpproj, _have)
+_cnt = _cp.count(_cpm, {'Server': {'u1', 'gone'}}, {'SSD': _cp.seen(_cpdb, _disk, _cpproj)}, 'Here')
+ok(_cnt.places == {'u0': 2, 'u1': 3, 'u2': 1, 'gone': 1} and sorted(_cnt.alone()) == ['gone', 'u2'] and _cnt.by_place == {'Here': 3, 'SSD': 2, 'Server': 2}, f'copies: how many places hold each media ({_cnt})')
+_have2, _ = _cp.copy_missing(_disk, _cpproj, _cpm, _have)
+ok(set(_have2) == {'u0', 'u1', 'u2'}, 'copies: only the missing ones copied, never one not on this computer')
 # the report of a day
 from carnet import day_report as _drp
 from carnet.db import Transaction as _Tx, Note as _Nt

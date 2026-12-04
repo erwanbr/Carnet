@@ -373,6 +373,12 @@ class MediaPage(Gtk.Stack):
         self._fill_filters()
         self._refilter()
         self._check_available()
+        self._show_copies()
+
+    def _show_copies(self) -> None:
+        dashboard = getattr(self.window, 'dashboard', None)
+        if dashboard is not None:
+            dashboard.show_copies()
 
     def _check_available(self) -> None:
         """Look at the files in a thread (a NAS can be slow): those
@@ -668,6 +674,7 @@ class MediaPage(Gtk.Stack):
                 len(missing)) % len(missing))
         self.missing_banner.set_revealed(bool(missing))
         self.panel.refresh()
+        self._show_copies()
         return GLib.SOURCE_REMOVE
 
     def _fill_days(self) -> None:

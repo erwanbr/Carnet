@@ -100,9 +100,9 @@ class ExportCard(Gtk.Box):
                      _('Offer to an editor…'),
                      lambda: PitchDialog(self).present(self.window)))),
                 (_('More'), (
-                    ('report', 'carnet-wallet-symbolic',
-                     _('Expense report…'),
-                     lambda: self.window.budget._export_report()),
+                    ('copies', 'drive-harddisk-symbolic',
+                     _('Copies of the media…'),
+                     lambda: self.window.dashboard._open_copies()),
                     ('backup', 'document-save-symbolic',
                      _('Backup of this project…'), self._backup),
                     ('border', 'channel-secure-symbolic', _('Border mode…'),

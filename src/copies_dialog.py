@@ -1,0 +1,202 @@
+# copies_dialog.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Where the media of a project exist (see `copies`): this computer, the
+Cloud's server, the backup disks; the missing ones copied onto a disk
+plugged in."""
+
+from __future__ import annotations
+
+import threading
+from gettext import gettext as _
+from gettext import ngettext
+
+from gi.repository import Adw, GLib, Gtk
+
+from . import copies
+from .xmp import sidecar_paths
+
+
+def media_of(window) -> list[copies.Media]:
+    """The project's media as the copies see them."""
+    found = []
+    for item in getattr(window.media, '_items', []):
+        # Media knows which files are here (it looks in a thread).
+        here = item.path if item.available and item.path is not None \
+            else None
+        found.append(copies.Media(
+            item.media.uuid, item.media.rel_path, item.media.size, here,
+            sidecar_paths(here) if here is not None else []))
+    return found
+
+
+def servers_of(window) -> dict[str, set[str]]:
+    """The server of the project's Cloud and the media it was sent."""
+    app = window.get_application()
+    service = getattr(app, 'cloud', None)
+    if service is None:
+        return {}
+    settings = service.settings(window.project)
+    destination = service.destination(settings.destination) \
+        if settings.destination else None
+    if destination is None:
+        return {}
+    sent = set((service.state(window.project).get('sent') or {}))
+    return {destination.name: sent}
+
+
+def count_of(window, scan: bool = False) -> copies.Count:
+    """How many places hold each media; `scan`: look again at the disks
+    plugged in."""
+    db, project = window.db, window.project
+    media = media_of(window)
+    disks = {}
+    for disk in copies.load_disks(db):
+        if scan and disk.here:
+            copies.set_seen(db, disk, project,
+                            copies.scan(disk, project, media))
+        disks[disk.name] = copies.seen(db, disk, project)
+    return copies.count(media, servers_of(window), disks,
+                        _('This computer'))
+
+
+class CopiesDialog(Adw.Dialog):
+    """Each place and how many media it holds; the missing copied."""
+
+    def __init__(self, window):
+        super().__init__(title=_('Copies of the media'), content_width=560)
+        self.window = window
+        self.page = Adw.PreferencesPage()
+        view = Adw.ToolbarView(content=self.page)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_child(view)
+        self._groups: list[Adw.PreferencesGroup] = []
+        self._stop: threading.Event | None = None
+        self.show()
+
+    def show(self) -> None:
+        for group in self._groups:
+            self.page.remove(group)
+        self._groups = []
+        window = self.window
+        db, project = window.db, window.project
+        media = media_of(window)
+        found = count_of(window, scan=True)
+        alone = len(found.alone())
+        summary = Adw.PreferencesGroup(
+            description=ngettext(
+                '%d media exists in one place only.',
+                '%d media exist in one place only.', alone) % alone
+            if alone else _('Every media exists in two places at least.'))
+        self._add(summary)
+        places = Adw.PreferencesGroup(title=_('Where they are'))
+        total = len(media)
+
+        def row(title: str, held: int, subtitle: str = '',
+                icon: str = 'drive-harddisk-symbolic') -> Adw.ActionRow:
+            line = Adw.ActionRow(title=title, subtitle=subtitle)
+            line.add_prefix(Gtk.Image(icon_name=icon))
+            line.add_suffix(Gtk.Label(
+                label=_('%(held)d of %(total)d') % {'held': held,
+                                                    'total': total},
+                css_classes=['dim-label', 'numeric']))
+            places.add(line)
+            return line
+
+        here = _('This computer')
+        row(here, found.by_place.get(here, 0), icon='computer-symbolic')
+        for name in servers_of(window):
+            row(name, found.by_place.get(name, 0),
+                _('Sent by the Cloud'), 'network-server-symbolic')
+        for disk in copies.load_disks(db):
+            line = row(disk.name, found.by_place.get(disk.name, 0),
+                       disk.path if disk.here else
+                       _('Not plugged in: what it held last time'))
+            have = copies.seen(db, disk, project)
+            missing = [m for m in media
+                       if m.path is not None and have.get(m.uuid) != m.size]
+            if disk.here and missing:
+                copy = Gtk.Button(
+                    label=ngettext('Copy %d media', 'Copy %d media',
+                                   len(missing)) % len(missing),
+                    valign=Gtk.Align.CENTER,
+                    css_classes=['suggested-action'])
+                copy.connect('clicked', lambda _b, d=disk: self._copy(d))
+                line.add_suffix(copy)
+            forget = Gtk.Button(icon_name='user-trash-symbolic',
+                                valign=Gtk.Align.CENTER,
+                                tooltip_text=_('Not a backup disk any more '
+                                               '(nothing is deleted on it)'),
+                                css_classes=['flat'])
+            forget.connect('clicked', lambda _b, d=disk: self._forget(d))
+            line.add_suffix(forget)
+        add = Adw.ButtonRow(title=_('Add a backup disk…'),
+                            start_icon_name='list-add-symbolic')
+        add.connect('activated', lambda _r: self._choose_disk())
+        places.add(add)
+        self._add(places)
+
+    def _add(self, group: Adw.PreferencesGroup) -> None:
+        self.page.add(group)
+        self._groups.append(group)
+
+    def _choose_disk(self) -> None:
+        dialog = Gtk.FileDialog(title=_('Backup disk'))
+
+        def chosen(source, result) -> None:
+            try:
+                path = source.select_folder_finish(result).get_path()
+            except GLib.Error:
+                return
+            db = self.window.db
+            disks = copies.load_disks(db)
+            if path and all(d.path != path for d in disks):
+                disks.append(copies.new_disk(path))
+                copies.save_disks(db, disks)
+            self.show()
+
+        dialog.select_folder(self.window, None, chosen)
+
+    def _forget(self, disk: copies.Disk) -> None:
+        db = self.window.db
+        copies.save_disks(db, [d for d in copies.load_disks(db)
+                               if d.id != disk.id])
+        self.show()
+        self.window.dashboard.show_copies()
+
+    def _copy(self, disk: copies.Disk) -> None:
+        """The missing media onto the disk, verified, in the background."""
+        window = self.window
+        db, project = window.db, window.project
+        media = media_of(window)
+        have = copies.seen(db, disk, project)
+        app = window.get_application()
+        stop = threading.Event()
+        task = app.activity.add(_('Copying the media onto %s') % disk.name,
+                                stop.set)
+
+        def work() -> None:
+            result, errors = copies.copy_missing(
+                disk, project, media, have,
+                lambda done, total: GLib.idle_add(task.update,
+                                                  done / total), stop)
+            GLib.idle_add(finished, result, errors)
+
+        def finished(result: dict, errors: list[str]) -> bool:
+            task.finish()
+            copies.set_seen(db, disk, project, result)
+            window.dashboard.show_copies()
+            if errors:
+                window.toast(ngettext('%d media could not be copied',
+                                      '%d media could not be copied',
+                                      len(errors)) % len(errors))
+            else:
+                window.toast(_('The media are on %s') % disk.name)
+            if self.get_root() is not None:
+                self.show()
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()

@@ -28,7 +28,7 @@ from .covers import CoverArt
 from .datepicker import DateRow
 from .dates import (day_number, default_day, format_date, format_day,
                     format_period, parse_time, upper_first)
-from .db import AUDIO, EVENT, IN_PROGRESS, PHOTO, TASK, VIDEO, AgendaItem
+from .db import AUDIO, EVENT, PHOTO, TASK, VIDEO, AgendaItem
 from .media import duration_text
 from .thumbnails import thumbnail_file
 from .checkin_ui import CheckinCard
@@ -115,6 +115,18 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.integrity_label = Gtk.Label(xalign=0, wrap=True, hexpand=True)
         self.integrity.append(self.integrity_label)
         page.append(self.integrity)
+        # Media in one place only (see copies).
+        self.copies = Gtk.Box(spacing=10, margin_top=6, margin_start=24,
+                              margin_end=24, visible=False,
+                              css_classes=['document-notice'])
+        self.copies.append(Gtk.Image(icon_name='drive-harddisk-symbolic'))
+        self.copies_label = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+        self.copies.append(self.copies_label)
+        back_up = Gtk.Button(label=_('Back up…'), valign=Gtk.Align.CENTER,
+                             css_classes=['flat'])
+        back_up.connect('clicked', lambda _b: self._open_copies())
+        self.copies.append(back_up)
+        page.append(self.copies)
         page.append(self.columns)
         self.set_child(Adw.Clamp(maximum_size=1200, child=page))
 
@@ -133,6 +145,21 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.integrity.set_css_classes(['anonymity-banner' if serious
                                         else 'document-notice'])
         self.integrity.set_visible(bool(text))
+
+    def show_copies(self) -> None:
+        """How many media exist in one place only."""
+        if getattr(self.window, 'media', None) is None:
+            return
+        from .copies_dialog import count_of
+        alone = len(count_of(self.window).alone())
+        self.copies_label.set_label(ngettext(
+            '%d media exists in one place only',
+            '%d media exist in one place only', alone) % alone)
+        self.copies.set_visible(alone > 0)
+
+    def _open_copies(self) -> None:
+        from .copies_dialog import CopiesDialog
+        CopiesDialog(self.window).present(self.window)
 
     def set_narrow(self, narrow: bool) -> None:
         """In one column, the agenda of the day comes first."""
@@ -156,7 +183,6 @@ class DashboardPage(Gtk.ScrolledWindow):
             date.fromisoformat(project.end_date)
             if project.end_date else None)
         self._reload_agenda()
-        self.locate_computer()
 
     def _build_info(self) -> None:
         clear_box(self.info)
@@ -316,7 +342,8 @@ class DashboardPage(Gtk.ScrolledWindow):
     def _where(self, day: date) -> tuple[float, float, str, str] | None:
         """(latitude, longitude, country, what it is) of where the reporter
         is that day: its located media, else those of the nearest day,
-        else the project's first place found in GeoNames."""
+        else the project's first place found in GeoNames, else, as a last
+        resort, where GNOME says the computer is (asked only then)."""
         media_page = getattr(self.window, 'media', None)
         here = getattr(self, '_here', None)
         located = [i.media for i in getattr(media_page, '_items', [])
@@ -324,13 +351,6 @@ class DashboardPage(Gtk.ScrolledWindow):
                    and i.media.longitude is not None
                    and len(i.media.day) == 10]
         gazetteer = self._gazetteer()
-        # Today, during the reportage: where GNOME says the computer is,
-        # unless today's media say it.
-        if here is not None and day == date.today() and \
-                not any(m.day == day.isoformat() for m in located):
-            found = gazetteer.nearest(*here) if gazetteer else None
-            return (here[0], here[1], found[1] if found else '',
-                    place_text(*found) if found else _('this computer'))
         if located:
             nearest = min({m.day for m in located}, key=lambda d: abs((
                 date.fromisoformat(d) - day).days))
@@ -345,14 +365,18 @@ class DashboardPage(Gtk.ScrolledWindow):
             found = gazetteer.find(place)
             if found is not None:
                 return found[0], found[1], found[2], place
+        if here is not None:
+            found = gazetteer.nearest(*here) if gazetteer else None
+            return (here[0], here[1], found[1] if found else '',
+                    place_text(*found) if found else _('this computer'))
+        self.locate_computer()
         return None
 
     def locate_computer(self) -> None:
         """Ask GNOME (GeoClue) where the computer is, at the precision of
-        a town, when the reportage is going on; GNOME's Location Services
-        and its permission decide. The day's line follows."""
-        if self.project.status() != IN_PROGRESS or \
-                getattr(self, '_locating', False):
+        a town, once; GNOME's Location Services and its permission
+        decide. The day's line follows."""
+        if getattr(self, '_locating', False):
             return
         try:
             import gi
@@ -370,8 +394,7 @@ class DashboardPage(Gtk.ScrolledWindow):
                               location.get_property('longitude'))
             except GLib.Error:
                 return
-            if self.calendar.selected == date.today():
-                self._show_day()
+            self._show_day()
 
         Geoclue.Simple.new(self.window.get_application().get_application_id()
                            or 'io.github.erwanbr.Carnet',
