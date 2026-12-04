@@ -11,12 +11,14 @@ plugged in."""
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from gettext import gettext as _
 from gettext import ngettext
 
 from gi.repository import Adw, GLib, Gtk
 
 from . import copies
+from .media_page import home_relative
 from .xmp import sidecar_paths
 
 
@@ -113,7 +115,7 @@ class CopiesDialog(Adw.Dialog):
                 _('Sent by the Cloud'), 'network-server-symbolic')
         for disk in copies.load_disks(db):
             line = row(disk.name, found.by_place.get(disk.name, 0),
-                       disk.path if disk.here else
+                       home_relative(Path(disk.path)) if disk.here else
                        _('Not plugged in: what it held last time'))
             have = copies.seen(db, disk, project)
             missing = [m for m in media

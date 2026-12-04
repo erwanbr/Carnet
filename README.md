@@ -11,12 +11,22 @@ the field, and never sends anything anywhere unless asked to.
   <tr>
     <td align="center"><a href="data/screenshots/media.png"><img src="data/screenshots/media.png" width="260" alt="The media of a reportage, and the details of a photo"></a></td>
     <td align="center"><a href="data/screenshots/map.png"><img src="data/screenshots/map.png" width="260" alt="The map of a reportage: pins, the GPS track and the photos"></a></td>
-    <td align="center"><a href="data/screenshots/lighttable.png"><img src="data/screenshots/lighttable.png" width="260" alt="The light table, culling the photos of a day"></a></td>
+    <td align="center"><a href="data/screenshots/lighttable.png"><img src="data/screenshots/lighttable.png" width="260" alt="The light table: bursts opened, a soft photo pointed out"></a></td>
   </tr>
   <tr>
     <td align="center">Media</td>
     <td align="center">Map</td>
     <td align="center">Light table</td>
+  </tr>
+  <tr>
+    <td align="center"><a href="data/screenshots/notes.png"><img src="data/screenshots/notes.png" width="260" alt="The notes of a reportage, with voice memos transcribed"></a></td>
+    <td align="center"><a href="data/screenshots/copies.png"><img src="data/screenshots/copies.png" width="260" alt="Where the media of a reportage exist"></a></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td align="center">Notes and voice memos</td>
+    <td align="center">Copies of the media</td>
+    <td></td>
   </tr>
 </table>
 
@@ -37,7 +47,8 @@ the field, and never sends anything anywhere unless asked to.
 - **Map** with categorised pins (meeting points, checkpoints, lodging,
   danger…) and the GPS tracks of the trip.
 - **Budget** in any currency, with receipts attached and an expense report.
-- **Notes** in rich text, tied to a day.
+- **Notes** in rich text, tied to a day, and **voice memos** transcribed on
+  the computer; a note can be exported for LibreOffice or as Markdown.
 - **Files** for contracts, permits, scans, tracks, and everything else.
 - **People** met and/or interviewed, their role and contact; those who asked
   to stay anonymous are flagged everywhere and left out of deliveries.
@@ -48,7 +59,8 @@ the field, and never sends anything anywhere unless asked to.
 ## Photography
 
 - **Light table**: a dark, full-screen culling view with Lightroom-style
-  keyboard shortcuts for stars, rejects and colour labels.
+  keyboard shortcuts for stars, rejects and colour labels; bursts are
+  stacked as one print, and soft photos are pointed out.
 - **Metadata** written as the reporter works: XMP sidecars beside RAW
   files, IPTC and XMP inside JPEG files. Ratings, labels and keywords set in
   a RAW developer come back into Carnet.
@@ -80,11 +92,14 @@ the field, and never sends anything anywhere unless asked to.
   tags, people, places, shot types and ratings; batch editing; a caption
   can be suggested by a local AI that looks at the picture and knows the
   context. Places are named from the GPS, photos geolocated from the
-  track.
+  track. Filtered by stars and colour labels.
 - **Cloud**: the project copied to a server of one's own (SSH,
   Nextcloud, Samba, FTP…) during the trip, encrypted when the server
   belongs to someone else, and synchronised between the laptop used in
   the field and the computer at home.
+- **Copies**: Carnet knows where each media exists (this computer, the
+  server, your backup disks) and copies the missing ones onto a disk,
+  verified; it tells you when a photo exists in one place only.
 - **Privacy**: a password lock, local AI models only, and backups that
   hold everything but the original media.
 - **Integrity checks**: files damaged or rewritten since the import are

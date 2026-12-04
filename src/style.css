@@ -341,6 +341,40 @@ gridview.lighttable-grid > child:selected {
   outline: none;
 }
 
+/* A print on the table: its room around it. */
+.print-cell {
+  padding: 14px 14px 10px 14px;
+}
+
+/* An opened burst: one band behind its frames, in neutral tones (the
+   colours belong to the labels); next bursts differ by their edge. */
+.print-cell.burst-band {
+  background-color: rgba(255, 255, 255, 0.13);
+  border-top: 2px solid rgba(255, 255, 255, 0.55);
+  border-bottom: 2px solid rgba(255, 255, 255, 0.55);
+}
+.print-cell.burst-band.edge-1 {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-top-style: dashed;
+  border-bottom-style: dashed;
+}
+.print-cell.burst-first {
+  border-left: 2px solid rgba(255, 255, 255, 0.55);
+  border-top-left-radius: 12px;
+  border-bottom-left-radius: 12px;
+}
+.print-cell.burst-last {
+  border-right: 2px solid rgba(255, 255, 255, 0.55);
+  border-top-right-radius: 12px;
+  border-bottom-right-radius: 12px;
+}
+.print-cell.burst-band.edge-1.burst-first {
+  border-left-style: dashed;
+}
+.print-cell.burst-band.edge-1.burst-last {
+  border-right-style: dashed;
+}
+
 .print {
   background-color: white;
   padding: 7px;

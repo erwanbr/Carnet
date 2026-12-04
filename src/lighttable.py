@@ -229,9 +229,12 @@ class LightTable(Adw.Window):
                  if index == 0 or i.media.day == day}
         self.store.remove_all()
         self._burst = {}
+        self._hue: dict[str, int] = {}      # opened bursts, by turns
         for run in culling.bursts(i.media for i in items.values()):
             first = run[0].uuid
             opened = not self._stack or first in self._opened
+            if opened and len(run) > 1:
+                self._hue[first] = len(self._hue) % 2
             if len(run) > 1:
                 for number, media in enumerate(run, start=1):
                     self._burst[media.uuid] = (first, number, len(run),
@@ -419,9 +422,10 @@ class LightTable(Adw.Window):
         legend = Gtk.Box(spacing=6)
         legend.append(number)
         legend.append(stars)
+        # The margins are a padding (style.css): the band of an opened
+        # burst then runs from one frame to the next.
         cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
-                       margin_top=14, margin_bottom=10, margin_start=14,
-                       margin_end=14, css_classes=['print-cell'])
+                       css_classes=['print-cell'])
         cell.append(paper)
         cell.append(legend)
         cell.parts = (picture, sticker, cross, kind, paper, number, stars)
@@ -492,6 +496,17 @@ class LightTable(Adw.Window):
             paper.add_css_class('stacked')
         else:
             paper.remove_css_class('stacked')
+        # An opened burst: a band behind its frames, from the first to
+        # the last; two bursts next to each other differ by their edge.
+        classes = ['print-cell']
+        if burst is not None and burst[3]:
+            run, frame, size, _opened = burst
+            classes += ['burst-band', f'edge-{self._hue.get(run, 0)}']
+            if frame == 1:
+                classes.append('burst-first')
+            if frame == size:
+                classes.append('burst-last')
+        cell.set_css_classes(classes)
         kind.set_visible(media.kind != PHOTO)
         if media.rating == REJECTED:
             paper.add_css_class('rejected')
