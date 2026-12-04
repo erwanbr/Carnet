@@ -1,0 +1,135 @@
+# end_of_day.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""The end of a day in the field, checked rather than remembered.
+
+Every evening a reporter does the same things, tired, in a hotel room:
+everything copied twice, the photos sorted, the selection sent, the day
+written down, a word to say all is well. This module tells what is done
+and what is not, from what Carnet knows. It does not import GTK.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+# A check-in this recent counts for the evening.
+CHECKIN_FRESH_HOURS = 4
+
+
+# -- the day --------------------------------------------------------------
+
+@dataclass
+class Sorting:
+    """The photos of a day, as sorted on the light table."""
+
+    photos: int = 0
+    kept: int = 0           # rated or with a colour label
+    rejected: int = 0
+
+    @property
+    def unsorted(self) -> int:
+        return self.photos - self.kept - self.rejected
+
+    @property
+    def done(self) -> bool:
+        """A selection was made (or there is nothing to sort)."""
+        return self.photos == 0 or self.kept > 0
+
+
+def sorting(media, day: str) -> Sorting:
+    from .media import PHOTO
+    found = Sorting()
+    for item in media:
+        if item.kind != PHOTO or item.day != day:
+            continue
+        found.photos += 1
+        if item.rating < 0:
+            found.rejected += 1
+        elif item.rating > 0 or item.label:
+            found.kept += 1
+    return found
+
+
+def written(notes, day: str) -> int:
+    """How many notes (voice memos included) the day has."""
+    return sum(1 for n in notes if n.day == day and (
+        n.body.strip() or n.title.strip()))
+
+
+def checked_in(until: str, hours: int,
+               now: datetime | None = None) -> bool:
+    """A check-in was sent in the last hours (`until` minus `hours` is
+    when)."""
+    if not until:
+        return False
+    try:
+        due = datetime.fromisoformat(until.replace('Z', '+00:00'))
+    except ValueError:
+        return False
+    if due.tzinfo is None:
+        due = due.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    sent = due - timedelta(hours=hours)
+    return now - sent <= timedelta(hours=CHECKIN_FRESH_HOURS)
+
+
+# -- sending -------------------------------------------------------------
+
+def sending_time(todo_bytes: int, speed: float) -> float | None:
+    """Seconds left to send (None: speed unknown)."""
+    if speed <= 0:
+        return None
+    return todo_bytes / speed
+
+
+@dataclass
+class Evening:
+    """What is still to do tonight, as last checked (for the Dashboard)."""
+
+    day: str
+    todo: list[str] = field(default_factory=list)
+
+    @property
+    def closed(self) -> bool:
+        return not self.todo
+
+
+def _evening_key(project_uuid: str) -> str:
+    return f'end_of_day:{project_uuid}'
+
+
+def remember(db, project_uuid: str, evening: Evening) -> None:
+    import json
+    db.set_setting(_evening_key(project_uuid), json.dumps(
+        {'day': evening.day, 'todo': evening.todo}))
+
+
+def recall(db, project_uuid: str, day: str) -> Evening | None:
+    """The evening of `day` as last checked (None: not checked)."""
+    import json
+    try:
+        data = json.loads(db.get_setting(_evening_key(project_uuid)) or '{}')
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get('day') != day:
+        return None
+    todo = data.get('todo')
+    return Evening(day, [str(t) for t in todo]
+                   if isinstance(todo, list) else [])
+
+
+def speed_key(destination_id: str) -> str:
+    """Bytes a second last measured towards a server (machine)."""
+    return f'cloud_speed:{destination_id}'
+
+
+def measured_speed(db, destination_id: str) -> float:
+    try:
+        return float(db.get_setting(speed_key(destination_id)) or 0)
+    except ValueError:
+        return 0.0

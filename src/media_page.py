@@ -1384,7 +1384,8 @@ class MediaPage(Gtk.Stack):
         if not table_items(self._items):
             self.window.toast(_('No photos to edit here'))
             return
-        LightTable(self, self._items, self._day).present()
+        self._table = LightTable(self, self._items, self._day)
+        self._table.present()
 
     # -- metadata in the files --------------------------------------------
 

@@ -2217,6 +2217,30 @@ finally:
 cli_out = "Loading model... |-\\|/\n\n available commands:\n  /exit or Ctrl+C     stop\n\nLoaded media from 'x.jpg'\n\n> Write the caption of a news photograph… Place: Agadez\nHere’s a caption:\n\nAmadou Issa, orpailleur, pose à Agadez.\n\n[ Prompt: 12,3 t/s | Generation: 9,9 t/s ]\n\nExiting...\n"
 ok(_cap.clean(_cap.answer_of_cli(cli_out)) == 'Amadou Issa, orpailleur, pose à Agadez.', 'captions: the answer alone, from llama-cli\'s chat')
 ok(_cap.clean('**Agadez, Niger – 16 novembre 2026** Une vue **aérienne** de la ville.') == 'Une vue aérienne de la ville.', 'captions: no title, no markdown')
+# the end of the day: sorting, notes, check-in, sending
+from carnet import end_of_day as _eod
+from carnet.db import Media as _EM, Note as _EN
+md_ = [_EM(None, 1, 'photo', 'a', 'a', 10, 'k1', captured_at='2026-12-04T10:00:00', rating=3),
+       _EM(None, 1, 'photo', 'b', 'b', 10, 'k2', captured_at='2026-12-04T10:01:00', rating=-1),
+       _EM(None, 1, 'photo', 'c', 'c', 10, 'k3', captured_at='2026-12-04T10:02:00', label='red'),
+       _EM(None, 1, 'photo', 'd', 'd', 10, 'k4', captured_at='2026-12-04T10:03:00'),
+       _EM(None, 1, 'video', 'e', 'e', 10, 'k5', captured_at='2026-12-04T10:04:00'),
+       _EM(None, 1, 'photo', 'f', 'f', 10, 'k6', captured_at='2026-12-03T10:00:00')]
+so_ = _eod.sorting(md_, '2026-12-04')
+ok((so_.photos, so_.kept, so_.rejected, so_.unsorted, so_.done) == (4, 2, 1, 1, True), 'end of day: photos kept, rejected and still to sort')
+ok(not _eod.sorting(md_[3:], '2026-12-04').done and _eod.sorting([], '2026-12-04').done, 'end of day: no selection yet; nothing to sort is done')
+ok(_eod.written([_EN(None, 1, '2026-12-04', 'Voice memos', 'x'), _EN(None, 1, '2026-12-04', '', ''), _EN(None, 1, '2026-12-03', 'x', 'y')], '2026-12-04') == 1, 'end of day: the notes of the day, empty ones left out')
+now_ = datetime(2026, 12, 4, 20, 0, tzinfo=timezone.utc)
+ok(_eod.checked_in('2026-12-05T18:00:00Z', 24, now_) and not _eod.checked_in('2026-12-05T08:00:00Z', 24, now_) and not _eod.checked_in('', 24, now_) and not _eod.checked_in('soon', 24, now_), 'end of day: a check-in of the last hours counts')
+ok(_eod.sending_time(1000, 100) == 10 and _eod.sending_time(1000, 0) is None, 'end of day: the time to send at the speed measured')
+eodb_ = Database(tmp / 'eod' / 'carnet.db')
+_eod.remember(eodb_, 'P', _eod.Evening('2026-12-04', ['sort', 'note']))
+ok(_eod.recall(eodb_, 'P', '2026-12-04').todo == ['sort', 'note'] and _eod.recall(eodb_, 'P', '2026-12-05') is None and _eod.recall(eodb_, 'Q', '2026-12-04') is None, 'end of day: the evening remembered for its day only')
+eodb_.set_setting(_eod.speed_key('srv'), '250000')
+ok(_eod.measured_speed(eodb_, 'srv') == 250000 and _eod.measured_speed(eodb_, 'other') == 0, 'end of day: the speed measured towards a server')
+from carnet import weather as _wx
+at_wx, _days_wx = _wx.from_json('{"at": "2026-12-03T10:00:00", "days": {}}')
+ok(at_wx is not None and at_wx.tzinfo is not None and not _wx.fresh(at_wx, datetime(2026, 12, 4, 20, 0, tzinfo=timezone.utc)), 'weather: a cache dated without a time zone is read as UTC')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

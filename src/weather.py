@@ -97,6 +97,8 @@ def from_json(text: str) -> tuple[datetime | None, dict[str, Forecast]]:
     try:
         data = json.loads(text) if text else {}
         at = datetime.fromisoformat(data['at']) if data.get('at') else None
+        if at is not None and at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)     # an older cache
         days = {day: Forecast(**values)
                 for day, values in (data.get('days') or {}).items()}
         return at, days

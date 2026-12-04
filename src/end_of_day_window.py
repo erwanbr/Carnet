@@ -1,0 +1,318 @@
+# end_of_day_window.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""The end of the day (see `end_of_day`): what is done, what is not, and
+a button for each thing left. Carnet checks; only what it cannot know is
+left to the reporter."""
+
+from __future__ import annotations
+
+from datetime import date
+from gettext import gettext as _
+from gettext import ngettext
+
+from gi.repository import Adw, GLib, Gtk
+
+from . import end_of_day
+from .copies_dialog import count_of, servers_of
+from .dates import format_day, upper_first
+from .db import Note
+from .richtext import MARKDOWN
+
+DONE, TODO, INFO = 'done', 'todo', 'info'
+
+
+def _duration(seconds: float) -> str:
+    minutes = max(1, round(seconds / 60))
+    if minutes < 60:
+        return ngettext('about %d minute', 'about %d minutes',
+                        minutes) % minutes
+    hours = round(minutes / 60)
+    return ngettext('about %d hour', 'about %d hours', hours) % hours
+
+
+class EndOfDayDialog(Adw.Dialog):
+    """Tonight's list, checked by Carnet."""
+
+    def __init__(self, window):
+        super().__init__(title=_('End of the day'), content_width=600)
+        self.window = window
+        self.day = date.today().isoformat()
+        self.header = Adw.WindowTitle(
+            title=_('End of the day'),
+            subtitle=upper_first(format_day(date.today())))
+        bar = Adw.HeaderBar(title_widget=self.header)
+        again = Gtk.Button(icon_name='view-refresh-symbolic',
+                           tooltip_text=_('Check again'))
+        again.connect('clicked', lambda _b: self.refresh())
+        bar.pack_start(again)
+        # A few lines: as tall as they are, no scrolling.
+        self.page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                            margin_start=18, margin_end=18, margin_top=12,
+                            margin_bottom=18)
+        view = Adw.ToolbarView(content=self.page)
+        view.add_top_bar(bar)
+        self.set_child(view)
+        self._groups: list[Adw.PreferencesGroup] = []
+        self._todo: list[str] = []
+        self._handlers = []
+        app = window.get_application()
+        cloud = getattr(app, 'cloud', None)
+        if cloud is not None:
+            self._handlers.append((cloud, cloud.connect(
+                'changed', lambda *_a: self._soon())))
+        self.connect('closed', self._on_closed)
+        self._pending = 0
+        self.refresh()
+
+    # -- refreshing -------------------------------------------------------
+
+    def _on_closed(self, _dialog) -> None:
+        for source, handler in self._handlers:
+            source.disconnect(handler)
+        self._handlers = []
+
+    def _soon(self) -> None:
+        """Many changes at once (a sending) shown once a second."""
+        if not self._pending:
+            self._pending = GLib.timeout_add(1000, self._redraw)
+
+    def _redraw(self) -> bool:
+        self._pending = 0
+        self.show()
+        return GLib.SOURCE_REMOVE
+
+    def refresh(self) -> None:
+        self.show()
+
+    def _again_after(self, dialog) -> None:
+        """Check again once a dialog opened from here is closed."""
+        dialog.connect('closed', lambda _d: self.refresh())
+
+    # -- the list ---------------------------------------------------------
+
+    def _row(self, group: Adw.PreferencesGroup, state: str, title: str,
+             subtitle: str = '', key: str = '') -> Adw.ActionRow:
+        row = Adw.ActionRow(title=title, subtitle=subtitle,
+                            use_markup=False, subtitle_lines=3)
+        icon, style = {
+            DONE: ('object-select-symbolic', 'success'),
+            TODO: ('dialog-warning-symbolic', 'warning'),
+            INFO: ('dialog-information-symbolic', 'dim-label'),
+        }[state]
+        row.add_prefix(Gtk.Image(icon_name=icon, css_classes=[style]))
+        if state == TODO and key:
+            self._todo.append(key)
+        group.add(row)
+        return row
+
+    @staticmethod
+    def _button(row: Adw.ActionRow, label: str, action,
+                suggested: bool = True) -> Gtk.Button:
+        button = Gtk.Button(label=label, valign=Gtk.Align.CENTER,
+                            css_classes=['suggested-action']
+                            if suggested else [])
+        button.connect('clicked', lambda _b: action())
+        row.add_suffix(button)
+        return button
+
+    def show(self) -> None:
+        for group in self._groups:
+            self.page.remove(group)
+        self._groups = []
+        self._todo = []
+        window = self.window
+        db, project = window.db, window.project
+        items = getattr(window.media, '_items', [])
+        media = [i.media for i in items]
+        today = [i for i in items if i.media.day == self.day]
+        found = count_of(window, scan=True)
+        group = self._group(_('Today'))
+        alone = [i for i in today
+                 if found.places.get(i.media.uuid, 0) < 2]
+        if not today:
+            self._row(group, INFO, _('No media shot today'))
+        elif alone:
+            row = self._row(group, TODO, ngettext(
+                '%d media of today exists in one place only',
+                '%d media of today exist in one place only',
+                len(alone)) % len(alone),
+                _('A second copy, on a backup disk or the server.'),
+                'copies')
+            self._button(row, _('Back up…'), self._back_up)
+        else:
+            self._row(group, DONE, ngettext(
+                'Today’s media exists in two places at least',
+                'Today’s %d media exist in two places at least',
+                len(today)) % len(today))
+
+        sorted_ = end_of_day.sorting(media, self.day)
+        if sorted_.photos:
+            if sorted_.done:
+                row = self._row(group, DONE, _('Photos sorted'), _(
+                    '%(kept)d kept, %(rejected)d rejected, %(left)d not '
+                    'looked at') % {'kept': sorted_.kept,
+                                    'rejected': sorted_.rejected,
+                                    'left': sorted_.unsorted})
+                self._button(row, _('Light table'), self._light_table,
+                             False)
+            else:
+                row = self._row(group, TODO, ngettext(
+                    '%d photo not sorted yet', '%d photos not sorted yet',
+                    sorted_.photos) % sorted_.photos,
+                    _('Rate or label the ones to keep.'), 'sort')
+                self._button(row, _('Light table'), self._light_table)
+
+        self._sending_rows(group)
+
+        notes = db.notes(project.id)
+        if end_of_day.written(notes, self.day):
+            row = self._row(group, DONE, _('The day is written down'))
+        else:
+            row = self._row(group, TODO, _('Nothing written today'), _(
+                'A few lines while you remember: who, where, what was '
+                'said.'), 'note')
+            self._button(row, _('Write'), self._write)
+        memo = Gtk.Button(icon_name='audio-input-microphone-symbolic',
+                          tooltip_text=_('Voice memo'),
+                          valign=Gtk.Align.CENTER, css_classes=['flat'])
+        memo.connect('clicked', lambda _b: self._memo())
+        row.add_suffix(memo)
+
+        app = window.get_application()
+        checkin = getattr(app, 'checkin', None)
+        if checkin is not None and checkin.enabled:
+            if end_of_day.checked_in(checkin.until, checkin.hours):
+                self._row(group, DONE, _('Check-in sent'))
+            else:
+                row = self._row(group, TODO, _('No check-in tonight'), _(
+                    'Tell the ones watching over you that all is well.'),
+                    'checkin')
+                self._button(row, _('I’m safe'), self._safe)
+
+        left = len(self._todo)
+        self.header.set_subtitle(
+            ngettext('%d thing left to do', '%d things left to do', left)
+            % left if left else _('All done for today'))
+        end_of_day.remember(db, project.uuid,
+                            end_of_day.Evening(self.day, self._todo))
+        dashboard = getattr(window, 'dashboard', None)
+        if dashboard is not None:
+            dashboard.evening_changed()
+
+    def _group(self, title: str) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title=title)
+        self.page.append(group)
+        self._groups.append(group)
+        return group
+
+    def _sending_rows(self, group: Adw.PreferencesGroup) -> None:
+        window = self.window
+        app = window.get_application()
+        service = getattr(app, 'cloud', None)
+        project = window.project
+        servers = servers_of(window)
+        if service is not None and servers:
+            settings = service.settings(project)
+            destination = service.destination(settings.destination)
+            summary = service.summary(project)
+            name = next(iter(servers))
+            if service.running == project.uuid:
+                done, total = service.progress
+                self._row(group, INFO, _('Sending to %s…') % name, _(
+                    '%(done)s of %(total)s') % {
+                        'done': GLib.format_size(done),
+                        'total': GLib.format_size(total)})
+            elif summary.todo_files:
+                speed = end_of_day.measured_speed(window.db, destination.id)
+                eta = end_of_day.sending_time(summary.todo_bytes, speed)
+                details = ngettext(
+                    '%(files)d file left to send (%(size)s)',
+                    '%(files)d files left to send (%(size)s)',
+                    summary.todo_files) % {
+                        'files': summary.todo_files,
+                        'size': GLib.format_size(summary.todo_bytes)}
+                if eta is not None:
+                    details += ' · ' + _('%s at the last speed seen') \
+                        % _duration(eta)
+                why = service.why_waiting()
+                if why:
+                    details += '\n' + why
+                row = self._row(group, TODO, _('Not all sent to %s')
+                                % name, details, 'send')
+                self._button(row, _('Send now'), self._send)
+            else:
+                self._row(group, DONE, _('Everything is on %s') % name)
+        from .agency import load_agencies
+        if load_agencies(window.db):
+            row = self._row(group, INFO, _('Agency'), _(
+                'The photos chosen for the agency, sent from Actions.'))
+            self._button(row, _('Send to an agency…'), self._agency, False)
+
+    # -- actions ----------------------------------------------------------
+
+    def _back_up(self) -> None:
+        from .copies_dialog import CopiesDialog
+        dialog = CopiesDialog(self.window)
+        self._again_after(dialog)
+        dialog.present(self.window)
+
+    def _light_table(self) -> None:
+        page = self.window.media
+        page.show_filtered(self.day)
+        page.open_light_table()
+        table = getattr(page, '_table', None)
+        if table is not None:
+            table.connect('close-request',
+                          lambda _w: GLib.idle_add(self.refresh) and False)
+
+    def _send(self) -> None:
+        service = getattr(self.window.get_application(), 'cloud', None)
+        if service is not None:
+            service.run(only=self.window.project, force=True)
+            self._soon()
+
+    def _agency(self) -> None:
+        from .agency_send import SendDialog
+        dialog = SendDialog(self.window.dashboard.exports)
+        self._again_after(dialog)
+        dialog.present(self.window)
+
+    def _write(self) -> None:
+        window = self.window
+        note = window.db.save_note(Note(None, window.project.id, self.day,
+                                        body_format=MARKDOWN))
+        self.close()
+        window.stack.set_visible_child_name('notes')
+        window.notes.search.set_text('')
+        window.notes.refresh(note.id)
+
+    def _memo(self) -> None:
+        from .memo_dialog import MemoDialog
+        dialog = MemoDialog(self.window)
+        self._again_after(dialog)
+        dialog.present(self.window)
+
+    def _safe(self) -> None:
+        checkin = self.window.get_application().checkin
+
+        def done(error: str) -> None:
+            if error:
+                self.window.toast(error)
+            self.refresh()
+
+        checkin.safe(done)
+
+
+def evening_label(db, project, day: str) -> str:
+    """The Dashboard's words for tonight ('' to say nothing)."""
+    evening = end_of_day.recall(db, project.uuid, day)
+    if evening is None:
+        return ''
+    if evening.closed:
+        return _('Day closed')
+    left = len(evening.todo)
+    return ngettext('%d to do', '%d to do', left) % left

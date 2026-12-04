@@ -65,6 +65,8 @@ carnet_sources = [
   'documents.py',
   'documents_ui.py',
   'exif.py',
+  'end_of_day.py',
+  'end_of_day_window.py',
   'export_page.py',
   'facts.py',
   'facts_window.py',

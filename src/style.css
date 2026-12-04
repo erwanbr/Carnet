@@ -591,3 +591,9 @@ button.menu-destructive:hover {
 .memo-recording {
   color: var(--destructive-color);
 }
+
+/* The end of the day, under the date of today. */
+button.small-pill {
+  padding: 4px 14px;
+  min-height: 0;
+}

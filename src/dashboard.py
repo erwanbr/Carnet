@@ -39,6 +39,7 @@ from .widgets import (RecordDialog, SplitColumns, clear_box, heading,
 
 SAVE_DELAY_MS = 600     # wait for a pause in typing before saving
 COMING_UP = 6           # events listed after the selected day
+EVENING_HOUR = 18       # from then the end of the day is put forward
 
 
 def _time_span(item: AgendaItem) -> str:
@@ -301,6 +302,8 @@ class DashboardPage(Gtk.ScrolledWindow):
         sky = self._sky(day)
         if sky is not None:
             titles.append(sky)
+        if is_today:
+            titles.append(self._evening_button())
 
         add_event = Gtk.Button(
             child=Adw.ButtonContent(icon_name='x-office-calendar-symbolic',
@@ -418,6 +421,43 @@ class DashboardPage(Gtk.ScrolledWindow):
             self._gazetteer_cache = Gazetteer(folder) \
                 if geonames.available(folder) else None
         return self._gazetteer_cache
+
+    def _evening_button(self) -> Gtk.Button:
+        """The end of the day: what is left tonight, as last checked."""
+        content = Adw.ButtonContent(icon_name='weather-clear-night-symbolic',
+                                    label=_('End of the day'))
+        button = Gtk.Button(child=content, halign=Gtk.Align.START,
+                            margin_top=6, css_classes=['pill', 'small-pill'],
+                            tooltip_text=_('Cards, copies, sorting, sending, '
+                                           'the day written down'))
+        button.connect('clicked', lambda _b: self.open_evening())
+        self._evening = (button, content)
+        self.evening_changed()
+        return button
+
+    def evening_changed(self) -> None:
+        """Tonight's state shown on the button (and highlighted in the
+        evening while something is left)."""
+        from .end_of_day_window import evening_label
+        button, content = getattr(self, '_evening', (None, None))
+        if button is None:
+            return
+        today = date.today().isoformat()
+        words = evening_label(self.db, self.project, today)
+        content.set_label(_('End of the day') + (f' · {words}'
+                                                 if words else ''))
+        from .end_of_day import recall
+        evening = recall(self.db, self.project.uuid, today)
+        late = datetime.now().hour >= EVENING_HOUR
+        wanted = late and (evening is None or not evening.closed)
+        if wanted:
+            button.add_css_class('suggested-action')
+        else:
+            button.remove_css_class('suggested-action')
+
+    def open_evening(self) -> None:
+        from .end_of_day_window import EndOfDayDialog
+        EndOfDayDialog(self.window).present(self.window)
 
     def _sky(self, day: date) -> Gtk.Widget | None:
         """Sunrise, sunset, the golden hour and, if allowed, the weather

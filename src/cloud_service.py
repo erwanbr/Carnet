@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from gettext import gettext as _
@@ -38,6 +39,7 @@ from .delivery import Selection  # noqa: E402
 
 CHECK_SECONDS = 10 * 60
 VERIFY_EVERY_HOURS = 24         # what the server holds, looked at again
+SPEED_SAMPLE = 4_000_000       # bytes sent before a speed is believed
 FIRST_DELAY_SECONDS = 20
 SCHEMA = Secret.Schema.new(
     'io.github.erwanbr.Carnet.Cloud', Secret.SchemaFlags.NONE,
@@ -406,8 +408,13 @@ class CloudService(GObject.Object):
             report, error = None, ''
             try:
                 keys = cloud.open_keys(destination, passphrase, create=True)
+                started = time.monotonic()
                 report = cloud.send_project(destination, keys, info, items,
                                             stop, moved, limit)
+                elapsed = time.monotonic() - started
+                if done[0] >= SPEED_SAMPLE and elapsed > 0:
+                    GLib.idle_add(self._speed, destination,
+                                  done[0] / elapsed)
             except CloudError as failure:
                 error = str(failure)
             except Exception as failure:  # noqa: BLE001 - keep Carnet up
@@ -494,6 +501,13 @@ class CloudService(GObject.Object):
         self.emit('changed', project.uuid)
         if report is not None:
             GLib.idle_add(self._next, {project.uuid})
+        return GLib.SOURCE_REMOVE
+
+    def _speed(self, destination: Destination, speed: float) -> bool:
+        """The speed seen towards a server, to tell how long the rest
+        will take (see `end_of_day`)."""
+        from .end_of_day import speed_key
+        self.db.set_setting(speed_key(destination.id), str(int(speed)))
         return GLib.SOURCE_REMOVE
 
     def _moved(self, task, done: int, total: int) -> bool:
