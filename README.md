@@ -18,12 +18,24 @@ the field, and never sends anything anywhere unless asked to.
     <td align="center">Map</td>
     <td align="center">Light table</td>
   </tr>
+  <tr>
+    <td align="center"><a href="data/screenshots/budget.png"><img src="data/screenshots/budget.png" width="260" alt="The budget of a reportage, in several currencies"></a></td>
+    <td align="center"><a href="data/screenshots/paper-edit.png"><img src="data/screenshots/paper-edit.png" width="260" alt="A paper edit made of sentences of an interview"></a></td>
+    <td align="center"><a href="data/screenshots/notes.png"><img src="data/screenshots/notes.png" width="260" alt="The notes of a day, with voice memos transcribed"></a></td>
+  </tr>
+  <tr>
+    <td align="center">Budget</td>
+    <td align="center">Paper edit</td>
+    <td align="center">Notes, text and voice</td>
+  </tr>
 </table>
 
 ## Preparing the reportage
 
 - **Projects** with dates, places, tags and a cover; tiles or a list,
   searchable, sorted by status (upcoming, in progress, finished).
+- **Shot list**: the pictures the story needs; Carnet tells which are still
+  missing.
 - **Safety**: travel documents and their expiry (passport, visa,
   accreditation, insurance) with warnings before leaving; "I'm safe"
   check-ins, watched over by the computer at home, which sends an alert
@@ -68,6 +80,10 @@ the field, and never sends anything anywhere unless asked to.
   **translation** (Gemma) and **speaker recognition** (sherpa-onnx); a
   click on a sentence plays it, quotes go to the day's notes, subtitles
   can also be exported as SRT.
+- **What was said**: the interviews and notes searched by their meaning, in
+  any language.
+- **Facts to check**: the figures, dates and institutions said or written,
+  to tick before writing.
 - **Paper edit**: sentences picked from the transcripts and put in
   order, then exported as an EDL or a Final Cut 7 XML for DaVinci
   Resolve and Premiere.

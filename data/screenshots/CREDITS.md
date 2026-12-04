@@ -1,7 +1,7 @@
 # Screenshots
 
 Taken with a fictional demo project (people, agenda, budget, notes,
-voice memos and camera details are invented; the bursts and the soft
+voice memos, the interview and camera details are invented; the bursts and the soft
 photo of the light table are made from the photos below). The photos come from Wikimedia Commons; the
 screenshots, which show them, are shared under the same licence
 (CC BY-SA 4.0).
