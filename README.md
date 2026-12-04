@@ -1,4 +1,4 @@
-# Carnet
+# <img src="data/icons/hicolor/scalable/apps/io.github.erwanbr.Carnet.svg" alt="" width="64" align="absmiddle"> Carnet
 
 A notebook for photojournalists and video journalists, from the first
 day of preparation to the delivery of the story. Carnet runs on the
