@@ -43,8 +43,9 @@ from uuid import uuid4
 
 from .backup import _clean_date, _names, _text, _time
 from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS, TASK,
-                 AgendaItem, Database, Document, Folder, Media, Note,
-                 PersonalDocument, Pin, Project, Sequence, StoredFile,
+                 AgendaItem, Database, Document, FactCheck, Folder, Media,
+                 Note,
+                 PersonalDocument, Pin, Project, Sequence, Shot, StoredFile,
                  Transcript, transcript_uuid,
                  Transaction, now_iso, observe_time, safe_filename)
 from .richtext import MARKDOWN, PLAIN
@@ -69,6 +70,8 @@ RECORDS = {
     'transcript': (Transcript, 'transcripts'),
     'document': (Document, 'documents'),
     'sequence': (Sequence, 'sequences'),
+    'shot': (Shot, 'shots'),
+    'fact_check': (FactCheck, 'fact_checks'),
 }
 # Fields that belong to this machine only, never sent.
 LOCAL_FIELDS = {'id', 'project_id', 'stored_name', 'parent_id', 'folder_id'}
@@ -202,6 +205,19 @@ def _document_fields(data: dict) -> dict:
             'scan': _text(data.get('scan'))}
 
 
+def _shot_fields(data: dict) -> dict:
+    """What a shot of the list of another machine says, cleaned."""
+    moment = _text(data.get('moment'))
+    return {'title': _text(data.get('title'))[:300],
+            'category': _text(data.get('category'))[:40],
+            'person': _text(data.get('person'))[:64],
+            'place': _text(data.get('place'))[:200],
+            'moment': moment if moment in ('golden', 'night') else '',
+            'tag': _text(data.get('tag'))[:100],
+            'done': bool(data.get('done')),
+            'position': _number(data.get('position'), int, 0)}
+
+
 def _personal_data(document) -> dict:
     return {f.name: getattr(document, f.name) for f in fields(document)
             if f.name != 'id'}
@@ -274,6 +290,8 @@ def build_state(db: Database) -> tuple[dict, list, list]:
             'transcript': db.transcripts(project.id),
             'document': db.documents(project.id),
             'sequence': db.sequences(project.id),
+            'shot': db.shots(project.id),
+            'fact_check': db.fact_checks(project.id),
         }
         for kind, records in lists.items():
             for record in records:
@@ -449,7 +467,8 @@ class _Merger:
         self._folders(_dicts(records.get('folder')))
         self._personal_documents()
         for kind in ('agenda', 'transaction', 'note', 'file', 'media',
-                     'pin', 'transcript', 'document', 'sequence'):
+                     'pin', 'transcript', 'document', 'sequence', 'shot',
+                     'fact_check'):
             for data in _dicts(records.get(kind)):
                 try:
                     self._record(kind, data)
@@ -682,7 +701,9 @@ class _Merger:
                 'file': self.db.save_file, 'pin': self.db.save_pin,
                 'transcript': self.db.save_transcript,
                 'document': self.db.save_document,
-                'sequence': self.db.save_sequence}.get(kind)
+                'sequence': self.db.save_sequence,
+                'shot': self.db.save_shot,
+                'fact_check': self.db.save_fact_check}.get(kind)
         if kind == 'media':
             self.db.save_media(record, touch=False)
         else:
@@ -756,6 +777,14 @@ class _Merger:
         if kind == 'document':
             return Document(record_id, pid, **_document_fields(data),
                             uuid=uuid, updated_at=updated)
+        if kind == 'shot':
+            return Shot(record_id, pid, **_shot_fields(data), uuid=uuid,
+                        updated_at=updated)
+        if kind == 'fact_check':
+            state = _text(data.get('state'))
+            return FactCheck(record_id, pid,
+                             state if state in ('checked', 'wrong') else '',
+                             _text(data.get('note'))[:2000], uuid, updated)
         if kind == 'sequence':
             sequence = Sequence(record_id, pid, _text(data.get('title')),
                                 uuid=uuid, updated_at=updated)
@@ -915,7 +944,9 @@ class _Merger:
                       'pin': self.db.delete_pin,
                       'transcript': self.db.delete_transcript,
                       'document': self.db.delete_document,
-                      'sequence': self.db.delete_sequence}.get(kind)
+                      'sequence': self.db.delete_sequence,
+                      'shot': self.db.delete_shot,
+                      'fact_check': self.db.delete_fact_check}.get(kind)
             if kind == 'media':
                 self.db.forget_media([local.id], when)
             else:

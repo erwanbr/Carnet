@@ -56,7 +56,8 @@ REJECTED = -1                       # the rating of a rejected media
 KINDS = {'agenda': 'agenda', 'transactions': 'transaction', 'notes': 'note',
          'folders': 'folder', 'files': 'file', 'media': 'media',
          'pins': 'pin', 'transcripts': 'transcript',
-         'documents': 'document', 'sequences': 'sequence'}
+         'documents': 'document', 'sequences': 'sequence',
+         'shots': 'shot', 'fact_checks': 'fact_check'}
 
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
@@ -441,6 +442,38 @@ MIGRATIONS = [
     """
     CREATE TABLE media_places_named (media_uuid TEXT PRIMARY KEY);
     """,
+    # The pictures a story needs (a shot list), compared with what was
+    # taken: see `shotlist`.
+    """
+    CREATE TABLE shots (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        title TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT '',
+        person TEXT NOT NULL DEFAULT '',
+        place TEXT NOT NULL DEFAULT '',
+        moment TEXT NOT NULL DEFAULT '',
+        tag TEXT NOT NULL DEFAULT '',
+        done INTEGER NOT NULL DEFAULT 0,
+        position INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    """,
+    # The facts said or written, checked: see `facts` (the uuid is the
+    # sentence's key).
+    """
+    CREATE TABLE fact_checks (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        state TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    """,
 ]
 
 
@@ -712,6 +745,38 @@ class PersonalDocument:
     uuid: str = ''
     updated_at: str = ''
     scan: str = ''              # name of its scan (`personal_scan`)
+
+
+@dataclass
+class Shot:
+    """A picture the story needs: what, and how to recognise it among
+    the media (any criterion left empty is not asked)."""
+
+    id: int | None
+    project_id: int
+    title: str = ''
+    category: str = ''          # media.CATEGORIES key
+    person: str = ''            # uuid of a person
+    place: str = ''             # words of the Place, or caption
+    moment: str = ''            # '', 'golden' or 'night'
+    tag: str = ''
+    done: bool = False          # ticked by hand
+    position: int = 0
+    uuid: str = ''
+    updated_at: str = ''
+
+
+@dataclass
+class FactCheck:
+    """What the reporter found of a sentence to check (see `facts`):
+    its uuid is the sentence's key."""
+
+    id: int | None
+    project_id: int
+    state: str = ''             # facts.CHECKED, facts.WRONG or ''
+    note: str = ''
+    uuid: str = ''
+    updated_at: str = ''
 
 
 @dataclass
@@ -1703,7 +1768,8 @@ class Database:
             (project_id,))]
         with self.conn:
             tables = ['agenda', 'transactions', 'notes', 'files', 'folders',
-                      'pins', 'transcripts', 'documents', 'sequences']
+                      'pins', 'transcripts', 'documents', 'sequences',
+                      'shots', 'fact_checks']
             if with_media:
                 tables.append('media')
             for table in tables:
@@ -1945,6 +2011,37 @@ class Database:
 
     def pins(self, project_id: int) -> list[Pin]:
         return self._records(Pin, 'pins', project_id, 'title, id')
+
+    # -- the shot list -----------------------------------------------------
+
+    def save_shot(self, shot: Shot, touch: bool = True) -> Shot:
+        shot.title = shot.title.strip()
+        shot.done = bool(shot.done)
+        with self.conn:
+            self._save_record('shots', shot, touch)
+        return shot
+
+    def delete_shot(self, shot_id: int,
+                    deleted_at: str | None = None) -> None:
+        self._delete_record('shots', shot_id, deleted_at)
+
+    def shots(self, project_id: int) -> list[Shot]:
+        return self._records(Shot, 'shots', project_id, 'position, id')
+
+    # -- facts checked -------------------------------------------------------
+
+    def save_fact_check(self, check: FactCheck,
+                        touch: bool = True) -> FactCheck:
+        with self.conn:
+            self._save_record('fact_checks', check, touch)
+        return check
+
+    def delete_fact_check(self, check_id: int,
+                          deleted_at: str | None = None) -> None:
+        self._delete_record('fact_checks', check_id, deleted_at)
+
+    def fact_checks(self, project_id: int) -> list[FactCheck]:
+        return self._records(FactCheck, 'fact_checks', project_id, 'id')
 
     # -- integrity of the media files --------------------------------------
 

@@ -29,8 +29,9 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
-                 MEDIA_KINDS, TASK, AgendaItem, Database, Document, Folder,
-                 Media, Note, PersonalDocument, Pin, Project, Sequence,
+                 MEDIA_KINDS, TASK, AgendaItem, Database, Document,
+                 FactCheck, Folder,
+                 Media, Note, PersonalDocument, Pin, Project, Sequence, Shot,
                  StoredFile,
                  Transaction,
                  Transcript, transcript_uuid)
@@ -43,7 +44,8 @@ DATA_FILE = 'carnet.json'
 COVERS_DIR = 'covers'
 FILES_DIR = 'files'
 CONTENT_KEYS = ('agenda', 'transactions', 'notes', 'folders', 'files',
-                'media', 'pins', 'transcripts', 'documents', 'sequences')
+                'media', 'pins', 'transcripts', 'documents', 'sequences',
+                'shots', 'fact_checks')
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp')
 MAX_COVER_BYTES = 20 * 1024 * 1024
 
@@ -178,6 +180,14 @@ def _project_content(db: Database, project: Project,
                   'notes': pin.notes, 'category': pin.category}
                  for pin in db.pins(project.id)],
         'documents': [_document_entry(d) for d in db.documents(project.id)],
+        'shots': [{'uuid': x.uuid, 'title': x.title, 'category': x.category,
+                   'person': x.person, 'place': x.place,
+                   'moment': x.moment, 'tag': x.tag, 'done': x.done,
+                   'position': x.position, 'updated_at': x.updated_at}
+                  for x in db.shots(project.id)],
+        'fact_checks': [{'uuid': x.uuid, 'state': x.state, 'note': x.note,
+                         'updated_at': x.updated_at}
+                        for x in db.fact_checks(project.id)],
         'sequences': [{'uuid': s.uuid, 'title': s.title,
                        'clips': [c.__dict__ for c in s.parts()],
                        'updated_at': s.updated_at}
@@ -530,6 +540,27 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
                                   uuid=uuid(item, 'documents'),
                                   updated_at=_text(item.get('updated_at'))),
                          touch=False)
+
+    for item in _entries(entry, 'shots'):
+        moment = _text(item.get('moment'))
+        db.save_shot(Shot(
+            None, pid, _text(item.get('title')),
+            _text(item.get('category'))[:40], _text(item.get('person')),
+            _text(item.get('place')),
+            moment if moment in ('golden', 'night') else '',
+            _text(item.get('tag')), bool(item.get('done')),
+            _number(item.get('position'), int, 0), uuid(item, 'shots'),
+            _text(item.get('updated_at'))), touch=False)
+
+    for item in _entries(entry, 'fact_checks'):
+        # Its uuid is the sentence's key: without it, it means nothing.
+        key = uuid(item, 'fact_checks')
+        state = _text(item.get('state'))
+        if key:
+            db.save_fact_check(FactCheck(
+                None, pid, state if state in ('checked', 'wrong') else '',
+                _text(item.get('note')), key,
+                _text(item.get('updated_at'))), touch=False)
 
     for item in _entries(entry, 'sequences'):
         sequence = Sequence(None, pid, _text(item.get('title')),

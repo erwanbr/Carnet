@@ -22,6 +22,7 @@ from .places import place_text
 from .budget import format_amount
 
 from .export_page import ExportCard
+from .shotlist_ui import ShotListCard
 from .map_page import MapPage, SquareThumb
 from .calendar_view import MonthCalendar
 from .covers import CoverArt
@@ -84,6 +85,8 @@ class DashboardPage(Gtk.ScrolledWindow):
                             spacing=12)
         self.coming = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                               spacing=12)
+        # The pictures the story needs, and those still missing.
+        self.shots = ShotListCard(window)
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24,
                        hexpand=True)
         # Located media, pins and GPS tracks (the whole map: a button).
@@ -93,8 +96,8 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.report = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                               spacing=8, css_classes=['card'],
                               visible=False)
-        for widget in (self.day_panel, self.report, self.todo, self.coming,
-                       self.map):
+        for widget in (self.day_panel, self.report, self.todo, self.shots,
+                       self.coming, self.map):
             main.append(widget)
 
         # 30 % for the project, 70 % for the day; in a narrow
@@ -251,6 +254,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         self._build_day_panel(day, [i for i in self._items if i.day == iso])
         self._build_report(iso)
         self._build_todo(iso)
+        self.shots.refresh()
         self._build_coming(iso)
         self.map.set_day(iso)           # the media of that day
         # A day gone by: what it gave first, its agenda greyed; what is

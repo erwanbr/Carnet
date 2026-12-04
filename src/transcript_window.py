@@ -345,6 +345,14 @@ class TranscriptWindow(Adw.Window):
                 self.stream.play()
                 return
 
+    def show_at(self, ms: int) -> None:
+        """The sentence said at `ms`, selected and in view."""
+        for row, start, end, _text in getattr(self, '_rows', []):
+            if start <= ms < end or start >= ms:
+                self.list.select_row(row)
+                GLib.idle_add(lambda r=row: (r.grab_focus(), False)[1])
+                return
+
     def _on_time(self, stream, _param) -> None:
         ms = stream.get_timestamp() // 1000
         for row, start, end, _text in self._rows:

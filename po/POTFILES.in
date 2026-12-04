@@ -61,3 +61,6 @@ src/voice_memo.py
 src/memo_dialog.py
 src/notes_export.py
 src/copies_dialog.py
+src/shotlist_ui.py
+src/facts_window.py
+src/meaning_window.py

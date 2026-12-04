@@ -376,9 +376,11 @@ class MediaPage(Gtk.Stack):
         self._show_copies()
 
     def _show_copies(self) -> None:
+        """The dashboard follows the media: their copies, the shot list."""
         dashboard = getattr(self.window, 'dashboard', None)
         if dashboard is not None:
             dashboard.show_copies()
+            dashboard.shots.refresh()
 
     def _check_available(self) -> None:
         """Look at the files in a thread (a NAS can be slow): those
@@ -682,7 +684,7 @@ class MediaPage(Gtk.Stack):
         counts: dict[str, int] = {}
         for item in self._items:
             counts[item.media.day] = counts.get(item.media.day, 0) + 1
-        self.days.append(self._day_row(None, _('All media'),
+        self.days.append(self._day_row(None, _('Whole reportage'),
                                        len(self._items)))
         project = self.project
         for day in sorted(counts):
@@ -857,7 +859,7 @@ class MediaPage(Gtk.Stack):
                 title = _('Day %(number)d · %(date)s') % {'number': number,
                                                           'date': title}
         else:
-            title = _('All media')
+            title = _('Whole reportage')
         self.title.set_label(title)
         self._update_count()
 

@@ -100,6 +100,10 @@ class ExportCard(Gtk.Box):
                      _('Offer to an editor…'),
                      lambda: PitchDialog(self).present(self.window)))),
                 (_('More'), (
+                    ('meaning', 'system-search-symbolic',
+                     _('What was said…'), self._meaning),
+                    ('facts', 'object-select-symbolic',
+                     _('Facts to check…'), self._facts),
                     ('copies', 'drive-harddisk-symbolic',
                      _('Copies of the media…'),
                      lambda: self.window.dashboard._open_copies()),
@@ -719,6 +723,14 @@ class ExportCard(Gtk.Box):
         return GLib.SOURCE_REMOVE
 
     # -- other exports ----------------------------------------------------
+
+    def _meaning(self) -> None:
+        from .meaning_window import MeaningWindow
+        MeaningWindow(self.window).present()
+
+    def _facts(self) -> None:
+        from .facts_window import FactsWindow
+        FactsWindow(self.window).present()
 
     def _backup(self) -> None:
         dialog = Gtk.FileDialog(
