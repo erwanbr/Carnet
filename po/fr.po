@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-04 12:23+0100\n"
+"POT-Creation-Date: 2026-12-04 12:39+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -197,8 +197,8 @@ msgstr ""
 msgid "New photos, and those changed since"
 msgstr ""
 
-#: src/agency_send.py:54 src/cloud_page.py:87 src/export_page.py:170
-#: src/export_page.py:836 src/import_dialog.py:34 src/media_page.py:218
+#: src/agency_send.py:54 src/cloud_page.py:87 src/export_page.py:172
+#: src/export_page.py:842 src/import_dialog.py:34 src/media_page.py:218
 #: src/notes_export.py:86
 msgid "Photos"
 msgstr ""
@@ -207,7 +207,7 @@ msgstr ""
 msgid "Add the FTP server of your agency in Preferences › Cloud › Agencies."
 msgstr ""
 
-#: src/agency_send.py:63
+#: src/agency_send.py:63 src/resolve_dialog.py:49
 msgid "Send"
 msgstr ""
 
@@ -349,7 +349,7 @@ msgstr ""
 
 #: src/border.py:141 src/budget_page.py:567 src/cloud_page.py:90
 #: src/cloud_page.py:191 src/cloud_restore.py:49 src/documents_ui.py:132
-#: src/export_page.py:169
+#: src/export_page.py:171
 msgid "None"
 msgstr ""
 
@@ -419,7 +419,7 @@ msgstr ""
 msgid "Open a border vault"
 msgstr ""
 
-#: src/border.py:338 src/budget_page.py:481 src/export_page.py:720
+#: src/border.py:338 src/budget_page.py:481 src/export_page.py:722
 #: src/files_page.py:255 src/files_page.py:269 src/media_page.py:1037
 #: src/media_page.py:1625 src/notes_page.py:417
 msgid "Open"
@@ -502,7 +502,7 @@ msgstr ""
 msgid "{amount} {currency}"
 msgstr ""
 
-#: src/budget.py:177 src/budget.py:354 src/export_page.py:572
+#: src/budget.py:177 src/budget.py:354 src/export_page.py:574
 msgid "Date"
 msgstr ""
 
@@ -1745,7 +1745,7 @@ msgstr ""
 msgid "Day report"
 msgstr ""
 
-#: src/dashboard.py:546 src/export_page.py:449 src/export_page.py:451
+#: src/dashboard.py:546 src/export_page.py:451 src/export_page.py:453
 #, python-format
 msgid "%d photo"
 msgid_plural "%d photos"
@@ -1759,7 +1759,7 @@ msgid_plural "%d kept"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:551 src/dashboard.py:555 src/export_page.py:172
+#: src/dashboard.py:551 src/dashboard.py:555 src/export_page.py:174
 #: src/lighttable.py:85 src/lighttable.py:142 src/media_page.py:189
 #: src/media_page.py:1045
 msgid "Light table"
@@ -1793,7 +1793,7 @@ msgid_plural "%d interviews transcribed"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:590 src/export_page.py:573 src/window.py:68
+#: src/dashboard.py:590 src/export_page.py:575 src/window.py:68
 msgid "People"
 msgstr ""
 
@@ -1871,7 +1871,7 @@ msgstr ""
 msgid "Task"
 msgstr ""
 
-#: src/dashboard.py:791 src/export_page.py:777 src/notes_page.py:109
+#: src/dashboard.py:791 src/export_page.py:783 src/notes_page.py:109
 #: src/paper_edit_window.py:93 src/project_dialog.py:66
 msgid "Title"
 msgstr ""
@@ -1884,7 +1884,7 @@ msgstr ""
 msgid "End time"
 msgstr ""
 
-#: src/dashboard.py:795 src/export_page.py:572 src/media_page.py:1920
+#: src/dashboard.py:795 src/export_page.py:574 src/media_page.py:1920
 #: src/shotlist_ui.py:173
 msgid "Place"
 msgstr ""
@@ -2110,7 +2110,7 @@ msgstr ""
 msgid "Actions"
 msgstr ""
 
-#: src/export_page.py:85 src/export_page.py:132
+#: src/export_page.py:85 src/export_page.py:134
 msgid "Delivery settings"
 msgstr ""
 
@@ -2126,401 +2126,405 @@ msgstr ""
 msgid "Offer to an editor…"
 msgstr ""
 
-#: src/export_page.py:102 src/files_page.py:219 src/media_page.py:257
+#: src/export_page.py:103
+msgid "Send to DaVinci Resolve…"
+msgstr ""
+
+#: src/export_page.py:104 src/files_page.py:219 src/media_page.py:257
 msgid "More"
 msgstr ""
 
-#: src/export_page.py:104
+#: src/export_page.py:106
 msgid "What was said…"
 msgstr ""
 
-#: src/export_page.py:106
+#: src/export_page.py:108
 msgid "Facts to check…"
 msgstr ""
 
-#: src/export_page.py:108
+#: src/export_page.py:110
 msgid "Copies of the media…"
 msgstr ""
 
-#: src/export_page.py:111
+#: src/export_page.py:113
 msgid "Backup of this project…"
 msgstr ""
 
-#: src/export_page.py:112
+#: src/export_page.py:114
 msgid "Border mode…"
 msgstr ""
 
-#: src/export_page.py:129
+#: src/export_page.py:131
 msgid "Encrypt and hide it before a checkpoint"
 msgstr ""
 
-#: src/export_page.py:159
+#: src/export_page.py:161
 msgid "Chosen photos"
 msgstr ""
 
-#: src/export_page.py:160
+#: src/export_page.py:162
 msgid ""
 "Rate the photos and give them colour labels on the light table (Media › "
 "Light table); the rejected ones are never delivered."
 msgstr ""
 
-#: src/export_page.py:164 src/media_page.py:1057 src/media_page.py:1951
+#: src/export_page.py:166 src/media_page.py:1057 src/media_page.py:1951
 msgid "Rating"
 msgstr ""
 
-#: src/export_page.py:165 src/shotlist_ui.py:161
+#: src/export_page.py:167 src/shotlist_ui.py:161
 msgid "Any"
 msgstr ""
 
-#: src/export_page.py:165
+#: src/export_page.py:167
 #, python-format
 msgid "%s or more"
 msgstr ""
 
-#: src/export_page.py:168
+#: src/export_page.py:170
 msgid "And colour label"
 msgstr ""
 
-#: src/export_page.py:182
+#: src/export_page.py:184
 msgid "Leave out the people who asked for anonymity"
 msgstr ""
 
-#: src/export_page.py:191
+#: src/export_page.py:193
 msgid "Keep content credentials"
 msgstr ""
 
-#: src/export_page.py:192
+#: src/export_page.py:194
 msgid ""
 "Photos signed by the camera or the editing program are delivered untouched; "
 "their caption is in the table only"
 msgstr ""
 
-#: src/export_page.py:203
+#: src/export_page.py:205
 msgid "Unretouched"
 msgstr ""
 
-#: src/export_page.py:204
+#: src/export_page.py:206
 msgid ""
 "The JPEG the camera made beside each RAW (else the RAW), untouched: the "
 "camera's content credentials stay valid; captions in the table only"
 msgstr ""
 
-#: src/export_page.py:262
+#: src/export_page.py:264
 #, python-format
 msgid "Photos delivered without signature: %s"
 msgstr ""
 
-#: src/export_page.py:304
+#: src/export_page.py:306
 msgid "Developed photos"
 msgstr ""
 
-#: src/export_page.py:305
+#: src/export_page.py:307
 msgid ""
 "The folder where darktable, Lightroom, RapidRaw… export the JPEGs (by "
 "default the one of Preferences › General). Carnet finds the one of each "
 "chosen RAW by its name and the time it was taken."
 msgstr ""
 
-#: src/export_page.py:310
+#: src/export_page.py:312
 msgid "Export folder"
 msgstr ""
 
-#: src/export_page.py:315
+#: src/export_page.py:317
 msgid "Use the folder of every project"
 msgstr ""
 
-#: src/export_page.py:319 src/preferences.py:1124
+#: src/export_page.py:321 src/preferences.py:1124
 msgid "Choose the folder"
 msgstr ""
 
-#: src/export_page.py:324
+#: src/export_page.py:326
 msgid "Developed"
 msgstr ""
 
-#: src/export_page.py:326
+#: src/export_page.py:328
 msgid "Still to develop"
 msgstr ""
 
-#: src/export_page.py:340
+#: src/export_page.py:342
 msgid "Folder of developed photos"
 msgstr ""
 
-#: src/export_page.py:374 src/preferences.py:1133
+#: src/export_page.py:376 src/preferences.py:1133
 msgid "None chosen"
 msgstr ""
 
-#: src/export_page.py:376
+#: src/export_page.py:378
 #, python-format
 msgid "%s (every project)"
 msgstr ""
 
-#: src/export_page.py:385
+#: src/export_page.py:387
 msgid "Looking for developed photos"
 msgstr ""
 
-#: src/export_page.py:392
+#: src/export_page.py:394
 #, python-format
 msgid "%d file read"
 msgid_plural "%d files read"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/export_page.py:430
+#: src/export_page.py:432
 #, python-format
 msgid "%d photo chosen"
 msgid_plural "%d photos chosen"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/export_page.py:439
+#: src/export_page.py:441
 #, python-format
 msgid "%d left out for anonymity"
 msgid_plural "%d left out for anonymity"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/export_page.py:467
+#: src/export_page.py:469
 msgid ""
 "Developed photos, captioned, in a folder, with a table of captions (CSV)"
 msgstr ""
 
-#: src/export_page.py:469
+#: src/export_page.py:471
 msgid "A PDF presenting the reportage, to offer it"
 msgstr ""
 
-#: src/export_page.py:471
+#: src/export_page.py:473
 msgid "No photo rated enough yet (light table)"
 msgstr ""
 
-#: src/export_page.py:473
+#: src/export_page.py:475
 msgid "Choose the folder of developed photos (settings)"
 msgstr ""
 
-#: src/export_page.py:476
+#: src/export_page.py:478
 msgid "None of the chosen photos is developed yet"
 msgstr ""
 
-#: src/export_page.py:490
+#: src/export_page.py:492
 msgid "Folder to deliver into"
 msgstr ""
 
-#: src/export_page.py:498
+#: src/export_page.py:500
 #, python-format
 msgid "%s – photos"
 msgstr ""
 
-#: src/export_page.py:507
+#: src/export_page.py:509
 #, python-format
 msgid "Delivering %s"
 msgstr ""
 
-#: src/export_page.py:530 src/media_page.py:1803
+#: src/export_page.py:532 src/media_page.py:1803
 #: src/transcription_service.py:217 src/transcription_service.py:237
 #: src/transcription_service.py:320
 msgid "Stopped"
 msgstr ""
 
-#: src/export_page.py:571 src/files_page.py:451 src/media_page.py:2100
+#: src/export_page.py:573 src/files_page.py:451 src/media_page.py:2100
 #: src/search_dialog.py:30
 msgid "File"
 msgstr ""
 
-#: src/export_page.py:571 src/media_page.py:1907
+#: src/export_page.py:573 src/media_page.py:1907
 msgid "Caption"
 msgstr ""
 
-#: src/export_page.py:573
+#: src/export_page.py:575
 msgid "Credit"
 msgstr ""
 
-#: src/export_page.py:574
+#: src/export_page.py:576
 msgid "Latitude"
 msgstr ""
 
-#: src/export_page.py:574
+#: src/export_page.py:576
 msgid "Longitude"
 msgstr ""
 
-#: src/export_page.py:575
+#: src/export_page.py:577
 msgid "Original file"
 msgstr ""
 
-#: src/export_page.py:592
+#: src/export_page.py:594
 #, python-format
 msgid "The delivery failed: %s"
 msgstr ""
 
-#: src/export_page.py:594
+#: src/export_page.py:596
 #, python-format
 msgid "%d photo delivered"
 msgid_plural "%d photos delivered"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/export_page.py:596 src/transcript_window.py:471
+#: src/export_page.py:598 src/transcript_window.py:471
 msgid "Show"
 msgstr ""
 
-#: src/export_page.py:646 src/export_page.py:771
+#: src/export_page.py:648 src/export_page.py:777
 msgid "Offer to an editor"
 msgstr ""
 
-#: src/export_page.py:689 src/export_page.py:827 src/preferences.py:488
+#: src/export_page.py:691 src/export_page.py:833 src/preferences.py:488
 msgid "Captions"
 msgstr ""
 
-#: src/export_page.py:689 src/export_page.py:831
+#: src/export_page.py:691 src/export_page.py:837
 msgid "Contact sheet"
 msgstr ""
 
-#: src/export_page.py:690 src/export_page.py:876 src/map_page.py:151
+#: src/export_page.py:692 src/export_page.py:882 src/map_page.py:151
 #: src/preferences.py:1236
 msgid "Map"
 msgstr ""
 
 #. Translators: under the map of the PDF.
-#: src/export_page.py:692
+#: src/export_page.py:694
 #, python-format
 msgid "%d of the %d photos are located on the map."
 msgstr ""
 
 #. Translators: under the title of the PDF; %s is the author.
-#: src/export_page.py:694
+#: src/export_page.py:696
 #, python-format
 msgid "Photographs and text by %s"
 msgstr ""
 
-#: src/export_page.py:699
+#: src/export_page.py:701
 #, python-format
 msgid "Making the PDF of %s"
 msgstr ""
 
-#: src/export_page.py:716
+#: src/export_page.py:718
 #, python-format
 msgid "The PDF could not be made: %s"
 msgstr ""
 
-#: src/export_page.py:718
+#: src/export_page.py:720
 #, python-format
 msgid "PDF of %d page made"
 msgid_plural "PDF of %d pages made"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/export_page.py:737
+#: src/export_page.py:743
 msgid "Backup of this project"
 msgstr ""
 
-#: src/export_page.py:738
+#: src/export_page.py:744
 #, python-format
 msgid "%s – Carnet backup.zip"
 msgstr ""
 
-#: src/export_page.py:750
+#: src/export_page.py:756
 #, python-format
 msgid "The backup failed: %s"
 msgstr ""
 
-#: src/export_page.py:752
+#: src/export_page.py:758
 msgid "Project saved"
 msgstr ""
 
-#: src/export_page.py:782
+#: src/export_page.py:788
 msgid "Email"
 msgstr ""
 
-#: src/export_page.py:787
+#: src/export_page.py:793
 msgid "Text"
 msgstr ""
 
-#: src/export_page.py:804
+#: src/export_page.py:810
 msgid "Cover"
 msgstr ""
 
-#: src/export_page.py:805 src/media_page.py:1480
+#: src/export_page.py:811 src/media_page.py:1480
 msgid "Photo"
 msgstr ""
 
-#: src/export_page.py:809 src/export_page.py:889
+#: src/export_page.py:815 src/export_page.py:895
 msgid "One of the chosen photos"
 msgstr ""
 
-#: src/export_page.py:813
+#: src/export_page.py:819
 msgid "Choose a photo"
 msgstr ""
 
-#: src/export_page.py:818 src/files_page.py:475 src/media_page.py:2097
+#: src/export_page.py:824 src/files_page.py:475 src/media_page.py:2097
 msgid "Size"
 msgstr ""
 
-#: src/export_page.py:819
+#: src/export_page.py:825
 msgid "Whole page"
 msgstr ""
 
-#: src/export_page.py:819
+#: src/export_page.py:825
 msgid "Top half"
 msgstr ""
 
-#: src/export_page.py:820
+#: src/export_page.py:826
 msgid "Month on the cover"
 msgstr ""
 
-#: src/export_page.py:821
+#: src/export_page.py:827
 msgid "Never the days nor the places"
 msgstr ""
 
-#: src/export_page.py:824
+#: src/export_page.py:830
 msgid "Pages"
 msgstr ""
 
-#: src/export_page.py:825
+#: src/export_page.py:831
 msgid "Orientation"
 msgstr ""
 
-#: src/export_page.py:826 src/media.py:540
+#: src/export_page.py:832 src/media.py:540
 msgid "Portrait"
 msgstr ""
 
-#: src/export_page.py:826 src/media.py:545
+#: src/export_page.py:832 src/media.py:545
 msgid "Landscape"
 msgstr ""
 
-#: src/export_page.py:828
+#: src/export_page.py:834
 msgid "Under the photos"
 msgstr ""
 
-#: src/export_page.py:829
+#: src/export_page.py:835
 msgid "On a page at the end"
 msgstr ""
 
-#: src/export_page.py:832
+#: src/export_page.py:838
 msgid "Every photo, small and numbered, at the end"
 msgstr ""
 
-#: src/export_page.py:837
+#: src/export_page.py:843
 #, python-format
 msgid "%d developed photo"
 msgid_plural "%d developed photos"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/export_page.py:840
+#: src/export_page.py:846
 msgid "Create the PDF…"
 msgstr ""
 
-#: src/export_page.py:877
+#: src/export_page.py:883
 msgid "Where the photos were taken, numbered, before them"
 msgstr ""
 
-#: src/export_page.py:878
+#: src/export_page.py:884
 msgid "Download the map data first, in Preferences › AI models"
 msgstr ""
 
-#: src/export_page.py:898 src/project_dialog.py:144
+#: src/export_page.py:904 src/project_dialog.py:144
 msgid "Images"
 msgstr ""
 
-#: src/export_page.py:904
+#: src/export_page.py:910
 msgid "Cover photo"
 msgstr ""
 
@@ -5958,4 +5962,76 @@ msgstr ""
 
 #: src/meaning_window.py:195
 msgid "How near the question"
+msgstr ""
+
+#: src/resolve_dialog.py:27
+msgid "Send to DaVinci Resolve"
+msgstr ""
+
+#: src/resolve_dialog.py:32
+msgid ""
+"A bin a day in the open project of DaVinci Resolve, each clip with its "
+"caption, tags, people and place."
+msgstr ""
+
+#: src/resolve_dialog.py:36
+msgid "Transcripts as markers"
+msgstr ""
+
+#: src/resolve_dialog.py:37
+msgid "A marker a sentence, named after who speaks"
+msgstr ""
+
+#: src/resolve_dialog.py:40
+msgid "Subtitles"
+msgstr ""
+
+#: src/resolve_dialog.py:40
+msgid "Those of the interviews, in a bin of their own"
+msgstr ""
+
+#: src/resolve_dialog.py:44
+msgid "Photos kept"
+msgstr ""
+
+#: src/resolve_dialog.py:45
+msgid "Besides the videos and sounds"
+msgstr ""
+
+#: src/resolve_dialog.py:74
+msgid "No video, sound or photo to send"
+msgstr ""
+
+#: src/resolve_dialog.py:77
+#, python-format
+msgid "Sending %s to DaVinci Resolve"
+msgstr ""
+
+#: src/resolve_dialog.py:97
+#, python-format
+msgid "DaVinci Resolve said: %s"
+msgstr ""
+
+#: src/resolve_dialog.py:99
+#, python-format
+msgid "%d clip sent to DaVinci Resolve"
+msgid_plural "%d clips sent to DaVinci Resolve"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/resolve_dialog.py:146
+msgid "Open DaVinci Resolve"
+msgstr ""
+
+#: src/resolve_dialog.py:147
+#, python-format
+msgid ""
+"Carnet could not reach it (%s). In DaVinci Resolve, open the project, then "
+"Workspace › Scripts › Carnet rushes: the bins come in. With Resolve Studio, "
+"Preferences › System › General › External scripting using Local lets Carnet "
+"send them itself."
+msgstr ""
+
+#: src/resolve_dialog.py:152
+msgid "OK"
 msgstr ""

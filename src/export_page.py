@@ -98,7 +98,9 @@ class ExportCard(Gtk.Box):
                      lambda: SendDialog(self).present(self.window)),
                     ('pitch', 'x-office-document-symbolic',
                      _('Offer to an editor…'),
-                     lambda: PitchDialog(self).present(self.window)))),
+                     lambda: PitchDialog(self).present(self.window)),
+                    ('resolve', 'video-x-generic-symbolic',
+                     _('Send to DaVinci Resolve…'), self._resolve))),
                 (_('More'), (
                     ('meaning', 'system-search-symbolic',
                      _('What was said…'), self._meaning),
@@ -723,6 +725,10 @@ class ExportCard(Gtk.Box):
         return GLib.SOURCE_REMOVE
 
     # -- other exports ----------------------------------------------------
+
+    def _resolve(self) -> None:
+        from .resolve_dialog import ResolveDialog
+        ResolveDialog(self.window).present(self.window)
 
     def _meaning(self) -> None:
         from .meaning_window import MeaningWindow

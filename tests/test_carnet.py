@@ -2176,6 +2176,49 @@ ok(sorted(_mv) == ['a', 'b', 'c'] and list(_mv['c']) == [0.699999988079071, 0.69
 _mps = [_mn.Passage(k, k, 'note', 'n') for k in ('a', 'b', 'c')]
 ok([p.key for _s, p in _mn.nearest([1.0, 0.1, 0.0], _mps, _mv)] == ['a', 'c'] and _mn.nearest([0.0, 0.0, 1.0], _mps, _mv) == [], 'meaning: the nearest first, nothing when nothing is near')
 _mst.close()
+# the rushes sent to DaVinci Resolve (a Resolve of our own)
+from carnet import resolve_rushes as _rr
+class _RItem:
+    def __init__(self, path): self.path, self.meta, self.flags, self.markers = path, {}, [], {}
+    def GetClipProperty(self, key): return {'File Path': self.path, 'FPS': '25'}.get(key)
+    def SetMetadata(self, data): self.meta.update(data); return True
+    def ClearFlags(self, _c): self.flags = []
+    def AddFlag(self, c): self.flags.append(c)
+    def GetMarkers(self): return self.markers
+    def AddMarker(self, frame, colour, name, note, length): self.markers[frame] = (colour, name, note, length); return True
+class _RFolder:
+    def __init__(self, name): self.name, self.subs, self.clips = name, [], []
+    def GetName(self): return self.name
+    def GetSubFolderList(self): return self.subs
+    def GetClipList(self): return self.clips
+class _RPool:
+    def __init__(self): self.root, self.current = _RFolder('Master'), None
+    def GetRootFolder(self): return self.root
+    def AddSubFolder(self, parent, name): f = _RFolder(name); parent.subs.append(f); return f
+    def SetCurrentFolder(self, f): self.current = f
+    def ImportMedia(self, paths): new = [_RItem(p) for p in paths]; self.current.clips += new; return new
+class _RResolve:
+    def __init__(self): self.pool = _RPool()
+    def GetProjectManager(self): return self
+    def GetCurrentProject(self): return self
+    def GetMediaPool(self): return self.pool
+_rm = [_Media(None, 1, 'video', 'V/A.MOV', 'A.MOV', 1, 'a', captured_at='2026-11-29T10:00:00', caption='Arrival', tags=['bus'], place='Agadez, Niger', label='red', uuid='r1'),
+       _Media(None, 1, 'audio', 'S/Z.WAV', 'Z.WAV', 1, 'z', captured_at='2026-12-03T11:42:00', uuid='r2')]
+_rclips = [_rr.clip(_rm[0], Path('/m/A.MOV'), ['Ibrahim'], kind_label='Street', kept=True),
+           _rr.clip(_rm[1], Path('/m/Z.WAV'), [], [(1000, 4000, 'How much?'), (4200, 9000, '5,000 francs.')], lambda i: ['Sam', 'Ibrahim'][i])]
+_rplan = _rr.plan(Project(None, 'Agadez', '2026-11-28', '2026-12-08'), _rclips, ['/m/Z.en.srt'])
+ok([b['name'][:9] for b in _rplan['bins']] == ['Day 02 · ', 'Day 06 · '] and _rclips[0]['metadata'] == {'Description': 'Arrival', 'Keywords': 'bus', 'People': 'Ibrahim', 'Comments': 'Agadez, Niger · Street', 'Good Take': '1'} and _rclips[0]['flag'] == 'Red', f'resolve: a bin a day, what Carnet knows as metadata ({[b["name"] for b in _rplan["bins"]]})')
+_rres = _RResolve()
+ok(_rr.apply_plan(_rres, _rplan, lambda _l: None) == 2, 'resolve: the clips imported')
+_rtop = _rres.pool.root.subs[0]
+_rz = _rtop.subs[1].clips[0]
+ok(_rtop.name == 'Agadez' and [f.name[:9] for f in _rtop.subs] == ['Day 02 · ', 'Day 06 · ', 'Subtitles'] and _rtop.subs[0].clips[0].flags == ['Red'] and _rz.markers == {25: ('Blue', 'Sam', 'How much?', 75), 105: ('Green', 'Ibrahim', '5,000 francs.', 120)}, f'resolve: bins, flags, the transcript as markers named after who speaks ({_rz.markers})')
+_rr.apply_plan(_rres, _rplan, lambda _l: None)
+ok(len(_rtop.subs) == 3 and len(_rtop.subs[1].clips) == 1 and len(_rz.markers) == 2, 'resolve: sent again, nothing doubled')
+_rscript = _rr.write_script(_rplan, tmp / 'resolve-scripts')
+_rres2 = _RResolve()
+exec(compile(_rscript.read_text(), str(_rscript), 'exec'), {'resolve': _rres2})
+ok(_rscript.name == 'Carnet rushes.py' and len(_rres2.pool.root.subs[0].subs) == 3, 'resolve: the script of Workspace › Scripts does the same')
 # the report of a day
 from carnet import day_report as _drp
 from carnet.db import Transaction as _Tx, Note as _Nt
