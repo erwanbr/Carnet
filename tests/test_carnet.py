@@ -1442,6 +1442,18 @@ psh = Path(tempfile.mkdtemp()); sync.synchronize(pa2, psh); sync.synchronize(pb2
 ok([p.category for p in pb2.pins(pb2.find_project_by_uuid(pp2.uuid).id)] == ['danger'], 'pins: their category synchronised')
 pz2 = tmp / 'pins.zip'; backup.export_backup(pa2, pz2); pc2 = Database(tmp / 'pins_c' / 'carnet.db'); backup.import_backup(pc2, pz2)
 ok([p.category for p in pc2.pins(pc2.find_project_by_uuid(pp2.uuid).id)] == ['danger'], 'pins: their category in backups')
+# the shot list travels between the computers, and its deletions too
+from carnet.db import Shot as _Shot2
+pa2.save_shot(_Shot2(None, pp2.id, 'Checkpoint at night', 'street', '', 'nord', 'night', '', False, 0))
+sync.synchronize(pa2, psh); sync.synchronize(pb2, psh)
+_pbp = pb2.find_project_by_uuid(pp2.uuid)
+ok([(x.title, x.moment, x.place) for x in pb2.shots(_pbp.id)] == [('Checkpoint at night', 'night', 'nord')], 'shot list: synchronised')
+_shb = pb2.shots(_pbp.id)[0]; _shb.done = True; pb2.save_shot(_shb)
+sync.synchronize(pb2, psh); sync.synchronize(pa2, psh)
+ok(pa2.shots(pp2.id)[0].done, 'shot list: ticked on the other computer')
+pa2.delete_shot(pa2.shots(pp2.id)[0].id)
+sync.synchronize(pa2, psh); sync.synchronize(pb2, psh)
+ok(pb2.shots(_pbp.id) == [], 'shot list: deleted on both')
 # the mirror with nothing to do: the laptop sends there by default, the
 # computer that has the mirror never copies it onto itself
 from carnet.cloud_service import CloudService as _CS
@@ -2094,6 +2106,100 @@ _cnt = _cp.count(_cpm, {'Server': {'u1', 'gone'}}, {'SSD': _cp.seen(_cpdb, _disk
 ok(_cnt.places == {'u0': 2, 'u1': 3, 'u2': 1, 'gone': 1} and sorted(_cnt.alone()) == ['gone', 'u2'] and _cnt.by_place == {'Here': 3, 'SSD': 2, 'Server': 2}, f'copies: how many places hold each media ({_cnt})')
 _have2, _ = _cp.copy_missing(_disk, _cpproj, _cpm, _have)
 ok(set(_have2) == {'u0', 'u1', 'u2'}, 'copies: only the missing ones copied, never one not on this computer')
+# the shot list: what the story needs, compared with what was taken
+from carnet import shotlist as _sl
+from carnet.db import Shot as _Shot
+_sdb = Database(tmp / 'sl' / 'carnet.db')
+_spr = _sdb.save_project(Project(None, 'Agadez', '2026-11-28', '2026-12-08'))
+_spid = _sdb.save_person(None, 'Ibrahim Moussa', 'driver')
+_spu = [r['uuid'] for r in _sdb.list_people()][0]
+_sm = [_Media(None, _spr.id, 'photo', f'S{i}.JPG', f'S{i}.JPG', 1, f's{i}', captured_at=t, category=c, rating=r, uuid=f'sl{i}', latitude=16.97, longitude=7.99, people=pp, place='Agadez, Niger', tags=tg)
+       for i, (t, c, r, pp, tg) in enumerate((('2026-12-03T07:52:00', 'portrait', 4, [_spid], ['market']),
+                                             ('2026-12-03T17:45:00', 'cityscape', 2, [], []),
+                                             ('2026-12-03T21:10:00', 'street', -1, [], []),
+                                             ('2026-12-03T21:30:00', 'street', 1, [], ['night'])))]
+ok([_sl.moment_of(m) for m in _sm] == ['', 'golden', 'night', 'night'], f'shot list: the moment from the sun of the place ({[_sl.moment_of(m) for m in _sm]})')
+for _i, (_t, _c, _p, _pl, _mo, _tg) in enumerate((('Portrait of Ibrahim', 'portrait', _spu, '', '', ''),
+        ('The city at golden hour', 'cityscape', '', 'agadez', 'golden', ''),
+        ('A street at night', 'street', '', '', 'night', ''),
+        ('Aerial view', 'drone', '', '', '', ''),
+        ('The market', '', '', '', '', 'market'))):
+    _sdb.save_shot(_Shot(None, _spr.id, _t, _c, _p, _pl, _mo, _tg, position=_i))
+_shots = _sdb.shots(_spr.id)
+ok([x.title for x in _shots][0] == 'Portrait of Ibrahim' and _shots[1].moment == 'golden', 'shot list: kept in the project, in order')
+_cov = _sl.coverage(_shots, _sdb.media(_spr.id) or _sm, {r['uuid']: r['id'] for r in _sdb.list_people()})
+ok([(c.state, len(c.found)) for c in _cov] == [('kept', 1), ('taken', 1), ('taken', 1), ('missing', 0), ('kept', 1)], f'shot list: found, kept or missing; a rejected photo is not the shot ({[(c.state, len(c.found)) for c in _cov]})')
+_smiss = [c.shot.title for c in _sl.missing(_cov)]
+_shots[3].done = True
+ok(_smiss == ['Aerial view'] and _sl.coverage([_shots[3]], _sm, {})[0].state == 'done', 'shot list: what is missing; ticked by hand, done')
+_sdb.save_shot(_shots[3])
+from carnet import backup as _sbk
+_sbz = tmp / 'shots.zip'
+_sbk.export_backup(_sdb, _sbz, [_spr.id])
+_sdb2 = Database(tmp / 'sl2' / 'carnet.db')
+_sbk.import_backup(_sdb2, _sbz)
+_sh2 = _sdb2.shots(_sdb2.list_projects()[0].id)
+ok([(x.title, x.moment, x.done) for x in _sh2] == [(x.title, x.moment, x.done) for x in _sdb.shots(_spr.id)] and _sh2[0].person == _spu, 'shot list: backed up and brought back')
+# the facts to check, in what was said and written
+from carnet import facts as _fc
+from carnet.db import FactCheck as _FCk, Transcript as _FTr, Note as _FNo
+_fs1 = 'The union says three hundred tricycles work in town, forty more than in 2023.'
+ok([_fs1[a:b] for a, b in _fc.marks_of(_fs1)] == ['three hundred', 'forty', '2023'] and _fc.marks_of('I think it is OK. Ali came.') == [], 'facts: numbers in words and figures, not a shout')
+_fs2 = 'Le prix a doublé depuis janvier, selon le PAM : 12 500 FCFA.'
+ok([_fs2[a:b] for a, b in _fc.marks_of(_fs2)] == ['doublé', 'janvier', 'PAM', '12 500 FCFA'], 'facts: in French, months, acronyms and amounts')
+_fdb = Database(tmp / 'fc' / 'carnet.db')
+_fpr = _fdb.save_project(Project(None, 'Agadez', '2026-11-28', '2026-12-08'))
+_fdb.save_media(_Media(None, _fpr.id, 'audio', 'Audio/ZOOM1.WAV', 'ZOOM1.WAV', 1, 'z', captured_at='2026-12-03T11:40:00', uuid='fa1'))
+_ftr = _FTr(None, _fpr.id, 'fa1', 'en', speakers='{"labels": [0, 1], "names": {"0": "Ibrahim Moussa"}}')
+_ftr.set_parts([(0, 4000, 'We are three hundred drivers now.'), (4000, 9000, 'Nobody knows why. The UNHCR said so in March.')])
+_fdb.save_transcript(_ftr)
+_fdb.save_note(_FNo(None, _fpr.id, '2026-12-03', 'Quotes — ZOOM1.WAV', '> We are three hundred drivers now.', body_format='markdown'))
+_fdb.save_note(_FNo(None, _fpr.id, '2026-12-03', 'Prices', 'Millet up by a third since the border closed.', body_format='markdown'))
+_fg = _fc.gather(_fdb, _fpr)
+ok([(c.source, c.text, c.who, c.at_ms) for c in _fg] == [('transcript', 'We are three hundred drivers now.', 'Ibrahim Moussa', 0), ('transcript', 'The UNHCR said so in March.', 'Speaker 2', 4000), ('note', 'Millet up by a third since the border closed.', '', 0)], f'facts: the sentences of the interviews (who, when), then of the notes, a quote once ({[(c.source, c.text, c.who) for c in _fg]})')
+ok(_fc.gather(_fdb, _fpr)[0].key == _fg[0].key == _fc.key_of(_fpr.uuid, 'transcript', 'fa1', 'We are  three hundred drivers now.'), 'facts: a sentence keeps its key')
+_fdb.save_fact_check(_FCk(None, _fpr.id, 'wrong', 'The union says 240', _fg[0].key))
+_fbz = tmp / 'facts.zip'; backup.export_backup(_fdb, _fbz, [_fpr.id])
+_fdb2 = Database(tmp / 'fc2' / 'carnet.db'); backup.import_backup(_fdb2, _fbz)
+ok([(c.uuid, c.state, c.note) for c in _fdb2.fact_checks(_fdb2.list_projects()[0].id)] == [(_fg[0].key, 'wrong', 'The union says 240')], 'facts: what was checked, backed up')
+_fsh = Path(tempfile.mkdtemp()); _fdb3 = Database(tmp / 'fc3' / 'carnet.db')
+sync.synchronize(_fdb, _fsh); sync.synchronize(_fdb3, _fsh)
+ok([c.state for c in _fdb3.fact_checks(_fdb3.find_project_by_uuid(_fpr.uuid).id)] == ['wrong'], 'facts: what was checked, synchronised')
+# what was said, searched by its meaning (the vectors without the model)
+from carnet import meaning as _mn
+_mp = _mn.passages(_fdb, _fpr)
+ok([(p.source, p.who, p.at_ms) for p in _mp][:2] == [('transcript', 'Ibrahim Moussa', 0), ('transcript', 'Speaker 2', 4000)] and any(p.source == 'note' and 'Millet' in p.text for p in _mp), 'meaning: the passages of the interviews (who, when) and notes')
+_mst = _mn.Store(tmp / 'meaning' / 'meaning.db')
+_mst.put({'a': [1.0, 0.0, 0.0], 'b': [0.0, 1.0, 0.0], 'c': [0.7, 0.7, 0.0]})
+_mv = _mst.get(['a', 'b', 'c', 'zz'])
+ok(sorted(_mv) == ['a', 'b', 'c'] and list(_mv['c']) == [0.699999988079071, 0.699999988079071, 0.0], 'meaning: the vectors kept on this computer, once')
+_mps = [_mn.Passage(k, k, 'note', 'n') for k in ('a', 'b', 'c')]
+ok([p.key for _s, p in _mn.nearest([1.0, 0.1, 0.0], _mps, _mv)] == ['a', 'c'] and _mn.nearest([0.0, 0.0, 1.0], _mps, _mv) == [], 'meaning: the nearest first, nothing when nothing is near')
+_mst.close()
+# the cameras' clocks, set right by a QR code
+from carnet import clocks as _ck
+from datetime import datetime as _cdt, timedelta as _ctd, timezone as _ctz
+_cshown = _cdt(2026, 12, 4, 11, 30, 15, 250000, tzinfo=_ctz.utc)
+_ctext = _ck.payload(_cshown)
+ok(_ctext == 'CARNET-CLOCK 2026-12-04T11:30:15.250Z' and _ck.parse(_ctext) == _cshown and _ck.parse('hello') is None, 'clocks: the time in the QR code, to the millisecond')
+_cm = _ck.matrix(_ctext)
+ok(len(_cm) >= 21 and all(len(r) == len(_cm) for r in _cm) and _cm[0][:7] == [True] * 7, 'clocks: a QR code drawn (libqrencode)')
+import cairo as _ccr
+from PIL import Image as _CI, ImageFilter as _CF
+_cs = _ccr.ImageSurface(_ccr.FORMAT_RGB24, (len(_cm) + 8) * 12, (len(_cm) + 8) * 12); _cc = _ccr.Context(_cs)
+_cc.set_source_rgb(1, 1, 1); _cc.paint(); _cc.set_source_rgb(0, 0, 0)
+for _y, _row in enumerate(_cm):
+    for _x, _dark in enumerate(_row):
+        if _dark: _cc.rectangle((_x + 4) * 12, (_y + 4) * 12, 12, 12)
+_cc.fill(); _cs.write_to_png(str(tmp / 'qr.png'))
+_cscene = _CI.new('RGB', (1400, 900), (90, 80, 70)); _cscene.paste(_CI.open(tmp / 'qr.png').convert('RGB').rotate(5, expand=True, fillcolor=(255, 255, 255)), (420, 120))
+_cscene.filter(_CF.GaussianBlur(1)).save(tmp / 'screen.jpg', quality=85)
+ok(_ck.read_codes(tmp / 'screen.jpg') == [_ctext], 'clocks: read back in a photo of the screen (zbar)')
+_cz = _ctz(_ctd(hours=1))
+_coff = _ck.measure('2026-12-04T12:33:27', _cshown, _cz)
+ok(round(_coff.seconds) == 192 and _coff.hours == 0 and round(_coff.drift) == 192 and _ck.corrected('2026-12-04T12:33:27', _coff.seconds) == '2026-12-04T12:30:15', f'clocks: a camera 3 min 12 s ahead, set right ({_coff})')
+_coff = _ck.measure('2026-12-04T11:28:00', _cshown, _cz)
+ok(_coff.hours == -1 and round(_coff.drift) == -135, f'clocks: an hour of time zone apart from the drift ({_coff.hours}, {_coff.drift})')
 # the report of a day
 from carnet import day_report as _drp
 from carnet.db import Transaction as _Tx, Note as _Nt

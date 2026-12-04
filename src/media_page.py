@@ -47,6 +47,7 @@ from .thumbnails import (make_thumbnail, media_info, thumbnail_file,
 from .tokenentry import TokenEntryRow
 from .transcript_window import open_transcript
 from .widgets import anonymity_banner, anonymity_mark, clear_box, confirm
+from .clock_window import read_clock
 from .lighttable import LightTable, label_name, table_items
 from .xmp import BOTH, fields_for, write as write_xmp
 from . import (caption_suggest, credentials, exif, geonames, images,
@@ -253,13 +254,16 @@ class MediaPage(Gtk.Stack):
         # hand only when that is off.
         if self.db.get_setting('write_metadata_auto', '1') != '1':
             menu.append(_('Write metadata of all media'), 'media.write')
+        # The cameras' clocks, set right by a QR code (see clocks).
+        menu.append(_('Camera clocks…'), 'media.clocks')
         more = Gtk.MenuButton(icon_name='view-more-symbolic', menu_model=menu,
                               tooltip_text=_('More'),
                               visible=menu.get_n_items() > 0)
         group = Gio.SimpleActionGroup()
         for name, callback in (('link', self.link_media),
                                ('write', lambda: self.write_metadata(
-                                   list(self._items)))):
+                                   list(self._items))),
+                               ('clocks', self._show_clock)):
             action = Gio.SimpleAction(name=name)
             action.connect('activate', lambda *_a, cb=callback: cb())
             group.add_action(action)
@@ -376,9 +380,11 @@ class MediaPage(Gtk.Stack):
         self._show_copies()
 
     def _show_copies(self) -> None:
+        """The dashboard follows the media: their copies, the shot list."""
         dashboard = getattr(self.window, 'dashboard', None)
         if dashboard is not None:
             dashboard.show_copies()
+            dashboard.shots.refresh()
 
     def _check_available(self) -> None:
         """Look at the files in a thread (a NAS can be slow): those
@@ -682,7 +688,7 @@ class MediaPage(Gtk.Stack):
         counts: dict[str, int] = {}
         for item in self._items:
             counts[item.media.day] = counts.get(item.media.day, 0) + 1
-        self.days.append(self._day_row(None, _('All media'),
+        self.days.append(self._day_row(None, _('Whole reportage'),
                                        len(self._items)))
         project = self.project
         for day in sorted(counts):
@@ -857,7 +863,7 @@ class MediaPage(Gtk.Stack):
                 title = _('Day %(number)d · %(date)s') % {'number': number,
                                                           'date': title}
         else:
-            title = _('All media')
+            title = _('Whole reportage')
         self.title.set_label(title)
         self._update_count()
 
@@ -1039,6 +1045,9 @@ class MediaPage(Gtk.Stack):
             first.append(_('Copy the path'), 'item.path')
         if single is not None and single.media.latitude is not None:
             first.append(_('Show on the map'), 'item.map')
+        if single is not None and single in here and \
+                single.media.kind == PHOTO:
+            first.append(_('Read the clock in this photo'), 'item.clock')
         if any(i.media.kind == PHOTO for i in items):
             first.append(_('Light table'), 'item.table')
         menu.append_section(None, first)
@@ -1083,6 +1092,7 @@ class MediaPage(Gtk.Stack):
         add('transcript', lambda _v: open_transcript(self, single))
         add('path', lambda _v: self.get_clipboard().set(str(single.path)))
         add('map', lambda _v: self._show_on_map(single))
+        add('clock', lambda _v: read_clock(self, single))
         add('table', lambda _v: self.open_light_table())
         add('rate', lambda value: self._sort(items, rating=value), 'i')
         add('label', lambda value: self._sort(items, label=value), 's')
@@ -1108,6 +1118,10 @@ class MediaPage(Gtk.Stack):
         popover.set_pointing_to(rect)
         popover.connect('closed', lambda p: GLib.idle_add(p.unparent))
         popover.popup()
+
+    def _show_clock(self) -> None:
+        from .clock_window import ClockWindow
+        ClockWindow(self.window).present()
 
     def _sort(self, items: list[MediaItem], rating: int | None = None,
               label: str | None = None) -> None:
