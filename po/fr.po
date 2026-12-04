@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-04 03:33+0100\n"
+"POT-Creation-Date: 2026-12-04 03:50+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -70,7 +70,7 @@ msgstr ""
 msgid "It goes on when its window is closed."
 msgstr ""
 
-#: src/activity.py:126 src/cloud_page.py:171 src/import_dialog.py:435
+#: src/activity.py:126 src/cloud_page.py:175 src/import_dialog.py:435
 #: src/preferences.py:281 src/preferences.py:457 src/preferences.py:738
 #: src/preferences.py:798 src/transcript_window.py:211
 msgid "Stop"
@@ -348,7 +348,7 @@ msgid "Project it opens"
 msgstr ""
 
 #: src/border.py:141 src/budget_page.py:567 src/cloud_page.py:90
-#: src/cloud_page.py:187 src/cloud_restore.py:49 src/documents_ui.py:132
+#: src/cloud_page.py:191 src/cloud_restore.py:49 src/documents_ui.py:132
 #: src/export_page.py:165
 msgid "None"
 msgstr ""
@@ -1227,83 +1227,101 @@ msgstr ""
 msgid "Last sent"
 msgstr ""
 
-#: src/cloud_page.py:157
-msgid "Problem"
+#: src/cloud_page.py:158
+msgid "Last checked"
 msgstr ""
 
 #: src/cloud_page.py:160
+msgid "Problem"
+msgstr ""
+
+#: src/cloud_page.py:163
 msgid "Not sent"
 msgstr ""
 
-#: src/cloud_page.py:167
+#: src/cloud_page.py:171
 msgid "Send now"
 msgstr ""
 
-#: src/cloud_page.py:206 src/cloud_page.py:234
+#: src/cloud_page.py:210 src/cloud_page.py:238
 #, python-format
 msgid "Sending: %(done)s of %(total)s"
 msgstr ""
 
-#: src/cloud_page.py:245 src/cloud_prefs.py:494 src/preferences.py:886
+#: src/cloud_page.py:249 src/cloud_prefs.py:494 src/preferences.py:886
 #: src/preferences.py:1180
 msgid "Never"
 msgstr ""
 
-#: src/cloud_page.py:254
+#: src/cloud_page.py:256
+#, python-format
+msgid ""
+"%(when)s: %(count)d file was missing or damaged on the server, sent again"
+msgid_plural ""
+"%(when)s: %(count)d files were missing or damaged on the server, sent again"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/cloud_page.py:261
+#, python-format
+msgid "%s: every file is on the server"
+msgstr ""
+
+#: src/cloud_page.py:270
 #, python-format
 msgid "%d file"
 msgid_plural "%d files"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/cloud_page.py:273
+#: src/cloud_page.py:289
 msgid "Not copied to a server"
 msgstr ""
 
-#: src/cloud_page.py:274
+#: src/cloud_page.py:290
 msgid "Choose a server above."
 msgstr ""
 
-#: src/cloud_page.py:276
+#: src/cloud_page.py:292
 msgid "Sending…"
 msgstr ""
 
-#: src/cloud_page.py:277
+#: src/cloud_page.py:293
 #, python-format
 msgid "%(files)s still to send"
 msgstr ""
 
-#: src/cloud_page.py:280
+#: src/cloud_page.py:296
 msgid "The copy is failing"
 msgstr ""
 
-#: src/cloud_page.py:284
+#: src/cloud_page.py:300
 #, python-format
 msgid "%d file could not be sent"
 msgid_plural "%d files could not be sent"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/cloud_page.py:287
+#: src/cloud_page.py:303
 msgid "They will be tried again; see below why."
 msgstr ""
 
-#: src/cloud_page.py:290
+#: src/cloud_page.py:306
 #, python-format
 msgid "%d file is not on the server yet"
 msgid_plural "%d files are not on the server yet"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/cloud_page.py:294
+#: src/cloud_page.py:310
 msgid "They are sent automatically, or with “Send now”."
 msgstr ""
 
-#: src/cloud_page.py:296
+#: src/cloud_page.py:312
 msgid "Send them with “Send now”."
 msgstr ""
 
-#: src/cloud_page.py:298
+#: src/cloud_page.py:314
 msgid "Up to date: everything is on the server"
 msgstr ""
 
@@ -1604,26 +1622,31 @@ msgid_plural "%d files could not be brought back"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/cloud_service.py:325
+#: src/cloud_service.py:327
 msgid "No network"
 msgstr ""
 
-#: src/cloud_service.py:327
+#: src/cloud_service.py:329
 msgid "Paused: the connection is metered"
 msgstr ""
 
-#: src/cloud_service.py:376
+#: src/cloud_service.py:383
 msgid ""
 "The passphrase of this server is not in the keyring: set it again in the "
 "preferences."
 msgstr ""
 
-#: src/cloud_service.py:387
+#: src/cloud_service.py:394
 #, python-format
 msgid "Sending %(project)s to %(server)s"
 msgstr ""
 
-#: src/cloud_service.py:419
+#: src/cloud_service.py:453
+#, python-format
+msgid "Checking %(project)s on %(server)s"
+msgstr ""
+
+#: src/cloud_service.py:502
 #, python-format
 msgid "%(done)s of %(total)s"
 msgstr ""
@@ -2886,7 +2909,7 @@ msgstr ""
 msgid "Purple"
 msgstr ""
 
-#: src/lighttable.py:77 src/lighttable.py:503 src/media_page.py:235
+#: src/lighttable.py:77 src/lighttable.py:518 src/media_page.py:235
 #: src/media_page.py:1048
 msgid "Rejected"
 msgstr ""
@@ -2942,51 +2965,51 @@ msgid ""
 "Esc leave"
 msgstr ""
 
-#: src/lighttable.py:293
+#: src/lighttable.py:296
 msgid "Looking for soft photos"
 msgstr ""
 
-#: src/lighttable.py:326
+#: src/lighttable.py:329
 #, python-format
 msgid "%d soft"
 msgid_plural "%d soft"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/lighttable.py:386
+#: src/lighttable.py:389
 #, python-format
 msgid "%d print"
 msgid_plural "%d prints"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/lighttable.py:387
+#: src/lighttable.py:390
 #, python-format
 msgid "%d rated"
 msgid_plural "%d rated"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/lighttable.py:409
+#: src/lighttable.py:412
 msgid "Soft"
 msgstr ""
 
-#: src/lighttable.py:412
+#: src/lighttable.py:415
 msgid "This photo looks blurred"
 msgstr ""
 
-#: src/lighttable.py:484
+#: src/lighttable.py:488
 #, python-format
 msgid "A burst of %d photo"
 msgid_plural "A burst of %d photos"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/lighttable.py:485
+#: src/lighttable.py:489
 msgid "S closes it"
 msgstr ""
 
-#: src/lighttable.py:486
+#: src/lighttable.py:490
 msgid "S opens it"
 msgstr ""
 
@@ -4873,7 +4896,7 @@ msgstr ""
 msgid "Use the calendar “%(name)s” of %(account)s"
 msgstr ""
 
-#: src/preferences.py:972 src/copies_dialog.py:63 src/copies_dialog.py:109
+#: src/preferences.py:972 src/copies_dialog.py:65 src/copies_dialog.py:111
 msgid "This computer"
 msgstr ""
 
@@ -5642,70 +5665,70 @@ msgstr ""
 msgid "Without a date"
 msgstr ""
 
-#: src/copies_dialog.py:70
+#: src/copies_dialog.py:72
 msgid "Copies of the media"
 msgstr ""
 
-#: src/copies_dialog.py:91
+#: src/copies_dialog.py:93
 #, python-format
 msgid "%d media exists in one place only."
 msgid_plural "%d media exist in one place only."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/copies_dialog.py:93
+#: src/copies_dialog.py:95
 msgid "Every media exists in two places at least."
 msgstr ""
 
-#: src/copies_dialog.py:95
+#: src/copies_dialog.py:97
 msgid "Where they are"
 msgstr ""
 
-#: src/copies_dialog.py:103
+#: src/copies_dialog.py:105
 #, python-format
 msgid "%(held)d of %(total)d"
 msgstr ""
 
-#: src/copies_dialog.py:113
+#: src/copies_dialog.py:115
 msgid "Sent by the Cloud"
 msgstr ""
 
-#: src/copies_dialog.py:117
+#: src/copies_dialog.py:119
 msgid "Not plugged in: what it held last time"
 msgstr ""
 
-#: src/copies_dialog.py:123
+#: src/copies_dialog.py:125
 #, python-format
 msgid "Copy %d media"
 msgid_plural "Copy %d media"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/copies_dialog.py:131
+#: src/copies_dialog.py:133
 msgid "Not a backup disk any more (nothing is deleted on it)"
 msgstr ""
 
-#: src/copies_dialog.py:136
+#: src/copies_dialog.py:138
 msgid "Add a backup disk…"
 msgstr ""
 
-#: src/copies_dialog.py:147
+#: src/copies_dialog.py:149
 msgid "Backup disk"
 msgstr ""
 
-#: src/copies_dialog.py:178
+#: src/copies_dialog.py:180
 #, python-format
 msgid "Copying the media onto %s"
 msgstr ""
 
-#: src/copies_dialog.py:193
+#: src/copies_dialog.py:195
 #, python-format
 msgid "%d media could not be copied"
 msgid_plural "%d media could not be copied"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/copies_dialog.py:197
+#: src/copies_dialog.py:199
 #, python-format
 msgid "The media are on %s"
 msgstr ""

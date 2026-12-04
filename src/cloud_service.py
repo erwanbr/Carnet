@@ -21,6 +21,7 @@ import json
 import sys
 import threading
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from gettext import gettext as _
 from pathlib import Path
 
@@ -36,6 +37,7 @@ from .db import AUDIO, LABELS, PHOTO, VIDEO, Project, now_iso  # noqa: E402
 from .delivery import Selection  # noqa: E402
 
 CHECK_SECONDS = 10 * 60
+VERIFY_EVERY_HOURS = 24         # what the server holds, looked at again
 FIRST_DELAY_SECONDS = 20
 SCHEMA = Secret.Schema.new(
     'io.github.erwanbr.Carnet.Cloud', Secret.SchemaFlags.NONE,
@@ -342,6 +344,11 @@ class CloudService(GObject.Object):
             settings = self.settings(project)
             if not settings.destination or not (settings.auto or only):
                 continue
+            # Once a day, what the server holds is looked at (before
+            # sending: what is missing then goes again).
+            if self._verify_due(project) and self._verify(project,
+                                                          settings):
+                return
             if self._send(project, settings):
                 return              # one at a time; the next after it
 
@@ -412,6 +419,82 @@ class CloudService(GObject.Object):
         threading.Thread(target=work, daemon=True).start()
         self.emit('changed', project.uuid)
         return True
+
+    # -- checking what the server holds ----------------------------------
+
+    def _verify_due(self, project: Project) -> bool:
+        state = self.state(project)
+        if not state.get('sent'):
+            return False            # nothing sent yet: nothing to check
+        last = state.get('verified_at')
+        if not isinstance(last, str) or not last:
+            return True
+        try:
+            then = datetime.fromisoformat(last.replace('Z', '+00:00'))
+        except ValueError:
+            return True
+        return datetime.now(timezone.utc) - then > \
+            timedelta(hours=VERIFY_EVERY_HOURS)
+
+    def _verify(self, project: Project, settings: ProjectCloud) -> bool:
+        """Is each file the server should hold there, at its size? (In
+        a thread; nothing downloaded.)"""
+        destination = self.destination(settings.destination)
+        if destination is None:
+            return False
+        passphrase = lookup_passphrase(destination) \
+            if destination.encrypt else ''
+        if destination.encrypt and not passphrase:
+            return False
+        stop = threading.Event()
+        self._stop = stop
+        self.running = project.uuid
+        task = self.app.activity.add(
+            _('Checking %(project)s on %(server)s')
+            % {'project': project.title, 'server': destination.name},
+            stop.set)
+
+        def work() -> None:
+            report, error = None, ''
+            try:
+                keys = cloud.open_keys(destination, passphrase,
+                                       create=False)
+                report = cloud.check_project(destination, keys,
+                                             project.uuid, stop)
+            except CloudError as failure:
+                error = str(failure)
+            except Exception as failure:  # noqa: BLE001 - keep Carnet up
+                error = f'{type(failure).__name__}: {failure}'
+                print(f'carnet: checking failed: {error}', file=sys.stderr)
+            GLib.idle_add(self._verified, project, task, report, error)
+
+        threading.Thread(target=work, daemon=True).start()
+        self.emit('changed', project.uuid)
+        return True
+
+    def _verified(self, project: Project, task,
+                  report: cloud.Check | None, error: str) -> bool:
+        task.finish()
+        self.running = ''
+        self._stop = None
+        state = self.state(project)
+        if report is not None:
+            sent = dict(state.get('sent') or {})
+            for key in report.bad:
+                sent.pop(key, None)
+            state['sent'] = sent
+            state['verified_at'] = now_iso()
+            state['verified'] = {'checked': report.checked,
+                                 'missing': len(report.missing),
+                                 'wrong': len(report.wrong)}
+        else:
+            # Not concluded (no network…): tried again at the next tick.
+            state['verify_error'] = error
+        self.db.set_setting(f'cloud_state:{project.uuid}', json.dumps(state))
+        self.emit('changed', project.uuid)
+        if report is not None:
+            GLib.idle_add(self._next, {project.uuid})
+        return GLib.SOURCE_REMOVE
 
     def _moved(self, task, done: int, total: int) -> bool:
         self.progress = (done, total)

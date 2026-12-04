@@ -636,6 +636,81 @@ def send_project(destination: Destination, keys: Keys | None,
     return report
 
 
+# -- checking what the server holds --------------------------------------
+
+@dataclass
+class Check:
+    """What a check of a project on its server found."""
+
+    checked: int = 0
+    missing: list[str] = field(default_factory=list)    # item keys
+    wrong: list[str] = field(default_factory=list)      # size differs
+
+    @property
+    def bad(self) -> list[str]:
+        return self.missing + self.wrong
+
+
+def check_project(destination: Destination, keys: Keys | None,
+                  project: str,
+                  cancel: threading.Event | None = None) -> Check:
+    """Is each file of the server's manifest there, at its size? One
+    listing a folder, nothing downloaded. The files missing or of another
+    size leave the manifest (and are sent again by the next sending).
+    Raises CloudError when the server cannot be read: then nothing is
+    concluded."""
+    root = destination.root
+    mount(root)
+    folder = root.get_child(project)
+    manifest = read_manifest(folder, project, keys)
+    by_folder: dict[str, tuple[Gio.File, list]] = {}
+    for key, entry in manifest.files.items():
+        target = remote_file(folder, str(entry['remote']))
+        parent = target.get_parent()
+        by_folder.setdefault(parent.get_uri(), (parent, []))[1].append(
+            (key, target.get_basename(), entry))
+    report = Check()
+    for parent, entries in by_folder.values():
+        if cancel is not None and cancel.is_set():
+            raise Cancelled('stopped')
+        sizes = _sizes(parent)
+        for key, name, entry in entries:
+            report.checked += 1
+            stored = entry.get('stored')
+            if name not in sizes:
+                report.missing.append(key)
+            elif isinstance(stored, int) and sizes[name] != stored:
+                report.wrong.append(key)
+    if report.bad:
+        for key in report.bad:
+            manifest.files.pop(key, None)
+        write_manifest(folder, manifest, keys)
+    return report
+
+
+def _sizes(folder: Gio.File) -> dict[str, int]:
+    """Name -> size of the files of a server's folder ({} if the folder
+    is not there; CloudError if it cannot be read)."""
+    try:
+        listing = folder.enumerate_children(
+            'standard::name,standard::size,standard::type',
+            Gio.FileQueryInfoFlags.NONE, None)
+    except GLib.Error as error:
+        if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
+            return {}
+        raise CloudError(error.message) from error
+    found = {}
+    try:
+        for info in listing:
+            if info.get_file_type() == Gio.FileType.REGULAR:
+                found[info.get_name()] = info.get_size()
+    except GLib.Error as error:
+        raise CloudError(error.message) from error
+    finally:
+        listing.close(None)
+    return found
+
+
 # -- bringing a project back ----------------------------------------------
 
 def list_projects(destination: Destination,

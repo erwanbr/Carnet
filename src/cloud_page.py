@@ -154,13 +154,17 @@ class CloudPage(Adw.Bin):
         self.todo_row.add_suffix(self.bar)
         self.last_row = Adw.ActionRow(title=_('Last sent'),
                                       css_classes=['property'])
+        # Once a day, what the server holds is looked at (see cloud).
+        self.verified_row = Adw.ActionRow(title=_('Last checked'),
+                                          css_classes=['property'])
         self.error_row = Adw.ActionRow(title=_('Problem'),
                                        css_classes=['property', 'error'],
                                        subtitle_selectable=True)
         self.failed_row = Adw.ExpanderRow(title=_('Not sent'))
         self._failed: list[Gtk.Widget] = []
         for row in (self.local_row, self.sent_row, self.todo_row,
-                    self.last_row, self.error_row, self.failed_row):
+                    self.last_row, self.verified_row, self.error_row,
+                    self.failed_row):
             group.add(row)
         buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER,
                           margin_top=18)
@@ -243,6 +247,18 @@ class CloudPage(Adw.Bin):
                            state.get('error') or '', waiting)
         self.last_row.set_subtitle(_when(state.get('at') or '')
                                    or _('Never'))
+        checked = _when(state.get('verified_at') or '')
+        found = state.get('verified') or {}
+        bad = (found.get('missing') or 0) + (found.get('wrong') or 0) \
+            if isinstance(found, dict) else 0
+        self.verified_row.set_visible(bool(checked))
+        self.verified_row.set_subtitle(
+            ngettext('%(when)s: %(count)d file was missing or damaged on '
+                     'the server, sent again',
+                     '%(when)s: %(count)d files were missing or damaged '
+                     'on the server, sent again', bad)
+            % {'when': checked, 'count': bad} if bad else
+            _('%s: every file is on the server') % checked)
         error = state.get('error') or ''
         self.error_row.set_visible(bool(error))
         self.error_row.set_subtitle(error)

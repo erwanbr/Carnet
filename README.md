@@ -18,16 +18,6 @@ the field, and never sends anything anywhere unless asked to.
     <td align="center">Map</td>
     <td align="center">Light table</td>
   </tr>
-  <tr>
-    <td align="center"><a href="data/screenshots/notes.png"><img src="data/screenshots/notes.png" width="260" alt="The notes of a reportage, with voice memos transcribed"></a></td>
-    <td align="center"><a href="data/screenshots/copies.png"><img src="data/screenshots/copies.png" width="260" alt="Where the media of a reportage exist"></a></td>
-    <td></td>
-  </tr>
-  <tr>
-    <td align="center">Notes and voice memos</td>
-    <td align="center">Copies of the media</td>
-    <td></td>
-  </tr>
 </table>
 
 ## Preparing the reportage
