@@ -18,7 +18,6 @@ from . import facts
 from .dates import format_date
 from .db import FactCheck
 from .transcription import timestamp
-from .widgets import remember_size
 
 
 def markup(claim: facts.Claim) -> str:
@@ -40,17 +39,16 @@ class FactsWindow(Adw.Window):
     def __init__(self, window):
         super().__init__(application=window.get_application(),
                          transient_for=window, modal=False,
-                         default_width=860, default_height=760,
+                         default_width=720, default_height=600,
                          title=_('Facts to check'))
         self.window = window
-        remember_size(self, window.db, 'facts_window')
         self._show = 'todo'
         header = Adw.HeaderBar()
         self.title_widget = Adw.WindowTitle(title=_('Facts to check'))
         header.set_title_widget(self.title_widget)
         which = Adw.ToggleGroup()
         for name, label in (('todo', _('To check')), ('wrong', _('Wrong')),
-                            ('all', _('All'))):
+                            ('true', _('True')), ('all', _('All'))):
             which.add(Adw.Toggle(name=name, label=label))
         which.set_active_name('todo')
         which.connect('notify::active-name', self._on_which)
@@ -67,7 +65,7 @@ class FactsWindow(Adw.Window):
                           'institution come here.'))
         self.stack = Gtk.Stack()
         self.stack.add_named(Gtk.ScrolledWindow(
-            child=Adw.Clamp(maximum_size=820, child=self.list,
+            child=Adw.Clamp(maximum_size=700, child=self.list,
                             margin_top=18, margin_bottom=18,
                             margin_start=12, margin_end=12),
             hscrollbar_policy=Gtk.PolicyType.NEVER), 'list')
@@ -93,6 +91,8 @@ class FactsWindow(Adw.Window):
             if self._show == 'todo' and state:
                 continue
             if self._show == 'wrong' and state != facts.WRONG:
+                continue
+            if self._show == 'true' and state != facts.CHECKED:
                 continue
             self.list.append(self._row(claim))
             shown += 1

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-04 12:12+0100\n"
+"POT-Creation-Date: 2026-12-04 12:20+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -566,7 +566,7 @@ msgid ""
 msgstr ""
 
 #: src/budget_page.py:58 src/cloud_page.py:89 src/lighttable.py:157
-#: src/facts_window.py:53
+#: src/facts_window.py:51
 msgid "All"
 msgstr ""
 
@@ -5842,23 +5842,27 @@ msgstr ""
 msgid "Ticked by hand, whatever the pictures say"
 msgstr ""
 
-#: src/facts_window.py:44 src/facts_window.py:49
+#: src/facts_window.py:43 src/facts_window.py:47
 msgid "Facts to check"
 msgstr ""
 
-#: src/facts_window.py:52
+#: src/facts_window.py:50
 msgid "To check"
 msgstr ""
 
-#: src/facts_window.py:52 src/facts_window.py:162
+#: src/facts_window.py:50 src/facts_window.py:162
 msgid "Wrong"
 msgstr ""
 
-#: src/facts_window.py:64
+#: src/facts_window.py:51
+msgid "True"
+msgstr ""
+
+#: src/facts_window.py:62
 msgid "Nothing to check"
 msgstr ""
 
-#: src/facts_window.py:65
+#: src/facts_window.py:63
 msgid ""
 "The sentences of the interviews and the notes with a number, an amount, a "
 "date or an institution come here."
