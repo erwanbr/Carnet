@@ -566,6 +566,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(self._models_group())         # where, before downloading
         page.add(self._transcription_group())
         page.add(self._translation_group())
+        page.add(self._seeing_group())
         page.add(self._speakers_group())
         page.add(self._places_data_group())
         return page
@@ -680,10 +681,17 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.translation_row.add_suffix(self.translation_bar)
         self.translation_row.add_suffix(self.translation_button)
         group.add(self.translation_row)
+        self._show_translation_model()
+        return group
+
+    def _seeing_group(self) -> Adw.PreferencesGroup:
+        """The models that see the pictures (captions) and read the
+        meaning of what was said (search)."""
+        group = Adw.PreferencesGroup(title=_('Captions and search'))
         # So that Gemma sees the picture when it suggests a caption.
         vision = caption_suggest.MMPROJ
         self.vision_row = Adw.ActionRow(
-            title=_('Seeing the pictures: %s') % vision.title,
+            title=_('Model: %s') % vision.title,
             subtitle_lines=3)
         self.vision_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
                                           width_request=120, visible=False)
@@ -698,7 +706,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         group.add(self.vision_row)
         # So that what was said can be searched by its meaning.
         self.meaning_row = Adw.ActionRow(
-            title=_('Searching by meaning: %s') % meaning.MODEL.title,
+            title=_('Model: %s') % meaning.MODEL.title,
             subtitle_lines=3)
         self.meaning_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
                                            width_request=120, visible=False)
