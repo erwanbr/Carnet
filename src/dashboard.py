@@ -133,6 +133,8 @@ class DashboardPage(Gtk.ScrolledWindow):
         page.append(self.columns)
         self.set_child(Adw.Clamp(maximum_size=1200, child=page))
 
+        # Each time the dashboard is shown: notes may have been written.
+        self.connect('map', lambda _w: self.exports.update_actions())
         self.refresh()
         self.calendar.select(default_day(self.project.start_date,
                                          self.project.end_date),
@@ -153,6 +155,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         """How many media exist in one place only."""
         if getattr(self.window, 'media', None) is None:
             return
+        self.exports.update_actions()
         from .copies_dialog import count_of
         alone = len(count_of(self.window).alone())
         self.copies_label.set_label(ngettext(

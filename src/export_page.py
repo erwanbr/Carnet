@@ -125,8 +125,28 @@ class ExportCard(Gtk.Box):
                 actions.append(row)
                 self.card_rows[key] = row
             self.append(actions)
+        self.update_actions()
         self.card_rows['border'].set_subtitle(
             _('Encrypt and hide it before a checkpoint'))
+
+    def update_actions(self) -> None:
+        """Grey out what has nothing to work on yet: the copies without
+        media, what was said and the facts without anything said or
+        written to read."""
+        from . import facts, meaning
+        db, project = self.db, self.project
+        has_media = bool(db.media(project.id))
+        has_text = bool(meaning.passages(db, project))
+        has_facts = has_text and bool(facts.gather(db, project))
+        for key, usable, why in (
+                ('copies', has_media, _('No media in this project yet')),
+                ('meaning', has_text, _('No transcript nor note yet')),
+                ('facts', has_facts, _('No figure, date or institution in '
+                                       'the transcripts and notes'))):
+            row = self.card_rows.get(key)
+            if row is not None:
+                row.set_sensitive(usable)
+                row.set_tooltip_text(None if usable else why)
 
     def open_settings(self) -> None:
         dialog = Adw.PreferencesDialog(title=_('Delivery settings'),
