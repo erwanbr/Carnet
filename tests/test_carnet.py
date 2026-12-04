@@ -1959,6 +1959,24 @@ except _lm.MapDataError:
     ok(True, 'map: nothing located, no map')
 mp_ = out_dir / 'map.pdf'
 ok(pt.write_pitch(mp_, pt.Pitch('Sahel', '', 'Court.', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', position=(-2.08, 13.27)), pt.Photo(dev / 'lr' / 'Reportage-007.jpg')], cover_style=pt.HALF, map_folder=lmd_)) == 3 and pt.write_pitch(mp_, pt.Pitch('Sahel', '', 'Court.', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg')], cover_style=pt.HALF, map_folder=lmd_)) == 2, 'pitch: a page of map before the photos, none if no photo is located')
+# the sun and the weather of a day
+from carnet import sun as _sun, weather as _wx
+from datetime import datetime as _wdt, timedelta as _wtd
+_z = _sun.time_zone(48.857, 2.352, 'FR')
+_t = _sun.sun_times(date(2026, 12, 3), 48.857, 2.352, _z)
+ok(str(_z) == 'Europe/Paris' and _t.sunrise.strftime('%H:%M') in ('08:23', '08:24', '08:25') and _t.sunset.strftime('%H:%M') in ('16:55', '16:56', '16:57') and _t.golden_until < _t.golden_from, f'sun: Paris on 3 December, in its own time ({_t.sunrise:%H:%M}–{_t.sunset:%H:%M})')
+_ta = _sun.sun_times(date(2026, 12, 3), 16.97, 7.99, _sun.time_zone(16.97, 7.99, 'NE'))
+ok(_ta.sunrise.tzname() == 'WAT' and _ta.sunrise.strftime('%H:%M') == '06:42', f'sun: Agadez, in the time of Niamey ({_ta.sunrise})')
+ok(_sun.sun_times(date(2026, 12, 21), 69.65, 18.96).polar == 'night' and _sun.sun_times(date(2026, 6, 21), 69.65, 18.96).polar == 'day', 'sun: polar night and day')
+ok(str(_sun.time_zone(40.71, -74.0, 'US')) == 'America/New_York' and str(_sun.time_zone(34.05, -118.24)) == 'America/Los_Angeles', 'sun: the time zone of a place, from zone.tab')
+ok(gz_.find('Kalsaka (Burkina Faso)')[:2] == (13.27, -2.08) and gz_.find('Ouahigouya, Burkina Faso') is not None and gz_.find('Sahel') is None, 'places: a project\'s place found by its name')
+_wa = {'daily': {'time': ['2026-12-03', '2026-12-04'], 'weather_code': [0, 61], 'temperature_2m_max': [31.2, 29.0], 'temperature_2m_min': [17.6, None], 'precipitation_probability_max': [3, 70], 'wind_speed_10m_max': [12.4, 20.0]}}
+_wp = _wx.parse(_wa)
+ok(list(_wp) == ['2026-12-03'] and _wp['2026-12-03'].high == 31.2 and _wp['2026-12-03'].rain == 3, 'weather: Open-Meteo\'s days, the incomplete left out')
+_wn = _wdt(2026, 12, 3, 12, tzinfo=timezone.utc)
+_wat, _wdays = _wx.from_json(_wx.to_json(_wp, _wn))
+ok(_wat == _wn and _wdays == _wp and _wx.fresh(_wat, _wn + _wtd(hours=2)) and not _wx.fresh(_wat, _wn + _wtd(hours=4)), 'weather: kept three hours')
+ok(_wx.place_key(16.9733, 7.9911) == '17.0,8.0' and _wx.describe(61)[1] == 'weather-showers-symbolic' and _wx.describe(0)[0] == 'Clear', 'weather: the position rounded to about 10 km; the codes described')
 # the report of a day
 from carnet import day_report as _drp
 from carnet.db import Transaction as _Tx, Note as _Nt

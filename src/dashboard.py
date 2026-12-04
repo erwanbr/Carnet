@@ -9,13 +9,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date, timedelta
+import threading
+from datetime import date, datetime, timedelta, timezone
 from gettext import gettext as _
 from gettext import ngettext
 
 from gi.repository import Adw, Gdk, GLib, Gtk
 
-from . import day_report
+from . import day_report, geonames, sun, weather
+from .geonames import Gazetteer
+from .places import place_text
 from .budget import format_amount
 
 from .export_page import ExportCard
@@ -25,7 +28,7 @@ from .covers import CoverArt
 from .datepicker import DateRow
 from .dates import (day_number, default_day, format_date, format_day,
                     format_period, parse_time, upper_first)
-from .db import AUDIO, EVENT, PHOTO, TASK, VIDEO, AgendaItem
+from .db import AUDIO, EVENT, IN_PROGRESS, PHOTO, TASK, VIDEO, AgendaItem
 from .media import duration_text
 from .thumbnails import thumbnail_file
 from .checkin_ui import CheckinCard
@@ -153,6 +156,7 @@ class DashboardPage(Gtk.ScrolledWindow):
             date.fromisoformat(project.end_date)
             if project.end_date else None)
         self._reload_agenda()
+        self.locate_computer()
 
     def _build_info(self) -> None:
         clear_box(self.info)
@@ -261,6 +265,9 @@ class DashboardPage(Gtk.ScrolledWindow):
         titles.append(Gtk.Label(label=upper_first(format_day(day)),
                                 xalign=0, wrap=True,
                                 css_classes=['title-1']))
+        sky = self._sky(day)
+        if sky is not None:
+            titles.append(sky)
 
         add_event = Gtk.Button(
             child=Adw.ButtonContent(icon_name='x-office-calendar-symbolic',
@@ -298,6 +305,170 @@ class DashboardPage(Gtk.ScrolledWindow):
                 css_classes=['dim-label']))
             return
         panel.append(self._item_list(items, show_day=False))
+
+    # -- the sun and the weather of a day ----------------------------------
+
+    def _where(self, day: date) -> tuple[float, float, str, str] | None:
+        """(latitude, longitude, country, what it is) of where the reporter
+        is that day: its located media, else those of the nearest day,
+        else the project's first place found in GeoNames."""
+        media_page = getattr(self.window, 'media', None)
+        here = getattr(self, '_here', None)
+        located = [i.media for i in getattr(media_page, '_items', [])
+                   if i.media.latitude is not None
+                   and i.media.longitude is not None
+                   and len(i.media.day) == 10]
+        gazetteer = self._gazetteer()
+        # Today, during the reportage: where GNOME says the computer is,
+        # unless today's media say it.
+        if here is not None and day == date.today() and \
+                not any(m.day == day.isoformat() for m in located):
+            found = gazetteer.nearest(*here) if gazetteer else None
+            return (here[0], here[1], found[1] if found else '',
+                    place_text(*found) if found else _('this computer'))
+        if located:
+            nearest = min({m.day for m in located}, key=lambda d: abs((
+                date.fromisoformat(d) - day).days))
+            points = [(m.latitude, m.longitude) for m in located
+                      if m.day == nearest]
+            lat = sorted(p[0] for p in points)[len(points) // 2]
+            lon = sorted(p[1] for p in points)[len(points) // 2]
+            found = gazetteer.nearest(lat, lon) if gazetteer else None
+            return (lat, lon, found[1] if found else '',
+                    place_text(*found) if found else '')
+        for place in self.project.places if gazetteer else []:
+            found = gazetteer.find(place)
+            if found is not None:
+                return found[0], found[1], found[2], place
+        return None
+
+    def locate_computer(self) -> None:
+        """Ask GNOME (GeoClue) where the computer is, at the precision of
+        a town, when the reportage is going on; GNOME's Location Services
+        and its permission decide. The day's line follows."""
+        if self.project.status() != IN_PROGRESS or \
+                getattr(self, '_locating', False):
+            return
+        try:
+            import gi
+            gi.require_version('Geoclue', '2.0')
+            from gi.repository import Geoclue
+        except (ImportError, ValueError):
+            return
+        self._locating = True
+
+        def found(_source, result) -> None:
+            try:
+                simple = Geoclue.Simple.new_finish(result)
+                location = simple.get_location()
+                self._here = (location.get_property('latitude'),
+                              location.get_property('longitude'))
+            except GLib.Error:
+                return
+            if self.calendar.selected == date.today():
+                self._show_day()
+
+        Geoclue.Simple.new(self.window.get_application().get_application_id()
+                           or 'io.github.erwanbr.Carnet',
+                           Geoclue.AccuracyLevel.CITY, None, found)
+
+    def _gazetteer(self):
+        app = self.window.get_application()
+        transcriber = getattr(app, 'transcriber', None)
+        if transcriber is None:
+            return None
+        folder = transcriber.models_folder
+        if getattr(self, '_gazetteer_of', None) != folder:
+            self._gazetteer_of = folder
+            self._gazetteer_cache = Gazetteer(folder) \
+                if geonames.available(folder) else None
+        return self._gazetteer_cache
+
+    def _sky(self, day: date) -> Gtk.Widget | None:
+        """Sunrise, sunset, the golden hour and, if allowed, the weather
+        forecast: one line under the day's title."""
+        where = self._where(day)
+        if where is None:
+            return None
+        lat, lon, country, label = where
+        zone = sun.time_zone(lat, lon, country)
+        times = sun.sun_times(day, lat, lon, zone)
+        line = Gtk.Box(spacing=6, css_classes=['day-sky'])
+
+        def part(icon: str, text: str) -> None:
+            if line.get_first_child() is not None:
+                line.append(Gtk.Label(label='·', css_classes=['dim-label']))
+            line.append(Gtk.Image(icon_name=icon, pixel_size=14))
+            line.append(Gtk.Label(label=text))
+
+        def hour(moment) -> str:
+            return moment.strftime('%H:%M')
+
+        if times.polar == 'day':
+            part('weather-clear-symbolic', _('The sun does not set'))
+        elif times.polar == 'night':
+            part('weather-clear-night-symbolic', _('The sun does not rise'))
+        else:
+            part('daytime-sunrise-symbolic', hour(times.sunrise))
+            part('daytime-sunset-symbolic', hour(times.sunset))
+            if times.golden_from is not None:
+                golden = {'morning': hour(times.golden_until),
+                          'evening': hour(times.golden_from)}
+                part('camera-photo-symbolic',
+                     # Translators: until the morning's time, from the
+                     # evening's (the tooltip says it in words).
+                     _('Golden hour <%(morning)s >%(evening)s') % golden)
+                line.get_last_child().set_tooltip_text(
+                    _('Golden hour: until %(morning)s in the morning, from '
+                      '%(evening)s in the evening') % golden)
+        place = label or f'{lat:.2f}, {lon:.2f}'
+        line.set_tooltip_text(
+            _('At %(place)s, in the time of %(zone)s') % {
+                'place': place, 'zone': str(zone or 'UTC')}
+            if zone else _('At %s') % place)
+        if self.db.get_setting('weather') == '1' and \
+                0 <= (day - date.today()).days < weather.DAYS:
+            self._forecast(day, lat, lon, line, part)
+        return line
+
+    def _forecast(self, day: date, lat: float, lon: float, line,
+                  part) -> None:
+        """The day's forecast in `line`, from the cache or Open-Meteo."""
+        key = f'weather:{weather.place_key(lat, lon)}'
+
+        def show(forecasts: dict) -> None:
+            forecast = forecasts.get(day.isoformat())
+            if forecast is None:
+                return
+            text, icon = weather.describe(forecast.code)
+            facts = [f'{forecast.high:.0f}° / {forecast.low:.0f}°', text]
+            if forecast.rain:
+                facts.append(_('rain %d%%') % forecast.rain)
+            if forecast.wind is not None:
+                facts.append(_('wind %d km/h') % round(forecast.wind))
+            part(icon, ' · '.join(facts))
+
+        at, cached = weather.from_json(self.db.get_setting(key))
+        if weather.fresh(at):
+            show(cached)
+            return
+
+        def work() -> None:
+            try:
+                found = weather.fetch(lat, lon)
+            except weather.WeatherError:
+                found = None
+            GLib.idle_add(done, found)
+
+        def done(found) -> bool:
+            if found is not None:
+                self.db.set_setting(key, weather.to_json(
+                    found, datetime.now(timezone.utc)))
+            if line.get_root() is not None:     # still shown
+                show(found if found is not None else cached)
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _build_report(self, iso: str) -> None:
         """The day's report: what it gave, each thing a way to it."""

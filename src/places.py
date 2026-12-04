@@ -144,6 +144,11 @@ def _country_names() -> dict[str, str]:
         if entry.get('alpha_2') and entry.get('name')}
 
 
+def country_names() -> dict[str, str]:
+    """ISO code -> name of every country (in the interface's language)."""
+    return dict(_country_names())
+
+
 def country_name(code: str) -> str:
     """'NE' -> 'Niger' (in the language of the interface)."""
     return _country_names().get(code.upper(), code)

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-03 23:26+0100\n"
+"POT-Creation-Date: 2026-12-04 02:37+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -528,7 +528,7 @@ msgid "Currency"
 msgstr ""
 
 #: src/budget.py:178 src/budget.py:356 src/budget_page.py:477
-#: src/dashboard.py:407 src/documents_ui.py:86 src/map_page.py:605
+#: src/dashboard.py:578 src/documents_ui.py:86 src/map_page.py:605
 #: src/people_page.py:170 src/window.py:67
 msgid "Notes"
 msgstr ""
@@ -721,7 +721,7 @@ msgstr ""
 msgid "Description"
 msgstr ""
 
-#: src/budget_page.py:476 src/dashboard.py:593 src/dashboard.py:625
+#: src/budget_page.py:476 src/dashboard.py:764 src/dashboard.py:796
 msgid "Day"
 msgstr ""
 
@@ -816,7 +816,7 @@ msgstr ""
 msgid "Next month"
 msgstr ""
 
-#: src/calendar_view.py:61 src/dashboard.py:251 src/datepicker.py:36
+#: src/calendar_view.py:61 src/dashboard.py:255 src/datepicker.py:36
 msgid "Today"
 msgstr ""
 
@@ -1055,7 +1055,7 @@ msgid ""
 "%(conflicts)d, waiting files: %(waiting)d"
 msgstr ""
 
-#: src/cli.py:211 src/preferences.py:1245
+#: src/cli.py:211 src/preferences.py:1261
 msgid "Carnet no longer asks for a password"
 msgstr ""
 
@@ -1627,199 +1627,245 @@ msgstr ""
 msgid "%(done)s of %(total)s"
 msgstr ""
 
-#: src/dashboard.py:43
+#: src/dashboard.py:46
 msgid "All day"
 msgstr ""
 
-#: src/dashboard.py:176
+#: src/dashboard.py:180
 msgid "No dates yet"
 msgstr ""
 
-#: src/dashboard.py:196
+#: src/dashboard.py:200
 msgid "Edit project…"
 msgstr ""
 
-#: src/dashboard.py:256 src/notes_page.py:235
+#: src/dashboard.py:260 src/notes_page.py:235
 #, python-format
 msgid "Day %d of the reportage"
 msgstr ""
 
-#: src/dashboard.py:267 src/dashboard.py:582
+#: src/dashboard.py:274 src/dashboard.py:753
 msgid "New event"
 msgstr ""
 
-#: src/dashboard.py:273 src/dashboard.py:582
+#: src/dashboard.py:280 src/dashboard.py:753
 msgid "New task"
 msgstr ""
 
-#: src/dashboard.py:278
+#: src/dashboard.py:285
 msgid "Previous day"
 msgstr ""
 
-#: src/dashboard.py:280
+#: src/dashboard.py:287
 msgid "Next day"
 msgstr ""
 
-#: src/dashboard.py:297
+#: src/dashboard.py:304
 msgid "Nothing planned for this day."
 msgstr ""
 
-#: src/dashboard.py:343
+#: src/dashboard.py:328
+msgid "this computer"
+msgstr ""
+
+#: src/dashboard.py:408
+msgid "The sun does not set"
+msgstr ""
+
+#: src/dashboard.py:410
+msgid "The sun does not rise"
+msgstr ""
+
+#. Translators: until the morning's time, from the
+#. evening's (the tooltip says it in words).
+#: src/dashboard.py:420
+#, python-format
+msgid "Golden hour <%(morning)s >%(evening)s"
+msgstr ""
+
+#: src/dashboard.py:422
+#, python-format
+msgid ""
+"Golden hour: until %(morning)s in the morning, from %(evening)s in the "
+"evening"
+msgstr ""
+
+#: src/dashboard.py:426
+#, python-format
+msgid "At %(place)s, in the time of %(zone)s"
+msgstr ""
+
+#: src/dashboard.py:428
+#, python-format
+msgid "At %s"
+msgstr ""
+
+#: src/dashboard.py:446
+#, python-format
+msgid "rain %d%%"
+msgstr ""
+
+#: src/dashboard.py:448
+#, python-format
+msgid "wind %d km/h"
+msgstr ""
+
+#: src/dashboard.py:514
 msgid "Day report"
 msgstr ""
 
-#: src/dashboard.py:347 src/export_page.py:445 src/export_page.py:447
+#: src/dashboard.py:518 src/export_page.py:445 src/export_page.py:447
 #, python-format
 msgid "%d photo"
 msgid_plural "%d photos"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:351
+#: src/dashboard.py:522
 #, python-format
 msgid "%d kept"
 msgid_plural "%d kept"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:352 src/dashboard.py:356 src/export_page.py:168
+#: src/dashboard.py:523 src/dashboard.py:527 src/export_page.py:168
 #: src/lighttable.py:83 src/lighttable.py:131 src/media_page.py:189
 #: src/media_page.py:1006
 msgid "Light table"
 msgstr ""
 
-#: src/dashboard.py:354
+#: src/dashboard.py:525
 #, python-format
 msgid "%d rejected"
 msgid_plural "%d rejected"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:359
+#: src/dashboard.py:530
 #, python-format
 msgid "%(n)d video (%(t)s)"
 msgid_plural "%(n)d videos (%(t)s)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:365
+#: src/dashboard.py:536
 #, python-format
 msgid "%(n)d sound (%(t)s)"
 msgid_plural "%(n)d sounds (%(t)s)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:371
+#: src/dashboard.py:542
 #, python-format
 msgid "%d interview transcribed"
 msgid_plural "%d interviews transcribed"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:391 src/export_page.py:569 src/window.py:68
+#: src/dashboard.py:562 src/export_page.py:569 src/window.py:68
 msgid "People"
 msgstr ""
 
-#: src/dashboard.py:395 src/preferences.py:226
+#: src/dashboard.py:566 src/preferences.py:226
 msgid "Places"
 msgstr ""
 
-#: src/dashboard.py:399
+#: src/dashboard.py:570
 msgid "Spent"
 msgstr ""
 
-#: src/dashboard.py:404
+#: src/dashboard.py:575
 msgid "Track"
 msgstr ""
 
-#: src/dashboard.py:404
+#: src/dashboard.py:575
 #, python-format
 msgid "%.1f km"
 msgstr ""
 
-#: src/dashboard.py:461
+#: src/dashboard.py:632
 #, python-format
 msgid "%d task overdue"
 msgid_plural "%d tasks overdue"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:469
+#: src/dashboard.py:640
 msgid "To do"
 msgstr ""
 
-#: src/dashboard.py:475
+#: src/dashboard.py:646
 #, python-format
 msgid "%d task done"
 msgid_plural "%d tasks done"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:485
+#: src/dashboard.py:656
 msgid "Coming up"
 msgstr ""
 
-#: src/dashboard.py:503
+#: src/dashboard.py:674
 msgid "Done"
 msgstr ""
 
-#: src/dashboard.py:522
+#: src/dashboard.py:693
 #, python-format
 msgid "%d day late"
 msgid_plural "%d days late"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:565
+#: src/dashboard.py:736
 msgid "Event deleted"
 msgstr ""
 
-#: src/dashboard.py:566
+#: src/dashboard.py:737
 msgid "Task deleted"
 msgstr ""
 
-#: src/dashboard.py:580
+#: src/dashboard.py:751
 msgid "Edit event"
 msgstr ""
 
-#: src/dashboard.py:580
+#: src/dashboard.py:751
 msgid "Edit task"
 msgstr ""
 
-#: src/dashboard.py:587 src/media.py:543
+#: src/dashboard.py:758 src/media.py:543
 msgid "Event"
 msgstr ""
 
-#: src/dashboard.py:588
+#: src/dashboard.py:759
 msgid "Task"
 msgstr ""
 
-#: src/dashboard.py:592 src/export_page.py:765 src/notes_page.py:99
+#: src/dashboard.py:763 src/export_page.py:765 src/notes_page.py:99
 #: src/paper_edit_window.py:93 src/project_dialog.py:66
 msgid "Title"
 msgstr ""
 
-#: src/dashboard.py:594
+#: src/dashboard.py:765
 msgid "Start time (e.g. 9:30)"
 msgstr ""
 
-#: src/dashboard.py:595
+#: src/dashboard.py:766
 msgid "End time"
 msgstr ""
 
-#: src/dashboard.py:596 src/export_page.py:568 src/media_page.py:1881
+#: src/dashboard.py:767 src/export_page.py:568 src/media_page.py:1881
 msgid "Place"
 msgstr ""
 
-#: src/dashboard.py:597 src/media_page.py:1614
+#: src/dashboard.py:768 src/media_page.py:1614
 msgid "Details"
 msgstr ""
 
-#: src/dashboard.py:625
+#: src/dashboard.py:796
 msgid "Due"
 msgstr ""
 
-#: src/dashboard.py:654
+#: src/dashboard.py:825
 msgid "An event needs a day"
 msgstr ""
 
@@ -1983,7 +2029,7 @@ msgstr ""
 msgid "Passport, press card, insurance…: add them with +"
 msgstr ""
 
-#: src/datepicker.py:38
+#: src/datepicker.py:38 src/weather.py:115
 msgid "Clear"
 msgstr ""
 
@@ -4836,7 +4882,19 @@ msgstr ""
 msgid "OpenStreetMap sees which areas you look at"
 msgstr ""
 
-#: src/preferences.py:1244
+#: src/preferences.py:1214
+msgid "Weather forecast on the dashboard"
+msgstr ""
+
+#: src/preferences.py:1215
+msgid "Open-Meteo receives where you are, to about 10 km"
+msgstr ""
+
+#: src/preferences.py:1220
+msgid "Weather"
+msgstr ""
+
+#: src/preferences.py:1260
 msgid "Carnet now asks for its password"
 msgstr ""
 
@@ -5370,4 +5428,44 @@ msgstr ""
 
 #: src/window.ui:89
 msgid "_Border mode…"
+msgstr ""
+
+#: src/weather.py:117
+msgid "Mainly clear"
+msgstr ""
+
+#: src/weather.py:117
+msgid "Partly cloudy"
+msgstr ""
+
+#: src/weather.py:120
+msgid "Overcast"
+msgstr ""
+
+#: src/weather.py:122
+msgid "Fog"
+msgstr ""
+
+#: src/weather.py:124
+msgid "Drizzle"
+msgstr ""
+
+#: src/weather.py:126
+msgid "Rain"
+msgstr ""
+
+#: src/weather.py:128
+msgid "Snow"
+msgstr ""
+
+#: src/weather.py:130
+msgid "Showers"
+msgstr ""
+
+#: src/weather.py:132
+msgid "Thunderstorm"
+msgstr ""
+
+#: src/weather.py:133
+msgid "Cloudy"
 msgstr ""

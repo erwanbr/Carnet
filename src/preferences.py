@@ -1210,6 +1210,16 @@ class PreferencesDialog(Adw.PreferencesDialog):
         map_group = Adw.PreferencesGroup(title=_('Map'))
         map_group.add(tiles)
         page.add(map_group)
+        forecast = Adw.SwitchRow(
+            title=_('Weather forecast on the dashboard'),
+            subtitle=_('Open-Meteo receives where you are, to about 10 km'))
+        forecast.set_active(self.db.get_setting('weather') == '1')
+        forecast.connect('notify::active', lambda r, _p: (
+            self.db.set_setting('weather', '1' if r.get_active() else '0'),
+            self._refresh_dashboards()))
+        weather_group = Adw.PreferencesGroup(title=_('Weather'))
+        weather_group.add(forecast)
+        page.add(weather_group)
         self._show_lock()
         return page
 
@@ -1217,6 +1227,12 @@ class PreferencesDialog(Adw.PreferencesDialog):
         for window in self.app.get_windows():
             if hasattr(window, 'map') and hasattr(window.map, 'refresh'):
                 window.map.refresh()
+
+    def _refresh_dashboards(self) -> None:
+        for window in self.app.get_windows():
+            dashboard = getattr(window, 'dashboard', None)
+            if dashboard is not None:
+                dashboard._show_day()
 
     def _show_lock(self) -> None:
         enabled = self.app.guard.enabled

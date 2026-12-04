@@ -19,12 +19,15 @@ from __future__ import annotations
 import io
 import math
 import os
+import re
 import sqlite3
 import threading
 import urllib.request
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
+
+from .places import country_names
 
 URL = 'https://download.geonames.org/export/dump/cities500.zip'
 SIZE = 13_946_007                   # bytes, about
@@ -153,3 +156,27 @@ class Gazetteer:
             if score is None or weight < score:
                 best, score = (name, country), weight
         return best
+
+    def find(self, text: str) -> tuple[float, float, str] | None:
+        """(latitude, longitude, country) of a place named as a project's
+        places are: 'Agadez (Niger)', 'Agadez, Niger' or 'Agadez'; the
+        most populated place of that name (in that country if given)."""
+        if not self.path.is_file() or not text.strip():
+            return None
+        match = re.fullmatch(r'\s*([^(,]+?)\s*(?:[(,]\s*([^)]+?)\s*\)?)?\s*',
+                             text)
+        if match is None:
+            return None
+        name, country = match.group(1), match.group(2) or ''
+        codes = [code for code, label in country_names().items()
+                 if label.casefold() == country.casefold()] if country \
+            else []
+        query = ('SELECT lat, lon, country FROM places WHERE name = ? '
+                 'COLLATE NOCASE')
+        arguments: list = [name]
+        if codes:
+            query += f' AND country IN ({", ".join("?" * len(codes))})'
+            arguments += codes
+        row = self._db().execute(query + ' ORDER BY population DESC '
+                                 'LIMIT 1', arguments).fetchone()
+        return (row[0], row[1], row[2]) if row else None
