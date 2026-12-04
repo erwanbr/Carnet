@@ -1,0 +1,63 @@
+Source: carnet
+Section: graphics
+Priority: optional
+Maintainer: Erwan Briand <contact@erwanbriand.fr>
+Build-Depends: debhelper-compat (= 13),
+               meson (>= 1.0.0),
+               ninja-build,
+               python3,
+               gettext,
+               libglib2.0-dev-bin,
+               desktop-file-utils <!nocheck>,
+               appstream <!nocheck>,
+Standards-Version: 4.7.2
+Homepage: https://github.com/erwanbr/Carnet
+Vcs-Git: https://github.com/erwanbr/Carnet.git
+Vcs-Browser: https://github.com/erwanbr/Carnet
+Rules-Requires-Root: no
+
+Package: carnet
+Architecture: all
+Depends: python3 (>= 3.11),
+         python3-gi,
+         python3-gi-cairo,
+         python3-cairo,
+         python3-cryptography,
+         gir1.2-glib-2.0,
+         gir1.2-gtk-4.0,
+         gir1.2-adw-1 (>= 1.8),
+         gir1.2-pango-1.0,
+         gir1.2-gdkpixbuf-2.0,
+         gir1.2-shumate-1.0,
+         gir1.2-secret-1,
+         gir1.2-gexiv2-0.16,
+         gir1.2-gstreamer-1.0,
+         gir1.2-gst-plugins-base-1.0,
+         gstreamer1.0-plugins-base,
+         gstreamer1.0-plugins-good,
+         iso-codes,
+         ${misc:Depends},
+Recommends: gstreamer1.0-libav,
+            ffmpeg,
+            gvfs-backends,
+            gir1.2-geoclue-2.0,
+            geoclue-2.0,
+            gir1.2-ecal-2.0,
+            gir1.2-edataserver-1.2,
+            gir1.2-ical-3.0,
+            evolution-data-server,
+            python3-numpy,
+Suggests: whisper.cpp-tools,
+          llama.cpp-tools,
+Description: reportage notebook for photojournalists
+ Carnet keeps everything about a reportage in one place: dates, places,
+ people met, budget, notes, files, and the photos, videos and sounds
+ imported from the camera's card.
+ .
+ Media are copied from the card with a verified checksum, sorted by
+ day, captioned, rated on a light table, and their metadata written to
+ XMP sidecars (RAW files, videos and sounds are never modified).
+ Interviews can be transcribed and translated on this computer
+ (whisper.cpp, llama.cpp), cut into a paper edit, and photos delivered
+ to an editor or an agency. Projects can be copied, encrypted, to a
+ server during the reportage and synchronised between computers.

@@ -1,0 +1,32 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Carnet
+Upstream-Contact: Erwan Briand
+Source: https://github.com/erwanbr/Carnet
+
+Files: *
+Copyright: 2026 Erwan Briand
+License: GPL-3.0-or-later
+
+License: GPL-3.0-or-later
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ .
+ On Debian systems, the complete text of the GNU General Public
+ License version 3 can be found in "/usr/share/common-licenses/GPL-3".
+
+Files: data/screenshots/*
+Copyright: 2026 Erwan Briand
+           Vincent van Zeijst, NigerTZai and other Wikimedia Commons
+           authors (see data/screenshots/CREDITS.md)
+License: CC-BY-SA-4.0
+ The screenshots show photos from Wikimedia Commons, shared under the
+ Creative Commons Attribution-ShareAlike 4.0 International licence:
+ https://creativecommons.org/licenses/by-sa/4.0/legalcode
+ They are not installed by the package.

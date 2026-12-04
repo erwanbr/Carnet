@@ -2217,4 +2217,8 @@ finally:
 cli_out = "Loading model... |-\\|/\n\n available commands:\n  /exit or Ctrl+C     stop\n\nLoaded media from 'x.jpg'\n\n> Write the caption of a news photograph… Place: Agadez\nHere’s a caption:\n\nAmadou Issa, orpailleur, pose à Agadez.\n\n[ Prompt: 12,3 t/s | Generation: 9,9 t/s ]\n\nExiting...\n"
 ok(_cap.clean(_cap.answer_of_cli(cli_out)) == 'Amadou Issa, orpailleur, pose à Agadez.', 'captions: the answer alone, from llama-cli\'s chat')
 ok(_cap.clean('**Agadez, Niger – 16 novembre 2026** Une vue **aérienne** de la ville.') == 'Une vue aérienne de la ville.', 'captions: no title, no markdown')
+# packaging: every module of src/ is installed by meson
+_mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
+_mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
+ok(all(f"'{m}'," in _mb for m in _mods), 'packaging: every module listed in src/meson.build: ' + ', '.join(m for m in _mods if f"'{m}'," not in _mb))
 print('ALL OK')
