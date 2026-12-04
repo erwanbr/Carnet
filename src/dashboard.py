@@ -289,10 +289,15 @@ class DashboardPage(Gtk.ScrolledWindow):
             step.connect('clicked', lambda _b, n=shift: self.calendar.select(
                 day + timedelta(days=n)))
             steps.append(step)
+        memo = Gtk.Button(icon_name='audio-input-microphone-symbolic',
+                          tooltip_text=_('Voice memo'))
+        memo.connect('clicked',
+                     lambda _btn: self.window.notes.record_memo())
         buttons = Gtk.Box(spacing=6, valign=Gtk.Align.START)
         buttons.append(steps)
         buttons.append(add_event)
         buttons.append(add_task)
+        buttons.append(memo)
 
         top = Gtk.Box(spacing=12)
         top.append(titles)
@@ -415,12 +420,8 @@ class DashboardPage(Gtk.ScrolledWindow):
                 golden = {'morning': hour(times.golden_until),
                           'evening': hour(times.golden_from)}
                 part('camera-photo-symbolic',
-                     # Translators: until the morning's time, from the
-                     # evening's (the tooltip says it in words).
-                     _('Golden hour <%(morning)s >%(evening)s') % golden)
-                line.get_last_child().set_tooltip_text(
-                    _('Golden hour: until %(morning)s in the morning, from '
-                      '%(evening)s in the evening') % golden)
+                     _('Golden hour before %(morning)s and after '
+                       '%(evening)s') % golden)
         place = label or f'{lat:.2f}, {lon:.2f}'
         line.set_tooltip_text(
             _('At %(place)s, in the time of %(zone)s') % {

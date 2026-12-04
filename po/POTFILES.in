@@ -57,3 +57,5 @@ src/window.ui
 src/xmp.py
 src/sun.py
 src/weather.py
+src/voice_memo.py
+src/memo_dialog.py

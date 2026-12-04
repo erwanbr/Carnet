@@ -357,6 +357,38 @@ gridview.lighttable-grid > child:selected .print {
   opacity: 0.4;
 }
 
+/* A photo that looks blurred. */
+.soft-badge {
+  background-color: rgba(229, 165, 10, 0.92);
+  color: black;
+  font-weight: 800;
+  font-size: 0.8em;
+  padding: 1px 8px;
+  border-radius: 999px;
+}
+
+/* Prints of a closed burst, piled up. */
+.print.stacked {
+  box-shadow: 5px 5px 0 -1px #f4f1ea, 5px 5px 3px -1px rgba(0, 0, 0, 0.5),
+              10px 10px 0 -2px #ece8de,
+              10px 10px 4px -2px rgba(0, 0, 0, 0.45),
+              0 8px 18px rgba(0, 0, 0, 0.35);
+}
+
+/* A burst: closed (one print standing for all), or opened. */
+.burst-badge {
+  background-color: rgba(0, 0, 0, 0.72);
+  color: white;
+  font-weight: 800;
+  font-size: 0.85em;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.burst-badge.opened {
+  background-color: rgba(0, 0, 0, 0.45);
+  font-weight: 600;
+}
+
 .reject-mark {
   color: #e5243b;
   font-size: 64px;
@@ -519,4 +551,9 @@ button.menu-destructive {
 }
 button.menu-destructive:hover {
   background-color: alpha(var(--destructive-color), 0.1);
+}
+
+/* A voice memo being recorded. */
+.memo-recording {
+  color: var(--destructive-color);
 }

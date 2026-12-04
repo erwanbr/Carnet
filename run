@@ -17,7 +17,9 @@
 #   libglib2.0-bin gettext
 # and, for some features: gir1.2-ecal-2.0 gir1.2-edataserver-1.2
 #   gir1.2-ical-3.0 (GNOME's calendar), whisper.cpp-tools
-#   (transcription), llama.cpp-tools (translation), ffmpeg, exiftool.
+#   (transcription), llama.cpp-tools (translation), ffmpeg, exiftool,
+#   python3-numpy (soft photos on the light table), gir1.2-geoclue-2.0
+#   (where the computer is, for the sun of the day).
 
 set -e
 here=$(cd "$(dirname "$0")" && pwd)

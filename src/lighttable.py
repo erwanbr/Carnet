@@ -11,8 +11,9 @@ pencil, colour labels are the stickers of slides, rejects are crossed
 out. Everything is done with the keyboard, on every selected print:
 
     1 to 5   stars           0   no star         X   reject (again: undo)
-    6 to 9   red, yellow, green, blue (as Lightroom)     V   purple
+    R Y G B P   red, yellow, green, blue, purple labels
     Space    loupe (Left, Right: previous, next)         F   full screen
+    S        open or close a burst (see `culling`)
     + and -  bigger, smaller prints                      Esc leave
 
 Ratings and labels are written at once into the files (XMP, see `xmp`),
@@ -21,6 +22,7 @@ where Lightroom, darktable and the other developers find them.
 
 from __future__ import annotations
 
+import json
 import threading
 from gettext import gettext as _
 from gettext import ngettext
@@ -28,7 +30,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
-from . import exif, images
+from . import culling, exif, images
 from .db import LABELS, PHOTO, REJECTED
 from .dates import day_label
 from .media import is_raw
@@ -93,6 +95,15 @@ class LightTable(Adw.Window):
         self._label = ''
         self._hide_rejected = False
         self._loupe_item = None
+        # Bursts: shown closed (one print) unless opened (S).
+        self._stack = page.db.get_setting('stack_bursts', '1') == '1'
+        self._opened: set[str] = set()
+        self._burst: dict[str, tuple[str, int, int, bool]] = {}
+        # Soft photos (see culling): measured in the background.
+        self._scores: dict[str, float] = {}
+        self._soft: set[str] = set()
+        self._soft_only = False
+        self._stop_measure = threading.Event()
 
         self._prints = table_items(items)
         self._sharp: dict[str, Gdk.Texture] = {}
@@ -154,9 +165,20 @@ class LightTable(Adw.Window):
         reject = Gtk.ToggleButton(icon_name='view-conceal-symbolic',
                                   tooltip_text=_('Hide rejected'))
         reject.connect('toggled', self._on_reject_filter)
+        stack = Gtk.ToggleButton(icon_name='view-paged-symbolic',
+                                 active=self._stack,
+                                 tooltip_text=_('Stack bursts (S opens '
+                                                'or closes one)'))
+        stack.connect('toggled', self._on_stack)
+        self.soft_button = Gtk.ToggleButton(
+            visible=False, tooltip_text=_('Only the soft photos (then '
+                                          'Ctrl+A and X to reject them)'))
+        self.soft_button.connect('toggled', self._on_soft_filter)
         header.pack_start(stars)
         header.pack_start(labels)
         header.pack_start(reject)
+        header.pack_start(stack)
+        header.pack_start(self.soft_button)
         fullscreen = Gtk.Button(icon_name='view-fullscreen-symbolic',
                                 tooltip_text=_('Full screen (F)'))
         fullscreen.connect('clicked', lambda _b: self._toggle_fullscreen())
@@ -172,6 +194,7 @@ class LightTable(Adw.Window):
                 label=_('1–5 stars · 0 none · X reject\n'
                         'R red · Y yellow · G green · B blue · P purple\n'
                         'Space loupe · ← → in the loupe · F full screen\n'
+                        'S open or close a burst\n'
                         '+ − print size, up to one filling the screen\n'
                         'Page Up, Page Down: the previous, next day\n'
                         'Esc leave'),
@@ -192,18 +215,140 @@ class LightTable(Adw.Window):
                                    if day in self._days else 0)
         self._show_day()
         self.connect('notify::default-width', lambda *_a: self._redraw())
+        self.connect('close-request', lambda _w: (
+            self._stop_measure.set(), False)[1])
+        self._measure()
         self.connect('notify::fullscreened', lambda *_a: self._redraw())
 
-    def _show_day(self) -> None:
+    def _show_day(self, keep: str = '') -> None:
+        """The prints of the day chosen, bursts closed unless opened;
+        `keep`: the uuid of the media to select again."""
         index = self.day_menu.get_selected()
         day = self._days[index - 1] if index > 0 else None
+        items = {i.media.uuid: i for i in self._prints
+                 if index == 0 or i.media.day == day}
         self.store.remove_all()
-        for item in self._prints:
-            if index == 0 or item.media.day == day:
-                self.store.append(item)
+        self._burst = {}
+        for run in culling.bursts(i.media for i in items.values()):
+            first = run[0].uuid
+            opened = not self._stack or first in self._opened
+            if len(run) > 1:
+                for number, media in enumerate(run, start=1):
+                    self._burst[media.uuid] = (first, number, len(run),
+                                               opened)
+            shown = run if opened or len(run) == 1 else \
+                [culling.top_of(run)]
+            for media in shown:
+                self.store.append(items[media.uuid])
         self._update_title()
+        selected = 0
+        if keep:
+            model = self.selection.get_model()
+            selected = next((i for i in range(model.get_n_items())
+                             if model.get_item(i).media.uuid == keep), 0)
         if self.selection.get_n_items():
-            self.selection.select_item(0, True)
+            self.selection.select_item(selected, True)
+            if keep:
+                self.grid.scroll_to(selected, Gtk.ListScrollFlags.FOCUS,
+                                    None)
+
+    def _on_soft_filter(self, button) -> None:
+        self._soft_only = button.get_active()
+        self._refilter()
+
+    # -- soft photos ----------------------------------------------------
+
+    def _measure(self) -> None:
+        """How sharp each print is: kept on this computer (by file size
+        and date), the others measured in the background."""
+        if not culling.available():
+            return
+        db = self.page.db
+        key = f'sharpness:{self.page.project.uuid}'
+        try:
+            kept = json.loads(db.get_setting(key) or '{}')
+        except ValueError:
+            kept = {}
+        todo = []
+        for item in self._prints:
+            path = item.path
+            if path is None or not item.available:
+                continue
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            signature = [stat.st_size, stat.st_mtime_ns]
+            known = kept.get(item.media.uuid)
+            if isinstance(known, list) and len(known) == 3 and \
+                    known[:2] == signature:
+                self._scores[item.media.uuid] = known[2]
+            else:
+                todo.append((item.media.uuid, path,
+                             is_raw(item.media.rel_path), signature))
+        self._show_soft()
+        if not todo:
+            return
+        app = self.get_application()
+        task = app.activity.add(_('Looking for soft photos'),
+                                self._stop_measure.set)
+        stop = self._stop_measure
+
+        def work() -> None:
+            found = {}
+            for done, (uuid, path, raw, signature) in enumerate(todo, 1):
+                if stop.is_set():
+                    break
+                score = culling.sharpness(path, raw)
+                if score is not None:
+                    found[uuid] = signature + [round(score, 3)]
+                GLib.idle_add(task.update, done / len(todo))
+            GLib.idle_add(finished, found)
+
+        def finished(found: dict) -> bool:
+            task.finish()
+            kept.update(found)
+            known = {i.media.uuid for i in self._prints}
+            db.set_setting(key, json.dumps(
+                {u: v for u, v in kept.items() if u in known}))
+            self._scores.update({u: v[2] for u, v in found.items()})
+            if not stop.is_set():
+                self._show_soft()
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_soft(self) -> None:
+        medias = [i.media for i in self._prints]
+        self._soft = culling.soft(self._scores, culling.bursts(medias))
+        count = len(self._soft)
+        self.soft_button.set_label(
+            ngettext('%d soft', '%d soft', count) % count)
+        self.soft_button.set_visible(bool(count))
+        if not count and self._soft_only:
+            self.soft_button.set_active(False)
+        self._refilter()
+        self._redraw()
+
+    def _on_stack(self, button) -> None:
+        self._stack = button.get_active()
+        self.page.db.set_setting('stack_bursts',
+                                 '1' if self._stack else '0')
+        targets = self._targets()
+        self._show_day(targets[0].media.uuid if targets else '')
+
+    def _toggle_bursts(self) -> None:
+        """Open the bursts of the selected prints, or close them."""
+        targets = self._targets()
+        runs = {self._burst[t.media.uuid][0] for t in targets
+                if t.media.uuid in self._burst}
+        if not runs or not self._stack:
+            return
+        if runs <= self._opened:
+            self._opened -= runs
+        else:
+            self._opened |= runs
+        self._show_day(targets[0].media.uuid)
 
     # -- filters --------------------------------------------------------
 
@@ -212,6 +357,8 @@ class LightTable(Adw.Window):
         if self._hide_rejected and media.rating == REJECTED:
             return False
         if self._min_rating and media.rating < self._min_rating:
+            return False
+        if self._soft_only and media.uuid not in self._soft:
             return False
         return not self._label or media.label == self._label
 
@@ -256,7 +403,14 @@ class LightTable(Adw.Window):
         paper = Gtk.Overlay(child=picture, css_classes=['print'],
                             overflow=Gtk.Overflow.HIDDEN)
         danger = anonymity_mark()
-        for widget in (sticker, cross, kind, danger):
+        burst = Gtk.Label(halign=Gtk.Align.START, valign=Gtk.Align.START,
+                          margin_top=6, margin_start=6,
+                          css_classes=['burst-badge'])
+        blur = Gtk.Label(label=_('Soft'), halign=Gtk.Align.END,
+                         valign=Gtk.Align.END, margin_bottom=6,
+                         margin_end=6, css_classes=['soft-badge'],
+                         tooltip_text=_('This photo looks blurred'))
+        for widget in (sticker, cross, kind, danger, burst, blur):
             paper.add_overlay(widget)
         number = Gtk.Label(xalign=0, hexpand=True,
                            ellipsize=Pango.EllipsizeMode.MIDDLE,
@@ -272,6 +426,8 @@ class LightTable(Adw.Window):
         cell.append(legend)
         cell.parts = (picture, sticker, cross, kind, paper, number, stars)
         cell.danger = danger
+        cell.burst = burst
+        cell.blur = blur
         cell.handlers = []
         cell.item = None
         list_item.set_child(cell)
@@ -317,6 +473,25 @@ class LightTable(Adw.Window):
         sticker.set_visible(bool(media.label))
         cross.set_visible(media.rating == REJECTED)
         cell.danger.set_visible(bool(self.page.protected_names(media)))
+        cell.blur.set_visible(media.uuid in self._soft)
+        burst = self._burst.get(media.uuid)
+        cell.burst.set_visible(burst is not None)
+        if burst is not None:
+            _run, frame, size, opened = burst
+            cell.burst.set_label(f'{frame}/{size}' if opened
+                                 else f'×{size}')
+            cell.burst.set_tooltip_text(
+                ngettext('A burst of %d photo', 'A burst of %d photos',
+                         size) % size + ' · ' + (_('S closes it') if opened
+                                                 else _('S opens it')))
+            if opened:
+                cell.burst.add_css_class('opened')
+            else:
+                cell.burst.remove_css_class('opened')
+        if burst is not None and not burst[3]:
+            paper.add_css_class('stacked')
+        else:
+            paper.remove_css_class('stacked')
         kind.set_visible(media.kind != PHOTO)
         if media.rating == REJECTED:
             paper.add_css_class('rejected')
@@ -454,6 +629,8 @@ class LightTable(Adw.Window):
                 self.unfullscreen()
             else:
                 self.close()
+        elif keyval in (Gdk.KEY_s, Gdk.KEY_S):
+            self._toggle_bursts()
         elif keyval in (Gdk.KEY_f, Gdk.KEY_F, Gdk.KEY_F11):
             self._toggle_fullscreen()
         elif keyval in (Gdk.KEY_plus, Gdk.KEY_KP_Add, Gdk.KEY_equal):

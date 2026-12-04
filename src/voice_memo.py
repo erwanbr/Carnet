@@ -1,0 +1,144 @@
+# voice_memo.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Voice memos: said into the computer, kept, and written down.
+
+The sound is recorded by GStreamer (the default microphone, Opus in an
+Ogg file), kept in the project's Files (folder "Voice memos"), then
+transcribed on this computer by whisper.cpp (see `transcription`); what
+was said goes into the day's note "Voice memos", after the time and
+length of the memo. This module does not import GTK.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime
+from gettext import gettext as _
+from pathlib import Path
+
+import gi
+
+gi.require_version('Gst', '1.0')
+from gi.repository import GLib, Gst  # noqa: E402
+
+SOURCE = 'autoaudiosrc'          # the default microphone
+PIPELINE = ('{source} ! audioconvert ! audioresample ! '
+            'audio/x-raw,rate=48000,channels=1 ! '
+            'level name=level interval=100000000 post-messages=true ! '
+            'audioconvert ! opusenc bitrate=48000 ! oggmux ! '
+            'filesink name=sink')
+
+
+class RecordingError(Exception):
+    pass
+
+
+def folder_name() -> str:
+    """The folder of Files where the memos are kept."""
+    return _('Voice memos')
+
+
+def note_title() -> str:
+    return _('Voice memos')
+
+
+def file_name(when: datetime) -> str:
+    # Translators: the file of a voice memo; keep the extension.
+    return when.strftime(_('Memo %Y-%m-%d %H.%M.%S.ogg'))
+
+
+def length_text(seconds: float) -> str:
+    seconds = round(seconds)
+    return f'{seconds // 60}:{seconds % 60:02d}'
+
+
+def entry(when: datetime, seconds: float, text: str,
+          problem: str = '') -> str:
+    """The memo in the note (Markdown): its time and length, then what
+    was said, or why it is not written down."""
+    head = _('**%(time)s** · voice memo, %(length)s') % {
+        'time': when.strftime('%H:%M'), 'length': length_text(seconds)}
+    if text.strip():
+        return f'{head}\n\n{text.strip()}'
+    if problem:
+        return f'{head}\n\n_{_("Not written down: %s") % problem}_'
+    return f'{head}\n\n_{_("Nothing was heard.")}_'
+
+
+def add_to_body(body: str, memo: str) -> str:
+    return f'{body.rstrip()}\n\n{memo}' if body.strip() else memo
+
+
+class Recorder:
+    """One recording into `target`; `level(fraction)` hears the
+    microphone (0 silence, 1 loud) ten times a second."""
+
+    def __init__(self, target: Path,
+                 level: Callable[[float], None] = lambda _l: None):
+        if not Gst.is_initialized():
+            Gst.init(None)
+        self.target = target
+        self._level = level
+        self._finished: Callable[[str], None] | None = None
+        try:
+            self.pipeline = Gst.parse_launch(PIPELINE.format(source=SOURCE))
+        except GLib.Error as error:
+            raise RecordingError(error.message) from error
+        self.pipeline.get_by_name('sink').set_property(
+            'location', str(target))
+        bus = self.pipeline.get_bus()
+        bus.add_signal_watch()
+        self._watch = bus.connect('message', self._on_message)
+        self.started: float | None = None
+
+    def start(self) -> None:
+        if self.pipeline.set_state(Gst.State.PLAYING) == \
+                Gst.StateChangeReturn.FAILURE:
+            raise RecordingError(_('The microphone cannot be used'))
+        self.started = GLib.get_monotonic_time() / 1e6
+
+    @property
+    def seconds(self) -> float:
+        if self.started is None:
+            return 0.0
+        return GLib.get_monotonic_time() / 1e6 - self.started
+
+    def stop(self, finished: Callable[[str], None]) -> None:
+        """Ends the file properly; `finished('')` once it is written
+        (or with the error)."""
+        self._finished = finished
+        self.pipeline.send_event(Gst.Event.new_eos())
+
+    def cancel(self) -> None:
+        self._close()
+        self.target.unlink(missing_ok=True)
+
+    def _close(self) -> None:
+        self.pipeline.set_state(Gst.State.NULL)
+        bus = self.pipeline.get_bus()
+        bus.disconnect(self._watch)
+        bus.remove_signal_watch()
+
+    def _on_message(self, _bus, message) -> None:
+        if message.type == Gst.MessageType.ELEMENT:
+            structure = message.get_structure()
+            if structure is not None and structure.get_name() == 'level':
+                peak = structure.get_value('peak')
+                if peak:
+                    decibels = max(peak)
+                    self._level(min(1.0, max(0.0, (decibels + 60) / 60)))
+        elif message.type == Gst.MessageType.EOS:
+            self._close()
+            if self._finished is not None:
+                self._finished('')
+        elif message.type == Gst.MessageType.ERROR:
+            error, _debug = message.parse_error()
+            self._close()
+            if self._finished is not None:
+                self._finished(error.message)
+            else:
+                self._level(-1.0)       # tells the dialog it stopped

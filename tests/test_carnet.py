@@ -6,6 +6,11 @@ from carnet import backup, cli, places, search, textutils
 from carnet import db as dbm
 from carnet.db import Database, Project
 
+# Every temporary file of the tests in one folder, removed at the end
+# (even after a failure): /tmp is often in memory.
+import atexit, shutil
+tempfile.tempdir = tempfile.mkdtemp(prefix='carnet-tests-')
+atexit.register(shutil.rmtree, tempfile.tempdir, True)
 tmp = Path(tempfile.mkdtemp())
 
 
@@ -1977,6 +1982,50 @@ _wn = _wdt(2026, 12, 3, 12, tzinfo=timezone.utc)
 _wat, _wdays = _wx.from_json(_wx.to_json(_wp, _wn))
 ok(_wat == _wn and _wdays == _wp and _wx.fresh(_wat, _wn + _wtd(hours=2)) and not _wx.fresh(_wat, _wn + _wtd(hours=4)), 'weather: kept three hours')
 ok(_wx.place_key(16.9733, 7.9911) == '17.0,8.0' and _wx.describe(61)[1] == 'weather-showers-symbolic' and _wx.describe(0)[0] == 'Clear', 'weather: the position rounded to about 10 km; the codes described')
+# voice memos: recorded, kept, written down
+from carnet import voice_memo as _vm
+from datetime import datetime as _vdt
+_vw = _vdt(2026, 12, 4, 14, 32, 5)
+ok(_vm.entry(_vw, 42, ' The convoy leaves at six. ') == '**14:32** · voice memo, 0:42\n\nThe convoy leaves at six.' and 'Not written down: no model' in _vm.entry(_vw, 3, '', 'no model') and _vm.file_name(_vw) == 'Memo 2026-12-04 14.32.05.ogg', 'memo: its time, length and what was said')
+ok(_vm.add_to_body('', 'a') == 'a' and _vm.add_to_body('first\n', 'b') == 'first\n\nb', 'memo: added after the others of the day')
+_vm.SOURCE = 'audiotestsrc is-live=true wave=sine volume=0.5'
+_vf = tmp / 'memo.ogg'
+_vr = _vm.Recorder(_vf, lambda level: _vlevels.append(level))
+_vlevels, _vdone = [], []
+from gi.repository import GLib as _VG
+_vloop = _VG.MainLoop()
+_vr.start()
+_VG.timeout_add(1200, lambda: (_vr.stop(lambda e: (_vdone.append(e), _vloop.quit())), False)[1])
+_VG.timeout_add(8000, _vloop.quit)
+_vloop.run()
+ok(_vdone == [''] and _vf.read_bytes()[:4] == b'OggS' and _vf.stat().st_size > 2000 and _vlevels and max(_vlevels) > 0.5, f'memo: recorded as Opus in Ogg, with the level heard ({_vf.stat().st_size} bytes, {len(_vlevels)} levels)')
+_vm.SOURCE = 'autoaudiosrc'
+# culling: bursts stacked
+from carnet import culling as _cu
+def _cm(name, when, rating=0, camera='Z6'):
+    return _Media(None, 1, 'photo', name, name, 1, name, captured_at=when, rating=rating, camera=camera, uuid=name)
+_cms = [_cm('a', '2026-12-03T07:52:00'), _cm('b', '2026-12-03T07:52:00', 3), _cm('c', '2026-12-03T07:52:01'), _cm('d', '2026-12-03T07:52:05'),
+        _cm('e', '2026-12-03T07:52:01', camera='A7'), _cm('f', ''), _cm('g', '2026-12-03T07:52:06', -1)]
+_runs = [[m.uuid for m in r] for r in _cu.bursts(_cms)]
+ok(_runs == [['a', 'b', 'c'], ['e'], ['d', 'g'], ['f']], f'culling: bursts of one camera, less than a second apart ({_runs})')
+ok(_cu.top_of(_cu.bursts(_cms)[0]).uuid == 'b' and _cu.top_of([_cms[0], _cms[2]]).uuid == 'a' and _cu.top_of([_cms[6], _cms[3]]).uuid == 'd', 'culling: a closed burst shows its best, else its first, never a reject first')
+# culling: soft photos found
+if _cu.available():
+    from PIL import Image as _PI, ImageDraw as _PD, ImageFilter as _PF
+    import random as _rnd
+    _rnd.seed(4)
+    _sharp = _PI.new('RGB', (1600, 1067), (120, 110, 100))
+    _dr = _PD.Draw(_sharp)
+    for _ in range(900):
+        _x, _y = _rnd.randrange(1600), _rnd.randrange(1067)
+        _dr.rectangle((_x, _y, _x + _rnd.randrange(4, 60), _y + _rnd.randrange(4, 60)), fill=tuple(_rnd.randrange(256) for _c in range(3)))
+    _sp, _bp, _fp = tmp / 'sharp.jpg', tmp / 'blurred.jpg', tmp / 'flat.jpg'
+    _sharp.save(_sp, quality=92)
+    _sharp.filter(_PF.GaussianBlur(3)).save(_bp, quality=92)
+    _PI.new('RGB', (800, 600), (90, 140, 200)).save(_fp)
+    _s1, _s2 = _cu.sharpness(_sp), _cu.sharpness(_bp)
+    ok(_s1 > 1.2 and _s2 < _cu.SOFT and _cu.sharpness(_fp) is None and _cu.sharpness(tmp / 'missing.jpg') is None, f'culling: sharp, blurred, flat (nothing to judge) ({_s1:.2f}, {_s2:.2f})')
+    ok(_cu.soft({'a': 1.4, 'b': 0.6, 'c': 1.0, 'd': 1.35}, [[_cms[0]], [_cm('c', ''), _cm('d', '')]]) == {'b', 'c'}, 'culling: soft alone, or much softer than its burst\'s best')
 # the report of a day
 from carnet import day_report as _drp
 from carnet.db import Transaction as _Tx, Note as _Nt

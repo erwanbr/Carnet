@@ -228,6 +228,18 @@ class MediaPage(Gtk.Stack):
         self._categories_shown: list[str] = []
         self.category_filter.connect('notify::selected',
                                      lambda *_a: self._refilter())
+        # Stars and colour labels, as on the light table.
+        self._ratings = (None, 1, 2, 3, 4, 5, 0, REJECTED)
+        self.rating_filter = Gtk.DropDown.new_from_strings(
+            [_('Any rating'), '★ 1+', '★ 2+', '★ 3+', '★ 4+', '★ 5',
+             _('Not rated'), _('Rejected')])
+        self.rating_filter.connect('notify::selected',
+                                   lambda *_a: self._refilter())
+        self.label_filter = Gtk.DropDown.new_from_strings(
+            [_('Any colour'), *[label_name(n) for n in LABELS],
+             _('No label')])
+        self.label_filter.connect('notify::selected',
+                                  lambda *_a: self._refilter())
         self.person_filter = Gtk.DropDown.new_from_strings([_('Everyone')])
         self.person_filter.connect('notify::selected',
                                    lambda *_a: self._on_person_filter())
@@ -255,7 +267,8 @@ class MediaPage(Gtk.Stack):
 
         filters = Gtk.Box(spacing=6, margin_top=12, margin_bottom=6,
                           margin_start=12, margin_end=12)
-        for widget in (self.search, self.kind_filter, self.category_filter,
+        for widget in (self.search, self.kind_filter, self.rating_filter,
+                       self.label_filter, self.category_filter,
                        self.camera_filter, self.person_filter, import_small,
                        more):
             filters.append(widget)
@@ -764,6 +777,8 @@ class MediaPage(Gtk.Stack):
         self.kind_filter.set_selected(
             (None, PHOTO, VIDEO, AUDIO).index(kind) if kind in (
                 PHOTO, VIDEO, AUDIO) else 0)
+        self.rating_filter.set_selected(0)
+        self.label_filter.set_selected(0)
         self.camera_filter.set_selected(0)
         self.person_filter.set_selected(
             1 + self._person_ids.index(person)
@@ -780,6 +795,8 @@ class MediaPage(Gtk.Stack):
         self._select_day_row()
         self.search.set_text('')
         self.kind_filter.set_selected(0)
+        self.rating_filter.set_selected(0)
+        self.label_filter.set_selected(0)
         self.camera_filter.set_selected(0)
         if person_id in self._person_ids:
             self.person_filter.set_selected(
@@ -801,6 +818,17 @@ class MediaPage(Gtk.Stack):
                 media.category != self._categories[category - 1]:
             return False
         if self._person is not None and self._person not in media.people:
+            return False
+        rating = self._ratings[self.rating_filter.get_selected()]
+        if rating == REJECTED or rating == 0:
+            if media.rating != rating:
+                return False
+        elif rating is not None and media.rating < rating:
+            return False
+        colour = self.label_filter.get_selected()
+        if 0 < colour <= len(LABELS) and media.label != LABELS[colour - 1]:
+            return False
+        if colour == len(LABELS) + 1 and media.label:
             return False
         needle = fold(self.search.get_text().strip())
         if needle:
@@ -966,6 +994,8 @@ class MediaPage(Gtk.Stack):
             self.days.select_row(self.days.get_row_at_index(0))
         self.search.set_text('')
         self.kind_filter.set_selected(0)
+        self.rating_filter.set_selected(0)
+        self.label_filter.set_selected(0)
         self.camera_filter.set_selected(0)
         self.person_filter.set_selected(0)
         self._refilter()

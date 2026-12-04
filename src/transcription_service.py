@@ -113,8 +113,8 @@ class TranscriptionService(GObject.Object):
             return _('whisper.cpp is not installed (package '
                      'whisper.cpp-tools).')
         if self.model() is None:
-            return _('Download a transcription model in Preferences › '
-                     'Transcription.')
+            return _('Download a transcription model in Preferences › AI '
+                     'models.')
         return ''
 
     # -- translation ------------------------------------------------------

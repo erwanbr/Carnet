@@ -15,6 +15,7 @@ from gi.repository import Adw, GLib, Gtk, Pango
 
 from .dates import day_number, default_day, format_date
 from .db import Note
+from . import voice_memo
 from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, load, to_markdown, to_plain
 from .textutils import fold
@@ -66,9 +67,13 @@ class NotesPage(Gtk.Stack):
         add = Gtk.Button(icon_name='document-new-symbolic',
                          tooltip_text=_('New note'))
         add.connect('clicked', lambda _btn: self.new_note())
+        memo = Gtk.Button(icon_name='audio-input-microphone-symbolic',
+                          tooltip_text=_('Voice memo'))
+        memo.connect('clicked', lambda _btn: self.record_memo())
         top = Gtk.Box(spacing=6, margin_top=12, margin_bottom=6,
                       margin_start=12, margin_end=12)
         top.append(self.search)
+        top.append(memo)
         top.append(add)
         self.list = Gtk.ListBox(css_classes=['navigation-sidebar'])
         self.list.set_header_func(self._header)
@@ -126,6 +131,11 @@ class NotesPage(Gtk.Stack):
     def db(self):
         return self.window.db
 
+    def record_memo(self) -> None:
+        """A voice memo, written down in the day's note."""
+        from .memo_dialog import MemoDialog
+        MemoDialog(self.window).present(self.window)
+
     @property
     def project(self):
         return self.window.project
@@ -159,13 +169,21 @@ class NotesPage(Gtk.Stack):
                           css_classes=['heading'])
         preview = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END,
                             css_classes=['dim-label', 'caption'])
+        # Voice memos (see voice_memo) apart from the notes written.
+        memo = Gtk.Image(icon_name='audio-input-microphone-symbolic',
+                         pixel_size=14, css_classes=['dim-label'],
+                         tooltip_text=_('Voice memos'))
+        top = Gtk.Box(spacing=6)
+        top.append(memo)
+        top.append(title)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
                       margin_top=6, margin_bottom=6)
-        box.append(title)
+        box.append(top)
         box.append(preview)
         row = Gtk.ListBoxRow(child=box)
         row.note = note
         row.labels = (title, preview)
+        row.memo = memo
         self._update_row(row)
         return row
 
@@ -174,6 +192,7 @@ class NotesPage(Gtk.Stack):
         note = row.note
         title, preview = row.labels
         title.set_label(note_title(note))
+        row.memo.set_visible(note.title == voice_memo.note_title())
         lines = [line for line in note_text(note).strip().split('\n')
                  if line.strip()]
         if not note.title.strip():
