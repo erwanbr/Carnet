@@ -263,7 +263,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         """A row downloading data into the folder of the AI models:
         `where(folder)` is its path once there (else None),
         `download(folder, progress, stop)`, `remove(folder)`."""
-        row = Adw.ActionRow(title=title)
+        # Its subtitle may be an error message: shown as it is.
+        row = Adw.ActionRow(title=title, use_markup=False, subtitle_lines=3)
         bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER, width_request=120,
                               visible=False)
         button = Gtk.Button(valign=Gtk.Align.CENTER)
@@ -307,6 +308,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
                     download(folder, moved, stop)
                 except failure as problem:
                     error = str(problem)
+                except Exception as problem:  # noqa: BLE001 - always say
+                    error = f'{type(problem).__name__}: {problem}'
                 GLib.idle_add(finished, error)
 
             def finished(error: str) -> bool:

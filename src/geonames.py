@@ -21,10 +21,14 @@ import math
 import os
 import re
 import sqlite3
+import ssl
 import threading
+import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from collections.abc import Callable
+from gettext import gettext as _
 from pathlib import Path
 
 from .places import country_names
@@ -106,8 +110,21 @@ def download(data_dir: Path,
                 target = path_of(data_dir)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 return make(lines, target)
-    except (OSError, zipfile.BadZipFile, StopIteration) as error:
-        raise GeoNamesError(str(error)) from error
+    except urllib.error.URLError as error:
+        raise GeoNamesError(network_error(error, URL)) from error
+    except (OSError, zipfile.BadZipFile, StopIteration,
+            sqlite3.Error, UnicodeDecodeError) as error:
+        raise GeoNamesError(f'{type(error).__name__}: {error}') from error
+
+
+def network_error(error: urllib.error.URLError, url: str) -> str:
+    """What to tell of a download that failed on the network."""
+    if isinstance(error.reason, ssl.SSLCertVerificationError):
+        return _('The connection to %s is not trusted: its certificate is '
+                 'not the site’s. A proxy, a network filter or a VPN may be '
+                 'in the way; try another network.') % \
+            urllib.parse.urlparse(url).hostname
+    return str(error.reason)
 
 
 def _km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:

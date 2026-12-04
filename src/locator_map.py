@@ -25,6 +25,7 @@ import math
 import os
 import sqlite3
 import threading
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -109,6 +110,10 @@ def download(models_folder: Path,
                     progress(done, SIZE)
             json.loads(partial.read_bytes())
             os.replace(partial, target)
+        except urllib.error.URLError as error:
+            partial.unlink(missing_ok=True)
+            raise MapDataError(geonames.network_error(
+                error, SOURCE + name)) from error
         except (OSError, ValueError) as error:
             partial.unlink(missing_ok=True)
             raise MapDataError(f'{name}: {error}') from error

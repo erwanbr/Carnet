@@ -64,3 +64,4 @@ src/copies_dialog.py
 src/shotlist_ui.py
 src/facts_window.py
 src/meaning_window.py
+src/geonames.py

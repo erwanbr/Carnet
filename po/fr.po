@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: carnet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-04 12:54+0100\n"
+"POT-Creation-Date: 2026-12-04 19:22+0100\n"
 "PO-Revision-Date: 2026-12-02 04:24+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -71,8 +71,8 @@ msgid "It goes on when its window is closed."
 msgstr ""
 
 #: src/activity.py:126 src/cloud_page.py:175 src/import_dialog.py:435
-#: src/preferences.py:281 src/preferences.py:457 src/preferences.py:764
-#: src/preferences.py:824 src/transcript_window.py:211
+#: src/preferences.py:282 src/preferences.py:460 src/preferences.py:767
+#: src/preferences.py:827 src/transcript_window.py:211
 msgid "Stop"
 msgstr ""
 
@@ -175,8 +175,8 @@ msgstr ""
 
 #: src/agency_prefs.py:208 src/cloud_prefs.py:453 src/cloud_prefs.py:597
 #: src/lock_window.py:123 src/media_page.py:1471 src/paper_edit_window.py:220
-#: src/preferences.py:284 src/preferences.py:346 src/preferences.py:460
-#: src/preferences.py:524 src/preferences.py:767 src/preferences.py:833
+#: src/preferences.py:285 src/preferences.py:349 src/preferences.py:463
+#: src/preferences.py:527 src/preferences.py:770 src/preferences.py:836
 #: src/project_dialog.py:59
 msgid "Remove"
 msgstr ""
@@ -185,7 +185,7 @@ msgstr ""
 msgid "Send to an agency"
 msgstr ""
 
-#: src/agency_send.py:46 src/preferences.py:519
+#: src/agency_send.py:46 src/preferences.py:522
 msgid "None yet"
 msgstr ""
 
@@ -276,7 +276,7 @@ msgstr ""
 
 #: src/border.py:86 src/border.py:336 src/budget_page.py:644
 #: src/import_dialog.py:85 src/lock_window.py:121 src/manager_window.py:536
-#: src/preferences.py:391 src/preferences.py:549 src/project_dialog.py:107
+#: src/preferences.py:394 src/preferences.py:552 src/project_dialog.py:107
 #: src/widgets.py:136 src/widgets.py:152 src/widgets.py:190
 msgid "Cancel"
 msgstr ""
@@ -1057,7 +1057,7 @@ msgid ""
 "%(conflicts)d, waiting files: %(waiting)d"
 msgstr ""
 
-#: src/cli.py:211 src/preferences.py:1287
+#: src/cli.py:211 src/preferences.py:1290
 msgid "Carnet no longer asks for a password"
 msgstr ""
 
@@ -1249,8 +1249,8 @@ msgstr ""
 msgid "Sending: %(done)s of %(total)s"
 msgstr ""
 
-#: src/cloud_page.py:249 src/cloud_prefs.py:494 src/preferences.py:912
-#: src/preferences.py:1206
+#: src/cloud_page.py:249 src/cloud_prefs.py:494 src/preferences.py:915
+#: src/preferences.py:1209
 msgid "Never"
 msgstr ""
 
@@ -2241,7 +2241,7 @@ msgstr ""
 msgid "Use the folder of every project"
 msgstr ""
 
-#: src/export_page.py:339 src/preferences.py:1124
+#: src/export_page.py:339 src/preferences.py:1127
 msgid "Choose the folder"
 msgstr ""
 
@@ -2257,7 +2257,7 @@ msgstr ""
 msgid "Folder of developed photos"
 msgstr ""
 
-#: src/export_page.py:394 src/preferences.py:1133
+#: src/export_page.py:394 src/preferences.py:1136
 msgid "None chosen"
 msgstr ""
 
@@ -2377,7 +2377,7 @@ msgstr ""
 msgid "Offer to an editor"
 msgstr ""
 
-#: src/export_page.py:709 src/export_page.py:847 src/preferences.py:488
+#: src/export_page.py:709 src/export_page.py:847 src/preferences.py:491
 msgid "Captions"
 msgstr ""
 
@@ -2386,7 +2386,7 @@ msgid "Contact sheet"
 msgstr ""
 
 #: src/export_page.py:710 src/export_page.py:896 src/map_page.py:151
-#: src/preferences.py:1236
+#: src/preferences.py:1239
 msgid "Map"
 msgstr ""
 
@@ -2601,7 +2601,7 @@ msgstr ""
 msgid "Save a copy…"
 msgstr ""
 
-#: src/files_page.py:280 src/preferences.py:392 src/project_dialog.py:110
+#: src/files_page.py:280 src/preferences.py:395 src/project_dialog.py:110
 msgid "Create"
 msgstr ""
 
@@ -3039,7 +3039,7 @@ msgstr ""
 msgid "Carnet is locked"
 msgstr ""
 
-#: src/lock_window.py:43 src/preferences.py:1196
+#: src/lock_window.py:43 src/preferences.py:1199
 msgid "Password"
 msgstr ""
 
@@ -3680,7 +3680,7 @@ msgstr ""
 msgid "Everyone"
 msgstr ""
 
-#: src/media_page.py:248 src/media_page.py:1201 src/preferences.py:345
+#: src/media_page.py:248 src/media_page.py:1201 src/preferences.py:348
 msgid "Import…"
 msgstr ""
 
@@ -3945,7 +3945,7 @@ msgstr ""
 msgid "Show on a map"
 msgstr ""
 
-#: src/media_page.py:1678 src/preferences.py:327
+#: src/media_page.py:1678 src/preferences.py:330
 msgid "Content credentials"
 msgstr ""
 
@@ -4623,22 +4623,22 @@ msgstr ""
 msgid "Map data (Natural Earth)"
 msgstr ""
 
-#: src/preferences.py:280 src/preferences.py:456
+#: src/preferences.py:281 src/preferences.py:459
 msgid "Downloading…"
 msgstr ""
 
-#: src/preferences.py:286 src/preferences.py:462 src/preferences.py:769
-#: src/preferences.py:827
+#: src/preferences.py:287 src/preferences.py:465 src/preferences.py:772
+#: src/preferences.py:830
 msgid "Not downloaded"
 msgstr ""
 
-#: src/preferences.py:287 src/preferences.py:463 src/preferences.py:770
-#: src/preferences.py:828
+#: src/preferences.py:288 src/preferences.py:466 src/preferences.py:773
+#: src/preferences.py:831
 #, python-format
 msgid "Download (%s)"
 msgstr ""
 
-#: src/preferences.py:328
+#: src/preferences.py:331
 msgid ""
 "Recent cameras and programs sign what they make (C2PA). Carnet shows who "
 "signed a photo and whether it changed since, with c2patool (Content "
@@ -4646,67 +4646,67 @@ msgid ""
 "models."
 msgstr ""
 
-#: src/preferences.py:342
+#: src/preferences.py:345
 msgid "Signing certificate"
 msgstr ""
 
-#: src/preferences.py:344
+#: src/preferences.py:347
 msgid "Create…"
 msgstr ""
 
-#: src/preferences.py:353
+#: src/preferences.py:356
 msgid "Sign the delivered photos"
 msgstr ""
 
-#: src/preferences.py:354
+#: src/preferences.py:357
 msgid ""
 "With your certificate, the RAW as their origin: its own credentials (the "
 "camera's) come along"
 msgstr ""
 
-#: src/preferences.py:368
+#: src/preferences.py:371
 msgid ""
 "None: create one (shown as not in a trust list) or import the one of an "
 "authority"
 msgstr ""
 
-#: src/preferences.py:372
+#: src/preferences.py:375
 #, python-format
 msgid "%(name)s, until %(date)s"
 msgstr ""
 
-#: src/preferences.py:381
+#: src/preferences.py:384
 msgid "Create a signing certificate"
 msgstr ""
 
-#: src/preferences.py:382
+#: src/preferences.py:385
 msgid ""
 "Carnet makes a root of your own and a certificate under it, valid three "
 "years, kept on this computer only. Verifiers show the chain intact, the "
 "signer as not in a trust list."
 msgstr ""
 
-#: src/preferences.py:386
+#: src/preferences.py:389
 msgid "Name on the certificate"
 msgstr ""
 
-#: src/preferences.py:409
+#: src/preferences.py:412
 msgid "Certificates and keys (PEM)"
 msgstr ""
 
-#: src/preferences.py:412
+#: src/preferences.py:415
 msgid "The certificate chain, then its private key"
 msgstr ""
 
-#: src/preferences.py:429
+#: src/preferences.py:432
 msgid "Choose both the certificate chain and its private key"
 msgstr ""
 
-#: src/preferences.py:466
+#: src/preferences.py:469
 msgid "Not published for this computer: install c2patool"
 msgstr ""
 
-#: src/preferences.py:489
+#: src/preferences.py:492
 #, python-brace-format
 msgid ""
 "Fields: {caption} {place} {city} {country} {date} {people} {author} {agency} "
@@ -4714,343 +4714,343 @@ msgid ""
 "between = signs: =pm=."
 msgstr ""
 
-#: src/preferences.py:493
+#: src/preferences.py:496
 msgid "Caption of the delivered photos"
 msgstr ""
 
-#: src/preferences.py:496
+#: src/preferences.py:499
 #, python-brace-format
 msgid "For example: {CITY}, {country} — {date}: {caption} ({credit})"
 msgstr ""
 
-#: src/preferences.py:501 src/shortcuts-dialog.ui:6
+#: src/preferences.py:504 src/shortcuts-dialog.ui:6
 msgid "Shortcuts"
 msgstr ""
 
-#: src/preferences.py:503 src/preferences.py:542
+#: src/preferences.py:506 src/preferences.py:545
 msgid "Add a shortcut"
 msgstr ""
 
-#: src/preferences.py:518
+#: src/preferences.py:521
 #, python-format
 msgid "%d shortcut"
 msgid_plural "%d shortcuts"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.py:544
+#: src/preferences.py:547
 msgid "Code (pm)"
 msgstr ""
 
-#: src/preferences.py:545
+#: src/preferences.py:548
 msgid "Becomes (Prime Minister)"
 msgstr ""
 
-#: src/preferences.py:550 src/widgets.py:193
+#: src/preferences.py:553 src/widgets.py:193
 msgid "Add"
 msgstr ""
 
-#: src/preferences.py:564
+#: src/preferences.py:567
 msgid "AI models"
 msgstr ""
 
-#: src/preferences.py:576
+#: src/preferences.py:579
 msgid "Models"
 msgstr ""
 
-#: src/preferences.py:578 src/preferences.py:589
+#: src/preferences.py:581 src/preferences.py:592
 msgid "Folder of the models"
 msgstr ""
 
-#: src/preferences.py:611
+#: src/preferences.py:614
 msgid "Transcription"
 msgstr ""
 
-#: src/preferences.py:615
+#: src/preferences.py:618
 msgid "Not installed: install the package whisper.cpp-tools"
 msgstr ""
 
-#: src/preferences.py:619
+#: src/preferences.py:622
 msgid "Model"
 msgstr ""
 
-#: src/preferences.py:620
+#: src/preferences.py:623
 msgid "Larger models are more accurate, and slower"
 msgstr ""
 
-#: src/preferences.py:629
+#: src/preferences.py:632
 msgid "Model file"
 msgstr ""
 
-#: src/preferences.py:640
+#: src/preferences.py:643
 msgid "Language of the interviews"
 msgstr ""
 
-#: src/preferences.py:654
+#: src/preferences.py:657
 msgid "Translation"
 msgstr ""
 
-#: src/preferences.py:658
+#: src/preferences.py:661
 msgid "Not installed: install the package llama.cpp-tools"
 msgstr ""
 
-#: src/preferences.py:663
+#: src/preferences.py:666
 msgid "Translate into"
 msgstr ""
 
-#: src/preferences.py:674 src/preferences.py:694 src/preferences.py:709
+#: src/preferences.py:677 src/preferences.py:697 src/preferences.py:712
 #, python-format
 msgid "Model: %s"
 msgstr ""
 
-#: src/preferences.py:690
+#: src/preferences.py:693
 msgid "Captions and search"
 msgstr ""
 
-#: src/preferences.py:703
+#: src/preferences.py:706
 msgid ""
 "For the suggested captions: without it, Gemma writes them from the facts only"
 msgstr ""
 
-#: src/preferences.py:718
+#: src/preferences.py:721
 msgid "For What was said: the interviews and notes searched by their meaning"
 msgstr ""
 
-#: src/preferences.py:762 src/preferences.py:822
+#: src/preferences.py:765 src/preferences.py:825
 msgid "Downloading… it goes on when this window is closed"
 msgstr ""
 
-#: src/preferences.py:796
+#: src/preferences.py:799
 msgid "Speakers"
 msgstr ""
 
-#: src/preferences.py:861
+#: src/preferences.py:864
 msgid "GNOME Calendar"
 msgstr ""
 
-#: src/preferences.py:864
+#: src/preferences.py:867
 msgid "Events"
 msgstr ""
 
-#: src/preferences.py:864
+#: src/preferences.py:867
 msgid "Tasks"
 msgstr ""
 
-#: src/preferences.py:868
+#: src/preferences.py:871
 msgid "Loading…"
 msgstr ""
 
-#: src/preferences.py:871
+#: src/preferences.py:874
 msgid "No reminder"
 msgstr ""
 
-#: src/preferences.py:871
+#: src/preferences.py:874
 msgid "When it starts"
 msgstr ""
 
-#: src/preferences.py:872
+#: src/preferences.py:875
 msgid "15 minutes before"
 msgstr ""
 
-#: src/preferences.py:873
+#: src/preferences.py:876
 msgid "30 minutes before"
 msgstr ""
 
-#: src/preferences.py:874
+#: src/preferences.py:877
 msgid "1 hour before"
 msgstr ""
 
-#: src/preferences.py:874
+#: src/preferences.py:877
 msgid "2 hours before"
 msgstr ""
 
-#: src/preferences.py:875
+#: src/preferences.py:878
 msgid "1 day before"
 msgstr ""
 
-#: src/preferences.py:878
+#: src/preferences.py:881
 msgid "Reminder"
 msgstr ""
 
-#: src/preferences.py:879
+#: src/preferences.py:882
 msgid "Before events; those of a whole day: at 18:00 the day before"
 msgstr ""
 
-#: src/preferences.py:895
+#: src/preferences.py:898
 msgid "Calendar name"
 msgstr ""
 
-#: src/preferences.py:906
+#: src/preferences.py:909
 msgid "Calendar colour"
 msgstr ""
 
-#: src/preferences.py:911 src/preferences.py:1048
+#: src/preferences.py:914 src/preferences.py:1051
 msgid "Last copy"
 msgstr ""
 
-#: src/preferences.py:916
+#: src/preferences.py:919
 msgid ""
 "To copy the agenda into GNOME’s calendars (those of the online accounts "
 "included), install Evolution Data Server’s introspection data: the packages "
 "gir1.2-ecal-2.0, gir1.2-edataserver-1.2 and gir1.2-ical-3.0."
 msgstr ""
 
-#: src/preferences.py:922
+#: src/preferences.py:925
 msgid "Unavailable"
 msgstr ""
 
-#: src/preferences.py:947
+#: src/preferences.py:950
 msgid "Do not copy"
 msgstr ""
 
-#: src/preferences.py:951
+#: src/preferences.py:954
 #, python-format
 msgid "%s — this computer"
 msgstr ""
 
-#: src/preferences.py:956
+#: src/preferences.py:959
 msgid "A calendar that is gone"
 msgstr ""
 
-#: src/preferences.py:967 src/preferences.py:1042
+#: src/preferences.py:970 src/preferences.py:1045
 msgid "Error"
 msgstr ""
 
-#: src/preferences.py:996
+#: src/preferences.py:999
 #, python-format
 msgid "Use the calendar “%(name)s” of %(account)s"
 msgstr ""
 
-#: src/preferences.py:998 src/copies_dialog.py:65 src/copies_dialog.py:111
+#: src/preferences.py:1001 src/copies_dialog.py:65 src/copies_dialog.py:111
 msgid "This computer"
 msgstr ""
 
-#: src/preferences.py:999
+#: src/preferences.py:1002
 msgid "Create a “Carnet” calendar on this computer"
 msgstr ""
 
-#: src/preferences.py:1050
+#: src/preferences.py:1053
 #, python-format
 msgid "%(new)d added, %(changed)d changed, %(gone)d removed"
 msgstr ""
 
-#: src/preferences.py:1056
+#: src/preferences.py:1059
 msgid "Open media with"
 msgstr ""
 
-#: src/preferences.py:1059
+#: src/preferences.py:1062
 #, python-format
 msgid "Default application (%s)"
 msgstr ""
 
-#: src/preferences.py:1061
+#: src/preferences.py:1064
 msgid "Default application"
 msgstr ""
 
-#: src/preferences.py:1062
+#: src/preferences.py:1065
 msgid "Ask every time"
 msgstr ""
 
-#: src/preferences.py:1089
+#: src/preferences.py:1092
 msgid "Media folders"
 msgstr ""
 
-#: src/preferences.py:1090
+#: src/preferences.py:1093
 msgid "Moved files are always followed, and missing ones shown."
 msgstr ""
 
-#: src/preferences.py:1093
+#: src/preferences.py:1096
 msgid "Import files added by hand"
 msgstr ""
 
-#: src/preferences.py:1094
+#: src/preferences.py:1097
 msgid ""
 "Photos, videos and sounds copied into a project's folders become its media"
 msgstr ""
 
-#: src/preferences.py:1097
+#: src/preferences.py:1100
 msgid "Leave other projects' files"
 msgstr ""
 
-#: src/preferences.py:1098
+#: src/preferences.py:1101
 msgid ""
 "In a folder shared by every project (a photo library), a media of another "
 "project is not taken"
 msgstr ""
 
-#: src/preferences.py:1115 src/preferences.py:1141
+#: src/preferences.py:1118 src/preferences.py:1144
 msgid "Folder of the exported JPEGs"
 msgstr ""
 
-#: src/preferences.py:1119
+#: src/preferences.py:1122
 msgid "No folder"
 msgstr ""
 
-#: src/preferences.py:1155
+#: src/preferences.py:1158
 #, python-format
 msgid "%s/<project title>"
 msgstr ""
 
-#: src/preferences.py:1164
+#: src/preferences.py:1167
 msgid "Media folders go in"
 msgstr ""
 
-#: src/preferences.py:1193
+#: src/preferences.py:1196
 msgid "Privacy"
 msgstr ""
 
-#: src/preferences.py:1197
+#: src/preferences.py:1200
 msgid "Asked at start-up and when Carnet locks (Ctrl+L)."
 msgstr ""
 
-#: src/preferences.py:1199
+#: src/preferences.py:1202
 msgid "Lock Carnet with a password"
 msgstr ""
 
-#: src/preferences.py:1203
+#: src/preferences.py:1206
 msgid "Change the password…"
 msgstr ""
 
-#: src/preferences.py:1207
+#: src/preferences.py:1210
 #, python-format
 msgid "After %d minute"
 msgid_plural "After %d minutes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/preferences.py:1209
+#: src/preferences.py:1212
 msgid "Lock when not used"
 msgstr ""
 
-#: src/preferences.py:1220
+#: src/preferences.py:1223
 msgid "Lock with the screen"
 msgstr ""
 
-#: src/preferences.py:1221
+#: src/preferences.py:1224
 msgid "When the computer’s screen locks"
 msgstr ""
 
-#: src/preferences.py:1230
+#: src/preferences.py:1233
 msgid "Load map tiles from the internet"
 msgstr ""
 
-#: src/preferences.py:1231
+#: src/preferences.py:1234
 msgid "OpenStreetMap sees which areas you look at"
 msgstr ""
 
-#: src/preferences.py:1240
+#: src/preferences.py:1243
 msgid "Weather forecast on the dashboard"
 msgstr ""
 
-#: src/preferences.py:1241
+#: src/preferences.py:1244
 msgid "Open-Meteo receives where you are, to about 10 km"
 msgstr ""
 
-#: src/preferences.py:1246
+#: src/preferences.py:1249
 msgid "Weather"
 msgstr ""
 
-#: src/preferences.py:1286
+#: src/preferences.py:1289
 msgid "Carnet now asks for its password"
 msgstr ""
 
@@ -5970,4 +5970,11 @@ msgstr ""
 
 #: src/meaning_window.py:195
 msgid "How near the question"
+msgstr ""
+
+#: src/geonames.py:123
+#, python-format
+msgid ""
+"The connection to %s is not trusted: its certificate is not the site’s. A "
+"proxy, a network filter or a VPN may be in the way; try another network."
 msgstr ""
