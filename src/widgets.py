@@ -414,6 +414,12 @@ class SplitColumns(Gtk.Widget):
         self.stacked = stacked
         self.queue_resize()
 
+    def do_get_request_mode(self):
+        # The height depends on the width: a column narrower than its
+        # natural width wraps its texts and grows; without this, GTK asks
+        # for a height without a width and cuts the taller column.
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
     def do_dispose(self):
         for child in (self.first, self.second):
             if child.get_parent() is self:
@@ -448,7 +454,9 @@ class SplitColumns(Gtk.Widget):
                     max(sizes[0][1] / self.share,
                         sizes[1][1] / (1 - self.share)) + self.spacing,
                     -1, -1)
-        widths = self._widths(for_size) if for_size >= 0 else (-1, -1)
+        if for_size < 0:            # the height at the natural width
+            for_size = self.do_measure(Gtk.Orientation.HORIZONTAL, -1)[1]
+        widths = self._widths(for_size)
         sizes = [c.measure(orientation, w)
                  for c, w in zip(children, widths)]
         return (max(s[0] for s in sizes), max(s[1] for s in sizes), -1, -1)
