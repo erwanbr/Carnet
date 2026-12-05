@@ -425,11 +425,12 @@ def _text_or_none(value: object) -> str | None:
     return value[:200] if isinstance(value, str) and value else None
 
 
-def _coordinate(value: object) -> float | None:
-    """A coordinate from a backup (None if it is not one)."""
+def _coordinate(value: object, limit: float) -> float | None:
+    """A latitude (`limit` 90) or longitude (180) from a backup; None if
+    it is not one."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value) if -180 <= value <= 180 else None
+    return float(value) if -limit <= value <= limit else None
 
 
 def _import_data(db: Database, archive: zipfile.ZipFile, data: dict,
@@ -478,8 +479,8 @@ def _import_data(db: Database, archive: zipfile.ZipFile, data: dict,
         if isinstance(entry, dict) and isinstance(entry.get('name'), str):
             db.complete_place(entry['name'], _text_or_none(entry.get('kind')),
                               _text_or_none(entry.get('parent')),
-                              _coordinate(entry.get('latitude')),
-                              _coordinate(entry.get('longitude')))
+                              _coordinate(entry.get('latitude'), 90),
+                              _coordinate(entry.get('longitude'), 180))
     for entry in data.get('projects', []):
         if not isinstance(entry, dict) or not _text(entry.get('title')):
             raise BackupError('a project in the backup has no title')

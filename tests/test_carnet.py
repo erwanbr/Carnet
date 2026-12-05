@@ -2585,6 +2585,7 @@ ok(_prow.get('Ouagadougou') == {'name': 'Ouagadougou', 'kind': 'city', 'parent':
 _pd2 = Database(tmp / 'places_d' / 'carnet.db'); _pd2.complete_place('Ouagadougou', 'capital', None, 12.37, None)
 backup.import_backup(_pd2, plz_)
 ok({r['name']: (r['kind'], r['latitude'], r['longitude']) for r in _pd2.list_places()}['Ouagadougou'] == ('capital', 12.37, -1.5), 'backups: a place known here keeps what it has, gets only what it lacks')
+ok(backup._coordinate(170, 90) is None and backup._coordinate(170, 180) == 170.0 and backup._coordinate(True, 90) is None, 'backups: a latitude past 90° is not one')
 code, out, err = run('import', str(plz_), '--db', str(tmp / 'places_c' / 'carnet.db'))
 ok(code == 0 and "../../x" in err, 'backups: the command line says what was left out')
 # folders and notes made by Carnet: found by their role, whatever the language
