@@ -42,7 +42,7 @@ from .media import (CATEGORIES, Cancelled, caption_codes,
 from .transcription import TranscriptionError
 from .opening import kind_of_media, open_media
 from .places import place_text, world_places
-from .textutils import fold, unique_names
+from .textutils import fold, merge_edit, unique_names
 from .thumbnails import (make_thumbnail, media_info, thumbnail_file,
                          video_frame)
 from .tokenentry import TokenEntryRow
@@ -2279,12 +2279,29 @@ class MediaPanel(Gtk.ScrolledWindow):
         if not changed:
             return GLib.SOURCE_REMOVE
         fresh = self.page.db.media_by_uuid(media.uuid)
-        if fresh is not None:
-            for name in now:
-                setattr(media, name, getattr(fresh, name))
+        if fresh is None:
+            # Removed meanwhile (here, or by another computer): saving
+            # would bring it back. The sheet empties.
+            self._form = now
+            self._items = []
+            clear_box(self.box)
+            return GLib.SOURCE_REMOVE
+        for name in now:
+            setattr(media, name, getattr(fresh, name))
         for name in changed:
-            if name == 'people':
-                media.people = self.page.person_ids(self._finished_people())
+            if name == 'tags':
+                # What was typed is applied to the tags it has now: one
+                # added meanwhile (light table, another computer) stays.
+                media.tags = merge_edit(fresh.tags, before.get('tags', []),
+                                        now['tags'])
+            elif name == 'people':
+                by_name = {fold(n): pid for pid, n
+                           in self.page.people_names().items()}
+                shown = [by_name[n] for n in before.get('people', [])
+                         if n in by_name]
+                wanted = self.page.person_ids(self._finished_people())
+                media.people = merge_edit(fresh.people, shown, wanted,
+                                          key=lambda pid: pid)
             else:
                 setattr(media, name, now[name])
         self._form = now

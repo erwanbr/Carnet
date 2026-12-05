@@ -184,6 +184,10 @@ ok(len({textutils.fold(n) for n in w}) == len(places.unique_names(w)) if hasattr
 print('   world places:', len(w))
 ok(textutils.fold('Île-de-France') == 'ile-de-france', 'fold strips accents')
 ok(textutils.unique_names([' Gaza', 'gaza', 'Île', 'ile', '']) == ['Gaza', 'Île'], 'unique_names ignores case and accents')
+ok(textutils.merge_edit(['nuit', 'or'], ['nuit', 'or'], ['or', 'mine']) == ['or', 'mine'], 'a list edited in a form: as typed when nothing changed meanwhile')
+ok(textutils.merge_edit(['nuit', 'or', 'Rafale'], ['nuit', 'or'], ['or', 'mine']) == ['or', 'Rafale', 'mine'], 'a list edited in a form: what was added meanwhile stays')
+ok(textutils.merge_edit(['or'], ['nuit', 'or'], ['nuit', 'or', 'mine']) == ['or', 'mine'], 'a list edited in a form: what was removed meanwhile stays removed')
+ok(textutils.merge_edit([1, 3], [1], [1, 2], key=lambda x: x) == [1, 3, 2], 'a list edited in a form: people by their ids')
 gaza = d.get_project(a.id)
 def S(q, project=gaza):
     return search.Searchable.from_project(project, today).matches(search.parse_query(q))
