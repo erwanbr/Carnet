@@ -417,7 +417,12 @@ class CloudService(GObject.Object):
                 self.app.flush_windows()
                 # What was being typed is saved now: the project's time
                 # with it, or the backup would go again next time.
-                project = self.db.get_project(project.id) or project
+                fresh = self.db.get_project(project.id)
+                if fresh is None:
+                    # Removed meanwhile (the synchronisation…): an empty
+                    # backup must never replace the one on the server.
+                    return False
+                project = fresh
                 export_backup(self.db, backup, [project.id])
             except OSError as error:
                 self._record(project, {}, {}, str(error))

@@ -1523,6 +1523,14 @@ _zsig = next(i.signature for i in _zitems if i.key == 'project')
 ok(_zsig == zdb.get_project(zp.id).updated_at, 'cloud: the backup sent bears the time of the project once what was typed is saved')
 if zsvc._delay:
     GLib.source_remove(zsvc._delay); zsvc._delay = 0
+# removed while the windows were saved: nothing sent, the server's
+# backup never replaced by an empty one
+zgone = zdb.save_project(Project(None, 'Gone'))
+_ZApp.flush_windows = staticmethod(lambda: zdb.delete_project(zgone.id))
+_zitems.clear(); zsvc._end()
+ok(zsvc._send(zdb.get_project(zgone.id), _PC('z', True)) is False and not zsvc.running and not _zitems, 'cloud: a project removed meanwhile is not sent')
+if zsvc._delay:
+    GLib.source_remove(zsvc._delay); zsvc._delay = 0
 # the PDF's title and text belong to the project: kept, synchronised, backed up
 pa_ = Database(tmp / 'pitch_a' / 'carnet.db'); pb_ = Database(tmp / 'pitch_b' / 'carnet.db')
 pp_ = pa_.save_project(Project(None, 'Sahel'))
