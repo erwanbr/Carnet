@@ -14,6 +14,7 @@ its media come back into a chosen folder, files already there are kept.
 
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import threading
 from gettext import gettext as _
@@ -43,6 +44,7 @@ class RestoreDialog(Adw.Dialog):
         self.destinations = self.app.cloud.destinations()
         self.manifests: list[Manifest] = []
         self.keys = None
+        self.looked_on = None   # the server they come from
         page = Adw.PreferencesPage()
         group = Adw.PreferencesGroup()
         self.server_row = Adw.ComboRow(
@@ -103,6 +105,13 @@ class RestoreDialog(Adw.Dialog):
             if 0 <= index < len(self.destinations) else None
 
     def _on_server(self) -> None:
+        # Another server: what was found on the one before is forgotten
+        # (its projects, its key), never brought back from this one.
+        self.manifests, self.keys, self.looked_on = [], None, None
+        self.choice.set_model(Gtk.StringList.new(['—']))
+        self.choice.set_sensitive(False)
+        self.button.set_sensitive(False)
+        self.status.set_text('')
         destination = self._destination()
         encrypted = destination is not None and destination.encrypt
         self.pass_row.set_visible(encrypted)
@@ -125,20 +134,24 @@ class RestoreDialog(Adw.Dialog):
                 error = str(failure)
             except Exception as failure:  # noqa: BLE001 - keep Carnet up
                 error = f'{type(failure).__name__}: {failure}'
-            GLib.idle_add(self._looked, keys, found, error, passphrase)
+            GLib.idle_add(self._looked, keys, found, error, passphrase,
+                          destination)
 
         threading.Thread(target=work, daemon=True).start()
 
     def _looked(self, keys, found: list[Manifest], error: str,
-                passphrase: str) -> bool:
+                passphrase: str, destination) -> bool:
+        current = self._destination()
+        if current is None or current.id != destination.id:
+            return GLib.SOURCE_REMOVE   # another server chosen since
         if error:
             self.status.set_text(error)
             return GLib.SOURCE_REMOVE
-        destination = self._destination()
-        if destination is not None and destination.encrypt:
+        if destination.encrypt:
             store_passphrase(destination, passphrase)
         self.keys = keys
         self.manifests = found
+        self.looked_on = destination
         labels = []
         for manifest in found:
             size = sum(int(e.get('size') or 0)
@@ -171,7 +184,9 @@ class RestoreDialog(Adw.Dialog):
         if not 0 <= index < len(self.manifests):
             return
         manifest = self.manifests[index]
-        destination = self._destination()
+        destination = self.looked_on
+        if destination is None:
+            return
         keys = self.keys
         media_root, roots, place = None, {}, None
         if self.media_row.get_active():
@@ -215,6 +230,8 @@ class RestoreDialog(Adw.Dialog):
                                              cancellable)
             except CloudError as failure:
                 error = str(failure)
+            except Exception as failure:  # noqa: BLE001 - keep Carnet up
+                error = f'{type(failure).__name__}: {failure}'
             GLib.idle_add(self._fetched, task, manifest, backup, media_root,
                           roots, failed, error, work_dir)
 
@@ -236,6 +253,8 @@ class RestoreDialog(Adw.Dialog):
                                        roots)
         except BackupError as failure:
             error = str(failure)
+        except (sqlite3.Error, OSError) as failure:
+            error = f'{type(failure).__name__}: {failure}'
         finally:
             backup.unlink(missing_ok=True)
             try:
