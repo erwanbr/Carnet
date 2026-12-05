@@ -63,29 +63,39 @@ def _titles(role: str) -> set[str]:
     return {english.casefold(), _(english).casefold()} if english else set()
 
 
-def folder_ids(db: Database, project_id: int, role: str) -> set[int]:
-    """The top folders of a project that have this role."""
+def _folders(db: Database, project_id: int, role: str) -> list[Folder]:
+    """The folders of this role, wherever they were moved in the tree
+    (top ones first), and the top ones made before roles that had its
+    name."""
     names = _titles(role)
-    return {f.id for f in db.folders(project_id) if f.parent_id is None
-            and (f.role == role
-                 or not f.role and f.name.casefold() in names)}
+    found = [f for f in db.folders(project_id) if f.role == role
+             or not f.role and f.parent_id is None
+             and f.name.casefold() in names]
+    found.sort(key=lambda f: (f.role != role, f.parent_id is not None))
+    return found
+
+
+def folder_ids(db: Database, project_id: int, role: str) -> set[int]:
+    """The folders of a project that have this role, with every folder
+    inside them."""
+    ids: set[int] = set()
+    for folder in _folders(db, project_id, role):
+        ids.update(db.folder_descendants(folder.id))
+    return ids
 
 
 def folder_for(db: Database, project: Project, role: str) -> int:
-    """The id of the top folder of this role, made if missing."""
-    names = _titles(role)
-    found = None
-    for folder in db.folders(project.id):
-        if folder.parent_id is not None:
-            continue
-        if folder.role == role:
-            return folder.id
-        if found is None and not folder.role and \
-                folder.name.casefold() in names:
-            found = folder
-    if found is not None:           # made before roles: it gets its own
-        found.role = role
-        return db.save_folder(found).id
+    """The id of the folder of this role (even moved into another), made
+    if missing."""
+    found = _folders(db, project.id, role)
+    if found and found[0].role == role:
+        return found[0].id
+    if found:                       # made before roles: it gets its own
+        folder = found[0]
+        folder.role = role
+        # Not a change of the project (nothing to back up or send for
+        # it), but the folder's, so the other computers learn its role.
+        return db.save_folder(folder, touch=False, stamp=True).id
     return db.save_folder(Folder(None, project.id, None, folder_name(role),
                                  role=role)).id
 

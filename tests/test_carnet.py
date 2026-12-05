@@ -2530,6 +2530,17 @@ rz_ = Path(tempfile.mkdtemp()) / 'r.zip'; backup.export_backup(rodb, rz_)
 rodb3 = Database(tmp / 'roles_c' / 'carnet.db'); backup.import_backup(rodb3, rz_)
 rop3_ = rodb3.find_project_by_uuid(rop_.uuid)
 ok({f.role for f in rodb3.folders(rop3_.id)} == {'gps', 'receipts'} and [n.role for n in rodb3.notes(rop3_.id)] == ['voice'], 'roles: kept in backups')
+# a folder of a role moved into another is still the one; finding an
+# old one changes nothing of the project
+rnp_ = rodb.save_project(Project(None, 'Rangé'))
+arch_ = rodb.save_folder(_Fo(None, rnp_.id, None, 'Archives'))
+moved_ = rodb.save_folder(_Fo(None, rnp_.id, arch_.id, 'Traces', role=_ro.GPS))
+day1_ = rodb.save_folder(_Fo(None, rnp_.id, moved_.id, 'Jour 1'))
+ok(_ro.folder_for(rodb, rnp_, _ro.GPS) == moved_.id and len(rodb.folders(rnp_.id)) == 3, 'roles: a folder moved into another is found, never made again')
+ok(_ro.folder_ids(rodb, rnp_.id, _ro.GPS) == {moved_.id, day1_.id}, 'roles: the folders inside it are its too')
+oldr_ = rodb.save_folder(_Fo(None, rnp_.id, None, 'Receipts'))
+_stamp_before = rodb.get_project(rnp_.id).updated_at; time.sleep(0.01)
+ok(_ro.folder_for(rodb, rnp_, _ro.RECEIPTS) == oldr_.id and rodb.get_project(rnp_.id).updated_at == _stamp_before and next(f for f in rodb.folders(rnp_.id) if f.id == oldr_.id).updated_at > oldr_.updated_at, 'roles: an old folder gets its role without changing the project (the folder is synchronised)')
 # hostile data: an identifier or a path from elsewhere never leaves its folder
 from carnet import guards as _gd
 from carnet.media import Placement as _Pl

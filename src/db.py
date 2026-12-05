@@ -1788,10 +1788,11 @@ class Database:
         if folder is not None and folder.is_dir():
             shutil.rmtree(folder, ignore_errors=True)
 
-    def save_folder(self, folder: Folder, touch: bool = True) -> Folder:
+    def save_folder(self, folder: Folder, touch: bool = True,
+                    stamp: bool | None = None) -> Folder:
         folder.name = folder.name.strip()
         with self.conn:
-            self._save_record('folders', folder, touch)
+            self._save_record('folders', folder, touch, stamp)
         return folder
 
     def folders(self, project_id: int) -> list[Folder]:
