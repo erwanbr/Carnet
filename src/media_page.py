@@ -302,8 +302,10 @@ class MediaPage(Gtk.Stack):
         self.store = Gio.ListStore(item_type=MediaItem)
         self.filter = Gtk.CustomFilter.new(self._matches)
         filtered = Gtk.FilterListModel(model=self.store, filter=self.filter)
-        filtered.connect('items-changed', lambda *_a: self._update_count())
         self.selection = Gtk.MultiSelection(model=filtered)
+        # Of the selection, not the filtered model: it has caught up then.
+        self.selection.connect('items-changed',
+                               lambda *_a: self._shown_changed())
         self.selection.connect('selection-changed',
                                lambda *_a: self._on_selection())
         factory = Gtk.SignalListItemFactory()
@@ -767,12 +769,20 @@ class MediaPage(Gtk.Stack):
             index += 1
 
     def _fill_filters(self) -> None:
+        # The camera chosen stays chosen (a new list starts at "All").
+        chosen = self.camera_filter.get_selected()
+        previous = self._cameras[chosen - 1] \
+            if 0 < chosen <= len(getattr(self, '_cameras', [])) else None
         cameras = unique_names(item.media.camera for item in self._items
                                if item.media.camera)
         self._cameras = sorted(cameras, key=fold)
         self.camera_filter.set_model(Gtk.StringList.new(
             [_('All cameras'), *self._cameras]))
-        self.camera_filter.set_visible(len(self._cameras) > 1)
+        self.camera_filter.set_selected(
+            1 + self._cameras.index(previous)
+            if previous in self._cameras else 0)
+        self.camera_filter.set_visible(len(self._cameras) > 1
+                                       or previous in self._cameras)
         # The categories given to media of the project, in their order.
         used = {item.media.category for item in self._items
                 if item.media.category}
@@ -836,6 +846,7 @@ class MediaPage(Gtk.Stack):
         self.rating_filter.set_selected(0)
         self.label_filter.set_selected(0)
         self.camera_filter.set_selected(0)
+        self.category_filter.set_selected(0)
         self.person_filter.set_selected(
             1 + self._person_ids.index(person)
             if person in self._person_ids else 0)
@@ -855,9 +866,11 @@ class MediaPage(Gtk.Stack):
         self.rating_filter.set_selected(0)
         self.label_filter.set_selected(0)
         self.camera_filter.set_selected(0)
+        self.category_filter.set_selected(0)
         if person_id in self._person_ids:
             self.person_filter.set_selected(
                 1 + self._person_ids.index(person_id))
+        self._refilter()        # even when that person was chosen
 
     def _matches(self, item: MediaItem) -> bool:
         media = item.media
@@ -912,6 +925,18 @@ class MediaPage(Gtk.Stack):
             title = f'{title} · {self._needle}'
         self.title.set_label(title)
         self._update_count()
+
+    def _shown_changed(self) -> None:
+        """Media shown or hidden (a filter, a day, a reload): those hidden
+        leave the selection without a word from GTK; the panel follows,
+        so that nothing done there touches a media no longer shown."""
+        self._update_count()
+        if getattr(self, 'panel', None) is None:
+            return
+        selected = self.selected_items()
+        if [id(i) for i in selected] != \
+                [id(i) for i in self.panel.shown_items()]:
+            self._on_selection()
 
     def _update_count(self) -> None:
         shown = self.selection.get_n_items()
@@ -1678,6 +1703,10 @@ class MediaPanel(Gtk.ScrolledWindow):
     def refresh(self) -> None:
         if self._items:
             self.show(self._items)
+
+    def shown_items(self) -> list[MediaItem]:
+        """The media the panel is about."""
+        return list(self._items)
 
     def refresh_media(self, uuid: str) -> None:
         """Show a media again if it is the one shown (its transcript)."""
