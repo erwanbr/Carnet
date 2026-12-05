@@ -25,15 +25,16 @@ from __future__ import annotations
 import dataclasses
 import json
 import sys
+import tempfile
 import threading
 from datetime import date
 from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
-from . import credentials, delivery, locator_map, provenance
+from . import credentials, delivery, faces, locator_map, provenance
 from .agency_send import SendDialog
 from .backup import export_backup
 from .dates import format_date, format_month, upper_first
@@ -92,13 +93,16 @@ class ExportCard(Gtk.Box):
         for heading_text, entries in (
                 (None, (
                     ('deliver', 'document-send-symbolic',
-                     _('Deliver the photos…'), self._deliver),
+                     _('Deliver the photos…'),
+                     lambda: self.with_blurred(self._deliver)),
                     ('agency', 'network-transmit-symbolic',
                      _('Send to an agency…'),
-                     lambda: SendDialog(self).present(self.window)),
+                     lambda: self.with_blurred(
+                         lambda: SendDialog(self).present(self.window))),
                     ('pitch', 'x-office-document-symbolic',
                      _('Offer to an editor…'),
-                     lambda: PitchDialog(self).present(self.window)))),
+                     lambda: self.with_blurred(
+                         lambda: PitchDialog(self).present(self.window))))),
                 (_('More'), (
                     ('meaning', 'system-search-symbolic',
                      _('What was said…'), self._meaning),
@@ -205,6 +209,19 @@ class ExportCard(Gtk.Box):
         self.anonymous_row.connect('notify::active',
                                    lambda *_a: self._on_choice())
         group.add(self.anonymous_row)
+        # Or their face blurred in the copy, when Carnet knows which it
+        # is (Media › Faces); in doubt the photo stays out.
+        self.blur_row = Adw.SwitchRow(
+            title=_('Blur their face instead'),
+            subtitle=_('Only when Carnet is sure which face is theirs; '
+                       'otherwise the photo stays out. Shown before '
+                       'anything is sent'))
+        self.blur_row.connect('notify::active',
+                              lambda *_a: self._on_choice())
+        self.anonymous_row.bind_property(
+            'active', self.blur_row, 'sensitive',
+            GObject.BindingFlags.SYNC_CREATE)
+        group.add(self.blur_row)
         # Writing a caption into a signed photo (C2PA) breaks its
         # signature: those are delivered as they are, captions in the CSV.
         self.c2pa_row = Adw.SwitchRow(
@@ -248,6 +265,8 @@ class ExportCard(Gtk.Box):
                             str(self.label_row.get_selected()))
         self.db.set_setting(self._key('deliver_anonymous'),
                             '0' if self.anonymous_row.get_active() else '1')
+        self.db.set_setting(self._key('deliver_blur'),
+                            '1' if self.blur_row.get_active() else '0')
         self.db.set_setting(self._key('deliver_originals'),
                             '1' if self.originals_row.get_active() else '0')
         self._camera = None
@@ -381,6 +400,8 @@ class ExportCard(Gtk.Box):
         self.label_row.set_selected(int(label) if label.isdigit() else 0)
         self.anonymous_row.set_active(
             self.db.get_setting(self._key('deliver_anonymous'), '0') != '1')
+        self.blur_row.set_active(
+            self.db.get_setting(self._key('deliver_blur'), '1') == '1')
         self.c2pa_row.set_active(self.keeps_credentials())
         self.originals_row.set_active(self.originals())
         self._camera = None
@@ -501,8 +522,113 @@ class ExportCard(Gtk.Box):
             self.card_rows[key].set_tooltip_text(None if ready else why)
 
     def deliverable(self) -> list[tuple[Media, Path]]:
-        return [(media, jpeg) for media, path in self.chosen()
-                for jpeg in self._developed_jpegs(media, path)]
+        """The photos to send and their JPEG, with the copies whose
+        protected faces are blurred (see `with_blurred`)."""
+        found = [(media, jpeg) for media, path in self.chosen()
+                 for jpeg in self._developed_jpegs(media, path)]
+        blurred = getattr(self, '_blurred', {})
+        if blurred:
+            media = {m.uuid: m for m in self.db.media(self.project.id)}
+            found += [(self.unnamed(media[uuid]), jpeg)
+                      for uuid, jpegs in blurred.items() if uuid in media
+                      for jpeg in jpegs]
+            found.sort(key=lambda pair: (pair[0].captured_at,
+                                         pair[0].rel_path))
+        return found
+
+    def unnamed(self, media: Media) -> Media:
+        """A photo whose protected faces are blurred: their names are
+        not written anywhere either (caption fields, table, PDF)."""
+        hidden = self.db.anonymous_people()
+        return dataclasses.replace(media, people=[
+            p for p in media.people if p not in hidden])
+
+    # -- blurring the protected faces ---------------------------------------
+
+    def with_blurred(self, then) -> None:
+        """Before an action: the photos left out for anonymity whose
+        protected faces Carnet surely knows are blurred in copies, shown,
+        and sent if one agrees. In doubt a photo stays out."""
+        self._blurred = {}
+        service = getattr(self.app, 'faces', None)
+        selection = self._selection()
+        if not selection.left_out or not self.blur_row.get_active() or \
+                self.originals() or service is None or \
+                not service.ready():
+            then()
+            return
+        kept = dataclasses.replace(selection, left_out=frozenset())
+        media = self.db.media(self.project.id)
+        root = self.db.kind_roots(self.project.uuid)
+        paths = self.db.media_paths(media)
+        everyone = self.db.list_people()
+        people = {row['id']: row['uuid'] for row in everyone}
+        names = tuple(row['name'] for row in everyone
+                      if row['id'] in selection.left_out)
+        known = service.known()
+        todo, unsure = [], 0
+        for item in media:
+            if not kept.wants(item) or selection.wants(item):
+                continue
+            protected = {people[p]: known.get(people[p], [])
+                         for p in item.people if p in selection.left_out
+                         and p in people}
+            jpegs = self._developed_jpegs(
+                item, self.db.locate(item, root, paths))
+            if not jpegs or not all(protected.values()):
+                unsure += 1         # nobody knows their face yet
+                continue
+            todo.append((item.uuid, jpegs, protected))
+        if not todo:
+            then()
+            return
+        folder = Path(tempfile.mkdtemp(prefix='carnet-blurred-',
+                                       dir=GLib.get_user_cache_dir()))
+        models = service.folder
+        stop = threading.Event()
+        task = self.app.activity.add(_('Blurring the protected faces'),
+                                     stop.set)
+
+        def work() -> None:
+            done: dict[str, list[Path]] = {}
+            doubts = 0
+            try:
+                finder = faces.Finder(models)
+            except Exception as error:  # noqa: BLE001 cv2.error, OSError
+                print(f'carnet: cannot blur: {error}', file=sys.stderr)
+                finder = None
+            for index, (uuid, jpegs, protected) in enumerate(todo):
+                if finder is None or stop.is_set():
+                    break
+                made = []
+                for jpeg in jpegs:
+                    target = folder / uuid / jpeg.name
+                    try:
+                        if faces.blurred_copy(finder, jpeg, target,
+                                              protected, names):
+                            made.append(target)
+                    except Exception as error:  # noqa: BLE001 a bad file
+                        print(f'carnet: cannot blur {jpeg}: {error}',
+                              file=sys.stderr)
+                if made and len(made) == len(jpegs):
+                    done[uuid] = made
+                else:
+                    doubts += 1
+                GLib.idle_add(task.update, (index + 1) / len(todo), '')
+            GLib.idle_add(finished, done, doubts, stop.is_set())
+
+        def finished(done: dict, doubts: int, stopped: bool) -> bool:
+            task.finish()
+            if stopped:
+                return GLib.SOURCE_REMOVE
+            if not done:
+                then()
+                return GLib.SOURCE_REMOVE
+            BlurredDialog(self, done, doubts + unsure, then).present(
+                self.window)
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()
 
     # -- delivery ---------------------------------------------------------
 
@@ -972,3 +1098,59 @@ class PitchDialog(Adw.Dialog):
         title = self.title_row.get_text()
         self.close()
         self.card.pitch(title)
+
+
+class BlurredDialog(Adw.Dialog):
+    """The photos whose protected faces are blurred, before they go."""
+
+    def __init__(self, card: ExportCard, done: dict[str, list[Path]],
+                 doubts: int, then):
+        super().__init__(title=_('Blurred faces'), content_width=720,
+                         content_height=620)
+        self.card, self.done, self.then = card, done, then
+        count = len(done)
+        header = Adw.HeaderBar(show_end_title_buttons=False,
+                               show_start_title_buttons=False)
+        leave = Gtk.Button(label=_('Leave them out'))
+        leave.connect('clicked', lambda _b: self._go(False))
+        header.pack_start(leave)
+        use = Gtk.Button(label=ngettext('Send %d blurred photo',
+                                        'Send %d blurred photos',
+                                        count) % count,
+                         css_classes=['suggested-action'])
+        use.connect('clicked', lambda _b: self._go(True))
+        header.pack_end(use)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                      margin_start=18, margin_end=18, margin_top=12,
+                      margin_bottom=18)
+        text = _('The face of the person who asked for anonymity is '
+                 'blurred in these copies; the originals are untouched, '
+                 'and their name is written nowhere. Check each one, and '
+                 'that no caption names them.')
+        if doubts:
+            text += ' ' + ngettext(
+                '%d photo stays out: Carnet is not sure which face is '
+                'theirs.', '%d photos stay out: Carnet is not sure which '
+                'face is theirs.', doubts) % doubts
+        box.append(Gtk.Label(label=text, wrap=True, xalign=0))
+        grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
+                           homogeneous=True, max_children_per_line=3,
+                           column_spacing=8, row_spacing=8)
+        for paths in done.values():
+            for path in paths:
+                picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN,
+                                      height_request=180,
+                                      can_shrink=True)
+                picture.set_filename(str(path))
+                grid.append(picture)
+        box.append(grid)
+        scroller = Gtk.ScrolledWindow(child=box, vexpand=True,
+                                      hscrollbar_policy=Gtk.PolicyType.NEVER)
+        view = Adw.ToolbarView(content=scroller)
+        view.add_top_bar(header)
+        self.set_child(view)
+
+    def _go(self, use: bool) -> None:
+        self.card._blurred = self.done if use else {}
+        self.close()
+        self.then()

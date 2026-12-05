@@ -618,3 +618,8 @@ button.interpreter-voice.destructive-action {
   background-color: var(--destructive-bg-color);
   color: var(--destructive-fg-color);
 }
+
+/* A face cut from a photo, in the media's panel. */
+picture.face-crop {
+  border-radius: 999px;
+}

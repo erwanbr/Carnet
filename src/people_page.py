@@ -14,10 +14,11 @@ to the people who appear in them.
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from gettext import gettext as _
 from gettext import ngettext
 
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, Gdk, GLib, Gtk
 
 from .interpreter_window import LANGUAGES
 from .textutils import fold
@@ -95,8 +96,10 @@ class PeoplePage(Gtk.Stack):
         row = plain_row(person['name'], ' · '.join(details),
                         activatable=True, subtitle_lines=2)
         row.person = person
-        row.add_prefix(Adw.Avatar(size=40, text=person['name'],
-                                  show_initials=True))
+        avatar = Adw.Avatar(size=40, text=person['name'],
+                            show_initials=True)
+        row.add_prefix(avatar)
+        show_avatar(self.window, avatar, person)
         if person['anonymous']:
             row.add_suffix(anonymity_sign())
         if count:
@@ -139,8 +142,8 @@ class PeoplePage(Gtk.Stack):
                 return
 
     def edit(self, person, stored=None) -> None:
-        PersonDialog(person, stored, self._save,
-                     self._remove).present(self.window)
+        PersonDialog(person, stored, self._save, self._remove,
+                     self.window).present(self.window)
 
     def _save(self, values: dict) -> None:
         db, project = self.db, self.project
@@ -168,8 +171,9 @@ class PersonDialog(RecordDialog):
     """Add a person to the project, or edit one."""
 
     def __init__(self, person, stored, on_save: Callable[[dict], None],
-                 on_remove: Callable[[object], None]):
+                 on_remove: Callable[[object], None], window=None):
         editing = person is not None
+        self.window = window
         super().__init__(_('Edit person') if editing else _('New person'),
                          editing, on_save,
                          (lambda: on_remove(person)) if editing else None,
@@ -196,11 +200,14 @@ class PersonDialog(RecordDialog):
             title=_('Asked for anonymity'),
             subtitle=_('A warning shows on the photos and videos where '
                        'this person appears; they are left out of '
-                       'deliveries'))
+                       'deliveries, or their face blurred'))
         self.anonymous.add_prefix(anonymity_sign())
         protection = Adw.PreferencesGroup()
         protection.add(self.anonymous)
         self.content.append(protection)
+        if editing and stored is not None and window is not None and \
+                getattr(window.get_application(), 'faces', None):
+            self.content.append(self._picture_group(stored))
         if stored is not None:
             self.anonymous.set_active(bool(stored['anonymous']))
             if stored['language'] in LANGUAGES:
@@ -218,6 +225,83 @@ class PersonDialog(RecordDialog):
 
     def validate(self) -> bool:
         return bool(self.name.get_text().strip())
+
+    # -- their picture ------------------------------------------------
+
+    def _picture_group(self, stored) -> Adw.PreferencesGroup:
+        """Their face on one of their photos, the best rated by default;
+        another one can be chosen."""
+        group = Adw.PreferencesGroup()
+        self.picture_row = Adw.ActionRow(title=_('Picture'))
+        self.picture = Adw.Avatar(size=48, text=stored['name'],
+                                  show_initials=True)
+        self.picture_row.add_prefix(self.picture)
+        service = self.window.get_application().faces
+        self._faces = service.faces_of_person(stored['uuid'])
+        choose = Gtk.Button(label=_('Choose…'), valign=Gtk.Align.CENTER,
+                            sensitive=bool(self._faces))
+        choose.connect('clicked', lambda _b: self._choose_picture())
+        self.picture_row.add_suffix(choose)
+        group.add(self.picture_row)
+        self._person_row = stored
+        self._show_picture()
+        return group
+
+    def _show_picture(self) -> None:
+        person = self._person_row
+        if not self._faces:
+            self.picture_row.set_subtitle(_(
+                'Their face, once they are named on a photo where they '
+                'are alone (or said in Media › Faces)'))
+        elif person['avatar'] and any(m.uuid == person['avatar']
+                                      for m, _f in self._faces):
+            self.picture_row.set_subtitle(_('Chosen among their photos'))
+        else:
+            self.picture_row.set_subtitle(_('From their best rated photo'))
+        self.picture.set_custom_image(None)
+        show_avatar(self.window, self.picture, person)
+
+    def _choose_picture(self) -> None:
+        dialog = Adw.Dialog(title=_('Picture'), content_width=520,
+                            content_height=480)
+        header = Adw.HeaderBar()
+        automatic = Gtk.Button(label=_('Best rated'),
+                               tooltip_text=_('The face on their best rated '
+                                              'photo, whichever it is'))
+        header.pack_start(automatic)
+        grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
+                           homogeneous=True, max_children_per_line=5,
+                           min_children_per_line=3, column_spacing=6,
+                           row_spacing=6, margin_start=12, margin_end=12,
+                           valign=Gtk.Align.START,
+                           margin_top=12, margin_bottom=12)
+        service = self.window.get_application().faces
+
+        def pick(media_uuid: str) -> None:
+            db = self.window.db
+            db.set_person_avatar(self._person_row['id'], media_uuid)
+            self._person_row = next(r for r in db.list_people()
+                                    if r['id'] == self._person_row['id'])
+            self._show_picture()
+            self.window.people.refresh()
+            dialog.close()
+
+        automatic.connect('clicked', lambda _b: pick(''))
+        for media, face in self._faces[:30]:
+            picture = Adw.Avatar(size=80, text=self._person_row['name'])
+            button = Gtk.Button(child=picture, css_classes=['flat'],
+                                halign=Gtk.Align.CENTER,
+                                tooltip_text='★' * media.rating
+                                or Path(media.rel_path).name)
+            button.connect('clicked', lambda _b, u=media.uuid: pick(u))
+            grid.append(button)
+            service.face_file(self.window, media, face,
+                              lambda path, a=picture: _face_image(a, path))
+        view = Adw.ToolbarView(content=Gtk.ScrolledWindow(
+            child=grid, hscrollbar_policy=Gtk.PolicyType.NEVER))
+        view.add_top_bar(header)
+        dialog.set_child(view)
+        dialog.present(self)
 
     def collect(self) -> dict:
         return {
@@ -238,3 +322,27 @@ class PersonDialog(RecordDialog):
                 self._stored['language'] not in LANGUAGES:
             return None
         return LANGUAGES[chosen - 1] if chosen > 0 else ''
+
+
+def _face_image(avatar: Adw.Avatar, path) -> None:
+    if path is not None:
+        try:
+            avatar.set_custom_image(Gdk.Texture.new_from_filename(
+                str(path)))
+        except GLib.Error:
+            pass
+
+
+def show_avatar(window, avatar: Adw.Avatar, person) -> None:
+    """A person's face as their picture (else their initials)."""
+    service = getattr(window.get_application(), 'faces', None) \
+        if window is not None else None
+    if service is None or not person['uuid']:
+        return
+    found = service.avatar_of(person)
+    if found is None:
+        return
+    media, face = found
+
+    service.face_file(window, media, face,
+                      lambda path: _face_image(avatar, path))

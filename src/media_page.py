@@ -46,10 +46,11 @@ from .thumbnails import (make_thumbnail, media_info, thumbnail_file,
                          video_frame)
 from .tokenentry import TokenEntryRow
 from .transcript_window import open_transcript
-from .widgets import anonymity_banner, anonymity_mark, clear_box, confirm
+from .widgets import (anonymity_banner, anonymity_mark, anonymity_sign,
+                      clear_box, confirm)
 from .lighttable import LightTable, label_name, table_items
 from .xmp import BOTH, fields_for, write as write_xmp
-from . import (caption_suggest, credentials, exif, geonames, images,
+from . import (caption_suggest, credentials, exif, faces, geonames, images,
                integrity, transcription, xmp_watch)
 
 KIND_ICONS = {PHOTO: 'camera-photo-symbolic', VIDEO: 'camera-video-symbolic',
@@ -311,6 +312,11 @@ class MediaPage(Gtk.Stack):
         grid_box.append(self.no_match)
 
         self.panel = MediaPanel(self)
+        faces_service = getattr(window.get_application(), 'faces', None)
+        if faces_service is not None:
+            handler = faces_service.connect('changed', self._faces_changed)
+            window.connect('destroy', lambda _w: faces_service.disconnect(
+                handler))
         transcriber = getattr(window.get_application(), 'transcriber', None)
         if transcriber is not None:   # "Transcribing…", then the text
             handlers = [transcriber.connect(
@@ -374,6 +380,29 @@ class MediaPage(Gtk.Stack):
         self._refilter()
         self._check_available()
         self._show_copies()
+        self._faces_soon()
+
+    # -- faces ------------------------------------------------------------
+
+    def _faces_soon(self) -> None:
+        """Look for faces a little later (after an import, once the
+        window is open): only the photos not looked at yet."""
+        if not getattr(self, '_faces_pending', 0):
+            self._faces_pending = GLib.timeout_add_seconds(
+                12, self._scan_faces)
+
+    def _scan_faces(self) -> bool:
+        self._faces_pending = 0
+        service = getattr(self.window.get_application(), 'faces', None)
+        if service is not None and self.window.get_visible():
+            service.scan(self.project, [
+                (item.media, item.path) for item in self._items
+                if item.available and item.path is not None])
+        return GLib.SOURCE_REMOVE
+
+    def _faces_changed(self, _service, project_uuid: str) -> None:
+        if project_uuid == self.project.uuid:
+            self.panel.refresh_faces()
 
     def _show_copies(self) -> None:
         """The dashboard follows the media: their copies, the shot list."""
@@ -1357,6 +1386,10 @@ class MediaPage(Gtk.Stack):
         """Save media; `write` also writes their files' metadata (as the
         light table does for every rating), else only if automatic."""
         self.db.save_media([item.media for item in items])
+        service = getattr(self.window.get_application(), 'faces', None)
+        if service is not None:         # a lone face is the one named
+            service.people_changed(self.project,
+                                   [item.media.uuid for item in items])
         for item in items:
             item.version += 1           # redraw the cells
         self._refilter()
@@ -1565,6 +1598,12 @@ class MediaPanel(Gtk.ScrolledWindow):
                 self._loading = True
                 self.show(self._items)
 
+    def refresh_faces(self) -> None:
+        """Faces found or named: the faces of the media shown again."""
+        if len(self._items) == 1 and getattr(self, '_faces_box', None) \
+                is not None and self._faces_box.get_root() is not None:
+            self._fill_faces(self._items[0])
+
     def refresh_if_showing(self, items: list[MediaItem]) -> None:
         """Items changed elsewhere (the light table): show them again."""
         if getattr(self, '_saving_here', False):
@@ -1650,6 +1689,9 @@ class MediaPanel(Gtk.ScrolledWindow):
         self.label_row.set_selected(LABELS.index(media.label) + 1
                                     if media.label in LABELS else 0)
         self._loading = False
+        self._faces_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.box.append(self._faces_box)
+        self._fill_faces(item)
 
         info = Adw.PreferencesGroup(title=_('Details'))
         for title, value in _details(media, item):
@@ -1897,6 +1939,137 @@ class MediaPanel(Gtk.ScrolledWindow):
         forget.connect('clicked',
                        lambda _b: self.page.forget(list(self._items)))
         self.box.append(forget)
+
+    # -- faces ------------------------------------------------------------
+
+    def _fill_faces(self, item: MediaItem) -> None:
+        """Who is in the photo: each face, the one named, the one Carnet
+        thinks of (to accept or not), or a choice among the people."""
+        clear_box(self._faces_box)
+        page = self.page
+        app = page.window.get_application()
+        service = getattr(app, 'faces', None)
+        media = item.media
+        if service is None or media.kind != PHOTO:
+            return
+        record = page.db.faces_of(media.uuid)
+        if record is None and not service.ready():
+            return
+        group = Adw.PreferencesGroup(title=_('Faces'))
+        self._faces_box.append(group)
+        if record is None:
+            group.set_description(_('Not looked at yet'))
+            return
+        found = faces.parse(record.faces)
+        if not found:
+            group.set_description(_('No face found'))
+            return
+        everyone = {row['uuid']: row for row in page.db.list_people()}
+        known = service.known()
+        guesses = faces.suggestions(found, known)
+        for index, face in enumerate(found[:12]):
+            group.add(self._face_row(item, record, index, face,
+                                     guesses.get(index), everyone))
+
+    def _face_row(self, item: MediaItem, record, index: int, face,
+                  guess, everyone: dict) -> Adw.ActionRow:
+        page = self.page
+        service = page.window.get_application().faces
+        project = page.project
+        media = item.media
+        row = Adw.ActionRow(use_markup=False)
+        picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER,
+                              width_request=40, height_request=40,
+                              valign=Gtk.Align.CENTER,
+                              css_classes=['face-crop'])
+        row.add_prefix(picture)
+        self._load_face(item, index, face, picture)
+
+        def flat(icon: str, tip: str, action) -> Gtk.Button:
+            button = Gtk.Button(icon_name=icon, tooltip_text=tip,
+                                valign=Gtk.Align.CENTER,
+                                css_classes=['flat'])
+            button.connect('clicked', lambda _b: action())
+            row.add_suffix(button)
+            return button
+
+        def protected(person: str) -> None:
+            person_row = everyone.get(person)
+            if person_row is not None and person_row['anonymous']:
+                row.add_prefix(anonymity_sign())
+
+        if face.person:
+            person = everyone.get(face.person)
+            row.set_title(person['name'] if person else _('Someone'))
+            row.set_subtitle(_('Recognised from the people named')
+                             if face.how == faces.LEARNT else '')
+            protected(face.person)
+            flat('edit-clear-symbolic', _('Not them'), lambda: (
+                service.reject(project, media.uuid, index, face.person)))
+        elif guess is not None and guess[0] in everyone:
+            person, score = guess
+            row.set_title(_('%s?') % everyone[person]['name'])
+            row.set_subtitle(_('%d%% alike') % round(score * 100))
+            protected(person)
+            flat('object-select-symbolic', _('Yes, it is them'),
+                 lambda: self._name_face(item, index, person))
+            flat('window-close-symbolic', _('Not them'), lambda: (
+                service.reject(project, media.uuid, index, person)))
+        elif face.recognisable:
+            row.set_title(_('Unknown'))
+            names = sorted(((r['name'], uuid) for uuid, r in
+                            everyone.items() if r['id'] in
+                            page.people_names()), key=lambda n: fold(n[0]))
+            if names:
+                menu = Gio.Menu()
+                group = Gio.SimpleActionGroup()
+                action = Gio.SimpleAction(
+                    name='name', parameter_type=GLib.VariantType('s'))
+                action.connect('activate', lambda _a, value: (
+                    self._name_face(item, index, value.get_string())))
+                group.add_action(action)
+                for name, uuid in names:
+                    menu.append(name, f'face.name::{uuid}')
+                button = Gtk.MenuButton(
+                    label=_('Who is it?'), menu_model=menu,
+                    valign=Gtk.Align.CENTER, css_classes=['flat'])
+                button.insert_action_group('face', group)
+                row.add_suffix(button)
+        else:
+            row.set_title(_('Too small to recognise'))
+            row.add_css_class('dim-label')
+        return row
+
+    def _name_face(self, item: MediaItem, index: int, person: str) -> None:
+        """A face is this person: they are named on the photo too."""
+        page = self.page
+        db, project = page.db, page.project
+        service = page.window.get_application().faces
+        person_row = next((r for r in db.list_people()
+                           if r['uuid'] == person), None)
+        if person_row is None:
+            return
+        service.name(project, item.media.uuid, index, person)
+        if person_row['id'] not in item.media.people:
+            if person_row['id'] not in page.people_names():
+                db.add_to_project(project.id, person_row['id'])
+                page.window.people_changed(from_media=True)
+            self.flush()
+            item.media.people = [*item.media.people, person_row['id']]
+            page.save([item])
+            self._loading = True
+            self.show(self._items)
+
+    def _load_face(self, item: MediaItem, index: int, face,
+                   picture: Gtk.Picture) -> None:
+        """The face cut from the photo, kept with the thumbnails."""
+        service = self.page.window.get_application().faces
+
+        def done(path) -> None:
+            if path is not None:
+                picture.set_filename(str(path))
+
+        service.face_file(self.page.window, item.media, face, done)
 
     # -- fields -----------------------------------------------------------
 

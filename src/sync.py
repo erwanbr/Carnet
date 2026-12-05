@@ -44,9 +44,9 @@ from uuid import uuid4
 from .backup import _clean_date, _names, _text, _time
 from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS, TASK,
                  AgendaItem, Database, Document, FactCheck, Folder, Media,
-                 Note,
+                 MediaFaces, Note,
                  PersonalDocument, Pin, Project, Sequence, Shot, StoredFile,
-                 Transcript, transcript_uuid,
+                 Transcript, transcript_uuid, faces_uuid,
                  Transaction, now_iso, observe_time, safe_filename)
 from .richtext import MARKDOWN, PLAIN
 
@@ -72,6 +72,7 @@ RECORDS = {
     'sequence': (Sequence, 'sequences'),
     'shot': (Shot, 'shots'),
     'fact_check': (FactCheck, 'fact_checks'),
+    'faces': (MediaFaces, 'media_faces'),
 }
 # Fields that belong to this machine only, never sent.
 LOCAL_FIELDS = {'id', 'project_id', 'stored_name', 'parent_id', 'folder_id'}
@@ -237,7 +238,7 @@ def build_state(db: Database) -> tuple[dict, list, list]:
                     'role': row['role'], 'contact': row['contact'],
                     'notes': row['notes'], 'updated_at': row['updated_at'],
                     'anonymous': bool(row['anonymous']),
-                    'language': row['language']}
+                    'language': row['language'], 'avatar': row['avatar']}
                    for row in db.list_people()],
         'projects': [],
         'records': {kind: [] for kind in RECORDS},
@@ -293,6 +294,7 @@ def build_state(db: Database) -> tuple[dict, list, list]:
             'sequence': db.sequences(project.id),
             'shot': db.shots(project.id),
             'fact_check': db.fact_checks(project.id),
+            'faces': db.all_faces(project.id),
         }
         for kind, records in lists.items():
             for record in records:
@@ -469,7 +471,7 @@ class _Merger:
         self._personal_documents()
         for kind in ('agenda', 'transaction', 'note', 'file', 'media',
                      'pin', 'transcript', 'document', 'sequence', 'shot',
-                     'fact_check'):
+                     'fact_check', 'faces'):
             for data in _dicts(records.get(kind)):
                 try:
                     self._record(kind, data)
@@ -515,8 +517,9 @@ class _Merger:
                                              'contact', 'notes',
                                              'updated_at')}
                 ours['anonymous'] = bool(mine['anonymous'])
-                if 'language' in data:
-                    ours['language'] = mine['language']
+                for key in ('language', 'avatar'):
+                    if key in data:
+                        ours[key] = mine[key]
             if ours is None or _newer(data, ours):
                 self.people[uuid] = self.db.upsert_person(
                     uuid, _text(data.get('name')), _text(data.get('role')),
@@ -524,6 +527,8 @@ class _Merger:
                     _text(data.get('updated_at')),
                     _flag(data, 'anonymous'),
                     _text(data['language']) if 'language' in data
+                    else None,
+                    _text(data['avatar'])[:64] if 'avatar' in data
                     else None)
                 self.report.changed.add(('', 'people'))
             else:
@@ -708,7 +713,8 @@ class _Merger:
                 'document': self.db.save_document,
                 'sequence': self.db.save_sequence,
                 'shot': self.db.save_shot,
-                'fact_check': self.db.save_fact_check}.get(kind)
+                'fact_check': self.db.save_fact_check,
+                'faces': self.db.save_faces}.get(kind)
         if kind == 'media':
             self.db.save_media(record, touch=False)
         else:
@@ -796,6 +802,15 @@ class _Merger:
             sequence.clips = _text(data.get('clips')) or '[]'
             sequence.set_parts(sequence.parts())    # only well formed
             return sequence
+        if kind == 'faces':
+            media_uuid = _text(data.get('media_uuid'))
+            if uuid != faces_uuid(media_uuid):
+                return None
+            from . import faces
+            return MediaFaces(record_id, pid, media_uuid,
+                              faces.dump(faces.parse(_text(
+                                  data.get('faces')))),
+                              _text(data.get('model'))[:80], uuid, updated)
         if kind == 'transcript':
             media_uuid = _text(data.get('media_uuid'))
             if uuid != transcript_uuid(media_uuid):
@@ -951,7 +966,8 @@ class _Merger:
                       'document': self.db.delete_document,
                       'sequence': self.db.delete_sequence,
                       'shot': self.db.delete_shot,
-                      'fact_check': self.db.delete_fact_check}.get(kind)
+                      'fact_check': self.db.delete_fact_check,
+                      'faces': self.db.delete_faces}.get(kind)
             if kind == 'media':
                 self.db.forget_media([local.id], when)
             else:

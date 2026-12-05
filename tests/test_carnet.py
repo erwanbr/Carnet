@@ -1640,9 +1640,13 @@ adb.set_person_language(lang_id, 'ar')
 ok([r['language'] for r in adb.list_people() if r['id'] == lang_id] == ['ar'] and adb.get_project(ap_.id).updated_at > before_, 'people language: learnt from the interpreter, the project changed')
 sync.synchronize(adb, an_shared); sync.synchronize(bdb, an_shared)
 ok([r['language'] for r in bdb.list_people() if r['name'] == 'Mohamed Ag Alhassane'] == ['ar'], 'people language: synchronised')
+adb.set_person_avatar(lang_id, 'media-uuid-7'); adb.save_person(lang_id, 'Mohamed Ag Alhassane', notes='guide, Agadez')
+ok([r['avatar'] for r in adb.project_people(ap_.id) if r['id'] == lang_id] == ['media-uuid-7'], 'people picture: the photo chosen kept when the person is edited')
+sync.synchronize(adb, an_shared); sync.synchronize(bdb, an_shared)
+ok([r['avatar'] for r in bdb.list_people() if r['name'] == 'Mohamed Ag Alhassane'] == ['media-uuid-7'], 'people picture: synchronised')
 lz_ = Path(tempfile.mkdtemp()) / 'l.zip'; backup.export_backup(adb, lz_)
 ldb = Database(tmp / 'lang_c' / 'carnet.db'); backup.import_backup(ldb, lz_)
-ok([r['language'] for r in ldb.list_people() if r['name'] == 'Mohamed Ag Alhassane'] == ['ar'], 'people language: in backups')
+ok([(r['language'], r['avatar']) for r in ldb.list_people() if r['name'] == 'Mohamed Ag Alhassane'] == [('ar', 'media-uuid-7')], 'people language and picture: in backups')
 pm_ = _Media(None, ap_.id, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='an1', rating=4); pm_.people = [anon_id]
 pf_ = _Media(None, ap_.id, 'photo', 'b.NEF', 'b.NEF', 1, 'b', uuid='an2', rating=4); pf_.people = [plain_id]
 sel_ = _dl.Selection(3, (), frozenset(adb.anonymous_people()))
@@ -2299,6 +2303,49 @@ try:
     ok(not os.path.exists(folder_), 'interpreter: the server stopped, its socket removed')
 finally:
     del os.environ['CARNET_LLAMA_SERVER']
+# faces: found, learnt, suggested, shared; blurred only when sure
+import numpy as _np
+from carnet import faces as _fc
+from carnet.db import MediaFaces as _MF, faces_uuid as _fuuid
+_rng = _np.random.default_rng(7)
+def _vec(base=None, noise=0.0):
+    v = _rng.normal(size=128) if base is None else base + _rng.normal(size=128) * noise
+    return v / _np.linalg.norm(v)
+amadou_, fatima_, other_ = _vec(), _vec(), _vec()
+f1_ = _fc.Face((0.1, 0.2, 0.05, 0.08), 120, _fc.encode_vector(amadou_))
+ok(_fc.similarity(f1_.vector(), amadou_) > 0.999 and len(f1_.vec) == 344, 'faces: a signature kept in 344 characters (half floats)')
+back_ = _fc.parse(_fc.dump([f1_, _fc.Face((0.5, 0.5, 0.01, 0.01), 12)]))
+ok(len(back_) == 2 and back_[0].recognisable and not back_[1].recognisable and back_[1].px == 12, 'faces: written and read again; too small to recognise')
+ok(_fc.parse('[{"box": [0, 0, 1]}, {"box": [0.1, 0.1, 0.2, 0.2], "vec": "nope", "person": "x", "how": "weird"}, 3]') == [_fc.Face((0.1, 0.1, 0.2, 0.2), 0, '', 'x', '')], 'faces: what is not well formed is left out')
+lone_ = [_fc.Face((0.1, 0.2, 0.05, 0.08), 120, _fc.encode_vector(amadou_))]
+ok(_fc.learn(lone_, ['amadou']) and lone_[0].person == 'amadou' and lone_[0].how == _fc.LEARNT, 'faces: one face, one person named: it is them')
+two_ = [_fc.Face((0, 0, .1, .1), 90, _fc.encode_vector(amadou_)), _fc.Face((.5, 0, .1, .1), 90, _fc.encode_vector(fatima_))]
+ok(not _fc.learn(two_, ['amadou']) and not _fc.learn(list(lone_[:0]) + [_fc.Face((0, 0, .1, .1), 90, _fc.encode_vector(fatima_), rejected=['fatima'])], ['fatima']), 'faces: two faces, or a person said not to be them: nothing learnt')
+ok(_fc.forget_untagged(lone_, []) and not lone_[0].person, 'faces: someone no longer named: their learnt face is forgotten')
+known_ = {'amadou': [amadou_], 'fatima': [fatima_]}
+shot_ = [_fc.Face((0, 0, .1, .1), 90, _fc.encode_vector(_vec(amadou_, 0.04))), _fc.Face((.4, 0, .1, .1), 90, _fc.encode_vector(_vec(other_, 0.0))), _fc.Face((.8, 0, .1, .1), 90, _fc.encode_vector(_vec(fatima_, 0.04)), rejected=['fatima'])]
+sug_ = _fc.suggestions(shot_, known_)
+ok(set(sug_) == {0} and sug_[0][0] == 'amadou', f'faces: Amadou suggested; a stranger and a "not them" are not ({sug_})')
+pair_ = [_fc.Face((0, 0, .1, .1), 90, _fc.encode_vector(_vec(amadou_, 0.04))), _fc.Face((.4, 0, .1, .1), 90, _fc.encode_vector(_vec(amadou_, 0.05)))]
+ok(len(_fc.suggestions(pair_, known_)) == 1, 'faces: one person suggested on one face of a photo only')
+ok(_fc.protected_boxes(shot_, {'amadou': [amadou_]}) == [shot_[0].box], 'faces: sure of the protected face: its box is blurred')
+ok(_fc.protected_boxes(pair_, {'amadou': [amadou_]}) is None, 'faces: two faces alike: in doubt nothing is blurred')
+ok(_fc.protected_boxes(shot_[1:2], {'amadou': [amadou_]}) is None and _fc.protected_boxes([], {'amadou': [amadou_]}) is None, 'faces: their face not found: nothing blurred (the photo stays out)')
+ok(_fc.without_names(['Niger', 'People|Amadou Issa', 'amadou issa', 'market'], ('Amadou Issa',)) == ['Niger', 'market'], 'faces: keywords naming a protected person left out of the copy')
+fdb = Database(tmp / 'faces_a' / 'carnet.db'); gdb = Database(tmp / 'faces_b' / 'carnet.db')
+fp_ = fdb.save_project(Project(None, 'Visages'))
+rec_ = fdb.save_faces(_MF(None, fp_.id, 'media-1', _fc.dump(shot_), _fc.MODEL_ID), touch=False, stamp=True)
+ok(rec_.uuid == _fuuid('media-1') and fdb.faces_of('media-1').faces == _fc.dump(shot_), 'faces: one record a photo, its uuid from the media')
+again_ = fdb.save_faces(_MF(None, fp_.id, 'media-1', '[]', _fc.MODEL_ID))
+ok(again_.id == rec_.id and len(fdb.all_faces(fp_.id)) == 1 and len(fdb.all_faces()) == 1, 'faces: looked at again, the same record')
+fdb.save_faces(_MF(None, fp_.id, 'media-1', _fc.dump(shot_), _fc.MODEL_ID))
+fsh_ = Path(tempfile.mkdtemp())
+sync.synchronize(fdb, fsh_); sync.synchronize(gdb, fsh_)
+got_ = gdb.faces_of('media-1')
+ok(got_ is not None and _fc.parse(got_.faces)[2].rejected == ['fatima'], 'faces: synchronised, "not them" included')
+fz_ = Path(tempfile.mkdtemp()) / 'f.zip'; backup.export_backup(fdb, fz_)
+hdb = Database(tmp / 'faces_c' / 'carnet.db'); backup.import_backup(hdb, fz_)
+ok(hdb.faces_of('media-1') is not None and len(_fc.parse(hdb.faces_of('media-1').faces)) == 3, 'faces: in backups')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
