@@ -2361,6 +2361,7 @@ pair_ = [_fc.Face((0, 0, .1, .1), 90, _fc.encode_vector(_vec(amadou_, 0.04))), _
 ok(len(_fc.suggestions(pair_, known_)) == 1, 'faces: one person suggested on one face of a photo only')
 fdb = Database(tmp / 'faces_a' / 'carnet.db'); gdb = Database(tmp / 'faces_b' / 'carnet.db')
 fp_ = fdb.save_project(Project(None, 'Visages'))
+fdb.save_media([_Media(None, fp_.id, 'photo', 'v.jpg', 'v.jpg', 1, 'v', uuid='media-1')])
 rec_ = fdb.save_faces(_MF(None, fp_.id, 'media-1', _fc.dump(shot_), _fc.MODEL_ID), touch=False, stamp=True)
 ok(rec_.uuid == _fuuid('media-1') and fdb.faces_of('media-1').faces == _fc.dump(shot_), 'faces: one record a photo, its uuid from the media')
 again_ = fdb.save_faces(_MF(None, fp_.id, 'media-1', '[]', _fc.MODEL_ID))
@@ -2373,6 +2374,13 @@ ok(got_ is not None and _fc.parse(got_.faces)[2].rejected == ['fatima'], 'faces:
 fz_ = Path(tempfile.mkdtemp()) / 'f.zip'; backup.export_backup(fdb, fz_)
 hdb = Database(tmp / 'faces_c' / 'carnet.db'); backup.import_backup(hdb, fz_)
 ok(hdb.faces_of('media-1') is not None and len(_fc.parse(hdb.faces_of('media-1').faces)) == 3, 'faces: in backups')
+# faces of a removed photo never come back, nor recognise anyone
+fgo_ = gdb.media_by_uuid('media-1')
+fdb.forget_media([fdb.media_by_uuid('media-1').id])
+sync.synchronize(fdb, fsh_)
+ok(fgo_ is not None and fdb.faces_of('media-1') is None, 'faces: removed with their photo, the other computer not yet told')
+sync.synchronize(gdb, fsh_); sync.synchronize(fdb, fsh_); sync.synchronize(gdb, fsh_)
+ok(fdb.faces_of('media-1') is None and gdb.faces_of('media-1') is None and gdb.media_by_uuid('media-1') is None and not any(f.media_uuid == 'media-1' for f in fdb.all_faces() + gdb.all_faces()), 'faces: a removed photo\'s faces gone on every computer, never back')
 # hostile data: an identifier or a path from elsewhere never leaves its folder
 from carnet import guards as _gd
 from carnet.media import Placement as _Pl

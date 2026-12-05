@@ -2006,8 +2006,10 @@ class Database:
                 self.conn.execute(
                     'DELETE FROM transcripts WHERE media_uuid = ?',
                     (row['uuid'],))
-                # Their faces go with them, quietly: each computer
-                # forgets them along with the media.
+                # Their faces go with them, everywhere: a face of a
+                # removed photo must never recognise anyone again.
+                self._bury('faces', faces_uuid(row['uuid']),
+                           row['project_uuid'], deleted_at)
                 self.conn.execute(
                     'DELETE FROM media_faces WHERE media_uuid = ?',
                     (row['uuid'],))

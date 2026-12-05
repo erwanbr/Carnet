@@ -812,8 +812,9 @@ class _Merger:
             return sequence
         if kind == 'faces':
             media_uuid = _text(data.get('media_uuid'))
-            if uuid != faces_uuid(media_uuid):
-                return None
+            if uuid != faces_uuid(media_uuid) or \
+                    self.db.media_by_uuid(media_uuid) is None:
+                return None     # the faces of a media removed here
             from . import faces
             return MediaFaces(record_id, pid, media_uuid,
                               faces.dump(faces.parse(_text(
@@ -821,7 +822,8 @@ class _Merger:
                               _text(data.get('model'))[:80], uuid, updated)
         if kind == 'transcript':
             media_uuid = _text(data.get('media_uuid'))
-            if uuid != transcript_uuid(media_uuid):
+            if uuid != transcript_uuid(media_uuid) or \
+                    self.db.media_by_uuid(media_uuid) is None:
                 return None
             said = Transcript(record_id, pid, media_uuid,
                               _text(data.get('language')),
