@@ -1425,6 +1425,13 @@ except cl.Cancelled:
 except cl.CloudError:
     _how = 'other'
 cl.MOUNT_TIMEOUT = _mt
+_cn = Gio.Cancellable(); _cn.cancel(); _fb = Path(tempfile.mkdtemp())
+try:
+    cl.fetch_project(other_, k2_, listed_[0], _fb / 'p.zip', _fb / 'm', cancellable=_cn); _how = 'returned'
+except cl.Cancelled:
+    _how = 'cancelled'
+ok(_how == 'cancelled' and not list(_fb.rglob('*.part')) and not (_fb / 'p.zip').exists(), f'cloud: bringing back a project stops at Stop, nothing half written ({_how})')
+ok(cl.MANIFEST_GRACE <= 5, 'cloud: after Stop, the manifest gets a few seconds only')
 ok(_how == 'cancelled' and time.monotonic() - _t0 < 3, f'cloud: a server that never answers is let go at Stop ({_how})')
 th_ = cl.Throttle(1_000_000); t0_ = time.monotonic(); th_.spent(300_000, threading.Event())
 ok(0.25 < time.monotonic() - t0_ < 0.6, 'cloud: speed limit')

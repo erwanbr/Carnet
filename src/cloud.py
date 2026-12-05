@@ -62,6 +62,7 @@ ROOT = 'Carnet'
 MAGIC = b'CARNETC1'
 CHUNK = 1024 * 1024
 MOUNT_TIMEOUT = 60              # seconds
+MANIFEST_GRACE = 5              # seconds, after Stop
 N, R, P = 2 ** 15, 8, 1
 MINIMUM_PASSPHRASE = 10
 CHECK = b'carnet-cloud-check'
@@ -443,10 +444,12 @@ def send_file(source: Path, target: Gio.File, keys: Keys | None,
 
 def fetch_file(source: Gio.File, target: Path, keys: Keys | None,
                cancel: threading.Event | None = None,
-               progress: Callable[[int], None] = lambda _n: None) -> None:
+               progress: Callable[[int], None] = lambda _n: None,
+               cancellable: Gio.Cancellable | None = None) -> None:
     """Bring a file back (opened if `keys`), never over an existing one.
+    `cancellable` (cancelled by Stop) interrupts even a blocked read.
     """
-    cancellable = Gio.Cancellable()
+    cancellable = cancellable or Gio.Cancellable()
     stream = _gio(source.read, cancellable)
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(f'.{target.name}.part')
@@ -695,8 +698,9 @@ def send_project(destination: Destination, keys: Keys | None,
         if item.kind == 'project' or written_since > 50 * CHUNK:
             write_manifest(folder, manifest, keys, cancellable)
             written_since = 0
-    # What was sent is written down even after Stop (briefly).
-    write_manifest(folder, manifest, keys, _deadline(30))
+    # What was sent is written down even after Stop (a few seconds at
+    # most: Stop must stop).
+    write_manifest(folder, manifest, keys, _deadline(MANIFEST_GRACE))
     return report
 
 
@@ -823,11 +827,13 @@ def fetch_project(destination: Destination, keys: Keys | None,
                   media_root: Path | Callable[[str], Path] | None,
                   cancel: threading.Event | None = None,
                   progress: Callable[[int], None] = lambda _n: None,
+                  cancellable: Gio.Cancellable | None = None
                   ) -> list[str]:
     """Bring back a project's backup (to `backup_target`) and its media
     (under `media_root`, if given, or where that function of their path
     puts each; existing files are kept). Returns what
     could not be brought back."""
+    mount(destination.root, cancellable)
     folder = destination.root.get_child(manifest.project)
     failed = []
     place = (lambda relative: inside(media_root, relative)) \
@@ -851,7 +857,7 @@ def fetch_project(destination: Destination, keys: Keys | None,
                 continue
         try:
             fetch_file(remote_file(folder, entry['remote']), target, keys,
-                       cancel, progress)
+                       cancel, progress, cancellable)
         except Cancelled:
             raise
         except (CloudError, OSError) as error:

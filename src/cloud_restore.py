@@ -20,7 +20,7 @@ from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import cloud
 from .backup import BackupError, import_backup
@@ -186,9 +186,15 @@ class RestoreDialog(Adw.Dialog):
                 for e in manifest.files.values()
                 if str(e.get('path') or '').startswith('media/')])
         stop = threading.Event()
+        cancellable = Gio.Cancellable()
+
+        def halt() -> None:
+            stop.set()
+            cancellable.cancel()    # even a read that hangs
+
         task = self.app.activity.add(
             _('Bringing back %s') % (manifest.title or manifest.project),
-            stop.set)
+            halt)
         total = sum(int(e.get('stored') or e.get('size') or 0)
                     for e in manifest.files.values())
         done = [0]
@@ -205,7 +211,8 @@ class RestoreDialog(Adw.Dialog):
             failed, error = [], ''
             try:
                 failed = cloud.fetch_project(destination, keys, manifest,
-                                             backup, place, stop, moved)
+                                             backup, place, stop, moved,
+                                             cancellable)
             except CloudError as failure:
                 error = str(failure)
             GLib.idle_add(self._fetched, task, manifest, backup, media_root,
