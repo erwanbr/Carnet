@@ -931,12 +931,18 @@ class MediaPage(Gtk.Stack):
         leave the selection without a word from GTK; the panel follows,
         so that nothing done there touches a media no longer shown."""
         self._update_count()
-        if getattr(self, 'panel', None) is None:
-            return
-        selected = self.selected_items()
-        if [id(i) for i in selected] != \
+        # Once things settle: never in the middle of the sheet saving
+        # (its save refilters) or of GTK updating the selection.
+        if not getattr(self, '_shown_pending', 0):
+            self._shown_pending = GLib.idle_add(self._follow_shown)
+
+    def _follow_shown(self) -> bool:
+        self._shown_pending = 0
+        if getattr(self, 'panel', None) is not None and \
+                [id(i) for i in self.selected_items()] != \
                 [id(i) for i in self.panel.shown_items()]:
             self._on_selection()
+        return GLib.SOURCE_REMOVE
 
     def _update_count(self) -> None:
         shown = self.selection.get_n_items()
