@@ -17,8 +17,8 @@ from gettext import gettext as _
 
 from gi.repository import Adw, GLib, Gtk
 
-from .budget import DEFAULT_CURRENCY, is_currency
-from .budget_page import currency_row
+from .budget import DEFAULT_CURRENCY
+from .budget_page import CurrencyRow
 from .covers import CoverArt, import_cover
 from .datepicker import DateRow
 from .db import Database, Project
@@ -26,7 +26,6 @@ from .media import apply_default_kind_roots, suggested_media_folder
 from .places import world_places
 from .textutils import unique_names
 from .tokenentry import TokenEntryRow
-from .widgets import mark_invalid
 
 
 def _split(text: str) -> list[str]:
@@ -82,11 +81,9 @@ class ProjectDialog(Adw.Dialog):
         # media moved since are found again by "Link media…".
         self._root = db.media_root(project.uuid) if editing else ''
         budget = Adw.PreferencesGroup(title=_('Budget'))
-        self.currency_row = currency_row(_('Currency'))
-        self.currency_row.set_text(
-            (project.currency if editing else '')
+        self.currency_row = CurrencyRow(
+            _('Currency'), (project.currency if editing else '')
             or db.get_setting('default_currency') or DEFAULT_CURRENCY)
-        self.currency_row.connect('changed', lambda _row: self._validate())
         budget.add(self.currency_row)
 
         if editing:
@@ -197,10 +194,6 @@ class ProjectDialog(Adw.Dialog):
             apply_default_kind_roots(self._db, project.uuid)
 
     def _validate(self) -> None:
-        currency_ok = is_currency(self.currency_row.get_text().strip()
-                                  .upper())
-        mark_invalid(self.currency_row, not currency_ok)
-        settings_ok = currency_ok
         title_ok = bool(self.title_row.get_text().strip())
         start, end = self.start_row.value, self.end_row.value
         if end and not start:
@@ -210,8 +203,7 @@ class ProjectDialog(Adw.Dialog):
         else:
             message = ''
         self.end_row.set_subtitle(message)
-        self.save_button.set_sensitive(title_ok and not message
-                                       and settings_ok)
+        self.save_button.set_sensitive(title_ok and not message)
 
     def _save(self) -> None:
         if not self.save_button.get_sensitive():
@@ -225,7 +217,7 @@ class ProjectDialog(Adw.Dialog):
             'tags': _split(self.tags_row.get_text()),
             'cover_path': self._cover_path,
         }
-        currency = self.currency_row.get_text().strip().upper()
+        currency = self.currency_row.code
         fields['currency'] = currency
         if self._project is not None and \
                 currency != self._project.currency:

@@ -16,8 +16,8 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
-from .budget import DEFAULT_CURRENCY, is_currency
-from .budget_page import currency_row
+from .budget import DEFAULT_CURRENCY
+from .budget_page import CurrencyRow
 from .cloud_prefs import CloudPrefs
 from . import gnome_calendar
 from .gnome_calendar import EVENTS, TASKS, CalendarError
@@ -143,11 +143,10 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(self._watch_group())
 
         budget = Adw.PreferencesGroup(title=_('Budget'))
-        self.default_currency = currency_row(_('Currency of new projects'))
-        self.default_currency.set_show_apply_button(True)
-        self.default_currency.set_text(
+        self.default_currency = CurrencyRow(
+            _('Currency of new projects'),
             self.db.get_setting('default_currency') or DEFAULT_CURRENCY)
-        self.default_currency.connect('apply', self._on_currency)
+        self.default_currency.connect('notify::selected', self._on_currency)
         budget.add(self.default_currency)
         page.add(budget)
 
@@ -1335,11 +1334,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         mark_invalid(row, False)
         self.db.set_setting(f'default_template_{kind}', text)
 
-    def _on_currency(self, row) -> None:
-        code = row.get_text().strip().upper()
-        mark_invalid(row, not is_currency(code))
-        if is_currency(code):
-            self.db.set_setting('default_currency', code)
+    def _on_currency(self, row, _param=None) -> None:
+        self.db.set_setting('default_currency', row.code)
 
     # -- privacy ----------------------------------------------------------
 

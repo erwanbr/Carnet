@@ -12,7 +12,7 @@ import locale
 import shutil
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date
 from gettext import gettext as _
 from gettext import ngettext
@@ -20,13 +20,13 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from .budget import (CATEGORIES, RATES_SOURCE, SYMBOLS, Totals,
+from .budget import (CATEGORIES, DEFAULT_CURRENCY, RATES_SOURCE, SYMBOLS,
+                     Totals,
                      category_label, convert, convert_amount,
                      currency_names, default_reference, export_csv,
                      export_report, fetch_rates, fixed_rate, format_amount,
                      format_number, is_currency, missing_rates, parse_amount,
                      rate_of, summarize)
-from .tokenentry import TokenEntryRow
 from .datepicker import DateRow
 from .dates import format_date
 from . import roles
@@ -321,7 +321,8 @@ class BudgetPage(Gtk.Stack):
             self.window.project.id, kind, date.today(),
             currencies[0] if currencies else self.reference,
             self._save, self._delete, line=line,
-            receipts=ReceiptStore(self.window)).present(self.window)
+            receipts=ReceiptStore(self.window),
+            currencies=[self.reference, *currencies]).present(self.window)
 
     # -- rates the budget lacks ---------------------------------------------
 
@@ -455,7 +456,8 @@ class TransactionDialog(RecordDialog):
                  currency: str, on_save: Callable[[Transaction], None],
                  on_delete: Callable[[Transaction], None],
                  line: Transaction | None = None,
-                 receipts: ReceiptStore | None = None):
+                 receipts: ReceiptStore | None = None,
+                 currencies: Iterable[str] = ()):
         editing = line is not None
         self._line = line
         self._project_id = project_id
@@ -471,7 +473,7 @@ class TransactionDialog(RecordDialog):
 
         self.amount_row = Adw.EntryRow(title=_('Amount'),
                                        input_purpose=Gtk.InputPurpose.NUMBER)
-        self.currency_row = currency_row(_('Currency'))
+        self.currency_row = CurrencyRow(_('Currency'), first=currencies)
         self.category_row = Adw.ComboRow(title=_('Category'), use_markup=False)
         self.label_row = Adw.EntryRow(title=_('Description'))
         self.day_row = DateRow(_('Day'))
@@ -512,13 +514,12 @@ class TransactionDialog(RecordDialog):
             self.label_row.set_text(line.label)
             self.notes_row.set_text(line.notes)
             day = date.fromisoformat(line.day) if line.day else None
-        self.currency_row.set_text(currency)
+        self.currency_row.set_code(currency)
         self.day_row.set_value(day)
 
         self.kind.connect('notify::active-name',
                           lambda *_args: self._fill_categories())
-        for row in (self.amount_row, self.currency_row):
-            row.connect('changed', self.refresh)
+        self.amount_row.connect('changed', self.refresh)
         for row in (self.amount_row, self.label_row):
             row.connect('entry-activated', lambda _row: self.save())
         self.set_focus(self.amount_row)
@@ -537,11 +538,9 @@ class TransactionDialog(RecordDialog):
 
     def validate(self) -> bool:
         amount = parse_amount(self.amount_row.get_text())
-        currency = self.currency_row.get_text().strip().upper()
         mark_invalid(self.amount_row, bool(
             self.amount_row.get_text().strip()) and not amount)
-        mark_invalid(self.currency_row, not is_currency(currency))
-        return bool(amount) and is_currency(currency)
+        return bool(amount)
 
     def collect(self) -> Transaction:
         kind = self.kind.get_active_name()
@@ -549,7 +548,7 @@ class TransactionDialog(RecordDialog):
                                          None, '', '', 0)
         line.kind = kind
         line.amount = parse_amount(self.amount_row.get_text())
-        line.currency = self.currency_row.get_text().strip().upper()
+        line.currency = self.currency_row.code
         line.category = self._keys()[self.category_row.get_selected()]
         line.label = self.label_row.get_text().strip()
         day = self.day_row.value
@@ -597,11 +596,45 @@ class TransactionDialog(RecordDialog):
                 self.get_root(), None, None)
 
 
-def currency_row(title: str) -> TokenEntryRow:
-    """An entry for a currency code, completing codes and names."""
-    return TokenEntryRow(title, [(code, f'{code} – {name}')
-                                 for code, name in currency_names()],
-                         multiple=False)
+class CurrencyRow(Adw.ComboRow):
+    """A currency, chosen in a list (code and name; type to search),
+    never typed: what is chosen is always a currency. `first` comes at
+    the top (those of the project), then every currency by code."""
+
+    def __init__(self, title: str, code: str = DEFAULT_CURRENCY,
+                 first: Iterable[str] = ()):
+        super().__init__(title=title, use_markup=False, enable_search=True,
+                         search_match_mode=Gtk.StringFilterMatchMode
+                         .SUBSTRING)
+        names = dict(currency_names())
+        top = [c for c in dict.fromkeys(first) if is_currency(c)]
+        self._codes = top + [c for c in names if c not in top]
+        self._names = names
+        self._fill()
+        self.set_expression(Gtk.PropertyExpression.new(
+            Gtk.StringObject, None, 'string'))
+        self.set_code(code)
+
+    def _fill(self) -> None:
+        self.set_model(Gtk.StringList.new(
+            [f'{code} – {self._names.get(code, code)}'
+             if self._names.get(code, code) != code else code
+             for code in self._codes]))
+
+    @property
+    def code(self) -> str:
+        index = self.get_selected()
+        return self._codes[index] if 0 <= index < len(self._codes) \
+            else DEFAULT_CURRENCY
+
+    def set_code(self, code: str) -> None:
+        code = (code or '').strip().upper()
+        if not is_currency(code):
+            code = DEFAULT_CURRENCY
+        if code not in self._codes:     # not in iso-codes: kept anyway
+            self._codes.append(code)
+            self._fill()
+        self.set_selected(self._codes.index(code))
 
 
 def rate_text(rate: float, reference: str) -> str:
@@ -655,9 +688,10 @@ class RatesDialog(Adw.Dialog):
             description=_('The budget is added up in this currency. Lines in '
                           'other currencies are converted at the rates '
                           'below.'))
-        self.reference = currency_row(_('Reference currency'))
-        self.reference.set_text(reference)
-        self.reference.connect('changed', lambda _r: self._on_reference())
+        self.reference = CurrencyRow(_('Reference currency'), reference,
+                                     first=[reference, *self._codes])
+        self.reference.connect('notify::selected',
+                               lambda *_a: self._on_reference())
         group.add(self.reference)
         page.add(group)
         self.rates_group = Adw.PreferencesGroup(title=_('Exchange rates'))
@@ -682,7 +716,7 @@ class RatesDialog(Adw.Dialog):
         self._fill_rows()
 
     def _ref(self) -> str:
-        return self.reference.get_text().strip().upper()
+        return self.reference.code
 
     def _on_reference(self) -> None:
         if is_currency(self._ref()):
