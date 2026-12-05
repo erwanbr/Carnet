@@ -29,7 +29,7 @@ from .cloud import CloudError, Manifest
 from .cloud_service import lookup_passphrase, store_passphrase
 from .db import safe_filename
 from .media import (Placement, default_kind_roots, restore_roots,
-                    set_restored_roots)
+                    restored_folder, set_restored_roots)
 
 
 class RestoreDialog(Adw.Dialog):
@@ -78,7 +78,14 @@ class RestoreDialog(Adw.Dialog):
                             valign=Gtk.Align.CENTER, css_classes=['flat'])
         choose.connect('clicked', lambda _b: self._choose())
         self.folder_row.add_suffix(choose)
-        self.media_row.bind_property('active', self.folder_row, 'sensitive')
+        if all(default_kind_roots(self.app.db).values()):
+            # Every kind goes into its folder of the Preferences.
+            self.folder_row.set_sensitive(False)
+            self.folder_row.set_subtitle(_('Not needed: every kind has '
+                                           'its folder'))
+        else:
+            self.media_row.bind_property('active', self.folder_row,
+                                         'sensitive')
         self.projects.add(self.folder_row)
         page.add(self.projects)
         self.status = Gtk.Label(wrap=True, xalign=0, css_classes=['caption'],
@@ -249,8 +256,10 @@ class RestoreDialog(Adw.Dialog):
                 db.set_hidden(manifest.project, False)
                 import_backup(db, backup)
                 if media_root is not None:
-                    set_restored_roots(db, manifest.project, media_root,
-                                       roots)
+                    found = db.find_project_by_uuid(manifest.project)
+                    set_restored_roots(db, manifest.project, restored_folder(
+                        db, found.title if found else '', media_root,
+                        roots), roots)
         except BackupError as failure:
             error = str(failure)
         except (sqlite3.Error, OSError) as failure:

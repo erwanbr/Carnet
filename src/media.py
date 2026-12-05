@@ -683,6 +683,20 @@ def set_restored_roots(db, project_uuid: str, folder: Path,
                          '' if root == folder else str(root))
 
 
+def restored_folder(db, title: str, folder: Path,
+                    roots: dict[str, Path]) -> Path:
+    """The folder noted as a restored project's: `folder` if a kind of
+    media comes back into it; else (every kind into its folder of the
+    Preferences) the one a project of that title gets when made here,
+    as `<Base directory>/<title>`: never a folder that stays empty."""
+    if any(Path(root) == Path(folder) for root in roots.values()):
+        return Path(folder)
+    base = base_directory(db)
+    if base and title.strip():
+        return Path(base) / project_slug(title)
+    return Path(folder)
+
+
 class Placement:
     """Where each restored file goes (`relative` to a project's media
     folder): into the folder of its kind. An XMP goes with its media."""

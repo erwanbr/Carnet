@@ -2753,6 +2753,12 @@ if all((_samples / n).is_file() for n in _expect):
         ok(exif.orientation(_copy) == 6 and _mu['width'] < _mu['height'], f'{_copy.suffix}: a photo held upright is shown upright ({_mu["width"]}x{_mu["height"]})')
 else:
     print(f'SKIP real CR3 and RAF files (none in {_samples})')
+# a restored project's folder: never one that stays empty
+from carnet.media import restored_folder as _rf
+_rfdb = Database(tmp / 'restored_folder' / 'carnet.db'); _rfdb.set_setting('default_media_base', '/data/Carnet')
+_chosen = Path('/home/x/Restored/Sahel')
+ok(_rf(_rfdb, 'Sahel', _chosen, {'photo': Path('/lib/Photos'), 'video': _chosen, 'audio': Path('/lib/Sons')}) == _chosen, 'restore: the folder chosen is the project\'s when a kind comes back into it')
+ok(_rf(_rfdb, 'Le Sahel', _chosen, {'photo': Path('/lib/Photos'), 'video': Path('/lib/Videos'), 'audio': Path('/lib/Sons')}) == Path('/data/Carnet') / med.project_slug('Le Sahel'), 'restore: every kind in its folder, the project\'s folder is the one made here for it')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

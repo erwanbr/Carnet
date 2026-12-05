@@ -28,7 +28,7 @@ from .backup import BackupError, export_backup, import_backup
 from .db import Database
 from .guards import restorable_folder, valid_id
 from .media import (Placement, default_kind_roots, restore_roots,
-                    set_restored_roots)
+                    restored_folder, set_restored_roots)
 from .sync_service import forget_cache, sync_destination
 from .thumbnails import thumbnail_file
 from .vault import (MINIMUM_PASSPHRASE, SUFFIX, VaultContent, VaultError,
@@ -426,7 +426,10 @@ class OpenVaultDialog(Adw.Dialog):
             db.set_hidden(uuid, False)
             import_backup(db, backup, overwrite=away)
             if away:
-                set_restored_roots(db, uuid, media_root, roots)
+                found = db.find_project_by_uuid(uuid)
+                set_restored_roots(db, uuid, restored_folder(
+                    db, found.title if found else '', media_root, roots),
+                    roots)
         except Exception as error:  # noqa: BLE001 - never stuck
             self._failed(working, str(error) or type(error).__name__)
             return GLib.SOURCE_REMOVE
