@@ -8,6 +8,7 @@ reach `shutil.rmtree` or an `open(…, 'wb')`.
 """
 
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Every identifier Carnet writes is 32 hexadecimal digits; the demo
@@ -17,6 +18,11 @@ _ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
 # The keys whose text names a record (a project, a media, a folder…).
 ID_KEYS = ('uuid', 'project', 'project_uuid', 'media_uuid', 'parent',
            'folder', 'receipt', 'avatar')
+# The times that decide which version wins, or that a record is gone.
+STAMP_KEYS = ('updated_at', 'deleted_at', 'meta_updated_at')
+# A time as Carnet writes them: UTC, to the millisecond.
+_STAMP = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z')
+CLOCK_TOLERANCE = timedelta(days=1)
 
 
 class UnsafePath(ValueError):
@@ -28,40 +34,51 @@ def valid_id(text: object) -> bool:
     return isinstance(text, str) and _ID.fullmatch(text) is not None
 
 
-def clean_records(value: object, dropped: list[str] | None = None
-                  ) -> object:
+def valid_stamp(stamp: object) -> bool:
+    """Whether `stamp` is a time as Carnet writes them, and not more
+    than a day ahead (a clock gone mad would win every merge)."""
+    if not isinstance(stamp, str) or _STAMP.fullmatch(stamp) is None:
+        return False
+    ahead = datetime.now(timezone.utc) + CLOCK_TOLERANCE
+    return stamp <= ahead.isoformat(timespec='milliseconds').replace(
+        '+00:00', 'Z')
+
+
+def clean_records(value: object, dropped: list[str] | None = None,
+                  stamps: bool = False) -> object:
     """A copy of JSON data from elsewhere, without the records (dicts)
-    whose identifiers are not identifiers; their description is added
-    to `dropped`. Nested lists and dicts are cleaned the same way."""
+    whose identifiers are not identifiers, or (`stamps`) whose times
+    are not times; their description is added to `dropped`. Nested
+    lists and dicts are cleaned the same way."""
     if isinstance(value, list):
         kept = []
         for item in value:
-            if isinstance(item, dict) and not _ids_valid(item):
-                if dropped is not None:
-                    dropped.append(_describe(item))
-                continue
-            kept.append(clean_records(item, dropped))
+            if isinstance(item, dict):
+                fault = _fault(item, stamps)
+                if fault:
+                    if dropped is not None:
+                        dropped.append(fault)
+                    continue
+            kept.append(clean_records(item, dropped, stamps))
         return kept
     if isinstance(value, dict):
-        return {key: clean_records(item, dropped)
+        return {key: clean_records(item, dropped, stamps)
                 for key, item in value.items()}
     return value
 
 
-def _ids_valid(record: dict) -> bool:
-    for key in ID_KEYS:
-        text = record.get(key)
-        if isinstance(text, str) and text and not valid_id(text):
-            return False
-    return True
-
-
-def _describe(record: dict) -> str:
+def _fault(record: dict, stamps: bool) -> str:
+    """What is wrong with a record ('' if nothing)."""
     for key in ID_KEYS:
         text = record.get(key)
         if isinstance(text, str) and text and not valid_id(text):
             return f'{key} {text[:80]!r}'
-    return 'record'
+    if stamps:
+        for key in STAMP_KEYS:
+            if key in record and record[key] not in ('', None) and \
+                    not valid_stamp(record[key]):
+                return f'{key} {str(record[key])[:80]!r}'
+    return ''
 
 
 def inside(root: Path | str, relative: str) -> Path:

@@ -2429,6 +2429,22 @@ bkd.save_agenda_item = _saved_ag
 backup.import_backup(bkd, bkz_)
 dp2_ = bkd.find_project_by_uuid(bkp_.uuid)
 ok([a.title for a in bkd.agenda(dp2_.id)] == ['Interview'] and dp2_.updated_at > '2000', 'backups: a restoring stopped half way is done again in full')
+# forged or mad times from another computer: never applied
+tza = Database(tmp / 'stamp_a' / 'carnet.db'); tzb = Database(tmp / 'stamp_b' / 'carnet.db')
+tzp_ = tza.save_project(Project(None, 'Horloge'))
+tzx_ = tza.save_transaction(Transaction(None, tzp_.id, dbm.EXPENSE, '2026-12-01', 'food', 'Riz', 1200, 'XOF'))
+tzsh_ = Path(tempfile.mkdtemp()); sync.synchronize(tza, tzsh_); sync.synchronize(tzb, tzsh_)
+tzdev_ = next(d for d in (tzsh_ / sync.DEVICES).iterdir() if (d / sync.STATE).is_file() and json.loads((d / sync.STATE).read_text())['device']['id'] == sync.device_id(tza))
+tzst_ = json.loads((tzdev_ / sync.STATE).read_text())
+tzst_['written_at'] = '2026-12-05T11:00:00.000Z'
+tzst_['records']['transaction'][0].update(updated_at='zzz', amount=99)
+tzst_['deletions'].append({'uuid': tzp_.uuid, 'kind': 'project', 'project': tzp_.uuid, 'deleted_at': 'zzz'})
+(tzdev_ / sync.STATE).write_text(json.dumps(tzst_))
+tzr_ = sync.synchronize(tzb, tzsh_)
+tzbp_ = tzb.find_project_by_uuid(tzp_.uuid)
+ok(tzbp_ is not None and [t.amount for t in tzb.transactions(tzbp_.id)] == [1200] and sum("'zzz'" in e for e in tzr_.errors) == 2, f'sync: a forged time neither deletes a project nor wins a merge, and is said ({tzr_.errors})')
+far_ = '2099-01-01T00:00:00.000Z'
+ok(not sync._newer({'updated_at': far_}, {'updated_at': '2026-12-05T10:00:00.000Z'}) and not dbm.valid_stamp(far_), 'sync: a time years ahead never wins')
 # folders and notes made by Carnet: found by their role, whatever the language
 from carnet import roles as _ro
 from carnet.db import Folder as _Fo, Note as _No

@@ -26,7 +26,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from .guards import UnsafePath, valid_id
+from .guards import UnsafePath, valid_id, valid_stamp  # noqa: F401
 from .textutils import unique_names
 
 DEFAULT_NAMING_TEMPLATE = (
@@ -540,13 +540,6 @@ def _iso(moment: datetime) -> str:
 
 _STAMP_RE = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z')
 CLOCK_TOLERANCE = timedelta(days=1)
-
-
-def valid_stamp(stamp: object) -> bool:
-    """Whether `stamp` is a time as Carnet writes them, and not more
-    than a day ahead."""
-    return isinstance(stamp, str) and _STAMP_RE.fullmatch(stamp) is not None \
-        and stamp <= _iso(datetime.now(timezone.utc) + CLOCK_TOLERANCE)
 
 
 def observe_time(stamp: str) -> None:

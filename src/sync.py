@@ -48,7 +48,7 @@ from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS, TASK,
                  PersonalDocument, Pin, Project, Sequence, Shot, StoredFile,
                  Transcript, transcript_uuid, faces_uuid,
                  Transaction, now_iso, observe_time, safe_filename)
-from .guards import clean_records, valid_id
+from .guards import clean_records, valid_id, valid_stamp
 from .richtext import MARKDOWN, PLAIN
 
 FORMAT = 'carnet-sync'
@@ -397,7 +397,7 @@ def _read_state(device_dir: Path) -> dict | None:
         return None
     # Nothing it names may become a path out of Carnet's folders.
     dropped: list[str] = []
-    data = clean_records(data, dropped)
+    data = clean_records(data, dropped, stamps=True)
     if dropped:
         data['_dropped'] = dropped
     return data
@@ -464,6 +464,8 @@ def _newer(theirs: dict, ours: dict, stamp: str = 'updated_at') -> bool:
     """Whether their version wins: later, or the same time and the larger
     content (so that every machine makes the same choice)."""
     a, b = _text(theirs.get(stamp)), _text(ours.get(stamp))
+    if a and not valid_stamp(a):
+        return False                # never a forged or mad time
     if a != b:
         return a > b
     return _digest(theirs) > _digest(ours)
@@ -949,8 +951,8 @@ class _Merger:
             uuid = _text(data.get('uuid'))
             kind = _text(data.get('kind'))
             when = _text(data.get('deleted_at'))
-            if not uuid or not when or uuid in self.hidden or _text(
-                    data.get('project')) in self.hidden:
+            if not uuid or not valid_stamp(when) or uuid in self.hidden \
+                    or _text(data.get('project')) in self.hidden:
                 continue
             observe_time(when)
             if self.db.deleted_at(uuid) >= when:
