@@ -627,14 +627,7 @@ class MediaPage(Gtk.Stack):
         """Whether the media folder is a mirror's, filled by Carnet from
         another computer: nothing there is adopted."""
         cloud = getattr(self.window.get_application(), 'cloud', None)
-        if not root or cloud is None:
-            return False
-        for destination in cloud.destinations():
-            folder = cloud.mirror_folder(destination)
-            if folder and (Path(root) == Path(folder)
-                           or Path(folder) in Path(root).parents):
-                return True
-        return False
+        return cloud is not None and cloud.in_mirror(root)
 
     def _changes_found(self, changes: Changes, moved: dict[str, str],
                        new: list[Media], missing: list[MediaItem],

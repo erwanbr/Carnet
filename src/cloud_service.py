@@ -285,6 +285,36 @@ class CloudService(GObject.Object):
         """Where a mirror's folder is on this computer ('' if unknown)."""
         return self.db.get_setting(f'cloud_local:{destination.id}')
 
+    def in_mirror(self, path: str | Path) -> bool:
+        """Whether a file or folder is in a mirror's folder on this
+        computer: filled by Carnet from another computer."""
+        if not path:
+            return False
+        path = Path(path)
+        for destination in self.destinations():
+            folder = self.mirror_folder(destination)
+            if folder and (path == Path(folder)
+                           or Path(folder) in path.parents):
+                return True
+        return False
+
+    def own_files(self, uuids: set[str]) -> set[str]:
+        """The media whose file is not in a mirror: another computer
+        sends its own files there, already written; this one never
+        writes into them what the synchronisation brought."""
+        kept = set()
+        for uuid in uuids:
+            media = self.db.media_by_uuid(uuid)
+            project = self.db.get_project(media.project_id) \
+                if media is not None else None
+            if project is None:
+                continue
+            path = self.db.locate(media, self.db.kind_roots(project.uuid),
+                                  self.db.media_paths([media]))
+            if path is not None and not self.in_mirror(path):
+                kept.add(uuid)
+        return kept
+
     def set_mirror_folder(self, destination: Destination,
                           folder: str) -> int:
         self.db.set_setting(f'cloud_local:{destination.id}', folder)

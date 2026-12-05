@@ -1480,6 +1480,12 @@ cl.save_destinations(home_, [cl.Destination('m1', 'NAS', 'sftp://nas/x', False)]
 ok(svc_.set_mirror_folder(svc_.destinations()[0], str(mirror_dir)) == 1 and home_.media_root(home_p.uuid) == str(mirror_dir / 'Carnet' / home_p.uuid / 'media'), 'cloud mirror: media found on the home computer without anything to do')
 own_ = Path(tempfile.mkdtemp()); other_p = home_.save_project(Project(None, 'Own')); home_.set_media_root(other_p.uuid, str(own_)); (mirror_dir / 'Carnet' / other_p.uuid / 'media').mkdir(parents=True)
 ok(svc_.link_mirrors() == 0 and home_.media_root(other_p.uuid) == str(own_), 'cloud mirror: a computer with its own media keeps them')
+# what the synchronisation brings is written into this computer's own
+# files, never into a mirror's (the other computer sends its own there)
+_mm = _Media(None, home_p.id, 'photo', 'P/m.NEF', 'm.NEF', 1, 'mm1', '', '2026-12-02T10:00:00')
+_mo = _Media(None, other_p.id, 'photo', 'P/o.NEF', 'o.NEF', 1, 'mo1', '', '2026-12-02T10:00:00')
+home_.save_media([_mm, _mo])
+ok(svc_.own_files({_mm.uuid, _mo.uuid, 'gone' * 8}) == {_mo.uuid} and svc_.in_mirror(mirror_dir / 'Carnet') and not svc_.in_mirror(own_), 'cloud mirror: what the synchronisation brings is never written into the mirror\'s files')
 # a project whose server fails never keeps the others from being sent
 from carnet.cloud_service import ProjectCloud as _PC
 cl.save_destinations(home_, [cl.Destination('m1', 'NAS', 'sftp://nas/x', False)])

@@ -300,6 +300,8 @@ class CarnetApplication(Adw.Application):
         media = getattr(report, 'media_written', None)
         if media and self.writer is not None and self.db is not None and \
                 self.db.get_setting('write_metadata_auto', '1') == '1':
+            if self.cloud is not None:  # never into a mirror's files
+                media = self.cloud.own_files(set(media))
             self.writer.request(media)
 
     def on_synced(self, report) -> None:
