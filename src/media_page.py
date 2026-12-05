@@ -14,6 +14,7 @@ machine only; the project itself is not modified.
 
 from __future__ import annotations
 
+import glob
 import math
 import queue
 import sys
@@ -47,9 +48,10 @@ from .thumbnails import (make_thumbnail, media_info, thumbnail_file,
 from .tokenentry import TokenEntryRow
 from .transcript_window import open_transcript
 from .widgets import (anonymity_banner, anonymity_mark, anonymity_sign,
-                      clear_box, confirm)
+                      clear_box)
 from .lighttable import LightTable, label_name, table_items
 from .xmp import BOTH, fields_for, write as write_xmp, written_for
+from .xmp import sidecar_paths as xmp_sidecars
 from . import (caption_suggest, credentials, exif, faces, geonames, images,
                integrity, transcription, xmp_watch)
 
@@ -441,6 +443,7 @@ class MediaPage(Gtk.Stack):
         # Files added by hand imported (moved ones are always followed).
         adopt = not self._importing and \
             self.db.get_setting('watch_folders', '1') == '1'
+        removed = self.db.removed_files(project.uuid)
         # What RAW editors changed in the XMP files.
         sidecars = [(item.media, item.path) for item in items
                     if item.path is not None]
@@ -453,7 +456,7 @@ class MediaPage(Gtk.Stack):
             try:
                 if where:
                     changes = look(where, media, paths, skip, adopt,
-                                   foreign=foreign)
+                                   foreign=foreign, removed=removed)
                 for path in changes.new:
                     source = source_file(path, media_info)
                     if source is None:
@@ -1527,22 +1530,65 @@ class MediaPage(Gtk.Stack):
         return GLib.SOURCE_REMOVE
 
     def forget(self, items: list[MediaItem]) -> None:
-        def forget_now() -> None:
+        """Remove media from the project (asked first). Their files stay,
+        unless they are moved to the trash; the watched media folder
+        never takes them back."""
+        trash = Gtk.CheckButton(
+            label=_('Also move their files to the trash'))
+        dialog = Adw.AlertDialog(
+            heading=ngettext('Remove %d media from the project?',
+                             'Remove %d media from the project?',
+                             len(items)) % len(items),
+            body=_('Their tags, captions and links to people are lost.'),
+            extra_child=trash)
+        dialog.add_response('cancel', _('Cancel'))
+        dialog.add_response('confirm', _('Remove'))
+        dialog.set_response_appearance('confirm',
+                                       Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response('cancel')
+        dialog.set_close_response('cancel')
+
+        def answered(_dialog, response: str) -> None:
+            if response != 'confirm':
+                return
+            files = [item.path for item in items if item.path is not None] \
+                if trash.get_active() else []
             self.db.forget_media([item.media.id for item in items])
             for item in items:
                 thumb = thumbnail_file(self.window.thumbnails_dir,
                                        item.media.uuid)
                 if thumb is not None:
                     thumb.unlink(missing_ok=True)
+            failed = _to_trash(files)
             self.refresh()
-            self.window.toast(_('Media removed from the project'))
-        confirm(self.window,
-                ngettext('Remove %d media from the project?',
-                         'Remove %d media from the project?',
-                         len(items)) % len(items),
-                _('Their tags, captions and links to people are lost. The '
-                  'files themselves are not deleted.'),
-                _('Remove'), forget_now)
+            self.window.toast(
+                _('Media removed; %d files could not be moved to the '
+                  'trash') % failed if failed
+                else _('Media removed from the project'))
+        dialog.connect('response', answered)
+        dialog.present(self.window)
+
+
+def _to_trash(paths: list[Path]) -> int:
+    """Move files, and the XMP files next to them, to the trash (the
+    user can bring them back); returns how many could not be moved."""
+    failed = 0
+    for path in paths:
+        # x.xmp is also the sidecar of x.JPG next to x.NEF: kept then.
+        twins = [p for p in path.parent.glob(f'{glob.escape(path.stem)}.*')
+                 if p != path and p.suffix.lower() != '.xmp'] \
+            if path.parent.is_dir() else []
+        sidecars = [x for x in xmp_sidecars(path)
+                    if x.name.lower() != f'{path.stem}.xmp'.lower()
+                    or not twins]
+        for one in [path, *sidecars]:
+            if not one.exists():
+                continue
+            try:
+                Gio.File.new_for_path(str(one)).trash(None)
+            except GLib.Error:
+                failed += one == path
+    return failed
 
 
 def is_upright(texture: Gdk.Texture | None) -> bool:

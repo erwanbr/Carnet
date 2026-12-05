@@ -499,6 +499,11 @@ MIGRATIONS = [
     """
     ALTER TABLE people ADD COLUMN avatar TEXT NOT NULL DEFAULT '';
     """,
+    # 28: the files of a removed media (JSON list of `media.source_key`):
+    # the watched media folder never takes them back.
+    """
+    ALTER TABLE deletions ADD COLUMN files TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 
@@ -1285,12 +1290,31 @@ class Database:
     # -- deletions and settings of this machine ---------------------------
 
     def _bury(self, kind: str, uuid: str, project_uuid: str,
-              deleted_at: str | None = None) -> None:
-        """Remember that a record was deleted; the caller commits."""
+              deleted_at: str | None = None,
+              files: Iterable[str] = ()) -> None:
+        """Remember that a record was deleted (and, for a media, the
+        `source_key`s of its file); the caller commits."""
+        files = sorted(set(files))
         self.conn.execute(
             'INSERT OR REPLACE INTO deletions (uuid, kind, project_uuid, '
-            'deleted_at) VALUES (?, ?, ?, ?)',
-            (uuid, kind, project_uuid, deleted_at or now_iso()))
+            'deleted_at, files) VALUES (?, ?, ?, ?, ?)',
+            (uuid, kind, project_uuid, deleted_at or now_iso(),
+             json.dumps(files) if files else ''))
+
+    def removed_files(self, project_uuid: str) -> set[str]:
+        """The `source_key`s of the files of media removed from a
+        project, here or on another computer."""
+        found: set[str] = set()
+        for row in self.conn.execute(
+                "SELECT files FROM deletions WHERE kind = 'media' AND "
+                "project_uuid = ? AND files != ''", (project_uuid,)):
+            try:
+                keys = json.loads(row['files'])
+            except ValueError:
+                continue
+            if isinstance(keys, list):
+                found.update(k for k in keys if isinstance(k, str))
+        return found
 
     def deletions(self) -> list[sqlite3.Row]:
         return self.conn.execute(
@@ -1992,12 +2016,19 @@ class Database:
             return
         marks = ', '.join('?' * len(ids))
         with self.conn:
+            from .media import source_key
             for row in self.conn.execute(
-                    f'SELECT m.uuid, p.uuid AS project_uuid FROM media m '
+                    f'SELECT m.uuid, m.rel_path, m.original_name, m.size, '
+                    f'p.uuid AS project_uuid FROM media m '
                     f'JOIN projects p ON p.id = m.project_id '
                     f'WHERE m.id IN ({marks})', ids).fetchall():
+                # Its file is left where it is: the watched folder must
+                # not take it back as a file added by hand.
+                files = {source_key(name, row['size']) for name in (
+                    Path(row['rel_path']).name, row['original_name'])
+                    if name}
                 self._bury('media', row['uuid'], row['project_uuid'],
-                           deleted_at)
+                           deleted_at, files)
                 for said in self.conn.execute(
                         'SELECT uuid FROM transcripts WHERE media_uuid = ?',
                         (row['uuid'],)).fetchall():

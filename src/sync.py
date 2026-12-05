@@ -245,10 +245,7 @@ def build_state(db: Database) -> tuple[dict, list, list]:
         'records': {kind: [] for kind in RECORDS},
         'personal_documents': [_personal_data(d)
                                for d in db.personal_documents()],
-        'deletions': [{'uuid': row['uuid'], 'kind': row['kind'],
-                       'project': row['project_uuid'],
-                       'deleted_at': row['deleted_at']}
-                      for row in db.deletions()],
+        'deletions': [_deletion_data(row) for row in db.deletions()],
     }
     blobs, covers = [], []
     # The scans of one's own documents travel like the files of Files.
@@ -403,6 +400,17 @@ def _read_state(device_dir: Path) -> dict | None:
     data = clean_records(data, dropped)
     if dropped:
         data['_dropped'] = dropped
+    return data
+
+
+def _deletion_data(row) -> dict:
+    data = {'uuid': row['uuid'], 'kind': row['kind'],
+            'project': row['project_uuid'], 'deleted_at': row['deleted_at']}
+    if row['files']:
+        try:
+            data['files'] = json.loads(row['files'])
+        except ValueError:
+            pass
     return data
 
 
@@ -962,7 +970,8 @@ class _Merger:
             local = self.db.record_by_uuid(cls, table, uuid)
             project_uuid = _text(data.get('project'))
             if local is None:
-                self._bury(kind, uuid, project_uuid, when)
+                self._bury(kind, uuid, project_uuid, when,
+                           _names(data.get('files'))[:20])
                 continue
             if local.updated_at > when:
                 continue            # changed here after it was deleted there
@@ -985,9 +994,9 @@ class _Merger:
             self.report.changed.add((project_uuid, kind))
 
     def _bury(self, kind: str, uuid: str, project_uuid: str,
-              when: str) -> None:
+              when: str, files: list[str] = ()) -> None:
         with self.db.conn:
-            self.db._bury(kind, uuid, project_uuid, when)
+            self.db._bury(kind, uuid, project_uuid, when, files)
 
 
 # -- all together -----------------------------------------------------------

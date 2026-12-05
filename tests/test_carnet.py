@@ -1520,6 +1520,17 @@ ch = _fw.look(fw_root, [ma, mb], {})
 ok(ch.missing == ['ub'] and not ch.moved, 'a deleted file is missing')
 ch = _fw.look(fw_root, [ma, mb], {}, adopt=False)
 ok(not ch.new, 'a mirror: nothing adopted')
+# a media removed from the project: its file, left there, never adopted again
+rmdb_a = Database(tmp / 'rm_a' / 'carnet.db'); rmdb_b = Database(tmp / 'rm_b' / 'carnet.db')
+rp_ = rmdb_a.save_project(Project(None, 'Retrait'))
+rz_ = _Media(None, rp_.id, 'audio', 'Sons/zoom.WAV', 'ZOOM0001.WAV', 8, 'zoom.wav|8', '', uuid='uz'); rmdb_a.save_media([rz_])
+rsh_ = Path(tempfile.mkdtemp()); sync.synchronize(rmdb_a, rsh_); sync.synchronize(rmdb_b, rsh_)
+rmdb_a.forget_media([rmdb_a.media_by_uuid('uz').id])
+gone_a = rmdb_a.removed_files(rp_.uuid)
+ch = _fw.look(fw_root, [ma, mb], {}, removed=gone_a)
+ok(gone_a == {'zoom.wav|8', 'zoom0001.wav|8'} and all(p.name != 'zoom.WAV' for p in ch.new), f'a removed media: its file left in the folder is not imported again ({gone_a}, {ch.new})')
+sync.synchronize(rmdb_a, rsh_); sync.synchronize(rmdb_b, rsh_)
+ok(rmdb_b.media_by_uuid('uz') is None and rmdb_b.removed_files(rp_.uuid) == gone_a, 'a removed media: the other computer does not import its file again either')
 # the folder of developed photos: the project's, else every project's
 from carnet.media import developed_folder as _devf
 dv_db = Database(Path(tempfile.mkdtemp()) / 'c.db')
