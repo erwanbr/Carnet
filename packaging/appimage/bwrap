@@ -1,0 +1,31 @@
+#!/usr/bin/python3
+import os
+import sys
+
+appdir = os.environ['APPDIR']
+arguments = sys.argv[1:]
+patched = []
+i = 0
+while i < len(arguments):
+    if arguments[i:i + 3] == ['--ro-bind', '/usr', '/usr']:
+        patched.extend(['--ro-bind', os.path.join(appdir, 'usr'), '/usr'])
+        i += 3
+    elif arguments[i] == '--clearenv':
+        patched.extend([
+            '--clearenv',
+            '--setenv', 'LD_LIBRARY_PATH', '/usr/lib/x86_64-linux-gnu',
+        ])
+        i += 1
+    else:
+        patched.append(arguments[i])
+        i += 1
+
+loader = os.path.join(appdir, 'runtime/compat/lib64/ld-linux-x86-64.so.2')
+library_path = ':'.join([
+    os.path.join(appdir, 'usr/lib/x86_64-linux-gnu'),
+    os.path.join(appdir, 'lib/x86_64-linux-gnu'),
+])
+os.execv(loader, [
+    loader, '--library-path', library_path,
+    os.path.join(appdir, 'usr/bin/bwrap-real'), *patched,
+])

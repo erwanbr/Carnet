@@ -1,0 +1,120 @@
+version: 1
+
+script:
+  - rm -rf "$TARGET_APPDIR" "$BUILD_DIR/meson"
+  - meson setup "$BUILD_DIR/meson" "$SOURCE_DIR/../.." --prefix=/usr --buildtype=release
+  - DESTDIR="$TARGET_APPDIR" meson install -C "$BUILD_DIR/meson"
+  - sed -i '1s|^#!.*|#!/usr/bin/python3|' "$TARGET_APPDIR/usr/bin/carnet"
+  - install -Dm644 "$SOURCE_DIR/../../COPYING" "$TARGET_APPDIR/usr/share/doc/carnet/COPYING"
+  - sed -i 's/^DBusActivatable=true/DBusActivatable=false/' "$TARGET_APPDIR/usr/share/applications/io.github.erwanbr.Carnet.desktop"
+
+AppDir:
+  path: ./AppDir
+
+  app_info:
+    id: io.github.erwanbr.Carnet
+    name: Carnet
+    icon: io.github.erwanbr.Carnet
+    version: '{{APP_VERSION}}'
+    exec: usr/bin/python3
+    exec_args: '"$APPDIR/usr/bin/carnet" $@'
+
+  apt:
+    arch: amd64
+    sources:
+      - sourceline: 'deb [arch=amd64] http://archive.ubuntu.com/ubuntu resolute main universe'
+        key_url: 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF6ECB3762474EDA9D21B7022871920D1991BC93C'
+      - sourceline: 'deb [arch=amd64] http://archive.ubuntu.com/ubuntu resolute-updates main universe'
+        key_url: 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF6ECB3762474EDA9D21B7022871920D1991BC93C'
+      - sourceline: 'deb [arch=amd64] http://security.ubuntu.com/ubuntu resolute-security main universe'
+        key_url: 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF6ECB3762474EDA9D21B7022871920D1991BC93C'
+    include:
+      - adwaita-icon-theme
+      - ca-certificates
+      - ffmpeg
+      - gir1.2-adw-1
+      - gir1.2-ecal-2.0
+      - gir1.2-edataserver-1.2
+      - gir1.2-geoclue-2.0
+      - gir1.2-gexiv2-0.10
+      - gir1.2-gst-plugins-base-1.0
+      - gir1.2-gtk-4.0
+      - gir1.2-ical-3.0
+      - gir1.2-pango-1.0
+      - gir1.2-secret-1
+      - gir1.2-shumate-1.0
+      - gstreamer1.0-libav
+      - gstreamer1.0-plugins-bad
+      - gstreamer1.0-plugins-base
+      - gstreamer1.0-plugins-good
+      - iso-codes
+      - libegl1
+      - libgl1
+      - libglib2.0-bin
+      - liblzo2-2
+      - librsvg2-common
+      - libwayland-client0
+      - libwayland-cursor0
+      - libwayland-egl1
+      - libx11-6
+      - libx11-xcb1
+      - python3
+      - python3-cairo
+      - python3-cryptography
+      - python3-gi
+      - python3-gi-cairo
+      - python3-numpy
+      - python3-opencv
+
+  after_bundle:
+    - mv "$TARGET_APPDIR/usr/bin/bwrap" "$TARGET_APPDIR/usr/bin/bwrap-real"
+
+    - glib-compile-schemas "$TARGET_APPDIR/usr/share/glib-2.0/schemas"
+    - desktop-file-validate "$TARGET_APPDIR/usr/share/applications/io.github.erwanbr.Carnet.desktop"
+
+  files:
+    exclude:
+      - usr/share/doc/*/README.*
+      - usr/share/doc/*/changelog.*
+      - usr/share/doc/*/NEWS.*
+      - usr/share/doc/*/TODO.*
+      - usr/share/man
+      - usr/share/lintian
+      - usr/lib/x86_64-linux-gnu/gconv
+      - usr/lib/python3/dist-packages/**/__pycache__
+
+  after_runtime:
+    - sed -i 's|^APPDIR_LIBC_LINKER_PATH=.*|APPDIR_LIBC_LINKER_PATH=lib64/ld-linux-x86-64.so.2|' "$TARGET_APPDIR/AppRun.env"
+    - mkdir -p "$TARGET_APPDIR/runtime/compat/lib64"
+    - ln -sfn ../usr/lib64/ld-linux-x86-64.so.2 "$TARGET_APPDIR/runtime/compat/lib64/ld-linux-x86-64.so.2"
+    # glycin runs its image loaders inside a bubblewrap sandbox that binds
+    # ${APPDIR}/usr over /usr. The loaders' ELF interpreter is the relative
+    # path lib64/ld-linux-x86-64.so.2 (resolved against / inside the sandbox)
+    # and they link against glibc, which appimage-builder keeps in
+    # runtime/compat. Both must also exist under ${APPDIR}/usr for the
+    # sandboxed loaders to start; otherwise every map tile fails to decode.
+    - install -Dm755 "$TARGET_APPDIR/runtime/compat/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2" "$TARGET_APPDIR/usr/lib64/ld-linux-x86-64.so.2"
+    - cp -a "$TARGET_APPDIR/runtime/compat/usr/lib/x86_64-linux-gnu/." "$TARGET_APPDIR/usr/lib/x86_64-linux-gnu/"
+    # Install launchers last so appimage-builder cannot make their shebangs relative.
+    - python3 "$SOURCE_DIR/wrap-helpers.py" "$TARGET_APPDIR"
+
+  runtime:
+    env:
+      # AppRun's execvp hook copies PATH into a PATH_MAX-sized buffer. Its
+      # auto-generated list of every executable directory can overflow it
+      # when appimage-run extracts the image into a long cache path.
+      PATH: '${APPDIR}/usr/bin:${PATH}'
+      FONTCONFIG_FILE: '${APPDIR}/etc/fonts/fonts.conf'
+      FONTCONFIG_PATH: '${APPDIR}/etc/fonts'
+      PYTHONHOME: '${APPDIR}/usr'
+      PYTHONPATH: '${APPDIR}/usr/lib/python3/dist-packages'
+      GI_TYPELIB_PATH: '${APPDIR}/usr/lib/x86_64-linux-gnu/girepository-1.0'
+      GSETTINGS_SCHEMA_DIR: '${APPDIR}/usr/share/glib-2.0/schemas'
+      GST_PLUGIN_PATH: '${APPDIR}/usr/lib/x86_64-linux-gnu/gstreamer-1.0'
+      GST_PLUGIN_SYSTEM_PATH: '${APPDIR}/usr/lib/x86_64-linux-gnu/gstreamer-1.0'
+      SSL_CERT_FILE: '${APPDIR}/etc/ssl/certs/ca-certificates.crt'
+
+AppImage:
+  arch: x86_64
+  file_name: 'Carnet-{{APP_VERSION}}-x86_64.AppImage'
+  update-information: 'gh-releases-zsync|erwanbr|Carnet|latest|Carnet-*x86_64.AppImage.zsync'
