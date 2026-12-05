@@ -5,7 +5,7 @@ day of preparation to the delivery of the story. Carnet runs on the
 reporter's own computer (GNOME, GTK 4 and libadwaita), works offline in
 the field, and never sends anything anywhere unless asked to.
 
-![The Dashboard of a reportage: the day's agenda, its report with the best photos, overdue tasks](data/screenshots/dashboard.png)
+![The Dashboard of a reportage: the day's agenda, overdue tasks, what is coming up](data/screenshots/dashboard.png)
 
 <table>
   <tr>
@@ -44,8 +44,8 @@ the field, and never sends anything anywhere unless asked to.
 ## In the field
 
 - **Dashboard** of the day: agenda of events and tasks, browsed day by day,
-  copied to GNOME Calendar and its task list, with reminders. Also generates
-  **day reports** on the go.
+  copied to GNOME Calendar and its task list, with reminders; the **report**
+  of each day gone by, with its best photos.
 - **Map** with categorised pins (meeting points, checkpoints, lodging,
   danger…) and the GPS tracks of the trip.
 - **Budget** in any currency, with receipts attached and an expense report.

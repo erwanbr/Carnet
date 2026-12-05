@@ -2188,6 +2188,12 @@ ok([(c.uuid, c.state, c.note) for c in _fdb2.fact_checks(_fdb2.list_projects()[0
 _fsh = Path(tempfile.mkdtemp()); _fdb3 = Database(tmp / 'fc3' / 'carnet.db')
 sync.synchronize(_fdb, _fsh); sync.synchronize(_fdb3, _fsh)
 ok([c.state for c in _fdb3.fact_checks(_fdb3.find_project_by_uuid(_fpr.uuid).id)] == ['wrong'], 'facts: what was checked, synchronised')
+from carnet import facts as _fx
+_fx_all = _fx.gather(_fdb, _fpr); _fx_done = {c.uuid for c in _fdb.fact_checks(_fpr.id) if c.state}
+_fx_before = _fx.to_check(_fdb, _fpr)
+_fx_one = next(c for c in _fx_all if c.key not in _fx_done)
+_fdb.save_fact_check(_FCk(None, _fpr.id, uuid=_fx_one.key, state=_fx.IRRELEVANT))
+ok(_fx_before == len([c for c in _fx_all if c.key not in _fx_done]) and _fx.to_check(_fdb, _fpr) == _fx_before - 1, 'facts: how many to check; one said irrelevant is no longer to check')
 # what was said, searched by its meaning (the vectors without the model)
 from carnet import meaning as _mn
 _mp = _mn.passages(_fdb, _fpr)

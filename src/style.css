@@ -636,3 +636,9 @@ picture.face-crop {
   color: @accent_bg_color;
   -gtk-icon-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
 }
+
+/* A row of Actions with something waiting: its count in colour. */
+row.action-waiting .subtitle {
+  color: @warning_color;
+  opacity: 1;
+}

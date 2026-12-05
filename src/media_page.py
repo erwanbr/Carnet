@@ -209,12 +209,19 @@ class MediaPage(Gtk.Stack):
         sidebar.append(Gtk.ScrolledWindow(
             child=self.days, vexpand=True,
             hscrollbar_policy=Gtk.PolicyType.NEVER))
+        # Importing, at the foot of the days.
+        import_small = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='media-flash-symbolic',
+                                    label=_('Import…')),
+            tooltip_text=_('Import from a memory card or a folder'),
+            css_classes=['pill'], margin_top=12, margin_bottom=12,
+            margin_start=12, margin_end=12)
+        import_small.connect('clicked', lambda _btn: self.import_media())
+        sidebar.append(Gtk.Separator())
+        sidebar.append(import_small)
 
-        # Filters.
-        self.search = Gtk.SearchEntry(
-            hexpand=True, placeholder_text=_('Search names, captions, tags, '
-                                             'places, people…'))
-        self.search.connect('search-changed', lambda _e: self._refilter())
+        # Filters (the search of the window looks for words).
+        self._needle = ''       # a place of the day report (dashboard)
         self.kind_filter = Gtk.DropDown.new_from_strings(
             [_('All media'), _('Photos'), _('Videos'), _('Sounds')])
         self.kind_filter.connect('notify::selected',
@@ -244,10 +251,6 @@ class MediaPage(Gtk.Stack):
         self.person_filter = Gtk.DropDown.new_from_strings([_('Everyone')])
         self.person_filter.connect('notify::selected',
                                    lambda *_a: self._on_person_filter())
-        import_small = Gtk.Button(
-            child=Adw.ButtonContent(icon_name='media-flash-symbolic',
-                                    label=_('Import…')))
-        import_small.connect('clicked', lambda _btn: self.import_media())
         # "Link media…" is on the banner shown when media are missing.
         menu = Gio.Menu()
         # Written as the media are described (Preferences › Author); by
@@ -268,10 +271,9 @@ class MediaPage(Gtk.Stack):
 
         filters = Gtk.Box(spacing=6, margin_top=12, margin_bottom=6,
                           margin_start=12, margin_end=12)
-        for widget in (self.search, self.kind_filter, self.rating_filter,
+        for widget in (self.kind_filter, self.rating_filter,
                        self.label_filter, self.category_filter,
-                       self.camera_filter, self.person_filter, import_small,
-                       more):
+                       self.camera_filter, self.person_filter, more):
             filters.append(widget)
         self.title = Gtk.Label(xalign=0, css_classes=['title-3'],
                                hexpand=True, ellipsize=Pango.EllipsizeMode.END)
@@ -788,12 +790,14 @@ class MediaPage(Gtk.Stack):
     def _on_day_row(self, _list, row: Gtk.ListBoxRow | None) -> None:
         if row is None:
             return
+        self._needle = ''
         self._day = row.day
         if row.day:
             self.calendar.select(date.fromisoformat(row.day), emit=False)
         self._refilter()
 
     def _on_calendar_day(self, calendar: MonthCalendar) -> None:
+        self._needle = ''
         self._day = calendar.selected.isoformat()
         self._select_day_row()
         if self.days.get_selected_row() is not None and \
@@ -811,7 +815,6 @@ class MediaPage(Gtk.Stack):
                       person: int | None = None, text: str = '') -> None:
         """Show the media of a day (from the dashboard): of a kind, of
         a person, or matching a text (a place)."""
-        self.search.set_text(text)
         self.kind_filter.set_selected(
             (None, PHOTO, VIDEO, AUDIO).index(kind) if kind in (
                 PHOTO, VIDEO, AUDIO) else 0)
@@ -825,13 +828,14 @@ class MediaPage(Gtk.Stack):
         self._select_day_row()
         if day:
             self.calendar.select(date.fromisoformat(day), emit=False)
+        self._needle = text     # after the day: choosing one clears it
         self._refilter()
 
     def show_person(self, person_id: int) -> None:
         """Show the media where a person appears (from the People tab)."""
         self._day = None
         self._select_day_row()
-        self.search.set_text('')
+        self._needle = ''
         self.kind_filter.set_selected(0)
         self.rating_filter.set_selected(0)
         self.label_filter.set_selected(0)
@@ -868,7 +872,7 @@ class MediaPage(Gtk.Stack):
             return False
         if colour == len(LABELS) + 1 and media.label:
             return False
-        needle = fold(self.search.get_text().strip())
+        needle = fold(self._needle.strip())
         if needle:
             haystack = fold(' '.join([
                 media.original_name, Path(media.rel_path).name,
@@ -889,6 +893,8 @@ class MediaPage(Gtk.Stack):
                                                           'date': title}
         else:
             title = _('Whole reportage')
+        if self._needle:
+            title = f'{title} · {self._needle}'
         self.title.set_label(title)
         self._update_count()
 
@@ -1030,7 +1036,7 @@ class MediaPage(Gtk.Stack):
             self.calendar.select(date.fromisoformat(self._day), emit=False)
         elif self.days.get_row_at_index(0) is not None:
             self.days.select_row(self.days.get_row_at_index(0))
-        self.search.set_text('')
+        self._needle = ''
         self.kind_filter.set_selected(0)
         self.rating_filter.set_selected(0)
         self.label_filter.set_selected(0)
@@ -1735,12 +1741,10 @@ class MediaPanel(Gtk.ScrolledWindow):
                                 f'{media.latitude:.5f}, {media.longitude:.5f}')
             map_button = Gtk.Button(icon_name='mark-location-symbolic',
                                     valign=Gtk.Align.CENTER,
-                                    tooltip_text=_('Show on a map'),
+                                    tooltip_text=_('Show on the map'),
                                     css_classes=['flat'])
-            map_button.connect('clicked', lambda _b: Gtk.UriLauncher.new(
-                'https://www.openstreetmap.org/?mlat='
-                f'{media.latitude}&mlon={media.longitude}&zoom=15').launch(
-                    self.page.window, None, None))
+            map_button.connect('clicked',
+                               lambda _b: self.page._show_on_map(item))
             row.add_suffix(map_button)
             info.add(row)
         self._add_credentials_row(info, item)

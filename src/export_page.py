@@ -127,13 +127,25 @@ class ExportCard(Gtk.Box):
         self.card_rows['border'].set_subtitle(
             _('Encrypt and hide it before a checkpoint'))
 
+    alone = 0               # media in one place only (dashboard)
+
     def update_actions(self) -> None:
         """Grey out what has nothing to work on yet: the copies without
-        media, the facts without anything said or written to read."""
+        media, the facts without anything said or written to read; say
+        how many facts are to check, how many media in one place only."""
         from . import facts
         db, project = self.db, self.project
         has_media = bool(db.media(project.id))
-        has_facts = bool(facts.gather(db, project))
+        claims = facts.gather(db, project)
+        has_facts = bool(claims)
+        done = {c.uuid for c in db.fact_checks(project.id) if c.state}
+        todo = sum(1 for claim in claims if claim.key not in done)
+        self._row_note('facts', ngettext('%d to check', '%d to check',
+                                         todo) % todo if todo else '',
+                       todo > 0)
+        self._row_note('copies', ngettext(
+            '%d media in one place only', '%d media in one place only',
+            self.alone) % self.alone if self.alone else '', self.alone > 0)
         for key, usable, why in (
                 ('copies', has_media, _('No media in this project yet')),
                 ('facts', has_facts, _('No figure, date or institution in '
@@ -142,6 +154,17 @@ class ExportCard(Gtk.Box):
             if row is not None:
                 row.set_sensitive(usable)
                 row.set_tooltip_text(None if usable else why)
+
+    def _row_note(self, key: str, text: str, warn: bool) -> None:
+        """A row of Actions says what waits there (a count, in colour)."""
+        row = self.card_rows.get(key)
+        if row is None:
+            return
+        row.set_subtitle(GLib.markup_escape_text(text))
+        if warn:
+            row.add_css_class('action-waiting')
+        else:
+            row.remove_css_class('action-waiting')
 
     def open_settings(self) -> None:
         dialog = Adw.PreferencesDialog(title=_('Delivery settings'),
