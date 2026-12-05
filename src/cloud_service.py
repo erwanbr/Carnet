@@ -119,7 +119,12 @@ class CloudService(GObject.Object):
         self.running: str = ''          # uuid of the project being sent
         self.progress = (0, 0)          # bytes sent, bytes to send
         self._stop: threading.Event | None = None
+        self._cancellable: Gio.Cancellable | None = None
         self._again: set[str] = set()
+        # The projects already tried in this round (since the last
+        # tick): one whose server fails is not tried again before the
+        # next, and never keeps the others from being sent.
+        self._tried: set[str] = set()
         self._delay = 0
         monitor = Gio.NetworkMonitor.get_default()
         monitor.connect('network-changed', self._on_network)
@@ -350,13 +355,24 @@ class CloudService(GObject.Object):
             if only is not None:
                 self._again.add(only.uuid)
             return
+        self._tried = set()             # a new round
+        self._round(only, force)
+
+    def _round(self, only: Project | None = None,
+               force: bool = False) -> None:
+        """Send the next project of this round that needs it."""
+        if self.db is None or self.running:
+            return
         if self.why_waiting() and not force:
             return
         projects = [only] if only else self.db.list_projects()
         for project in projects:
+            if only is None and project.uuid in self._tried:
+                continue
             settings = self.settings(project)
             if not settings.destination or not (settings.auto or only):
                 continue
+            self._tried.add(project.uuid)
             # Once a day, what the server holds is looked at (before
             # sending: what is missing then goes again).
             if self._verify_due(project) and self._verify(project,
@@ -366,8 +382,26 @@ class CloudService(GObject.Object):
                 return              # one at a time; the next after it
 
     def stop(self) -> None:
+        """Stop the sending or checking under way, even a stuck one."""
         if self._stop is not None:
             self._stop.set()
+        if self._cancellable is not None:
+            self._cancellable.cancel()
+
+    def _begin(self, project: Project) -> threading.Event:
+        """The sending or checking of `project` starts: what stops it."""
+        self._stop = threading.Event()
+        self._cancellable = Gio.Cancellable()
+        self.running = project.uuid
+        return self._stop
+
+    def _end(self) -> bool:
+        """The sending or checking is over; whether it was stopped."""
+        stopped = self._stop is not None and self._stop.is_set()
+        self.running = ''
+        self._stop = None
+        self._cancellable = None
+        return stopped
 
     def _send(self, project: Project, settings: ProjectCloud) -> bool:
         destination = self.destination(settings.destination)
@@ -398,15 +432,14 @@ class CloudService(GObject.Object):
             return False
         info = Manifest(project.uuid, project.title, project.updated_at,
                         Path(self.db.media_root(project.uuid) or '').name)
-        stop = threading.Event()
-        self._stop = stop
-        self.running = project.uuid
+        stop = self._begin(project)
+        cancellable = self._cancellable
         total = sum(i.size for i in todo)
         self.progress = (0, total)
         task = self.app.activity.add(
             _('Sending %(project)s to %(server)s')
             % {'project': project.title, 'server': destination.name},
-            stop.set)
+            self.stop)
         task.update(0.0, GLib.format_size(total))
         done = [0]
         limit = self.limit          # the database stays in this thread
@@ -421,7 +454,7 @@ class CloudService(GObject.Object):
                 keys = cloud.open_keys(destination, passphrase, create=True)
                 started = time.monotonic()
                 report = cloud.send_project(destination, keys, info, items,
-                                            stop, moved, limit)
+                                            stop, moved, limit, cancellable)
                 elapsed = time.monotonic() - started
                 if done[0] >= SPEED_SAMPLE and elapsed > 0:
                     GLib.idle_add(self._speed, destination,
@@ -464,13 +497,12 @@ class CloudService(GObject.Object):
             if destination.encrypt else ''
         if destination.encrypt and not passphrase:
             return False
-        stop = threading.Event()
-        self._stop = stop
-        self.running = project.uuid
+        stop = self._begin(project)
+        cancellable = self._cancellable
         task = self.app.activity.add(
             _('Checking %(project)s on %(server)s')
             % {'project': project.title, 'server': destination.name},
-            stop.set)
+            self.stop)
 
         def work() -> None:
             report, error = None, ''
@@ -478,7 +510,7 @@ class CloudService(GObject.Object):
                 keys = cloud.open_keys(destination, passphrase,
                                        create=False)
                 report = cloud.check_project(destination, keys,
-                                             project.uuid, stop)
+                                             project.uuid, stop, cancellable)
             except CloudError as failure:
                 error = str(failure)
             except Exception as failure:  # noqa: BLE001 - keep Carnet up
@@ -495,11 +527,12 @@ class CloudService(GObject.Object):
                   report: cloud.Check | None, error: str,
                   destination: str) -> bool:
         task.finish()
-        self.running = ''
-        self._stop = None
+        stopped = self._end()
         state = self.state(project)
         if state['destination'] != destination:
             self.emit('changed', project.uuid)
+            if not stopped:
+                GLib.idle_add(self._next, set())
             return GLib.SOURCE_REMOVE   # another server meanwhile
         if report is not None:
             # What the server's manifest does not list (another
@@ -517,8 +550,11 @@ class CloudService(GObject.Object):
             state['verify_error'] = error
         self.db.set_setting(f'cloud_state:{project.uuid}', json.dumps(state))
         self.emit('changed', project.uuid)
-        if report is not None:
-            GLib.idle_add(self._next, {project.uuid})
+        # Checked: now sent what is missing. Not concluded: this project
+        # waits for the next round, the others go on.
+        if not stopped:
+            GLib.idle_add(self._next,
+                          {project.uuid} if report is not None else set())
         return GLib.SOURCE_REMOVE
 
     def _speed(self, destination: Destination, speed: float) -> bool:
@@ -557,8 +593,7 @@ class CloudService(GObject.Object):
               report: cloud.Report | None, error: str,
               backup: Path | None, destination: str) -> bool:
         task.finish()
-        self.running = ''
-        self._stop = None
+        stopped = self._end()
         signatures = {i.key: i.signature for i in items}
         sizes = {i.key: i.size for i in items}
         if report is not None:
@@ -573,7 +608,9 @@ class CloudService(GObject.Object):
             backup.unlink(missing_ok=True)
         again = self._again
         self._again = set()
-        if report is not None and not report.failed and not error:
+        if not stopped:
+            # Even after a failure: the other projects are not held up
+            # by this one (tried again at the next round).
             GLib.idle_add(self._next, again)
         return GLib.SOURCE_REMOVE
 
@@ -581,7 +618,7 @@ class CloudService(GObject.Object):
         for uuid in again:
             project = self.db.find_project_by_uuid(uuid)
             if project is not None:
-                self.run(project)
+                self._round(project)
                 return GLib.SOURCE_REMOVE
-        self.run()
+        self._round()
         return GLib.SOURCE_REMOVE

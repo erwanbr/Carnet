@@ -61,6 +61,7 @@ from .guards import UnsafePath, inside
 ROOT = 'Carnet'
 MAGIC = b'CARNETC1'
 CHUNK = 1024 * 1024
+MOUNT_TIMEOUT = 60              # seconds
 N, R, P = 2 ** 15, 8, 1
 MINIMUM_PASSPHRASE = 10
 CHECK = b'carnet-cloud-check'
@@ -72,6 +73,10 @@ PRIORITY = {'project': 0, 'audio': 1, 'chosen': 2, 'sidecar': 3,
 class CloudError(Exception):
     """The server cannot be reached, refuses, or the passphrase is wrong
     (the message says)."""
+
+
+class ManifestDamaged(CloudError):
+    """A project's manifest on its server cannot be read."""
 
 
 class Cancelled(CloudError):
@@ -290,12 +295,34 @@ def mount(file: Gio.File, cancellable: Gio.Cancellable | None = None,
                     result['error'] = error
             result['done'] = True
 
+        # Never waited on for good: given up after MOUNT_TIMEOUT, or as
+        # soon as the caller's `cancellable` is (Stop).
+        own = Gio.Cancellable()
+        started = time.monotonic()
+
+        def watch() -> bool:
+            if (cancellable is not None and cancellable.is_cancelled()) \
+                    or time.monotonic() - started > MOUNT_TIMEOUT:
+                own.cancel()
+                return GLib.SOURCE_REMOVE
+            return GLib.SOURCE_CONTINUE
+
+        watcher = GLib.timeout_source_new(250)
+        watcher.set_callback(lambda *_a: watch())
+        watcher.attach(context)
         file.mount_enclosing_volume(Gio.MountMountFlags.NONE, operation,
-                                    cancellable, done)
-        while 'done' not in result:
-            context.iteration(True)
+                                    own, done)
+        try:
+            while 'done' not in result:
+                context.iteration(True)
+        finally:
+            watcher.destroy()
     finally:
         context.pop_thread_default()
+    if cancellable is not None and cancellable.is_cancelled():
+        raise Cancelled('stopped')
+    if 'error' in result and time.monotonic() - started > MOUNT_TIMEOUT:
+        raise CloudError('the server did not answer')
     error = result.get('error')
     if error is not None:
         if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED) \
@@ -314,6 +341,8 @@ def _make_dirs(folder: Gio.File, cancellable) -> None:
     try:
         folder.make_directory_with_parents(cancellable)
     except GLib.Error as error:
+        if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
+            raise Cancelled('stopped') from error
         if not error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
             raise CloudError(error.message) from error
 
@@ -357,11 +386,12 @@ class Throttle:
 def send_file(source: Path, target: Gio.File, keys: Keys | None,
               cancel: threading.Event | None = None,
               progress: Callable[[int], None] = lambda _n: None,
-              throttle: Throttle | None = None) -> int:
+              throttle: Throttle | None = None,
+              cancellable: Gio.Cancellable | None = None) -> int:
     """Send a local file (sealed if `keys`) under a temporary name, then
     give it its name once its size is checked. Returns its size there.
+    `cancellable` (cancelled by Stop) interrupts even a blocked write.
     """
-    cancellable = None
     partial = target.get_parent().get_child(f'.{target.get_basename()}.part')
     out = _gio(partial.replace, None, False,
                Gio.FileCreateFlags.REPLACE_DESTINATION, cancellable)
@@ -523,8 +553,12 @@ class Manifest:
         try:
             info = json.loads(data)
         except ValueError as error:
-            raise CloudError('the manifest is damaged') from error
-        files = info.get('files') if isinstance(info, dict) else None
+            raise ManifestDamaged('the manifest is damaged') from error
+        if not isinstance(info, dict):
+            raise ManifestDamaged('the manifest is damaged')
+        files = info.get('files')
+        if not isinstance(files, dict):
+            files = {}
         return cls(project, str(info.get('title') or ''),
                    str(info.get('updated_at') or ''),
                    str(info.get('media_root') or ''),
@@ -559,19 +593,34 @@ def remote_file(folder: Gio.File, name: str) -> Gio.File:
     return folder.resolve_relative_path(name)
 
 
-def read_manifest(folder: Gio.File, project: str,
-                  keys: Keys | None) -> Manifest:
-    data = _read_all(folder.get_child('manifest'))
+def read_manifest(folder: Gio.File, project: str, keys: Keys | None,
+                  repair: bool = False, cancellable=None) -> Manifest:
+    """What the server holds of a project. A manifest that cannot be
+    read (cut short, damaged) raises ManifestDamaged, or with `repair`
+    is set aside as manifest.bad-<time> and an empty one is returned:
+    everything is then sent again, under the same names."""
+    file = folder.get_child('manifest')
+    data = _read_all(file, cancellable)
     if data is None:
         return Manifest(project)
-    return Manifest.from_json(keys.open(data) if keys else data, project)
+    try:
+        return Manifest.from_json(keys.open(data) if keys else data,
+                                  project)
+    except (CloudError, ValueError) as error:
+        if not repair:
+            raise ManifestDamaged(f'the manifest is damaged: {error}') \
+                from error
+    aside = folder.get_child(
+        'manifest.bad-' + time.strftime('%Y%m%dT%H%M%S'))
+    _gio(file.move, aside, Gio.FileCopyFlags.OVERWRITE, cancellable, None)
+    return Manifest(project)
 
 
 def write_manifest(folder: Gio.File, manifest: Manifest,
-                   keys: Keys | None) -> None:
+                   keys: Keys | None, cancellable=None) -> None:
     data = manifest.to_json()
     _write_all(folder.get_child('manifest'),
-               keys.seal(data) if keys else data)
+               keys.seal(data) if keys else data, cancellable)
 
 
 @dataclass
@@ -586,18 +635,21 @@ def send_project(destination: Destination, keys: Keys | None,
                  manifest_info: Manifest, items: list[Item],
                  cancel: threading.Event | None = None,
                  progress: Callable[[str, int], None] = lambda _k, _n: None,
-                 limit: int = 0) -> Report:
+                 limit: int = 0,
+                 cancellable: Gio.Cancellable | None = None) -> Report:
     """Send what the server lacks of a project, most important first.
 
     `manifest_info` carries the project's title and dates; the server's
-    manifest is read, completed after each file, and written back.
+    manifest is read (set aside if damaged: all is sent again), completed
+    after each file, and written back.
     """
     report = Report()
     root = destination.root
-    mount(root)
+    mount(root, cancellable)
     folder = root.get_child(manifest_info.project)
-    _make_dirs(folder.get_child('data') if keys else folder, None)
-    manifest = read_manifest(folder, manifest_info.project, keys)
+    _make_dirs(folder.get_child('data') if keys else folder, cancellable)
+    manifest = read_manifest(folder, manifest_info.project, keys,
+                             repair=True, cancellable=cancellable)
     manifest.title = manifest_info.title
     manifest.updated_at = manifest_info.updated_at
     manifest.media_root = manifest_info.media_root or manifest.media_root
@@ -616,9 +668,10 @@ def send_project(destination: Destination, keys: Keys | None,
         name = remote_name(item.relative, keys)
         target = remote_file(folder, name)
         try:
-            _make_dirs(target.get_parent(), None)
+            _make_dirs(target.get_parent(), cancellable)
             size = send_file(item.path, target, keys, cancel,
-                             lambda n, k=item.key: progress(k, n), throttle)
+                             lambda n, k=item.key: progress(k, n), throttle,
+                             cancellable)
         except (Cancelled, NeedsLogin):
             break
         except (CloudError, OSError) as error:
@@ -636,10 +689,20 @@ def send_project(destination: Destination, keys: Keys | None,
         report.bytes += size
         written_since += size
         if item.kind == 'project' or written_since > 50 * CHUNK:
-            write_manifest(folder, manifest, keys)
+            write_manifest(folder, manifest, keys, cancellable)
             written_since = 0
-    write_manifest(folder, manifest, keys)
+    # What was sent is written down even after Stop (briefly).
+    write_manifest(folder, manifest, keys, _deadline(30))
     return report
+
+
+def _deadline(seconds: float) -> Gio.Cancellable:
+    """A cancellable that cancels itself after `seconds`."""
+    cancellable = Gio.Cancellable()
+    timer = threading.Timer(seconds, cancellable.cancel)
+    timer.daemon = True
+    timer.start()
+    return cancellable
 
 
 # -- checking what the server holds --------------------------------------
@@ -660,16 +723,18 @@ class Check:
 
 def check_project(destination: Destination, keys: Keys | None,
                   project: str,
-                  cancel: threading.Event | None = None) -> Check:
+                  cancel: threading.Event | None = None,
+                  cancellable: Gio.Cancellable | None = None) -> Check:
     """Is each file of the server's manifest there, at its size? One
     listing a folder, nothing downloaded. The files missing or of another
     size leave the manifest (and are sent again by the next sending).
     Raises CloudError when the server cannot be read: then nothing is
     concluded."""
     root = destination.root
-    mount(root)
+    mount(root, cancellable)
     folder = root.get_child(project)
-    manifest = read_manifest(folder, project, keys)
+    manifest = read_manifest(folder, project, keys, repair=True,
+                             cancellable=cancellable)
     by_folder: dict[str, tuple[Gio.File, list]] = {}
     for key, entry in manifest.files.items():
         target = remote_file(folder, str(entry['remote']))
@@ -680,7 +745,7 @@ def check_project(destination: Destination, keys: Keys | None,
     for parent, entries in by_folder.values():
         if cancel is not None and cancel.is_set():
             raise Cancelled('stopped')
-        sizes = _sizes(parent)
+        sizes = _sizes(parent, cancellable)
         for key, name, entry in entries:
             report.checked += 1
             stored = entry.get('stored')
@@ -691,17 +756,18 @@ def check_project(destination: Destination, keys: Keys | None,
     if report.bad:
         for key in report.bad:
             manifest.files.pop(key, None)
-        write_manifest(folder, manifest, keys)
+        write_manifest(folder, manifest, keys, cancellable)
     return report
 
 
-def _sizes(folder: Gio.File) -> dict[str, int]:
+def _sizes(folder: Gio.File,
+           cancellable: Gio.Cancellable | None = None) -> dict[str, int]:
     """Name -> size of the files of a server's folder ({} if the folder
     is not there; CloudError if it cannot be read)."""
     try:
         listing = folder.enumerate_children(
             'standard::name,standard::size,standard::type',
-            Gio.FileQueryInfoFlags.NONE, None)
+            Gio.FileQueryInfoFlags.NONE, cancellable)
     except GLib.Error as error:
         if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
             return {}
@@ -739,7 +805,10 @@ def list_projects(destination: Destination,
         if len(name) != 32 or not all(c in '0123456789abcdef'
                                       for c in name):
             continue
-        manifest = read_manifest(root.get_child(name), name, keys)
+        try:
+            manifest = read_manifest(root.get_child(name), name, keys)
+        except ManifestDamaged:
+            continue            # the others can still be brought back
         if manifest.files:
             found.append(manifest)
     return sorted(found, key=lambda m: m.updated_at, reverse=True)

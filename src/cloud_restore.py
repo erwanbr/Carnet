@@ -123,6 +123,8 @@ class RestoreDialog(Adw.Dialog):
                 found = cloud.list_projects(destination, keys)
             except CloudError as failure:
                 error = str(failure)
+            except Exception as failure:  # noqa: BLE001 - keep Carnet up
+                error = f'{type(failure).__name__}: {failure}'
             GLib.idle_add(self._looked, keys, found, error, passphrase)
 
         threading.Thread(target=work, daemon=True).start()

@@ -1372,6 +1372,34 @@ _pk = cl.check_project(plain_, None, 'ef' * 16)
 (Path(plain_.root.get_path()) / ('ef' * 16) / 'media' / 'Sons' / 'son.wav').unlink()
 ok(_pk.checked == 3 and cl.check_project(plain_, None, 'ef' * 16).missing == ['a'] and cl.send_project(plain_, None, cl.Manifest('ef' * 16, 'P'), items_()).sent == ['a'], 'cloud check: a mirror too, by its paths; the missing file sent again')
 ok(cl.check_project(plain_, None, 'nothing' * 4).checked == 0, 'cloud check: a project the server does not hold')
+# a damaged manifest on the server: never read as empty in silence, set
+# aside by the sending (all is sent again), skipped by the list
+for _d, _k, _pr, _junk in ((dest_, keys_, '12' * 16, b'[]'), (plain_, None, '34' * 16, b'{"files": {')):
+    cl.send_project(_d, _k, cl.Manifest(_pr, 'Damaged'), items_())
+    _mf = Path(_d.root.get_path()) / _pr / 'manifest'; _mf.write_bytes(_junk)
+    try:
+        cl.read_manifest(_d.root.get_child(_pr), _pr, _k); ok(False, 'damaged manifest read')
+    except cl.ManifestDamaged:
+        pass
+    ok(_pr not in [m.project for m in cl.list_projects(_d, _k)], 'cloud: a damaged manifest is left out of the list')
+    _rp = cl.send_project(_d, _k, cl.Manifest(_pr, 'Damaged'), items_())
+    ok(sorted(_rp.sent) == ['a', 'project', 'v'] and any(x.name.startswith('manifest.bad-') for x in _mf.parent.iterdir()) and len(cl.read_manifest(_d.root.get_child(_pr), _pr, _k).files) == 3, f'cloud: a damaged manifest ({_junk!r}) set aside, all sent again')
+    _mf.write_bytes(_junk)
+    ok(cl.check_project(_d, _k, _pr).checked == 0, 'cloud check: a damaged manifest set aside too')
+# Stop: even a write that blocks is interrupted (GIO cancellable)
+from gi.repository import Gio
+_cn = Gio.Cancellable(); _cn.cancel()
+try:
+    _rs = cl.send_project(dest_, keys_, cl.Manifest('56' * 16, 'X'), items_(), cancellable=_cn).sent
+except cl.Cancelled:
+    _rs = []
+ok(_rs == [] and not (Path(dest_.root.get_path()) / ('56' * 16) / 'manifest').exists(), 'cloud: stopped through the cancellable, nothing sent')
+_cn = Gio.Cancellable(); threading.Timer(0.3, _cn.cancel).start(); _t0 = time.monotonic()
+try:
+    cl.mount(Gio.File.new_for_uri('sftp://192.0.2.1/x'), _cn)
+except cl.CloudError:
+    pass
+ok(time.monotonic() - _t0 < 5, 'cloud: a mount that hangs is given up when stopped')
 th_ = cl.Throttle(1_000_000); t0_ = time.monotonic(); th_.spent(300_000, threading.Event())
 ok(0.25 < time.monotonic() - t0_ < 0.6, 'cloud: speed limit')
 cl.save_destinations(cal_db, [dest_, plain_])
@@ -1402,6 +1430,21 @@ cl.save_destinations(home_, [cl.Destination('m1', 'NAS', 'sftp://nas/x', False)]
 ok(svc_.set_mirror_folder(svc_.destinations()[0], str(mirror_dir)) == 1 and home_.media_root(home_p.uuid) == str(mirror_dir / 'Carnet' / home_p.uuid / 'media'), 'cloud mirror: media found on the home computer without anything to do')
 own_ = Path(tempfile.mkdtemp()); other_p = home_.save_project(Project(None, 'Own')); home_.set_media_root(other_p.uuid, str(own_)); (mirror_dir / 'Carnet' / other_p.uuid / 'media').mkdir(parents=True)
 ok(svc_.link_mirrors() == 0 and home_.media_root(other_p.uuid) == str(own_), 'cloud mirror: a computer with its own media keeps them')
+# a project whose server fails never keeps the others from being sent
+from carnet.cloud_service import ProjectCloud as _PC
+cl.save_destinations(home_, [cl.Destination('m1', 'NAS', 'sftp://nas/x', False)])
+for _p in (home_p, other_p):
+    svc_.set_settings(_p, _PC('m1', True))
+_tries = []
+def _fake_send(project, settings):
+    _tries.append(project.title); svc_._begin(project); return True
+svc_._send = _fake_send; svc_._verify_due = lambda p: False; svc_.why_waiting = lambda: ''
+svc_.run(); svc_._end(); svc_._next(set()); svc_._end(); svc_._next(set())
+ok(_tries == ['Mirrored', 'Own'] and not svc_.running, f'cloud: after a failure the next project is sent, then the round ends ({_tries})')
+svc_.run(); svc_.stop()
+ok(svc_._end() is True and svc_._cancellable is None, 'cloud: Stop is seen, and the service is free again')
+ok(_tries[-1] == 'Mirrored', 'cloud: a new round tries again the one that failed')
+del svc_._send, svc_._verify_due, svc_.why_waiting
 # the PDF's title and text belong to the project: kept, synchronised, backed up
 pa_ = Database(tmp / 'pitch_a' / 'carnet.db'); pb_ = Database(tmp / 'pitch_b' / 'carnet.db')
 pp_ = pa_.save_project(Project(None, 'Sahel'))
