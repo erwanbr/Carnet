@@ -49,6 +49,11 @@ from .window import CarnetWindow  # noqa: E402
 APP_ID = 'io.github.erwanbr.Carnet'
 
 
+# Application actions that would show something while Carnet is locked.
+UNLOCKED_ONLY = ('preferences', 'shortcuts', 'projects', 'new-project',
+                 'search', 'about')
+
+
 class CarnetApplication(Adw.Application):
     """The main application singleton class."""
 
@@ -119,6 +124,19 @@ class CarnetApplication(Adw.Application):
             self.db.close()
         Adw.Application.do_shutdown(self)
 
+    def do_activate(self):
+        """Launched by D-Bus (GNOME's application grid, Software…):
+        the window already open, else the usual first one."""
+        self.start()
+
+    def set_locked(self, locked: bool) -> None:
+        """Nothing but quitting (and locking) while Carnet is locked:
+        no preferences over the lock window, no other window."""
+        for name in UNLOCKED_ONLY:
+            action = self.lookup_action(name)
+            if action is not None:
+                action.set_enabled(not locked)
+
     def do_command_line(self, command_line):
         options = command_line.get_options_dict()
         value = options.lookup_value('project', GLib.VariantType.new('i'))
@@ -172,7 +190,9 @@ class CarnetApplication(Adw.Application):
 
     def _replace_windows(self, new_window: Gtk.Window) -> None:
         """Show `new_window`, then close the others (flushing their work)."""
-        old_windows = [w for w in self.get_windows() if w is not new_window]
+        old_windows = [w for w in self.get_windows()
+                       if w is not new_window
+                       and not isinstance(w, LockWindow)]
         new_window.present()
         for window in old_windows:
             window.close()
