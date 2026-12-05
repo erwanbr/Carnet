@@ -92,7 +92,6 @@ carnet_sources = [
   'manager_window.py',
   'map_page.py',
   'meaning.py',
-  'meaning_window.py',
   'media.py',
   'media_page.py',
   'memo_dialog.py',

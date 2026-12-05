@@ -85,8 +85,9 @@ the field, and never sends anything anywhere unless asked to.
   **translation** (Gemma) and **speaker recognition** (sherpa-onnx); a
   click on a sentence plays it, quotes go to the day's notes, subtitles
   can also be exported as SRT.
-- **What was said**: the interviews and notes searched by their meaning, in
-  any language.
+- **Search** by the words and by their meaning, in the open project (in
+  every project from the project manager): the interviews, notes and
+  captions nearest a question, in any language.
 - **Facts to check**: the figures, dates and institutions said or written,
   to tick before writing.
 - **Paper edit**: sentences picked from the transcripts and put in

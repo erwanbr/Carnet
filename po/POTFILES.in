@@ -40,7 +40,6 @@ src/lighttable.py
 src/lock_window.py
 src/manager_window.py
 src/map_page.py
-src/meaning_window.py
 src/media.py
 src/media_page.py
 src/memo_dialog.py

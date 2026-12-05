@@ -80,9 +80,8 @@ class CarnetApplication(Adw.Application):
             ['<control>n'])
         self.create_action('lock', lambda *args: self.guard.lock(),
                            ['<control>l'])
-        self.create_action('search', lambda *args: SearchDialog(self).present(
-            self.props.active_window or self._main_window()),
-            ['<control><shift>f'])
+        self.create_action('search', lambda *args: self.search(),
+                           ['<control><shift>f'])
         self.set_accels_for_action('win.focus-search', ['<control>f'])
         self.set_accels_for_action('win.interpreter', ['<control>t'])
         self.guard: LockGuard | None = None
@@ -213,6 +212,14 @@ class CarnetApplication(Adw.Application):
             if isinstance(window, CarnetWindow):
                 window.flush()
 
+    def search(self) -> None:
+        """The search: in the open project, in every project from the
+        project manager only."""
+        project = next((w.project for w in self.get_windows()
+                        if isinstance(w, CarnetWindow)), None)
+        SearchDialog(self, project).present(
+            self.props.active_window or self._main_window())
+
     def show_hit(self, hit) -> None:
         """Open what the global search found."""
         project_uuid = hit.project_uuid
@@ -223,20 +230,43 @@ class CarnetApplication(Adw.Application):
                 'WHERE x.uuid = ? ORDER BY p.updated_at DESC LIMIT 1',
                 (hit.uuid,)).fetchone()
             project_uuid = row['uuid'] if row else ''
+        window = self._project_window(project_uuid)
+        if window is not None:
+            GLib.idle_add(lambda: window.show_record(hit.kind, hit.uuid)
+                          and False)
+
+    def show_passage(self, passage) -> None:
+        """Open what the search by meaning found: the interview at its
+        sentence, the note, the media of the caption."""
+        window = self._project_window(passage.project)
+        if window is None:
+            return
+        if passage.source == 'transcript':
+            from .facts_window import open_source
+            GLib.idle_add(lambda: open_source(
+                window, 'transcript', passage.ref, passage.at_ms)
+                and False)
+        else:
+            kind = 'note' if passage.source == 'note' else 'media'
+            GLib.idle_add(lambda: window.show_record(kind, passage.ref)
+                          and False)
+
+    def _project_window(self, project_uuid: str):
+        """The window of a project, opened if need be."""
         project = self.db.find_project_by_uuid(project_uuid) \
             if project_uuid else None
         if project is None:
-            return
+            return None
         window = next((w for w in self.get_windows()
                        if isinstance(w, CarnetWindow)
                        and w.project.uuid == project.uuid), None)
         if window is None:
             self.open_project(project)
             window = next(w for w in self.get_windows()
-                          if isinstance(w, CarnetWindow))
+                          if isinstance(w, CarnetWindow)
+                          and w.project.uuid == project.uuid)
         window.present()
-        GLib.idle_add(lambda: window.show_record(hit.kind, hit.uuid)
-                      and False)
+        return window
 
     def on_synced(self, report) -> None:
         """Other machines changed things: show them."""

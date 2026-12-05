@@ -100,8 +100,6 @@ class ExportCard(Gtk.Box):
                      _('Offer to an editor…'),
                      lambda: PitchDialog(self).present(self.window)))),
                 (_('More'), (
-                    ('meaning', 'system-search-symbolic',
-                     _('What was said…'), self._meaning),
                     ('facts', 'object-select-symbolic',
                      _('Facts to check…'), self._facts),
                     ('copies', 'drive-harddisk-symbolic',
@@ -131,16 +129,13 @@ class ExportCard(Gtk.Box):
 
     def update_actions(self) -> None:
         """Grey out what has nothing to work on yet: the copies without
-        media, what was said and the facts without anything said or
-        written to read."""
-        from . import facts, meaning
+        media, the facts without anything said or written to read."""
+        from . import facts
         db, project = self.db, self.project
         has_media = bool(db.media(project.id))
-        has_text = bool(meaning.passages(db, project))
-        has_facts = has_text and bool(facts.gather(db, project))
+        has_facts = bool(facts.gather(db, project))
         for key, usable, why in (
                 ('copies', has_media, _('No media in this project yet')),
-                ('meaning', has_text, _('No transcript nor note yet')),
                 ('facts', has_facts, _('No figure, date or institution in '
                                        'the transcripts and notes'))):
             row = self.card_rows.get(key)
@@ -743,10 +738,6 @@ class ExportCard(Gtk.Box):
         return GLib.SOURCE_REMOVE
 
     # -- other exports ----------------------------------------------------
-
-    def _meaning(self) -> None:
-        from .meaning_window import MeaningWindow
-        MeaningWindow(self.window).present()
 
     def _facts(self) -> None:
         from .facts_window import FactsWindow

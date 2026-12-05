@@ -302,8 +302,6 @@ class DashboardPage(Gtk.ScrolledWindow):
         sky = self._sky(day)
         if sky is not None:
             titles.append(sky)
-        if is_today:
-            titles.append(self._evening_button())
 
         add_event = Gtk.Button(
             child=Adw.ButtonContent(icon_name='x-office-calendar-symbolic',
@@ -342,9 +340,17 @@ class DashboardPage(Gtk.ScrolledWindow):
         buttons.append(add_task)
         buttons.append(tools)
 
+        # Tonight's list on the right, under the buttons, beside the
+        # weather.
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                        valign=Gtk.Align.START)
+        right.append(buttons)
+        if is_today:
+            right.append(self._evening_button())
+
         top = Gtk.Box(spacing=12)
         top.append(titles)
-        top.append(buttons)
+        top.append(right)
         panel.append(top)
 
         if not items:
@@ -433,10 +439,11 @@ class DashboardPage(Gtk.ScrolledWindow):
         """The end of the day: what is left tonight, as last checked."""
         content = Adw.ButtonContent(icon_name='weather-clear-night-symbolic',
                                     label=_('End of the day'))
-        button = Gtk.Button(child=content, halign=Gtk.Align.START,
-                            margin_top=6, css_classes=['pill', 'small-pill'],
-                            tooltip_text=_('Cards, copies, sorting, sending, '
-                                           'the day written down'))
+        button = Gtk.Button(child=content, halign=Gtk.Align.END,
+                            css_classes=['evening-pill'],
+                            tooltip_text=_('Copies, sorting, sending, the '
+                                           'day written down, the '
+                                           'check-in'))
         button.connect('clicked', lambda _b: self.open_evening())
         self._evening = (button, content)
         self.evening_changed()

@@ -1010,6 +1010,11 @@ ok(six.search('ORPAILLEURS')[0].kind == 'note' and six.search('Tchîbàrakaten')
 mdb.save_note(Note(None, mp.id, None, 'Garimpeiros', 'au Brésil'))
 ok(six.search('garimp')[0].title == 'Garimpeiros', 'the index follows new records')
 ok({h.kind for h in six.search('amadou')} >= {'person'} and six.search('mine')[0].kind in ('media', 'note'), 'people and media are searched too')
+_other_p = mdb.save_project(Project(None, 'Amazonie')); mdb.save_note(Note(None, _other_p.id, None, 'Garimpeiros du Pará', 'orpailleurs aussi'))
+_in_mp = six.search('orpailleurs', project=mp); _in_all = six.search('orpailleurs')
+ok({h.project_uuid for h in _in_mp} == {mp.uuid} and {h.project_uuid for h in _in_all} == {mp.uuid, _other_p.uuid}, 'search: in the open project only, every project from the manager')
+_pp = {r['uuid'] for r in mdb.project_people(mp.id)}
+ok(all(h.uuid in _pp and h.project_uuid == mp.uuid for h in six.search('amadou', project=mp) if h.kind == 'person') and not [h for h in six.search('amadou', project=_other_p) if h.kind == 'person' and h.uuid not in {r['uuid'] for r in mdb.project_people(_other_p.id)}], 'search: only the people of the open project')
 
 # GPS tracks and locating photos
 from carnet import geo
@@ -2186,6 +2191,11 @@ ok([c.state for c in _fdb3.fact_checks(_fdb3.find_project_by_uuid(_fpr.uuid).id)
 from carnet import meaning as _mn
 _mp = _mn.passages(_fdb, _fpr)
 ok([(p.source, p.who, p.at_ms) for p in _mp][:2] == [('transcript', 'Ibrahim Moussa', 0), ('transcript', 'Speaker 2', 4000)] and any(p.source == 'note' and 'Millet' in p.text for p in _mp), 'meaning: the passages of the interviews (who, when) and notes')
+_mmedia = _fdb.media(_fpr.id)[0]; _mmedia.caption = 'Camels  resting by the well'; _mmedia.place = 'Agadez'; _mmedia.tags = ['market']; _fdb.save_media(_mmedia)
+_mcap = [p for p in _mn.passages(_fdb, _fpr) if p.source == 'caption']
+ok(len(_mcap) == 1 and _mcap[0].text == 'Camels resting by the well' and _mcap[0].document == 'Camels resting by the well (Agadez, market)' and _mcap[0].ref == _mmedia.uuid and _mcap[0].project == _fpr.uuid, 'meaning: the captions searched too, with their place and tags')
+_mkey = _mcap[0].key; _mmedia.tags = ['well']; _fdb.save_media(_mmedia)
+ok([p.key for p in _mn.passages(_fdb, _fpr) if p.source == 'caption'] != [_mkey] and any(p.source == 'caption' for p in _mn.all_passages(_fdb)), 'meaning: a new tag, the caption read again; every project searched')
 _mst = _mn.Store(tmp / 'meaning' / 'meaning.db')
 _mst.put({'a': [1.0, 0.0, 0.0], 'b': [0.0, 1.0, 0.0], 'c': [0.7, 0.7, 0.0]})
 _mv = _mst.get(['a', 'b', 'c', 'zz'])

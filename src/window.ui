@@ -43,7 +43,7 @@
             <child type="end">
               <object class="GtkButton">
                 <property name="icon-name">system-search-symbolic</property>
-                <property name="tooltip-text" translatable="yes">Search everywhere (Ctrl+Shift+F)</property>
+                <property name="tooltip-text" translatable="yes">Search this project (Ctrl+Shift+F)</property>
                 <property name="action-name">app.search</property>
               </object>
             </child>

@@ -593,9 +593,11 @@ button.menu-destructive:hover {
 }
 
 /* The end of the day, under the date of today. */
-button.small-pill {
-  padding: 4px 14px;
-  min-height: 0;
+/* The end of the day, under the date of today: easy to find. */
+button.evening-pill {
+  padding: 8px 18px;
+  font-size: 1.1em;
+  font-weight: bold;
 }
 
 /* The interpreter: the translation large, for the other person. */
@@ -622,4 +624,9 @@ button.interpreter-voice.destructive-action {
 /* A face cut from a photo, in the media's panel. */
 picture.face-crop {
   border-radius: 999px;
+}
+
+/* A photo found by its caption, in the search. */
+.near-thumb {
+  border-radius: 6px;
 }

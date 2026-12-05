@@ -797,9 +797,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
             'clicked', lambda _b: self._toggle_download(meaning.MODEL))
         self.meaning_row.add_suffix(self.meaning_bar)
         self.meaning_row.add_suffix(self.meaning_button)
-        self.meaning_row.set_tooltip_text(_('For What was said: the '
-                                            'interviews and notes searched '
-                                            'by their meaning'))
+        self.meaning_row.set_tooltip_text(_('For the search: interviews, '
+                                            'notes and captions found by '
+                                            'their meaning'))
         group.add(self.meaning_row)
         self._show_translation_model()
         return group

@@ -1375,6 +1375,8 @@ class MediaPage(Gtk.Stack):
 
     def _places_once(self) -> bool:
         """Name the places of the located media that have none."""
+        if self.window.get_application() is None:
+            return GLib.SOURCE_REMOVE   # the window closed since
         filled = {m.uuid for m in self.fill_places(
             [item.media for item in self._items])}
         if filled:

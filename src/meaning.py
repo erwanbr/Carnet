@@ -4,11 +4,12 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Searching what was said by its meaning, on this computer.
+"""Searching what was said and shown by its meaning, on this computer.
 
 "Who spoke of the price of millet?" finds "les céréales ont pris un
 tiers", in any language: each passage of the interviews (a sentence of
-the transcript, who says it, when) and of the notes is turned into a
+the transcript, who says it, when), of the notes and each caption of a
+photo or a video (with its place and tags) is turned into a
 vector by EmbeddingGemma (Google, 300M, over a hundred languages,
 downloaded once into the folder of the AI models), the question too;
 the nearest passages answer. llama.cpp's server computes them, started
@@ -69,16 +70,31 @@ class Passage:
 
     key: str
     text: str
-    source: str             # 'transcript' or 'note'
+    source: str             # 'transcript', 'note' or 'caption'
     ref: str                # media uuid or note uuid
     title: str = ''
     at_ms: int = 0
     who: str = ''
     day: str = ''
+    project: str = ''       # uuid
+    context: str = ''       # searched with the text, not shown
+
+    @property
+    def document(self) -> str:
+        """What is turned into a vector."""
+        return f'{self.text} ({self.context})' if self.context \
+            else self.text
+
+
+def all_passages(db) -> list[Passage]:
+    """The passages of every project."""
+    return [p for project in db.list_projects()
+            for p in passages(db, project)]
 
 
 def passages(db, project) -> list[Passage]:
-    """The sentences of a project's transcripts and notes."""
+    """The sentences of a project's transcripts and notes, and the
+    captions of its media."""
     from .richtext import to_plain
     media = {m.uuid: m for m in db.media(project.id)}
     found = []
@@ -94,7 +110,7 @@ def passages(db, project) -> list[Passage]:
                 found.append(Passage(
                     key_of(project.uuid, 'transcript', item.uuid, text),
                     text, 'transcript', item.uuid, title, start,
-                    transcript.speaker_of(index), day))
+                    transcript.speaker_of(index), day, project.uuid))
     said = {' '.join(fold(p.text).split()) for p in found}
     for note in db.notes(project.id):
         for line in to_plain(note.body, note.body_format).split('\n'):
@@ -105,7 +121,20 @@ def passages(db, project) -> list[Passage]:
                     found.append(Passage(
                         key_of(project.uuid, 'note', note.uuid, sentence),
                         sentence, 'note', note.uuid, note.title or '', 0,
-                        '', note.day or ''))
+                        '', note.day or '', project.uuid))
+    for item in media.values():
+        caption = ' '.join(item.caption.split())
+        if len(caption) <= 3:
+            continue
+        context = ', '.join(t for t in (item.place, *item.tags) if t)
+        passage = Passage('', caption, 'caption', item.uuid,
+                          Path(item.rel_path).name, 0, '',
+                          item.day if len(item.day) == 10 else '',
+                          project.uuid, context)
+        # A new place or tag: computed again.
+        passage.key = key_of(project.uuid, 'caption', item.uuid,
+                             passage.document)
+        found.append(passage)
     return found
 
 
@@ -257,7 +286,7 @@ def index(server: Server, store: Store, found: list[Passage],
         if cancel is not None and cancel.is_set():
             break
         part = todo[start:start + BATCH * 4]
-        computed = server.embed([p.text for p in part], DOCUMENT)
+        computed = server.embed([p.document for p in part], DOCUMENT)
         fresh = {p.key: v for p, v in zip(part, computed)}
         store.put(fresh)
         vectors.update({k: array('f', v) for k, v in fresh.items()})
