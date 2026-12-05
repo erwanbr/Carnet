@@ -664,8 +664,12 @@ class LocateDialog(RecordDialog):
         self._page = page
         self._tracks = tracks
         project = page.project
-        offset = geo.local_offset_minutes(project.start_date
-                                          or date.today().isoformat())
+        # Where the tracks were (the camera set to the local time), not
+        # this computer's time zone: located back home, they are wrong.
+        offset = geo.track_offset_minutes(tracks)
+        if offset is None:
+            offset = geo.local_offset_minutes(project.start_date
+                                              or date.today().isoformat())
         self._offsets = list(range(-12 * 60, 14 * 60 + 1, 30))
         self.zone = Adw.ComboRow(
             title=_('Camera time zone'),

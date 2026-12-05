@@ -2384,7 +2384,11 @@ jt_ = [(_dtt(2026, 12, 2, 8, i // 60, i % 60, tzinfo=timezone.utc), 13.27 + _rj.
 ok(_drp.report('2026-12-02', [], [], [], {}, jt_).km < 0.1, 'day report: a GPS wandering around a place standing still adds no kilometres')
 wk_ = [(_dtt(2026, 12, 2, 9, 0, i, tzinfo=timezone.utc), 13.27 + i * 0.00002, -2.08) for i in range(60)]
 ok(0.12 < _drp.report('2026-12-02', [], [], [], {}, wk_).km < 0.14, 'day report: a slow walk, a couple of metres at a time, still counts')
+from carnet import geo as _carnet_geo
 # the day of a track point is that of the place, not the computer's
+_gt = _carnet_geo.Track('t', [(_dtt(2026, 7, 2, 12, tzinfo=timezone.utc), 40.7, -74.0), (_dtt(2026, 7, 1, 23, tzinfo=timezone.utc), 40.7, -74.0)])
+if _sun.time_zone(40.7, -74.0) is not None:
+    ok(_carnet_geo.track_offset_minutes([_gt]) == -240 and _carnet_geo.track_offset_minutes([]) is None, 'locating media: the camera time zone proposed is that of the track, summer time included')
 if _sun.time_zone(40.7, -74.0) is not None:
     ny_ = [(_dtt(2026, 12, 3, 3, tzinfo=timezone.utc), 40.70, -74.0), (_dtt(2026, 12, 3, 3, 30, tzinfo=timezone.utc), 40.75, -74.0)]
     ok(_drp.report('2026-12-02', [], [], [], {}, ny_).km > 5 and _drp.report('2026-12-03', [], [], [], {}, ny_).km == 0, 'day report: a walk at 10 pm in New York is on that day, wherever the computer is')

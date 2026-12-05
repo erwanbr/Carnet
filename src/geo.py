@@ -290,6 +290,23 @@ def local_offset_minutes(day: str | None = None) -> int:
     return int(offset.total_seconds() // 60) if offset else 0
 
 
+def track_offset_minutes(tracks: list[Track]) -> int | None:
+    """The offset from UTC where the tracks were recorded (the place's
+    time zone, summer time included, at their first point): the time a
+    camera is usually set to. None without points or zone table."""
+    points = [p for t in tracks for p in t.points]
+    if not points:
+        return None
+    when, latitude, longitude = min(points, key=lambda point: point[0])
+    zone = sun.time_zone(latitude, longitude)
+    if zone is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    offset = when.astimezone(zone).utcoffset()
+    return int(offset.total_seconds() // 60) if offset is not None else None
+
+
 def bounds(coordinates: list[tuple[float, float]],
            ) -> tuple[float, float, float, float] | None:
     """(south, west, north, east) around coordinates."""
