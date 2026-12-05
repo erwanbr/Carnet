@@ -22,6 +22,7 @@ src/cloud_service.py
 src/cloud_sync.py
 src/copies_dialog.py
 src/dashboard.py
+src/day_report_ui.py
 src/datepicker.py
 src/dates.py
 src/db.py

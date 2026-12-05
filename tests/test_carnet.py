@@ -2231,6 +2231,8 @@ rp_ = _drp.report('2026-12-02', dm_, tx_, nt_, {7: 'Amadou', 8: 'Fatima'}, tk_, 
 ok((rp_.photos, rp_.kept, rp_.rejected, rp_.videos, rp_.sounds, rp_.video_seconds, rp_.transcribed) == (3, 2, 1, 1, 1, 125.0, 1) and [m.uuid for m in rp_.best] == ['d1', 'd3'], 'day report: photos taken, kept, rejected, the best first')
 ok(rp_.people == ['Amadou', 'Fatima'] and rp_.places == ['Kalsaka, Burkina Faso'] and rp_.spent == {'EUR': 4200, 'XOF': 12500} and rp_.notes == ['Rencontre à la mine'] and 9.5 < rp_.km < 10.5, f'day report: people, places, spending, notes, kilometres ({rp_.km:.1f})')
 ok(_drp.report('2026-12-10', dm_, tx_, nt_, {}).empty, 'day report: an empty day says nothing')
+tx2_ = tx_ + [_Tx(None, 1, 'expense', '2026-12-02', 'food', 'Thé', 1000, 'XOF'), _Tx(None, 1, 'expense', '2026-12-02', 'fixer', 'Fixeur', 20000, 'XOF')]
+ok(_drp.report('2026-12-02', dm_, tx2_, nt_, {}).by_category == [('fixer', 20000), ('transport', 12500), ('food', 1000)], 'day report: spending by category, in the currency most spent')
 # a Place named once from the GPS is never named again by itself
 pndb_ = Database(tmp / 'pn' / 'carnet.db')
 pndb_.mark_places_named(['m1', 'm2'])

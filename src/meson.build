@@ -60,6 +60,7 @@ carnet_sources = [
   'datepicker.py',
   'dates.py',
   'day_report.py',
+  'day_report_ui.py',
   'db.py',
   'delivery.py',
   'documents.py',

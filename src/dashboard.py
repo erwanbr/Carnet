@@ -14,24 +14,22 @@ from datetime import date, datetime, timedelta, timezone
 from gettext import gettext as _
 from gettext import ngettext
 
-from gi.repository import Adw, Gdk, GLib, Gtk
+from gi.repository import Adw, GLib, Gtk
 
-from . import day_report, geonames, sun, weather
+from . import geonames, sun, weather
 from .geonames import Gazetteer
 from .places import place_text
-from .budget import format_amount
 
 from .export_page import ExportCard
 from .shotlist_ui import ShotListCard
-from .map_page import MapPage, SquareThumb
+from .day_report_ui import DayReportCard
+from .map_page import MapPage
 from .calendar_view import MonthCalendar
 from .covers import CoverArt
 from .datepicker import DateRow
 from .dates import (day_number, default_day, format_date, format_day,
                     format_period, parse_time, upper_first)
-from .db import AUDIO, EVENT, PHOTO, TASK, VIDEO, AgendaItem
-from .media import duration_text
-from .thumbnails import thumbnail_file
+from .db import EVENT, TASK, AgendaItem
 from .checkin_ui import CheckinCard
 from .documents_ui import DocumentsCard
 from .widgets import (RecordDialog, SplitColumns, clear_box, heading,
@@ -40,8 +38,6 @@ from .widgets import (RecordDialog, SplitColumns, clear_box, heading,
 SAVE_DELAY_MS = 600     # wait for a pause in typing before saving
 COMING_UP = 6           # events listed after the selected day
 EVENING_HOUR = 18       # from then the end of the day is put forward
-REPORT_PHOTOS = 5       # the best of a day: one large, four beside
-REPORT_THUMB = 104      # px, the small ones
 
 
 def _time_span(item: AgendaItem) -> str:
@@ -95,18 +91,9 @@ class DashboardPage(Gtk.ScrolledWindow):
         # Located media, pins and GPS tracks (the whole map: a button).
         self.map = MapPage(window, compact=True, css_classes=['card'],
                            overflow=Gtk.Overflow.HIDDEN)
-        # What a day gone by gave (photos, people, places, spending…),
-        # shown softly when another day comes.
-        self.report_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                                  css_classes=['card'])
-        self.report_reveal = Gtk.Revealer(
-            child=self.report_box, reveal_child=True,
-            transition_type=Gtk.RevealerTransitionType.CROSSFADE,
-            transition_duration=280)
-        self.report = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                              visible=False)
-        self.report.append(self.report_reveal)
-        self._report_day = ""
+        # What a day gone by gave: a line, unfolded into the whole day.
+        self.report = DayReportCard(self)
+        self.alone: set[str] = set()
         for widget in (self.day_panel, self.report, self.todo, self.shots,
                        self.coming, self.map):
             main.append(widget)
@@ -157,7 +144,8 @@ class DashboardPage(Gtk.ScrolledWindow):
             return
         from .copies_dialog import count_of
         # Told on the action's row only, not as an alert.
-        self.exports.alone = len(count_of(self.window).alone())
+        self.alone = set(count_of(self.window).alone())
+        self.exports.alone = len(self.alone)
         self.exports.update_actions()
 
     def _open_copies(self) -> None:
@@ -169,8 +157,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.columns.set_stacked(narrow)
         if getattr(self, '_narrow', None) != narrow:
             self._narrow = narrow
-            self._report_day = ''
-            self._build_report(self.calendar.selected.isoformat())
+            self.report.set_narrow(narrow)
 
     @property
     def project(self):
@@ -256,7 +243,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         day = self.calendar.selected
         iso = day.isoformat()
         self._build_day_panel(day, [i for i in self._items if i.day == iso])
-        self._build_report(iso)
+        self.report.show_day(iso)
         self._build_todo(iso)
         self.shots.refresh()
         self._build_coming(iso)
@@ -554,189 +541,6 @@ class DashboardPage(Gtk.ScrolledWindow):
             return GLib.SOURCE_REMOVE
 
         threading.Thread(target=work, daemon=True).start()
-
-    def _build_report(self, iso: str) -> None:
-        """The report of a day gone by: what it gave, each thing a way
-        to it. The best photos as a contact sheet, the counts on one
-        line, who, where, what was spent, walked and written beside."""
-        clear_box(self.report_box)
-        window = self.window
-        media_page = getattr(window, 'media', None)
-        if media_page is None or iso >= date.today().isoformat():
-            self.report.set_visible(False)
-            return
-        items = {item.media.uuid: item for item in media_page._items}
-        track = [point for _stored, t in getattr(self.map, '_tracks', [])
-                 for point in t.points]
-        stars = self.db.get_setting(f'deliver_stars:{self.project.uuid}',
-                                    '3')
-        said = day_report.report(
-            iso, [item.media for item in items.values()],
-            self.db.transactions(self.project.id),
-            self.db.notes(self.project.id), media_page.people_names(),
-            track, self.db.transcribed(self.project.id),
-            int(stars) if stars.isdigit() and int(stars) > 0 else 3,
-            best=REPORT_PHOTOS)
-        if said.empty:
-            self.report.set_visible(False)
-            return
-
-        def media(kind=None, person=None, text='') -> None:
-            window.stack.set_visible_child_name('media')
-            media_page.show_filtered(iso, kind, person, text)
-
-        def table() -> None:
-            window.stack.set_visible_child_name('media')
-            media_page.show_filtered(iso)
-            media_page.open_light_table()
-
-        def link(label: str, action, tip: str = '') -> Gtk.Button:
-            button = Gtk.Button(label=label, css_classes=['report-link'],
-                                tooltip_text=tip or None)
-            button.connect('clicked', lambda _b: action())
-            return button
-
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
-                      margin_top=16, margin_bottom=18, margin_start=18,
-                      margin_end=18)
-        # The title, and what the day gave in numbers.
-        head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        head.append(Gtk.Label(label=_('Day report'), xalign=0,
-                              css_classes=['title-3']))
-        counts = Adw.WrapBox(child_spacing=2, line_spacing=2)
-        for text, action, tip in self._report_counts(said, media, table):
-            counts.append(link(text, action, tip))
-        head.append(counts)
-        box.append(head)
-
-        # Side by side; one above the other in a narrow window.
-        body = Gtk.Box(spacing=24, orientation=Gtk.Orientation.VERTICAL
-                       if getattr(self, '_narrow', False)
-                       else Gtk.Orientation.HORIZONTAL)
-        if said.best:
-            body.append(self._contact_sheet(said.best, items, media_page))
-        facts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                        hexpand=True, valign=Gtk.Align.START)
-        for icon, title, buttons in self._report_facts(said, iso, link,
-                                                       media):
-            line = Gtk.Box(spacing=10)
-            line.append(Gtk.Image(icon_name=icon, valign=Gtk.Align.START,
-                                  margin_top=4, tooltip_text=title,
-                                  css_classes=['dim-label']))
-            wrap = Adw.WrapBox(child_spacing=4, line_spacing=4,
-                               hexpand=True)
-            for button in buttons:
-                wrap.append(button)
-            line.append(wrap)
-            facts.append(line)
-        if facts.get_first_child() is not None:
-            body.append(facts)
-        box.append(body)
-        self.report_box.append(box)
-        # Shown softly, each time another day comes.
-        self.report.set_visible(True)
-        if self._report_day != iso:
-            self._report_day = iso
-            self.report_reveal.set_reveal_child(False)
-            GLib.idle_add(lambda: (self.report_reveal.set_reveal_child(True),
-                                   False)[1])
-
-    @staticmethod
-    def _report_counts(said, media, table) -> list[tuple]:
-        """(text, action, tooltip) of the counts of a day."""
-        counts = []
-        if said.photos:
-            counts.append((ngettext('%d photo', '%d photos', said.photos)
-                           % said.photos, lambda: media(PHOTO), ''))
-        if said.kept:
-            counts.append((ngettext('%d kept', '%d kept', said.kept)
-                           % said.kept, table, _('Light table')))
-        if said.rejected:
-            counts.append((ngettext('%d rejected', '%d rejected',
-                                    said.rejected) % said.rejected, table,
-                           _('Light table')))
-        if said.videos:
-            counts.append((ngettext(
-                '%(n)d video (%(t)s)', '%(n)d videos (%(t)s)',
-                said.videos) % {'n': said.videos,
-                                't': duration_text(said.video_seconds)},
-                lambda: media(VIDEO), ''))
-        if said.sounds:
-            counts.append((ngettext(
-                '%(n)d sound (%(t)s)', '%(n)d sounds (%(t)s)',
-                said.sounds) % {'n': said.sounds,
-                                't': duration_text(said.sound_seconds)},
-                lambda: media(AUDIO), ''))
-        if said.transcribed:
-            counts.append((ngettext(
-                '%d interview transcribed', '%d interviews transcribed',
-                said.transcribed) % said.transcribed,
-                lambda: media(AUDIO), ''))
-        return counts
-
-    def _report_facts(self, said, iso: str, link, media) -> list[tuple]:
-        """(icon, title, buttons) of who, where, spent, walked, written."""
-        window = self.window
-        rows = []
-        if said.people:
-            rows.append(('avatar-default-symbolic', _('People'), [
-                link(name, lambda p=pid: media(person=p))
-                for name, pid in zip(said.people, said.people_ids)]))
-        if said.places:
-            rows.append(('mark-location-symbolic', _('Places'), [
-                link(place, lambda t=place: media(text=t))
-                for place in said.places]))
-        if said.spent:
-            rows.append(('carnet-wallet-symbolic', _('Spent'), [link(
-                ' · '.join(format_amount(cents, currency) for currency,
-                           cents in sorted(said.spent.items())),
-                lambda: window.stack.set_visible_child_name('budget'))]))
-        if said.km >= 0.1:
-            rows.append(('find-location-symbolic', _('Track'), [
-                link(_('%.1f km') % said.km, lambda: self._map_of(iso))]))
-        if said.notes:
-            rows.append(('document-edit-symbolic', _('Notes'), [
-                link(title, lambda u=uuid: window.show_record('note', u))
-                for title, uuid in zip(said.notes, said.note_uuids)]))
-        return rows
-
-    def _contact_sheet(self, best: list, items: dict,
-                       media_page) -> Gtk.Widget:
-        """The best photos of the day: the first large, the others
-        beside it in two rows, as on a contact sheet."""
-        window = self.window
-        grid = Gtk.Grid(column_spacing=6, row_spacing=6,
-                        valign=Gtk.Align.START, halign=Gtk.Align.START)
-        small = REPORT_THUMB
-        for index, found in enumerate(best):
-            item = items.get(found.uuid)
-            size = small * 2 + 6 if index == 0 else small
-            picture = SquareThumb(size, self._thumbnail(found, item))
-            button = Gtk.Button(child=picture,
-                                css_classes=['flat', 'report-photo'],
-                                overflow=Gtk.Overflow.HIDDEN,
-                                tooltip_text='★' * found.rating or None)
-            button.connect('clicked', lambda _b, u=found.uuid: (
-                window.stack.set_visible_child_name('media'),
-                media_page.select_uuid(u, on_its_day=True)))
-            if index == 0:
-                grid.attach(button, 0, 0, 2, 2)
-            else:
-                grid.attach(button, 2 + (index - 1) // 2, (index - 1) % 2,
-                            1, 1)
-        return grid
-
-    def _thumbnail(self, media, item) -> Gdk.Texture | None:
-        """The thumbnail of a media, even before Media has loaded it."""
-        if item is not None and item.texture is not None:
-            return item.texture
-        path = thumbnail_file(self.window.thumbnails_dir, media.uuid)
-        if path is None:
-            return None
-        try:
-            return Gdk.Texture.new_from_filename(str(path))
-        except GLib.Error:
-            return None
 
     def _map_of(self, iso: str) -> None:
         """The big map, on the media and track of a day."""

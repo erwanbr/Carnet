@@ -10,8 +10,8 @@ day's agenda (see `dashboard`).
 Photos taken, kept (rated enough to be delivered) and rejected; videos
 and sounds and how long; the best photos; the people met and the places
 seen in them; what was spent; the notes of the day; the kilometres of
-the GPS track; the interviews transcribed. This module does not import
-GTK.
+the GPS track; the interviews transcribed; spending by category. This
+module does not import GTK.
 """
 
 from __future__ import annotations
@@ -38,6 +38,8 @@ class DayReport:
     people_ids: list[int] = field(default_factory=list)
     places: list[str] = field(default_factory=list)
     spent: dict[str, int] = field(default_factory=dict)  # currency: cents
+    # (category, cents) in the currency most spent, the largest first
+    by_category: list[tuple[str, int]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     note_uuids: list[str] = field(default_factory=list)
     km: float = 0.0
@@ -92,10 +94,18 @@ def report(day: str, media: Iterable, transactions: Iterable,
     rated = sorted((m for m in photos if m.rating > 0),
                    key=lambda m: (-m.rating, m.captured_at))
     found.best = rated[:best]
-    for line in transactions:
-        if line.day == day and line.kind == EXPENSE:
-            found.spent[line.currency] = found.spent.get(
-                line.currency, 0) + line.amount
+    lines = [t for t in transactions if t.day == day and t.kind == EXPENSE]
+    for line in lines:
+        found.spent[line.currency] = found.spent.get(
+            line.currency, 0) + line.amount
+    if found.spent:
+        main = max(found.spent, key=lambda c: found.spent[c])
+        sums: dict[str, int] = {}
+        for line in lines:
+            if line.currency == main:
+                sums[line.category] = sums.get(line.category, 0) + \
+                    line.amount
+        found.by_category = sorted(sums.items(), key=lambda kv: -kv[1])
     for note in notes:
         if note.day == day and note.title:
             found.notes.append(note.title)
