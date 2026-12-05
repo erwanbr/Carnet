@@ -18,6 +18,7 @@ to sort, facts to check).
 
 from __future__ import annotations
 
+import json
 import threading
 from datetime import date
 from gettext import gettext as _
@@ -25,13 +26,16 @@ from gettext import ngettext
 
 from gi.repository import Adw, Gdk, GLib, Graphene, Gtk, Pango
 
-from . import day_report, exif, images, shotlist
+from . import culling, day_report, exif, images, shotlist
 from .budget import category_label, format_amount
 from .db import AUDIO, EXPENSE, PHOTO, VIDEO
 from .media import duration_text, is_raw
 from .thumbnails import thumbnail_file
 from .widgets import clear_box
 
+
+# Photos measured for sharpness at most, for the report of a day.
+MEASURED_AT_MOST = 60
 
 BEST = 5            # photos in the strip; the first is the large one
 STRIP_HEIGHT = 78   # px
@@ -147,11 +151,13 @@ class DayReportCard(Gtk.Box):
         track = [point for _stored, t in
                  getattr(self.dashboard.map, '_tracks', [])
                  for point in t.points]
+        scores, todo = self._sharpness(iso)
         said = day_report.report(
             iso, [item.media for item in self.items.values()],
             db.transactions(project.id), db.notes(project.id),
             media_page.people_names(), track,
-            db.transcribed(project.id), self.kept_from(), best=BEST)
+            db.transcribed(project.id), self.kept_from(), best=BEST,
+            scores=scores)
         if said.empty:
             self.set_visible(False)
             self.day = ''
@@ -167,6 +173,86 @@ class DayReportCard(Gtk.Box):
             self.fade.set_reveal_child(False)
             GLib.idle_add(lambda: (self.fade.set_reveal_child(True),
                                    False)[1])
+        if todo:
+            self._measure(iso, todo)
+
+    # -- sharpness --------------------------------------------------------
+
+    def _sharpness_key(self) -> str:
+        return f'sharpness:{self.window.project.uuid}'
+
+    def _sharpness(self, iso: str) -> tuple[dict[str, float], list]:
+        """The sharpness of the photos of a day as measured on this
+        computer (by the light table, or here), and those that may be
+        shown but were never measured (`MEASURED_AT_MOST`)."""
+        try:
+            kept = json.loads(self.window.db.get_setting(
+                self._sharpness_key()) or '{}')
+        except ValueError:
+            kept = {}
+        photos = [item for item in self.items.values()
+                  if item.media.day == iso and item.media.kind == PHOTO
+                  and item.media.rating >= 0]
+        chosen = [i for i in photos if i.media.rating > 0 or i.media.label]
+        scores, todo = {}, []
+        for item in chosen or photos:
+            path = item.path
+            if path is None or not item.available:
+                continue
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            signature = [stat.st_size, stat.st_mtime_ns]
+            known = kept.get(item.media.uuid) if isinstance(kept, dict) \
+                else None
+            if isinstance(known, list) and len(known) == 3 and \
+                    known[:2] == signature:
+                scores[item.media.uuid] = known[2]
+            else:
+                todo.append((item.media.uuid, path,
+                             is_raw(item.media.rel_path), signature))
+        return scores, todo[:MEASURED_AT_MOST]
+
+    def _measure(self, iso: str, todo: list) -> None:
+        """Measured in the background, kept for the light table too;
+        the photos of the day drawn again if it is still shown."""
+        # Each photo tried once a session (one that cannot be read is
+        # not tried again and again).
+        tried = self.__dict__.setdefault('_tried', set())
+        todo = [t for t in todo if t[0] not in tried]
+        if not todo or not culling.available() or \
+                getattr(self, '_measuring', False):
+            return
+        tried.update(t[0] for t in todo)
+        self._measuring = True
+
+        def work() -> None:
+            found = {}
+            for uuid, path, raw, signature in todo:
+                score = culling.sharpness(path, raw)
+                if score is not None:
+                    found[uuid] = signature + [round(score, 3)]
+            GLib.idle_add(finished, found)
+
+        def finished(found: dict) -> bool:
+            self._measuring = False
+            if self.window.get_application() is None or not found:
+                return GLib.SOURCE_REMOVE
+            db, key = self.window.db, self._sharpness_key()
+            try:
+                kept = json.loads(db.get_setting(key) or '{}')
+            except ValueError:
+                kept = {}
+            if not isinstance(kept, dict):
+                kept = {}
+            kept.update(found)
+            db.set_setting(key, json.dumps(kept))
+            if self.day == iso:
+                self.show_day(iso)
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()
 
     def set_narrow(self, narrow: bool) -> None:
         if narrow != self.narrow:

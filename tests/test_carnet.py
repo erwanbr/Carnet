@@ -2231,6 +2231,18 @@ rp_ = _drp.report('2026-12-02', dm_, tx_, nt_, {7: 'Amadou', 8: 'Fatima'}, tk_, 
 ok((rp_.photos, rp_.kept, rp_.rejected, rp_.videos, rp_.sounds, rp_.video_seconds, rp_.transcribed) == (3, 2, 1, 1, 1, 125.0, 1) and [m.uuid for m in rp_.best] == ['d1', 'd3'], 'day report: photos taken, kept, rejected, the best first')
 ok(rp_.people == ['Amadou', 'Fatima'] and rp_.places == ['Kalsaka, Burkina Faso'] and rp_.spent == {'EUR': 4200, 'XOF': 12500} and rp_.notes == ['Rencontre à la mine'] and 9.5 < rp_.km < 10.5, f'day report: people, places, spending, notes, kilometres ({rp_.km:.1f})')
 ok(_drp.report('2026-12-10', dm_, tx_, nt_, {}).empty, 'day report: an empty day says nothing')
+# the photos a day is shown by: the best rated, one per burst, sharp, the latest first, half an hour apart
+def _pk(u, t, r=0, label='', cam='Z9'):
+    m = _Media(None, 1, 'photo', u + '.NEF', u, 1, u, uuid=u, captured_at='2026-12-02T' + t, rating=r, label=label)
+    m.camera = cam
+    return m
+pk_ = [_pk('a', '08:00:00', 5), _pk('b', '08:00:00.5', 5), _pk('c', '08:00:01', 4),
+       _pk('d', '17:00:00', 5), _pk('d2', '17:10:00', 5, cam='Z6'),
+       _pk('e', '09:00:00', 4), _pk('f', '10:00:00', 4), _pk('g', '16:50:00', 4), _pk('h', '12:00:00', 4),
+       _pk('i', '13:00:00', 2), _pk('j', '14:00:00', 0, 'red'), _pk('k', '15:00:00', 0), _pk('x', '18:00:00', -1)]
+ok([m.uuid for m in _drp.pick(pk_, 5, {'a': 0.6, 'b': 1.4})] == ['d2', 'b', 'h', 'f', 'e'], 'day report: the best rated, one per burst, the sharp one, the latest first, half an hour apart')
+ok([m.uuid for m in _drp.pick(pk_, 20)] == ['d2', 'a', 'h', 'f', 'e', 'i', 'j', 'd', 'g'], 'day report: a colour label counts, the unrated and rejected never; a short day filled by the best left')
+ok([m.uuid for m in _drp.pick([_pk('k', '15:00:00'), _pk('l', '16:00:00'), _pk('m', '17:00:00', -1)], 5, {'k': 0.5})] == ['l', 'k'], 'day report: nothing rated, the sharp ones first')
 tx2_ = tx_ + [_Tx(None, 1, 'expense', '2026-12-02', 'food', 'Thé', 1000, 'XOF'), _Tx(None, 1, 'expense', '2026-12-02', 'fixer', 'Fixeur', 20000, 'XOF')]
 ok(_drp.report('2026-12-02', dm_, tx2_, nt_, {}).by_category == [('fixer', 20000), ('transport', 12500), ('food', 1000)], 'day report: spending by category, in the currency most spent')
 # a Place named once from the GPS is never named again by itself

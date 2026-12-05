@@ -4,14 +4,15 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""What a day of the reportage gave: shown on the dashboard under the
-day's agenda (see `dashboard`).
+"""What a day of the reportage gave: shown on the dashboard above the
+day's agenda (see `day_report_ui`).
 
 Photos taken, kept (rated enough to be delivered) and rejected; videos
-and sounds and how long; the best photos; the people met and the places
-seen in them; what was spent; the notes of the day; the kilometres of
-the GPS track; the interviews transcribed; spending by category. This
-module does not import GTK.
+and sounds and how long; the best photos (`pick`: the best rated, one
+per burst, sharp, the latest first and half an hour apart); the people
+met and the places seen in them; what was spent; the notes of the day;
+the kilometres of the GPS track; the interviews transcribed; spending
+by category. This module does not import GTK.
 """
 
 from __future__ import annotations
@@ -19,8 +20,9 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
+from . import culling
 from .db import AUDIO, EXPENSE, PHOTO, REJECTED, VIDEO
 
 
@@ -62,11 +64,77 @@ def _km(points: list[tuple[float, float]]) -> float:
     return total
 
 
+def _rank(media) -> float:
+    """How well a photo was rated: its stars, a colour label alone
+    counting as a choice."""
+    if media.rating > 0:
+        return float(media.rating)
+    return 0.5 if media.label else 0.0
+
+
+# Two photos shown for a day are taken at least this far apart.
+APART = timedelta(minutes=30)
+
+
+def _taken(media) -> datetime | None:
+    try:
+        return datetime.fromisoformat(media.captured_at)
+    except (TypeError, ValueError):
+        return None
+
+
+def pick(photos: Iterable, count: int,
+         scores: dict[str, float] | None = None) -> list:
+    """The photos a day is shown by. Sorted by worth: the best rated
+    first (a colour label alone counts as chosen), one per burst, the
+    sharp before the soft. Then, from the best: the one taken the latest
+    in the day first, the next ones going back in the day, each at
+    least `APART` from those already taken; if the day is too short for
+    that, the best left fill the places, the latest first.
+
+    `scores`: sharpness by uuid (`culling.sharpness`), as measured; a
+    photo not measured counts as sharp. With nothing rated, the photos
+    of the day are all equal."""
+    scores = scores or {}
+    candidates = [m for m in photos
+                  if m.kind == PHOTO and m.rating != REJECTED]
+    runs = culling.bursts(candidates)
+    soft = culling.soft(scores, runs)
+
+    def worth(media) -> tuple[float, bool]:
+        return _rank(media), media.uuid not in soft
+
+    # One per burst: the best rated, then the sharpest, then the first.
+    ones = [max(run, key=lambda m, r=run: (
+        worth(m), scores.get(m.uuid, 0.0), -r.index(m))) for run in runs]
+    if any(_rank(m) > 0 for m in ones):
+        ones = [m for m in ones if _rank(m) > 0]   # only what was chosen
+    # By worth, then the latest first.
+    ones.sort(key=lambda m: (worth(m), m.captured_at, m.rel_path),
+              reverse=True)
+    chosen: list = []
+    for media in ones:
+        if len(chosen) == count:
+            break
+        taken = _taken(media)
+        if taken is None or all(
+                (other := _taken(c)) is None or abs(taken - other) >= APART
+                for c in chosen):
+            chosen.append(media)
+    for media in ones:
+        if len(chosen) == count:
+            break
+        if media not in chosen:
+            chosen.append(media)
+    return chosen
+
+
 def report(day: str, media: Iterable, transactions: Iterable,
            notes: Iterable, people: dict[int, str],
            track: Iterable[tuple[datetime, float, float]] = (),
            transcribed: Iterable[str] = (), kept_from: int = 3,
-           best: int = 4) -> DayReport:
+           best: int = 4,
+           scores: dict[str, float] | None = None) -> DayReport:
     """The report of `day` (ISO), from the project's records."""
     found = DayReport()
     done = set(transcribed)
@@ -91,9 +159,7 @@ def report(day: str, media: Iterable, transactions: Iterable,
                 found.people_ids.append(pid)
         if item.place and item.place not in found.places:
             found.places.append(item.place)
-    rated = sorted((m for m in photos if m.rating > 0),
-                   key=lambda m: (-m.rating, m.captured_at))
-    found.best = rated[:best]
+    found.best = pick(photos, best, scores)
     lines = [t for t in transactions if t.day == day and t.kind == EXPENSE]
     for line in lines:
         found.spent[line.currency] = found.spent.get(
