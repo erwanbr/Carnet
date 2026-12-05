@@ -29,6 +29,7 @@ src/documents.py
 src/documents_ui.py
 src/end_of_day_window.py
 src/export_page.py
+src/faces_service.py
 src/facts_window.py
 src/files_page.py
 src/geonames.py

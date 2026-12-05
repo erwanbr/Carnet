@@ -95,6 +95,8 @@ class CarnetApplication(Adw.Application):
         self.calendar = CalendarService(self)
         self.calendar.start()
         self.transcriber = TranscriptionService(self)
+        from .faces_service import FacesService
+        self.faces = FacesService(self)
         self.cloud = CloudService(self)
         self.cloud.start()
         self.checkin = CheckinService(self)

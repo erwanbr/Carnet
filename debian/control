@@ -47,6 +47,7 @@ Recommends: gstreamer1.0-libav,
             gir1.2-ical-3.0,
             evolution-data-server,
             python3-numpy,
+            python3-opencv,
 Suggests: whisper.cpp-tools,
           llama.cpp-tools,
 Description: reportage notebook for photojournalists

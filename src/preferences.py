@@ -21,7 +21,7 @@ from .budget_page import currency_row
 from .cloud_prefs import CloudPrefs
 from . import gnome_calendar
 from .gnome_calendar import EVENTS, TASKS, CalendarError
-from . import (caption_suggest, credentials, geonames, locator_map,
+from . import (caption_suggest, credentials, faces, geonames, locator_map,
                meaning, provenance, speakers, transcription, translation)
 from .transcript_window import language_name
 from .db import AUDIO, PHOTO, VIDEO
@@ -322,6 +322,21 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
         button.connect('clicked', clicked)
         show()
+
+        def start() -> None:
+            if state['stop'] is None and \
+                    where(self.app.transcriber.models_folder) is None:
+                clicked(button)
+
+        def finished_too(*_args) -> None:
+            self._show_everything()
+
+        button.connect_after('clicked', finished_too)
+        if not hasattr(self, '_data_downloads'):
+            self._data_downloads = []
+        self._data_downloads.append((
+            size, lambda: state['stop'] is None and where(
+                self.app.transcriber.models_folder) is None, start))
         return row
 
     def _credentials_group(self) -> Adw.PreferencesGroup:
@@ -571,7 +586,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(self._translation_group())
         page.add(self._seeing_group())
         page.add(self._speakers_group())
+        page.add(self._faces_group())
         page.add(self._places_data_group())
+        self._show_everything()
         return page
 
     def _models_group(self) -> Adw.PreferencesGroup:
@@ -586,7 +603,69 @@ class PreferencesDialog(Adw.PreferencesDialog):
                                 lambda _r: self._choose_models_folder())
         self.models_row.set_subtitle(str(self.app.transcriber.models_folder))
         group.add(self.models_row)
+        # Everything at once, once the folder is chosen: before leaving
+        # for the field, on a good connection.
+        self.everything_row = Adw.ActionRow(title=_('All the models'),
+                                            subtitle_lines=2)
+        self.everything_button = Gtk.Button(valign=Gtk.Align.CENTER,
+                                            css_classes=['suggested-action'])
+        self.everything_button.connect('clicked',
+                                       lambda _b: self._download_everything())
+        self.everything_row.add_suffix(self.everything_button)
+        group.add(self.everything_row)
         return group
+
+    def _lacking_models(self) -> list:
+        """The models (transcription.Model) not in the folder yet."""
+        service = self.app.transcriber
+        folder = service.models_folder
+        lacking = [m for m in (self._chosen_model(),
+                               translation.MODELS[0], caption_suggest.MMPROJ,
+                               meaning.MODEL)
+                   if transcription.model_path(folder, m.name, m.magic)
+                   is None]
+        lacking += speakers.missing(folder)
+        if faces.available():
+            lacking += faces.missing(folder)
+        tool = credentials.tool_model()
+        if tool is not None and credentials.program(folder) is None:
+            lacking.append(tool)
+        return lacking
+
+    def _show_everything(self) -> None:
+        if not hasattr(self, 'everything_row') or \
+                not hasattr(self, 'model_row'):
+            return
+        service = self.app.transcriber
+        lacking = self._lacking_models()
+        extra = [(size, start) for size, lacking_now, start in
+                 getattr(self, '_data_downloads', []) if lacking_now()]
+        going = [m for m in lacking if m.name in service.downloads]
+        waiting = [m for m in lacking if m.name not in service.downloads]
+        size = sum(m.size for m in waiting) + sum(s for s, _x in extra)
+        if not lacking and not extra:
+            self.everything_row.set_subtitle(_('Every model is here'))
+            self.everything_button.set_visible(False)
+            return
+        self.everything_button.set_visible(bool(waiting or extra))
+        self.everything_button.set_label(_('Download all (%s)')
+                                         % GLib.format_size(size))
+        count = len(waiting) + len(extra)
+        text = ngettext('%d to download', '%d to download', count) % count
+        if going:
+            text += ' · ' + ngettext('%d downloading', '%d downloading',
+                                     len(going)) % len(going)
+        self.everything_row.set_subtitle(text)
+
+    def _download_everything(self) -> None:
+        service = self.app.transcriber
+        for model in self._lacking_models():
+            service.download(model)
+        for _size, lacking_now, start in getattr(self, '_data_downloads',
+                                                 []):
+            if lacking_now():
+                start()
+        self._show_models()
 
     def _choose_models_folder(self) -> None:
         dialog = Gtk.FileDialog(title=_('Folder of the models'))
@@ -790,7 +869,79 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._show_model()
         self._show_translation_model()
         self._show_speakers()
+        self._show_faces()
         self._show_c2pa()
+        self._show_everything()
+
+    # -- faces ------------------------------------------------------------
+
+    def _faces_group(self) -> Adw.PreferencesGroup:
+        """OpenCV's face models: who is who in the photos."""
+        group = Adw.PreferencesGroup(title=_('Faces'))
+        if not faces.available():
+            group.add(Adw.ActionRow(
+                title='OpenCV', css_classes=['property'],
+                subtitle=_('Not installed: install the package '
+                           'python3-opencv')))
+            return group
+        switch = Adw.SwitchRow(
+            title=_('Find the faces in the photos'),
+            subtitle=_('Who is who, suggested in Media'))
+        switch.set_active(self.db.get_setting('faces', '1') == '1')
+        switch.connect('notify::active', lambda r, _p: self.db.set_setting(
+            'faces', '1' if r.get_active() else '0'))
+        group.add(switch)
+        self.faces_row = Adw.ActionRow(title='YuNet + SFace',
+                                       subtitle_lines=3)
+        self.faces_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
+                                         width_request=120, visible=False)
+        self.faces_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.faces_button.connect('clicked', lambda _b: self._on_faces())
+        self.faces_row.add_suffix(self.faces_bar)
+        self.faces_row.add_suffix(self.faces_button)
+        group.add(self.faces_row)
+        self._show_faces()
+        return group
+
+    def _show_faces(self) -> None:
+        if not hasattr(self, 'faces_row'):
+            return
+        service = self.app.transcriber
+        folder = service.models_folder
+        lacking = faces.missing(folder)
+        going = [m for m in faces.parts() if m.name in service.downloads]
+        self.faces_bar.set_visible(bool(going))
+        if going:
+            fractions = [service.downloads[m.name][0] for m in going]
+            self.faces_bar.set_fraction(sum(fractions) / len(fractions))
+            self.faces_row.set_subtitle(_('Downloading… it goes on when '
+                                          'this window is closed'))
+            self.faces_button.set_label(_('Stop'))
+        elif lacking:
+            size = sum(m.size for m in lacking)
+            self.faces_row.set_subtitle(_('Not downloaded'))
+            self.faces_button.set_label(_('Download (%s)')
+                                        % GLib.format_size(size))
+        else:
+            self.faces_row.set_subtitle(str(folder))
+            self.faces_button.set_label(_('Remove'))
+
+    def _on_faces(self) -> None:
+        service = self.app.transcriber
+        folder = service.models_folder
+        going = [m for m in faces.parts() if m.name in service.downloads]
+        lacking = faces.missing(folder)
+        if going:
+            for model in going:
+                service.downloads[model.name][1].set()
+        elif lacking:
+            for model in lacking:
+                service.download(model)
+        else:
+            for model in faces.parts():
+                (folder / model.name).unlink(missing_ok=True)
+        self._show_faces()
+        self._show_everything()
 
     def _speakers_group(self) -> Adw.PreferencesGroup:
         """sherpa-onnx and its models, downloaded into the models'

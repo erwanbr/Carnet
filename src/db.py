@@ -57,7 +57,8 @@ KINDS = {'agenda': 'agenda', 'transactions': 'transaction', 'notes': 'note',
          'folders': 'folder', 'files': 'file', 'media': 'media',
          'pins': 'pin', 'transcripts': 'transcript',
          'documents': 'document', 'sequences': 'sequence',
-         'shots': 'shot', 'fact_checks': 'fact_check'}
+         'shots': 'shot', 'fact_checks': 'fact_check',
+         'media_faces': 'faces'}
 
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
@@ -477,6 +478,25 @@ MIGRATIONS = [
     # 25: the language a person speaks (code), for the interpreter.
     """
     ALTER TABLE people ADD COLUMN language TEXT NOT NULL DEFAULT '';
+    """,
+    # 26: the faces found in a photo, and who they are (see `faces`).
+    """
+    CREATE TABLE media_faces (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        media_uuid TEXT NOT NULL,
+        faces TEXT NOT NULL DEFAULT '[]',
+        model TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX media_faces_media ON media_faces(media_uuid);
+    """,
+    # 27: the photo whose face is a person's picture (a media uuid; '':
+    # the best rated one, see `faces_service.avatar_of`).
+    """
+    ALTER TABLE people ADD COLUMN avatar TEXT NOT NULL DEFAULT '';
     """,
 ]
 
@@ -942,6 +962,28 @@ class Transcript:
             _('Speaker %d') % (label + 1)
 
 
+@dataclass
+class MediaFaces:
+    """The faces found in a photo (`faces.parse` reads them), by the
+    models named in `model`. Its uuid comes from the media's
+    (`faces_uuid`): two computers looking at the same photo write the
+    same record."""
+
+    id: int | None
+    project_id: int
+    media_uuid: str
+    faces: str = '[]'
+    model: str = ''
+    uuid: str = ''
+    updated_at: str = ''
+
+
+def faces_uuid(media_uuid: str) -> str:
+    """The uuid of the faces of a media (the same everywhere)."""
+    return hashlib.blake2b(f'faces:{media_uuid}'.encode(),
+                           digest_size=16).hexdigest()
+
+
 def transcript_uuid(media_uuid: str) -> str:
     """The uuid of the transcript of a media (the same everywhere)."""
     return hashlib.blake2b(f'transcript:{media_uuid}'.encode(),
@@ -1331,9 +1373,10 @@ class Database:
                       contact: str = '', notes: str = '',
                       updated_at: str = '',
                       anonymous: bool | None = None,
-                      language: str | None = None) -> int:
+                      language: str | None = None,
+                      avatar: str | None = None) -> int:
         """Create or update the person identified by `uuid` (`anonymous`,
-        `language` None: as it was)."""
+        `language`, `avatar` None: as it was)."""
         updated_at = updated_at or now_iso()
         with self.conn:
             row = self.conn.execute(
@@ -1345,17 +1388,33 @@ class Database:
                 self.conn.execute(
                     'UPDATE people SET name = ?, role = ?, contact = ?, '
                     'notes = ?, updated_at = ?, anonymous = ?, '
-                    'language = COALESCE(?, language) WHERE id = ?',
+                    'language = COALESCE(?, language), '
+                    'avatar = COALESCE(?, avatar) WHERE id = ?',
                     (name.strip(), role, contact, notes, updated_at,
-                     hidden, language, row['id']))
+                     hidden, language, avatar, row['id']))
                 return row['id']
             cursor = self.conn.execute(
                 'INSERT INTO people (name, role, contact, notes, uuid, '
-                'updated_at, anonymous, language) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                'updated_at, anonymous, language, avatar) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 (name.strip(), role, contact, notes, uuid, updated_at,
-                 int(bool(anonymous)), language or ''))
+                 int(bool(anonymous)), language or '', avatar or ''))
         return cursor.lastrowid
+
+    def set_person_avatar(self, person_id: int, media_uuid: str) -> None:
+        """The photo whose face is the person's picture ('': the best
+        rated one)."""
+        with self.conn:
+            self.conn.execute(
+                'UPDATE people SET avatar = ?, updated_at = ? WHERE id = ?',
+                (media_uuid, now_iso(), person_id))
+            for row in self.conn.execute(
+                    'SELECT project_id FROM project_people '
+                    'WHERE person_id = ?', (person_id,)).fetchall():
+                self._touch(row['project_id'])
+
+    def media_by_uuid(self, uuid: str) -> Media | None:
+        return self.record_by_uuid(Media, 'media', uuid)
 
     def set_person_language(self, person_id: int, language: str) -> None:
         """The language a person speaks, learnt from the interpreter."""
@@ -1452,7 +1511,7 @@ class Database:
     def project_people(self, project_id: int) -> list[sqlite3.Row]:
         return self.conn.execute(
             'SELECT p.id, p.name, p.contact, p.notes, p.anonymous, '
-            'p.language, '
+            'p.language, p.uuid, p.avatar, '
             "COALESCE(NULLIF(l.role, ''), p.role) AS role "
             'FROM people p JOIN project_people l ON l.person_id = p.id '
             'WHERE l.project_id = ? ORDER BY p.name',
@@ -1793,7 +1852,7 @@ class Database:
         with self.conn:
             tables = ['agenda', 'transactions', 'notes', 'files', 'folders',
                       'pins', 'transcripts', 'documents', 'sequences',
-                      'shots', 'fact_checks']
+                      'shots', 'fact_checks', 'media_faces']
             if with_media:
                 tables.append('media')
             for table in tables:
@@ -1936,6 +1995,11 @@ class Database:
                                row['project_uuid'], deleted_at)
                 self.conn.execute(
                     'DELETE FROM transcripts WHERE media_uuid = ?',
+                    (row['uuid'],))
+                # Their faces go with them, quietly: each computer
+                # forgets them along with the media.
+                self.conn.execute(
+                    'DELETE FROM media_faces WHERE media_uuid = ?',
                     (row['uuid'],))
             projects = [row['project_id'] for row in self.conn.execute(
                 f'SELECT DISTINCT project_id FROM media WHERE id IN ({marks})',
@@ -2209,6 +2273,40 @@ class Database:
         shutil.copyfile(source, folder / f'.{name}.part')
         os.replace(folder / f'.{name}.part', folder / name)
         document.scan = name
+
+    # -- faces ------------------------------------------------------------
+
+    def save_faces(self, record: MediaFaces, touch: bool = True,
+                   stamp: bool | None = None) -> MediaFaces:
+        """`touch`: the reporter said who someone is (the project
+        changed); a photo merely looked at gets a new time only."""
+        record.uuid = record.uuid or faces_uuid(record.media_uuid)
+        if record.id is None:
+            found = self.record_by_uuid(MediaFaces, 'media_faces',
+                                        record.uuid)
+            if found is not None:
+                record.id = found.id
+        with self.conn:
+            self._save_record('media_faces', record, touch, stamp)
+        return record
+
+    def delete_faces(self, record_id: int,
+                     deleted_at: str | None = None) -> None:
+        self._delete_record('media_faces', record_id, deleted_at)
+
+    def faces_of(self, media_uuid: str) -> MediaFaces | None:
+        return self.record_by_uuid(MediaFaces, 'media_faces',
+                                   faces_uuid(media_uuid))
+
+    def all_faces(self, project_id: int | None = None
+                  ) -> list[MediaFaces]:
+        """The faces of a project's photos (every project: None, to
+        recognise someone met before)."""
+        if project_id is not None:
+            return self._records(MediaFaces, 'media_faces', project_id,
+                                 'id')
+        return [MediaFaces(**dict(row)) for row in self.conn.execute(
+            'SELECT * FROM media_faces ORDER BY id')]
 
     # -- transcripts ------------------------------------------------------
 

@@ -31,10 +31,11 @@ from pathlib import Path
 from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
                  MEDIA_KINDS, TASK, AgendaItem, Database, Document,
                  FactCheck, Folder,
-                 Media, Note, PersonalDocument, Pin, Project, Sequence, Shot,
+                 Media, MediaFaces, Note, PersonalDocument, Pin, Project,
+                 Sequence, Shot,
                  StoredFile,
                  Transaction,
-                 Transcript, transcript_uuid)
+                 Transcript, faces_uuid, transcript_uuid)
 from .media import source_key
 from .richtext import MARKDOWN, PLAIN
 
@@ -45,7 +46,7 @@ COVERS_DIR = 'covers'
 FILES_DIR = 'files'
 CONTENT_KEYS = ('agenda', 'transactions', 'notes', 'folders', 'files',
                 'media', 'pins', 'transcripts', 'documents', 'sequences',
-                'shots', 'fact_checks')
+                'shots', 'fact_checks', 'faces')
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp')
 MAX_COVER_BYTES = 20 * 1024 * 1024
 
@@ -129,7 +130,7 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
                     'role': row['role'], 'contact': row['contact'],
                     'notes': row['notes'],
                     'anonymous': bool(row['anonymous']),
-                    'language': row['language']}
+                    'language': row['language'], 'avatar': row['avatar']}
                    for row in people_by_id.values()
                    if everything or row['id'] in used_people],
         'media': [],  # media are inside their project, see 'projects'
@@ -193,6 +194,10 @@ def _project_content(db: Database, project: Project,
                        'clips': [c.__dict__ for c in s.parts()],
                        'updated_at': s.updated_at}
                       for s in db.sequences(project.id)],
+        'faces': [{'media_uuid': x.media_uuid,
+                   'faces': json.loads(x.faces or '[]'), 'model': x.model,
+                   'updated_at': x.updated_at}
+                  for x in db.all_faces(project.id)],
         'transcripts': [{
             'media_uuid': said.media_uuid, 'language': said.language,
             'model': said.model, 'segments': said.parts(),
@@ -393,7 +398,9 @@ def import_backup(db: Database, source: str | Path, *,
                 anonymous=None if 'anonymous' not in entry
                 else bool(entry['anonymous']),
                 language=None if 'language' not in entry
-                else _text(entry['language']))
+                else _text(entry['language']),
+                avatar=None if 'avatar' not in entry
+                else _text(entry['avatar'])[:64])
 
         mine = {d.uuid: d for d in db.personal_documents()}
         for item in data.get('personal_documents', []):
@@ -573,6 +580,17 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
         sequence.clips = json.dumps(clips if isinstance(clips, list) else [])
         sequence.set_parts(sequence.parts())
         db.save_sequence(sequence, touch=False)
+
+    from . import faces
+    for item in _entries(entry, 'faces'):
+        media_uuid = _text(item.get('media_uuid'))
+        found = item.get('faces')
+        if not media_uuid or not isinstance(found, list):
+            continue
+        db.save_faces(MediaFaces(
+            None, pid, media_uuid, faces.dump(faces.parse(json.dumps(found))),
+            _text(item.get('model'))[:80], faces_uuid(media_uuid),
+            _text(item.get('updated_at'))), touch=False)
 
     for item in _entries(entry, 'transcripts'):
         media_uuid = _text(item.get('media_uuid'))
