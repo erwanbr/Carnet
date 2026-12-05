@@ -2445,6 +2445,22 @@ tzbp_ = tzb.find_project_by_uuid(tzp_.uuid)
 ok(tzbp_ is not None and [t.amount for t in tzb.transactions(tzbp_.id)] == [1200] and sum("'zzz'" in e for e in tzr_.errors) == 2, f'sync: a forged time neither deletes a project nor wins a merge, and is said ({tzr_.errors})')
 far_ = '2099-01-01T00:00:00.000Z'
 ok(not sync._newer({'updated_at': far_}, {'updated_at': '2026-12-05T10:00:00.000Z'}) and not dbm.valid_stamp(far_), 'sync: a time years ahead never wins')
+# a backup: its places kept, its forged records left out and said
+plz_ = Path(tempfile.mkdtemp()) / 'places.zip'
+pdb_ = Database(tmp / 'places_a' / 'carnet.db'); pdb_.save_project(Project(None, 'Lieux'))
+backup.export_backup(pdb_, plz_)
+pdata_ = json.loads(zipfile.ZipFile(plz_).read('carnet.json'))
+pdata_['places'] = [{'name': 'Ouagadougou', 'kind': 'city', 'parent': 'Burkina Faso', 'latitude': 12.4, 'longitude': -1.5}]
+pdata_['people'] = [{'uuid': '../../x', 'name': 'Forged'}, {'uuid': 'b' * 32, 'name': 'Awa'}]
+with zipfile.ZipFile(plz_, 'w') as z_:
+    z_.writestr('carnet.json', json.dumps(pdata_))
+with zipfile.ZipFile(plz_) as z_:
+    kept_ = backup._read_data(z_, [])
+ok(kept_['places'][0]['parent'] == 'Burkina Faso', 'backups: places keep their parent region (a name, not an identifier)')
+pres_ = backup.import_backup(Database(tmp / 'places_b' / 'carnet.db'), plz_)
+ok(pres_.left_out == ["uuid '../../x'"], f'backups: a forged record is left out and said ({pres_.left_out})')
+code, out, err = run('import', str(plz_), '--db', str(tmp / 'places_c' / 'carnet.db'))
+ok(code == 0 and "../../x" in err, 'backups: the command line says what was left out')
 # folders and notes made by Carnet: found by their role, whatever the language
 from carnet import roles as _ro
 from carnet.db import Folder as _Fo, Note as _No

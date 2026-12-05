@@ -107,6 +107,9 @@ def cmd_import(db: Database, args: argparse.Namespace) -> int:
               'skipped': result.skipped}
     print(_('created: %(created)d, updated: %(updated)d, '
             'unchanged: %(skipped)d') % counts)
+    for what in result.left_out:
+        print(_('left out (not a valid record): %s') % what,
+              file=sys.stderr)
     return 0
 
 

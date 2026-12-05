@@ -25,7 +25,7 @@ import sqlite3
 import tempfile
 import zipfile
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -42,6 +42,8 @@ from .guards import clean_records
 from .media import source_key
 from .richtext import MARKDOWN, PLAIN
 
+# What a backup holds as records (checked by `guards.clean_records`).
+RECORD_KEYS = ('projects', 'people', 'personal_documents', 'media')
 # The time of a project being restored, until it is whole.
 EPOCH = '1970-01-01T00:00:00.000Z'
 
@@ -68,6 +70,7 @@ class ImportResult:
     created: int = 0
     updated: int = 0
     skipped: int = 0
+    left_out: list[str] = field(default_factory=list)  # forged records
 
 
 def build_backup(db: Database, project_ids: Iterable[int] | None = None,
@@ -351,7 +354,8 @@ def _names(value: object) -> list[str]:
     return [item for item in value if isinstance(item, str)]
 
 
-def _read_data(archive: zipfile.ZipFile) -> dict:
+def _read_data(archive: zipfile.ZipFile,
+               left_out: list[str] | None = None) -> dict:
     try:
         data = json.loads(archive.read(DATA_FILE))
     except (KeyError, ValueError) as error:
@@ -362,8 +366,13 @@ def _read_data(archive: zipfile.ZipFile) -> dict:
     version = data.get('version')
     if not isinstance(version, int) or not 1 <= version <= VERSION:
         raise BackupError(f'unsupported backup version: {version!r}')
-    # A record whose identifier could name a path is left out.
-    return clean_records(data)
+    # A record whose identifier could name a path is left out (and
+    # said). Only what is read as records: the places name their parent
+    # region by its name, not an identifier.
+    for key in RECORD_KEYS:
+        if key in data:
+            data[key] = clean_records(data[key], left_out)
+    return data
 
 
 def _extract_cover(db: Database, archive: zipfile.ZipFile,
@@ -401,8 +410,8 @@ def import_backup(db: Database, source: str | Path, *,
 
     with archive_file as archive:
         try:
-            _import_data(db, archive, _read_data(archive), result,
-                         overwrite)
+            _import_data(db, archive, _read_data(archive, result.left_out),
+                         result, overwrite)
         except BackupError:
             raise
         except (OSError, ValueError, KeyError, TypeError,

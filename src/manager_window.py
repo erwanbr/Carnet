@@ -12,6 +12,7 @@ import sqlite3
 import zipfile
 from datetime import date
 from gettext import gettext as _
+from gettext import ngettext
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
@@ -618,3 +619,8 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
                   'skipped': outcome.skipped}
         self.toast(_('Imported: %(created)d new, %(updated)d updated, '
                      '%(skipped)d unchanged') % counts)
+        if outcome.left_out:
+            self.toast(ngettext(
+                '%d record of the backup was left out: it was not valid',
+                '%d records of the backup were left out: they were not '
+                'valid', len(outcome.left_out)) % len(outcome.left_out))
