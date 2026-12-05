@@ -52,8 +52,13 @@ the field, and never sends anything anywhere unless asked to.
 - **Notes** in rich text, tied to a day, and **voice memos** transcribed on
   the computer; a note can be exported for LibreOffice or as Markdown.
 - **Files** for contracts, permits, scans, tracks, and everything else.
-- **People** met and/or interviewed, their role and contact; those who asked
-  to stay anonymous are flagged everywhere and left out of deliveries.
+- **People** met and/or interviewed, their role and contact. Their faces
+  are recognised in the photos: Carnet suggests who is who, and takes their
+  picture from their best rated photo. Those who asked to stay anonymous
+  are flagged everywhere and left out of deliveries.
+- **Interpreter**: an offline conversation with someone who speaks another
+  language, each sentence transcribed and translated on the computer; it
+  can be kept in the day's notes.
 - **Border mode**: a project can be sealed in an encrypted vault and removed
   from the computer before a checkpoint, optionally with a decoy that a
   second passphrase opens.
