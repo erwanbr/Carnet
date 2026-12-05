@@ -297,12 +297,15 @@ def _read_own(path: str | Path) -> dict:
 def _complete_with_gexiv2(path: str | Path, found: dict) -> None:
     """Fill what is missing with exiv2, when it is installed.
 
-    It reads formats this module does not (HEIC, CR3, RAF, XMP…). It is
-    imported only here, so the command line never loads GObject.
+    It reads formats this module does not (HEIC, CR3, RAF, XMP…). GObject
+    is loaded only on this path, so the command line never loads it.
     """
     try:
         import gi
-        gi.require_version('GExiv2', '0.16')
+        try:
+            gi.require_version('GExiv2', '0.16')
+        except ValueError:
+            gi.require_version('GExiv2', '0.10')
         from gi.repository import GExiv2
         GExiv2.initialize()
         metadata = GExiv2.Metadata()

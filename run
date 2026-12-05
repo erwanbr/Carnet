@@ -15,6 +15,7 @@
 #   gir1.2-secret-1 gir1.2-gexiv2-0.16 gir1.2-gst-plugins-base-1.0
 #   python3-cryptography python3-cairo gir1.2-pango-1.0 iso-codes
 #   libglib2.0-bin gettext
+# Ubuntu provides gir1.2-gexiv2-0.10 instead of gir1.2-gexiv2-0.16.
 # and, for some features: gir1.2-ecal-2.0 gir1.2-edataserver-1.2
 #   gir1.2-ical-3.0 (GNOME's calendar), whisper.cpp-tools
 #   (transcription), llama.cpp-tools (translation), ffmpeg, exiftool,

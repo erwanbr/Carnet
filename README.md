@@ -129,6 +129,26 @@ Installing it, for instance to make a Debian package:
 
     meson setup build --prefix=/usr && meson install -C build
 
+### AppImage
+
+On an x86_64 Linux machine with Docker, build a self-contained AppImage with:
+
+    ./packaging/appimage/build.sh
+
+The image is written to `dist/Carnet-VERSION-x86_64.AppImage`. Docker uses an
+Ubuntu 26.04 LTS build environment, so no compiler, Meson or GTK development
+package is needed on the host. The resulting image includes Python, GTK 4,
+libadwaita, GStreamer and the other runtime libraries, and can be copied to
+another x86_64 Linux machine and made executable:
+
+    chmod +x Carnet-VERSION-x86_64.AppImage
+    ./Carnet-VERSION-x86_64.AppImage
+
+The large optional AI programs and their models (whisper.cpp, llama.cpp and
+sherpa-onnx) are not embedded; Carnet can still use versions installed on the
+target machine. The AppImage contains update information for GitHub releases;
+publish the adjacent `.zsync` file in the same release to enable them.
+
 ## Command line
 
 Besides the GTK interface, `carnet` has a few commands meant for
