@@ -114,6 +114,11 @@ class MetadataWriter:
             self._deliver()
             if not self._pending:
                 break
+        else:
+            # Changed again and again while written (a synchronisation
+            # going on): its file has the values of a moment ago.
+            print(f'carnet: metadata of {len(self._pending)} media still '
+                  f'changing, not written', file=sys.stderr)
 
     # -- in the main thread ----------------------------------------------
 

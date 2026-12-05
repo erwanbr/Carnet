@@ -2717,6 +2717,21 @@ writer_.request([wn.uuid], now=True)
 time.sleep(0.01); wn.caption = 'From the other computer'; wdb.save_media([wn])
 writer_.flush()
 ok('From the other computer' in _xw.sidecar_path(wroot / 'DSC_0001.NEF').read_text(), 'metadata writer: a media changed while being written is written again')
+# a caption given on another computer reaches the files here too; a
+# checksum (each computer's own file) does not make a write
+sya = Database(tmp / 'syncw_a' / 'carnet.db'); syb = Database(tmp / 'syncw_b' / 'carnet.db')
+syp = sya.save_project(Project(None, 'Deux postes'))
+sym = _Media(None, syp.id, 'photo', 'X.NEF', 'X.NEF', 3, 'sx', '', '2026-12-02T10:00:00')
+sya.save_media([sym]); sym = sya.media_by_uuid(sym.uuid)
+syshare = Path(tempfile.mkdtemp()); sync.synchronize(sya, syshare); sync.synchronize(syb, syshare)
+sybroot = Path(tempfile.mkdtemp()); syb.set_media_root(syp.uuid, str(sybroot)); (sybroot / 'X.NEF').write_bytes(b'raw')
+time.sleep(0.01); sym.caption = 'Légende du portable'; sya.save_media([sym]); sync.synchronize(sya, syshare)
+_rep = sync.synchronize(syb, syshare)
+ok(_rep.media_written == {sym.uuid}, f'sync: a caption from another computer is to be written into the files ({_rep.media_written})')
+_wb = MetadataWriter(syb); _wb.request(_rep.media_written); _wb.flush()
+ok('Légende du portable' in _xw.sidecar_path(sybroot / 'X.NEF').read_text(), 'sync: and it is, into the XMP of this computer')
+time.sleep(0.01); sym = sya.media_by_uuid(sym.uuid); sym.checksum = 'blake2b:other'; sya.save_media([sym]); sync.synchronize(sya, syshare)
+ok(sync.synchronize(syb, syshare).media_written == set(), 'sync: a checksum only (the other computer\'s file) writes nothing here')
 # two writers of the same sidecar never share their temporary file
 import concurrent.futures as _cf
 _sc = Path(tempfile.mkdtemp()) / 'X.NEF'; _sc.write_bytes(b'r')

@@ -92,12 +92,21 @@ class Device:
     written_at: str
 
 
+# What Carnet writes into the media files (xmp.fields_for): a change of
+# one of them from another computer is written into the files here.
+WRITTEN_FIELDS = ('caption', 'tags', 'place', 'people', 'rating', 'label',
+                  'latitude', 'longitude', 'captured_at')
+
+
 @dataclass
 class SyncReport:
     """What a synchronisation did."""
 
     changed: set[tuple[str, str]] = field(default_factory=set)
     deleted_projects: set[str] = field(default_factory=set)
+    # Media whose metadata written into their files (caption, rating…)
+    # changed: written here too (see metadata_writer).
+    media_written: set[str] = field(default_factory=set)
     conflicts: int = 0
     waiting: int = 0            # records whose file has not arrived yet
     wrote: bool = False
@@ -742,6 +751,10 @@ class _Merger:
                 'fact_check': self.db.save_fact_check,
                 'faces': self.db.save_faces}.get(kind)
         if kind == 'media':
+            if local is None or any(
+                    getattr(local, name) != getattr(record, name)
+                    for name in WRITTEN_FIELDS):
+                self.report.media_written.add(uuid)
             self.db.save_media(record, touch=False)
         else:
             save(record, touch=False)

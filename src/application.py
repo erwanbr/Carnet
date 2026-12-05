@@ -117,13 +117,14 @@ class CarnetApplication(Adw.Application):
     def do_shutdown(self):
         if self.db is not None:
             self.flush_windows()
-            if self.writer is not None:
-                self.writer.flush()     # the files as described
             for window in self.get_windows():
                 if hasattr(window, 'save_size'):
                     window.save_size()
             if self.sync is not None:
-                self.sync.run_before_quitting()
+                # What it brings is written into the files below.
+                self.write_synced(self.sync.run_before_quitting())
+            if self.writer is not None:
+                self.writer.flush()     # the files as described
             if self.calendar is not None:
                 self.calendar.run_before_quitting()
             self.db.close()
@@ -293,10 +294,19 @@ class CarnetApplication(Adw.Application):
         window.present()
         return window
 
+    def write_synced(self, report) -> None:
+        """Captions, ratings… given on another computer: into the files
+        of this one too (when written automatically)."""
+        media = getattr(report, 'media_written', None)
+        if media and self.writer is not None and self.db is not None and \
+                self.db.get_setting('write_metadata_auto', '1') == '1':
+            self.writer.request(media)
+
     def on_synced(self, report) -> None:
         """Other machines changed things: show them."""
         if self.cloud is not None:
             self.cloud.link_mirrors()   # new projects: their media here
+        self.write_synced(report)
         for window in list(self.get_windows()):
             if isinstance(window, CarnetWindow):
                 window.synced(report)

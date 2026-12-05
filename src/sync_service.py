@@ -178,19 +178,21 @@ class SyncService(GObject.Object):
         self.emit('finished', report, error)
         return GLib.SOURCE_REMOVE
 
-    def run_before_quitting(self) -> None:
-        """Send this machine's last changes to the others (blocking)."""
+    def run_before_quitting(self) -> SyncReport | None:
+        """Send this machine's last changes to the others (blocking);
+        what it brought."""
         if self._timer:
             GLib.source_remove(self._timer)
             self._timer = 0
         destination = self.destination
         if not self.automatic or destination is None:
-            return
+            return None
         passphrase = self._passphrase(destination)
         if passphrase is None:
-            return
+            return None
         try:
-            synchronise(self.db, destination, passphrase)
+            return synchronise(self.db, destination, passphrase)
         except (SyncError, CloudError, OSError) as error:
             print(f'carnet: last synchronisation failed: {error}',
                   file=sys.stderr)
+        return None
