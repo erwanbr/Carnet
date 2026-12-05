@@ -699,8 +699,13 @@ class MediaPage(Gtk.Stack):
     def _show_missing(self, missing: list[MediaItem],
                       checked: list[MediaItem]) -> bool:
         absent = set(map(id, missing))
+        shown = set(map(id, self.panel._items))
+        changed = False
         for item in checked:
-            item.available = id(item) not in absent
+            available = id(item) not in absent
+            if item.available != available:
+                item.available = available
+                changed = changed or id(item) in shown
         if missing:
             self.missing_banner.set_title(ngettext(
                 '%d media is missing: deleted, moved out of the media '
@@ -709,7 +714,8 @@ class MediaPage(Gtk.Stack):
                 'folder, or imported on another computer',
                 len(missing)) % len(missing))
         self.missing_banner.set_revealed(bool(missing))
-        self.panel.refresh()
+        if changed:     # never rebuilt for nothing (it loses what is typed)
+            self.panel.refresh()
         self._show_copies()
         return GLib.SOURCE_REMOVE
 
@@ -1699,7 +1705,7 @@ class MediaPanel(Gtk.ScrolledWindow):
             self.show(self._items)
 
     def show(self, items: list[MediaItem]) -> None:
-        self.flush()
+        self.flush(finished=items != self._items)
         if self._watch is not None:
             self._watch[0].disconnect(self._watch[1])
             self._watch = None
@@ -1775,6 +1781,7 @@ class MediaPanel(Gtk.ScrolledWindow):
         self.label_row.set_selected(LABELS.index(media.label) + 1
                                     if media.label in LABELS else 0)
         self._loading = False
+        self._form = self._form_values()
         self._faces_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.box.append(self._faces_box)
         self._fill_faces(item)
@@ -2258,20 +2265,42 @@ class MediaPanel(Gtk.ScrolledWindow):
         index = self.category.get_selected()
         return self._category_keys[index - 1] if index > 0 else None
 
+    def _form_values(self) -> dict:
+        """What the fields of one media say."""
+        index = self.label_row.get_selected()
+        return {'caption': self.caption.get_text().strip(),
+                'place': self._place_text(),
+                'tags': _split(self.tags.get_text()),
+                'people': [fold(n) for n in self._finished_people()],
+                'category': self._category() or '',
+                'rating': self._rating,
+                'label': LABELS[index - 1] if index > 0 else ''}
+
     def _save_single(self) -> bool:
+        """Save what was changed in the fields, and only that: the
+        rating given meanwhile in the light table, or a field changed by
+        another computer, is never written back as it was shown."""
         self._save_source = 0
         if len(self._items) != 1:
             return GLib.SOURCE_REMOVE
         item = self._items[0]
         media = item.media
-        media.caption = self.caption.get_text().strip()
-        media.place = self._place_text()
-        media.tags = _split(self.tags.get_text())
-        media.people = self.page.person_ids(self._finished_people())
-        media.category = self._category() or ''
-        media.rating = self._rating
-        index = self.label_row.get_selected()
-        media.label = LABELS[index - 1] if index > 0 else ''
+        now = self._form_values()
+        before = getattr(self, '_form', {})
+        changed = [name for name, value in now.items()
+                   if before.get(name) != value]
+        if not changed:
+            return GLib.SOURCE_REMOVE
+        fresh = self.page.db.media_by_uuid(media.uuid)
+        if fresh is not None:
+            for name in now:
+                setattr(media, name, getattr(fresh, name))
+        for name in changed:
+            if name == 'people':
+                media.people = self.page.person_ids(self._finished_people())
+            else:
+                setattr(media, name, now[name])
+        self._form = now
         # Saved here: the panel stays as it is (rebuilding it would close
         # the suggestions being chosen).
         self._saving_here = True
@@ -2295,12 +2324,13 @@ class MediaPanel(Gtk.ScrolledWindow):
                 names = names[:-1]
         return names
 
-    def flush(self) -> None:
-        """Save now, whatever is being typed (another media is shown,
-        the window closes…)."""
+    def flush(self, finished: bool = True) -> None:
+        """Save now, the name being typed in People too (another media
+        is shown, the window closes…) unless `finished` is false (the
+        same media shown again: it is not a person yet)."""
         if self._save_source:
             GLib.source_remove(self._save_source)
-            self._flushing = True
+            self._flushing = finished
             try:
                 self._save_single()
             finally:
