@@ -2680,6 +2680,12 @@ if _xw.gexiv2() is not None:
     wdb.forget_media([wj.id])
     told_.clear(); writer_.request([wj.uuid], now=True, done=told_.append); writer_.flush()
     ok(told_ and told_[0].count == 0 and not told_[0].errors, 'metadata writer: a media removed meanwhile is not written')
+# changed while its file was being written (synchronisation): written again
+wn = wdb.media_by_uuid(wn.uuid); wn.caption = 'Before'; wdb.save_media([wn])
+writer_.request([wn.uuid], now=True)
+time.sleep(0.01); wn.caption = 'From the other computer'; wdb.save_media([wn])
+writer_.flush()
+ok('From the other computer' in _xw.sidecar_path(wroot / 'DSC_0001.NEF').read_text(), 'metadata writer: a media changed while being written is written again')
 # two writers of the same sidecar never share their temporary file
 import concurrent.futures as _cf
 _sc = Path(tempfile.mkdtemp()) / 'X.NEF'; _sc.write_bytes(b'r')

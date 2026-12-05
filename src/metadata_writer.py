@@ -8,11 +8,13 @@
 
 Every caption, rating or label changed in Media, the sheet or the light
 table ends up here: the media asked for are gathered for a moment (a
-rating given then changed is written once), their values read again
-from the database when they are written (never those of a stale
-window), and one thread writes them, one after another — two writers
-never meet on the same file. `flush` writes what waits, before quitting
-or putting a project away. This module does not import GTK.
+rating given then changed is written once), their values read from the
+database when handed to the thread (never those of a stale window), and
+one thread writes them, one after another — two writers never meet on
+the same file. A media changed in the database while its file was being
+written (synchronisation…) is written again. `flush` writes what
+waits, before quitting or putting a project away. This module does not
+import GTK.
 """
 
 from __future__ import annotations
@@ -50,6 +52,7 @@ class _Job:
     fields: Fields
     inside: bool
     style: str
+    stamp: str = ''                 # the media's updated_at then
 
 
 @dataclass
@@ -103,11 +106,14 @@ class MetadataWriter:
 
     def flush(self, timeout: float = 60) -> None:
         """Write now what waits, and wait for it (main thread)."""
-        self._dispatch()
-        last = self._last
-        if last is not None:
-            last.done.wait(timeout)
-        self._deliver()
+        for _round in range(3):         # and what changed meanwhile
+            self._dispatch()
+            last = self._last
+            if last is not None:
+                last.done.wait(timeout)
+            self._deliver()
+            if not self._pending:
+                break
 
     # -- in the main thread ----------------------------------------------
 
@@ -161,7 +167,7 @@ class MetadataWriter:
                 continue
             jobs.append(_Job(uuid, path, fields_for(
                 media, project.title, people, author, rights),
-                inside, style))
+                inside, style, media.updated_at))
         return jobs
 
     def _deliver(self) -> bool:
@@ -169,6 +175,13 @@ class MetadataWriter:
         with self._lock:
             finished, self._finished = self._finished, []
         for batch in finished:
+            # Changed while being written: the file has the older values.
+            again = {job.uuid for job in batch.jobs
+                     if job.uuid not in batch.absent
+                     and (media := self.db.media_by_uuid(job.uuid))
+                     is not None and media.updated_at != job.stamp}
+            if again:
+                self.request(again)
             if batch.written:
                 changed = []
                 for uuid, (total, size) in batch.written.items():
