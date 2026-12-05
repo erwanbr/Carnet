@@ -1,9 +1,16 @@
 # <img src="data/icons/hicolor/scalable/apps/io.github.erwanbr.Carnet.svg" alt="" width="64" align="absmiddle"> Carnet
 
-A notebook for photojournalists and video journalists, from the first
-day of preparation to the delivery of the story. Carnet runs on the
-reporter's own computer (GNOME, GTK 4 and libadwaita), works offline in
-the field, and never sends anything anywhere unless asked to.
+A notebook for photojournalists and video journalists on the go!
+
+It covers every aspect of the framework, from the very first day
+of preparation right through to delivery of the story, including
+every day spent in the field.
+
+Carnet runs on the reporter's own computer (GNU/Linux, GNOME,
+GTK 4 and libadwaita), works offline, can automatically sync
+media and metadata, and is powered by AI models that help you
+work — with privacy in mind and full control over the delivered
+images.
 
 ![The Dashboard of a reportage: the day's agenda, overdue tasks, what is coming up](data/screenshots/dashboard.png)
 
@@ -30,22 +37,22 @@ the field, and never sends anything anywhere unless asked to.
   </tr>
 </table>
 
-## Preparing the reportage
+## Preparing the story
 
 - **Projects** with dates, places, tags and a cover; tiles or a list,
   searchable, sorted by status (upcoming, in progress, finished).
-- **Shot list**: the pictures the story needs; Carnet tells which are still
+- **Shot list**: the pictures the story needs; Carnet shows which are still
   missing.
-- **Safety**: travel documents and their expiry (passport, visa,
-  accreditation, insurance) with warnings before leaving; "I'm safe"
-  check-ins, watched over by the computer at home, which sends an alert
+- **Safety**: travel documents and expiry dates (passport, visa,
+  accreditation, insurance), with warnings before you leave; "I'm safe"
+  check-ins, monitored by the computer at home, which sends an alert
   when one is missed.
 
 ## In the field
 
 - **Dashboard** of the day: agenda of events and tasks, browsed day by day,
-  copied to GNOME Calendar and its task list, with reminders; the **report**
-  of each day gone by, with its best photos.
+  copied to GNOME Calendar and its task list, with reminders; a **report**
+  of each day past, with its best photos.
 - **Map** with categorised pins (meeting points, checkpoints, lodging,
   danger…) and the GPS tracks of the trip.
 - **Budget** in any currency, with receipts attached and an expense report.
@@ -54,20 +61,20 @@ the field, and never sends anything anywhere unless asked to.
 - **Files** for contracts, permits, scans, tracks, and everything else.
 - **People** met and/or interviewed, their role and contact. Their faces
   are recognised in the photos: Carnet suggests who is who, and takes their
-  picture from their best rated photo. Those who asked to stay anonymous
+  picture from their highest-rated photo. Those who asked to remain anonymous
   are flagged everywhere and left out of deliveries.
 - **Interpreter**: an offline conversation with someone who speaks another
   language, each sentence transcribed and translated on the computer; it
   can be kept in the day's notes.
 - **Border mode**: a project can be sealed in an encrypted vault and removed
-  from the computer before a checkpoint, optionally with a decoy that a
-  second passphrase opens.
+  from the computer before a checkpoint, optionally with a decoy opened by a
+  second passphrase.
 
 ## Photography
 
 - **Light table**: a dark, full-screen culling view with Lightroom-style
   keyboard shortcuts for stars, rejects and colour labels; bursts are
-  stacked as one print, and soft photos are pointed out.
+  stacked as one image, and blurry photos are flagged.
 - **Metadata** written as the reporter works: XMP sidecars beside RAW
   files, IPTC and XMP inside JPEG files. Ratings, labels and keywords set in
   a RAW developer come back into Carnet.
@@ -75,7 +82,7 @@ the field, and never sends anything anywhere unless asked to.
   numbered, captioned from a template, as a folder or a zip; or sent to
   an agency by FTP or SFTP; or offered to an editor as a PDF with rich
   text, the photos and a map of where they were taken.
-- **Content credentials** (C2PA): signatures of the camera shown and
+- **Content credentials** (C2PA): camera signatures shown and
   kept, and a chain of provenance signed by the photographer on
   delivery.
 
@@ -88,8 +95,8 @@ the field, and never sends anything anywhere unless asked to.
 - **Search** by the words and by their meaning, in the open project (in
   every project from the project manager): the interviews, notes and
   captions nearest a question, in any language.
-- **Facts to check**: the figures, dates and institutions said or written,
-  to tick before writing.
+- **Facts to check**: the figures, dates and institutions mentioned in
+  speech or writing, to tick before writing.
 - **Paper edit**: sentences picked from the transcripts and put in
   order, then exported as an EDL or a Final Cut 7 XML for DaVinci
   Resolve and Premiere.
@@ -97,24 +104,24 @@ the field, and never sends anything anywhere unless asked to.
 ## In your workflow
 
 - **Import** from a memory card or a folder: days to import chosen,
-  every copy verified, files sorted by date and kind. Files dropped by hand
+  every copy verified, files sorted by date and kind. Files added by hand
   into the project's folders are picked up too, and moved ones are
   followed.
 - **Media** by day: photos, RAW files, videos and sounds, with captions,
-  tags, people, places, shot types and ratings; batch editing; a caption
-  can be suggested by a local AI that looks at the picture and knows the
-  context. Places are named from the GPS, photos geolocated from the
+  tags, people, places, shot types and ratings; batch editing; a local AI
+  can suggest a caption by looking at the picture and knowing the
+  context. Places are named from GPS, photos geolocated from the
   track. Filtered by stars and colour labels.
-- **Cloud**: the project copied to a server of one's own (SSH,
+- **Cloud**: the project copied to your own server (SSH,
   Nextcloud, Samba, FTP…) during the trip, encrypted when the server
-  belongs to someone else, and synchronised between the laptop used in
-  the field and the computer at home.
+  belongs to someone else, and synchronised between the field laptop
+  and the computer at home.
 - **Copies**: Carnet knows where each media exists (this computer, the
   server, your backup disks) and copies the missing ones onto a disk,
-  verified; it tells you when a photo exists in one place only.
+  verified; it warns you when a photo exists in only one place.
 - **Privacy**: a password lock, local AI models only, and backups that
   hold everything but the original media.
-- **Integrity checks**: files damaged or rewritten since the import are
+- **Integrity checks**: files damaged or altered since import are
   found and reported.
 
 ## Running it
