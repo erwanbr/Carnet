@@ -155,7 +155,7 @@ digits = d.save_project(Project(None, 'Digits', uuid='12345678' + 'a' * 24))
 code, out, err = run('show', '12345678', '--db', dbpath)
 ok(code == 0 and json.loads(out)['title'] == 'Digits', 'a uuid prefix made of digits is found too')
 d.delete_project(digits.id)
-code, out, err = run('show', '999', '--db', dbpath)
+code, out, err = run('show', 'zzz', '--db', dbpath)       # never the start of a uuid
 ok(code == 1 and 'no such project' in err and out == '', 'unknown project: exit 1, message on stderr')
 code, out, err = run('export', '--db', dbpath, '-o', str(tmp / 'cli.zip'), '-p', str(b.id))
 ok(code == 0 and out.strip() == str(tmp / 'cli.zip') and zipfile.is_zipfile(tmp / 'cli.zip'), 'export -p -o prints the path')
