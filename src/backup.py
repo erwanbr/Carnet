@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sqlite3
 import tempfile
 import zipfile
 from collections.abc import Iterable
@@ -35,10 +36,14 @@ from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
                  Sequence, Shot,
                  StoredFile,
                  Transaction,
-                 Transcript, faces_uuid, transcript_uuid)
+                 Transcript, faces_uuid, now_iso, transcript_uuid,
+                 valid_stamp)
 from .guards import clean_records
 from .media import source_key
 from .richtext import MARKDOWN, PLAIN
+
+# The time of a project being restored, until it is whole.
+EPOCH = '1970-01-01T00:00:00.000Z'
 
 FORMAT = 'carnet-backup'
 VERSION = 4
@@ -111,6 +116,7 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
             'pitch_title': project.pitch_title,
             'cover': cover,
             'updated_at': project.updated_at,
+            'meta_updated_at': project.meta_updated_at,
             'places': project.places,
             'tags': project.tags,
             'people': [{'person_uuid': link['person_uuid'],
@@ -131,7 +137,8 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
                     'role': row['role'], 'contact': row['contact'],
                     'notes': row['notes'],
                     'anonymous': bool(row['anonymous']),
-                    'language': row['language'], 'avatar': row['avatar']}
+                    'language': row['language'], 'avatar': row['avatar'],
+                    'updated_at': row['updated_at']}
                    for row in people_by_id.values()
                    if everything or row['id'] in used_people],
         'media': [],  # media are inside their project, see 'projects'
@@ -159,12 +166,14 @@ def _project_content(db: Database, project: Project,
             'day': item.day, 'start_time': item.start_time,
             'end_time': item.end_time, 'location': item.location,
             'details': item.details, 'done': item.done,
+            'updated_at': item.updated_at,
         } for item in db.agenda(project.id)],
         'transactions': [{
             'uuid': line.uuid, 'kind': line.kind, 'day': line.day,
             'category': line.category, 'label': line.label,
             'amount': line.amount, 'currency': line.currency,
             'notes': line.notes, 'receipt': line.receipt,
+            'updated_at': line.updated_at,
         } for line in db.transactions(project.id)],
         'notes': [{
             'uuid': note.uuid, 'day': note.day, 'title': note.title,
@@ -174,13 +183,15 @@ def _project_content(db: Database, project: Project,
         'folders': [{
             'uuid': folder.uuid, 'name': folder.name,
             'parent': folder_uuids.get(folder.parent_id),
+            'updated_at': folder.updated_at,
         } for folder in db.folders(project.id)],
         'files': [],
         'media': [_media_entry(item, people_uuids)
                   for item in db.media(project.id)],
         'pins': [{'uuid': pin.uuid, 'latitude': pin.latitude,
                   'longitude': pin.longitude, 'title': pin.title,
-                  'notes': pin.notes, 'category': pin.category}
+                  'notes': pin.notes, 'category': pin.category,
+                  'updated_at': pin.updated_at}
                  for pin in db.pins(project.id)],
         'documents': [_document_entry(d) for d in db.documents(project.id)],
         'shots': [{'uuid': x.uuid, 'title': x.title, 'category': x.category,
@@ -222,6 +233,7 @@ def _project_content(db: Database, project: Project,
             'size': item.size, 'added_at': item.added_at,
             'folder': folder_uuids.get(item.folder_id),
             'tags': item.tags, 'archive_name': name,
+            'updated_at': item.updated_at,
         })
     return content, stored
 
@@ -231,7 +243,7 @@ def _media_entry(item: Media, people_uuids: dict[int, str]) -> dict:
         'uuid', 'kind', 'rel_path', 'original_name', 'size', 'source_key',
         'checksum', 'captured_at', 'imported_at', 'camera', 'lens', 'width',
         'height', 'duration', 'latitude', 'longitude', 'caption', 'place',
-        'category', 'rating', 'tags', 'label')}
+        'category', 'rating', 'tags', 'label', 'updated_at')}
     entry['people'] = [people_uuids[pid] for pid in item.people
                        if pid in people_uuids]
     return entry
@@ -387,50 +399,85 @@ def import_backup(db: Database, source: str | Path, *,
         raise BackupError(f'cannot read {source}: {error}') from error
 
     with archive_file as archive:
-        data = _read_data(archive)
-
-        people: dict[str, int] = {}
-        for entry in data.get('people', []):
-            if not isinstance(entry, dict) or not entry.get('uuid'):
-                continue
-            people[entry['uuid']] = db.upsert_person(
-                entry['uuid'], _text(entry.get('name')),
-                _text(entry.get('role')), _text(entry.get('contact')),
-                _text(entry.get('notes')),
-                anonymous=None if 'anonymous' not in entry
-                else bool(entry['anonymous']),
-                language=None if 'language' not in entry
-                else _text(entry['language']),
-                avatar=None if 'avatar' not in entry
-                else _text(entry['avatar'])[:64])
-
-        mine = {d.uuid: d for d in db.personal_documents()}
-        for item in data.get('personal_documents', []):
-            if not isinstance(item, dict) or not _text(item.get('uuid')):
-                continue
-            local = mine.get(_text(item['uuid']))
-            if local is not None and local.updated_at >= _text(
-                    item.get('updated_at')):
-                continue                # the one here is as recent
-            document = PersonalDocument(
-                local.id if local else None, **_document_values(item),
-                uuid=_text(item['uuid']),
-                updated_at=_text(item.get('updated_at')))
-            _restore_scan(db, archive, document)
-            db.save_personal_document(document, stamp=False)
-
-        for entry in data.get('projects', []):
-            if not isinstance(entry, dict) or not _text(entry.get('title')):
-                raise BackupError('a project in the backup has no title')
-            _import_project(db, archive, entry, people, result, overwrite)
+        try:
+            _import_data(db, archive, _read_data(archive), result,
+                         overwrite)
+        except BackupError:
+            raise
+        except (OSError, ValueError, KeyError, TypeError,
+                sqlite3.Error, zipfile.BadZipFile) as error:
+            raise BackupError(f'cannot restore {source}: {error}') \
+                from error
     return result
+
+
+def _import_data(db: Database, archive: zipfile.ZipFile, data: dict,
+                 result: ImportResult, overwrite: bool) -> None:
+    # What has no time of its own (older backups) is as old as the
+    # backup: never more recent than what was changed since.
+    made = _stamp(data.get('exported_at'), '')
+    people: dict[str, int] = {}
+    for entry in data.get('people', []):
+        if not isinstance(entry, dict) or not entry.get('uuid'):
+            continue
+        uuid = entry['uuid']
+        when = _stamp(entry.get('updated_at'), made)
+        here = db.person_updated_at(uuid)
+        if here is not None and here >= when:
+            people[uuid] = db.person_id(uuid)     # the one here is newer
+            continue
+        people[uuid] = db.upsert_person(
+            uuid, _text(entry.get('name')),
+            _text(entry.get('role')), _text(entry.get('contact')),
+            _text(entry.get('notes')), updated_at=when,
+            anonymous=None if 'anonymous' not in entry
+            else bool(entry['anonymous']),
+            language=None if 'language' not in entry
+            else _text(entry['language']),
+            avatar=None if 'avatar' not in entry
+            else _text(entry['avatar'])[:64])
+
+    mine = {d.uuid: d for d in db.personal_documents()}
+    for item in data.get('personal_documents', []):
+        if not isinstance(item, dict) or not _text(item.get('uuid')):
+            continue
+        local = mine.get(_text(item['uuid']))
+        if local is not None and local.updated_at >= _text(
+                item.get('updated_at')):
+            continue                # the one here is as recent
+        document = PersonalDocument(
+            local.id if local else None, **_document_values(item),
+            uuid=_text(item['uuid']),
+            updated_at=_stamp(item.get('updated_at'), made))
+        _restore_scan(db, archive, document)
+        db.save_personal_document(document, stamp=False)
+
+    for entry in data.get('projects', []):
+        if not isinstance(entry, dict) or not _text(entry.get('title')):
+            raise BackupError('a project in the backup has no title')
+        _import_project(db, archive, entry, people, result, overwrite,
+                        made)
+
+
+def _stamp(value: object, fallback: str) -> str:
+    """A time read in a backup if it is one, else `fallback` (else now)."""
+    if isinstance(value, str) and not valid_stamp(value) and value:
+        try:        # 'exported_at': ISO to the second, with its offset
+            moment = datetime.fromisoformat(value.replace('Z', '+00:00'))
+            if moment.tzinfo is not None:
+                value = moment.astimezone(timezone.utc).isoformat(
+                    timespec='milliseconds').replace('+00:00', 'Z')
+        except ValueError:
+            pass
+    return value if valid_stamp(value) else (fallback or now_iso())
 
 
 def _import_project(db: Database, archive: zipfile.ZipFile, entry: dict,
                     people: dict[str, int], result: ImportResult,
-                    overwrite: bool) -> None:
+                    overwrite: bool, made: str = '') -> None:
     uuid = _text(entry.get('uuid'))
-    updated_at = _text(entry.get('updated_at'))
+    updated_at = _stamp(entry.get('updated_at'), made)
+    meta_updated_at = _stamp(entry.get('meta_updated_at'), updated_at)
     existing = db.find_project_by_uuid(uuid) if uuid else None
     if (existing and not overwrite
             and updated_at <= existing.updated_at):
@@ -448,7 +495,10 @@ def _import_project(db: Database, archive: zipfile.ZipFile, entry: dict,
                          or DEFAULT_NAMING_TEMPLATE),
         cover_path=_extract_cover(db, archive, _text(entry.get('cover'))),
         uuid=uuid,
-        updated_at=updated_at,
+        # Its own time once it is whole: a restoring stopped half way
+        # is done again, never taken for the newer version.
+        updated_at=existing.updated_at if existing else EPOCH,
+        meta_updated_at=existing.meta_updated_at if existing else EPOCH,
         places=_names(entry.get('places')),
         tags=_names(entry.get('tags')),
         photo_template=_text(entry.get('photo_template')),
@@ -475,8 +525,10 @@ def _import_project(db: Database, archive: zipfile.ZipFile, entry: dict,
         # Older backups have no content: what is here is then kept.
         removed = db.clear_project_content(project.id,
                                            with_media='media' in entry)
-        _import_content(db, archive, project, entry, people)
+        _import_content(db, archive, project, entry, people,
+                        updated_at)
         db.remove_stored(removed)
+    db.set_project_times(project.id, updated_at, meta_updated_at)
     if existing:
         if existing.cover_path != project.cover_path:
             db.remove_cover(existing.cover_path)
@@ -487,10 +539,18 @@ def _import_project(db: Database, archive: zipfile.ZipFile, entry: dict,
 
 def _import_content(db: Database, archive: zipfile.ZipFile,
                     project: Project, entry: dict,
-                    people: dict[str, int]) -> None:
-    """Restore what a backup holds inside a project (already emptied)."""
+                    people: dict[str, int], made: str = '') -> None:
+    """Restore what a backup holds inside a project (already emptied).
+
+    Each record keeps the time it was changed (else the project's, as
+    old as the backup): restoring an old backup never makes it newer
+    than what other computers changed since.
+    """
     pid = project.id
     seen: set[str] = set()
+
+    def when(item: dict) -> str:
+        return _stamp(item.get('updated_at'), made)
 
     def uuid(item: dict, table: str) -> str:
         """The record's uuid, or '' (a new one) if missing or taken."""
@@ -508,8 +568,8 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
             _text(item['title']), _clean_date(item.get('day')),
             _time(item.get('start_time')), _time(item.get('end_time')),
             _text(item.get('location')), _text(item.get('details')),
-            item.get('done') is True, uuid(item, 'agenda')),
-            touch=False)
+            item.get('done') is True, uuid(item, 'agenda'),
+            updated_at=when(item)), touch=False)
 
     for item in _entries(entry, 'transactions'):
         amount = item.get('amount')
@@ -523,20 +583,20 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
             _text(item.get('category')) or 'other',
             _text(item.get('label')), amount, currency,
             _text(item.get('notes')), uuid(item, 'transactions'),
-            receipt=_text(item.get('receipt'))),
+            receipt=_text(item.get('receipt')), updated_at=when(item)),
             touch=False)
 
     for item in _entries(entry, 'notes'):
         db.save_note(Note(
             None, pid, _clean_date(item.get('day')),
             _text(item.get('title')), _text(item.get('body')),
-            _text(item.get('created_at')), _text(item.get('updated_at')),
+            _text(item.get('created_at')), when(item),
             uuid(item, 'notes'),
             MARKDOWN if item.get('body_format') == MARKDOWN else PLAIN),
             touch=False)
 
-    folders = _import_folders(db, pid, _entries(entry, 'folders'))
-    _import_media(db, pid, _entries(entry, 'media'), people, uuid)
+    folders = _import_folders(db, pid, _entries(entry, 'folders'), when)
+    _import_media(db, pid, _entries(entry, 'media'), people, uuid, when)
     for item in _entries(entry, 'pins'):
         lat = _number(item.get('latitude'), float, None)
         lon = _number(item.get('longitude'), float, None)
@@ -544,13 +604,14 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
                 and -180 <= lon <= 180:
             db.save_pin(Pin(None, pid, lat, lon, _text(item.get('title')),
                             _text(item.get('notes')), uuid(item, 'pins'),
-                            category=_text(item.get('category'))[:40]),
+                            category=_text(item.get('category'))[:40],
+                            updated_at=when(item)),
                         touch=False)
 
     for item in _entries(entry, 'documents'):
         db.save_document(Document(None, pid, **_document_values(item),
                                   uuid=uuid(item, 'documents'),
-                                  updated_at=_text(item.get('updated_at'))),
+                                  updated_at=when(item)),
                          touch=False)
 
     for item in _entries(entry, 'shots'):
@@ -562,7 +623,7 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
             moment if moment in ('golden', 'night') else '',
             _text(item.get('tag')), bool(item.get('done')),
             _number(item.get('position'), int, 0), uuid(item, 'shots'),
-            _text(item.get('updated_at'))), touch=False)
+            when(item)), touch=False)
 
     for item in _entries(entry, 'fact_checks'):
         # Its uuid is the sentence's key: without it, it means nothing.
@@ -571,13 +632,12 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
         if key:
             db.save_fact_check(FactCheck(
                 None, pid, state if state in ('checked', 'wrong') else '',
-                _text(item.get('note')), key,
-                _text(item.get('updated_at'))), touch=False)
+                _text(item.get('note')), key, when(item)), touch=False)
 
     for item in _entries(entry, 'sequences'):
         sequence = Sequence(None, pid, _text(item.get('title')),
                             uuid=uuid(item, 'sequences'),
-                            updated_at=_text(item.get('updated_at')))
+                            updated_at=when(item))
         clips = item.get('clips')
         sequence.clips = json.dumps(clips if isinstance(clips, list) else [])
         sequence.set_parts(sequence.parts())
@@ -592,7 +652,7 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
         db.save_faces(MediaFaces(
             None, pid, media_uuid, faces.dump(faces.parse(json.dumps(found))),
             _text(item.get('model'))[:80], faces_uuid(media_uuid),
-            _text(item.get('updated_at'))), touch=False)
+            when(item)), touch=False)
 
     for item in _entries(entry, 'transcripts'):
         media_uuid = _text(item.get('media_uuid'))
@@ -601,7 +661,7 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
         said = Transcript(None, pid, media_uuid, _text(item.get('language')),
                           _text(item.get('model')),
                           uuid=transcript_uuid(media_uuid),
-                          updated_at=_text(item.get('updated_at')))
+                          updated_at=when(item))
         segments = item.get('segments')
         said.segments = json.dumps(segments if isinstance(segments, list)
                                    else [])
@@ -646,11 +706,11 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
             stored_name, _text(item.get('original_name')),
             _text(item.get('mime')), info.file_size,
             _text(item.get('added_at')), uuid(item, 'files'),
-            _names(item.get('tags'))), touch=False)
+            _names(item.get('tags')), updated_at=when(item)), touch=False)
 
 
-def _import_folders(db: Database, project_id: int,
-                    entries: list[dict]) -> dict[str, int]:
+def _import_folders(db: Database, project_id: int, entries: list[dict],
+                    when=lambda _item: '') -> dict[str, int]:
     """Create the folders, parents first; returns uuid -> new id."""
     created: dict[str, int] = {}
     pending = [item for item in entries
@@ -668,7 +728,8 @@ def _import_folders(db: Database, project_id: int,
             folder = db.save_folder(Folder(
                 None, project_id, created.get(parent) if parent else None,
                 _text(item['name']),
-                '' if db.uuid_in_use('folders', key) else key), touch=False)
+                '' if db.uuid_in_use('folders', key) else key,
+                updated_at=when(item)), touch=False)
             created[key] = folder.id
         if len(remaining) == len(pending):
             break   # parents missing or in a cycle: those are dropped
@@ -683,7 +744,8 @@ def _number(value: object, kind: type, default=0):
 
 
 def _import_media(db: Database, project_id: int, entries: list[dict],
-                  people: dict[str, int], uuid) -> None:
+                  people: dict[str, int], uuid,
+                  when=lambda _item: '') -> None:
     """Media records (their files stay where each machine keeps them)."""
     items = []
     for item in entries:
@@ -718,5 +780,6 @@ def _import_media(db: Database, project_id: int, entries: list[dict],
             min(5, max(-1, _number(item.get('rating'), int))),
             uuid(item, 'media'), _names(item.get('tags')),
             [people[p] for p in _names(item.get('people')) if p in people],
-            label=item.get('label') if item.get('label') in LABELS else ''))
+            label=item.get('label') if item.get('label') in LABELS else '',
+            updated_at=when(item)))
     db.save_media(items, touch=False)

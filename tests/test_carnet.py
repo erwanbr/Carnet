@@ -2392,6 +2392,43 @@ sync.synchronize(fdb, fsh_)
 ok(fgo_ is not None and fdb.faces_of('media-1') is None, 'faces: removed with their photo, the other computer not yet told')
 sync.synchronize(gdb, fsh_); sync.synchronize(fdb, fsh_); sync.synchronize(gdb, fsh_)
 ok(fdb.faces_of('media-1') is None and gdb.faces_of('media-1') is None and gdb.media_by_uuid('media-1') is None and not any(f.media_uuid == 'media-1' for f in fdb.all_faces() + gdb.all_faces()), 'faces: a removed photo\'s faces gone on every computer, never back')
+# an old backup restored never wins over what was changed since elsewhere
+import time as _time_b
+bka = Database(tmp / 'bk_a' / 'carnet.db'); bkb = Database(tmp / 'bk_b' / 'carnet.db')
+bkp_ = bka.save_project(Project(None, 'Lundi'))
+bkx_ = bka.save_transaction(Transaction(None, bkp_.id, dbm.EXPENSE, '2026-12-01', 'food', 'Riz', 1200, 'XOF'))
+bkv_ = bka.save_agenda_item(AgendaItem(None, bkp_.id, dbm.EVENT, 'Interview', '2026-12-02'))
+bkpid_ = bka.upsert_person('a' * 32, 'Amadou', contact='+227 1')
+bka.save_project(bka.get_project(bkp_.id), person_links=[(bkpid_, '')])
+bksh_ = Path(tempfile.mkdtemp()); sync.synchronize(bka, bksh_); sync.synchronize(bkb, bksh_)
+bkz_ = Path(tempfile.mkdtemp()) / 'monday.zip'; backup.export_backup(bka, bkz_)
+_time_b.sleep(0.01)
+bbp_ = bkb.find_project_by_uuid(bkp_.uuid)
+tx_ = next(t for t in bkb.transactions(bbp_.id)); tx_.amount = 1500; bkb.save_transaction(tx_)
+ag_ = next(a for a in bkb.agenda(bbp_.id)); ag_.title = 'Interview with the mayor'; bkb.save_agenda_item(ag_)
+bkb.upsert_person('a' * 32, 'Amadou', contact='+227 2')
+bbp_.title = 'Mardi'; bkb.save_project(bbp_)
+sync.synchronize(bkb, bksh_)
+bkc = Database(tmp / 'bk_c' / 'carnet.db'); backup.import_backup(bkc, bkz_)
+cp_ = bkc.find_project_by_uuid(bkp_.uuid)
+ok(cp_.updated_at < bkb.find_project_by_uuid(bkp_.uuid).updated_at and next(t for t in bkc.transactions(cp_.id)).updated_at == bkx_.updated_at, 'backups: what is restored keeps its own time')
+sync.synchronize(bkc, bksh_); sync.synchronize(bkb, bksh_)
+got_c = (bkc.find_project_by_uuid(bkp_.uuid).title, [t.amount for t in bkc.transactions(cp_.id)], [a.title for a in bkc.agenda(cp_.id)], bkc.conn.execute('SELECT contact FROM people').fetchone()[0])
+got_b = (bkb.find_project_by_uuid(bkp_.uuid).title, [t.amount for t in bkb.transactions(bbp_.id)], [a.title for a in bkb.agenda(bbp_.id)], bkb.conn.execute('SELECT contact FROM people').fetchone()[0])
+want_ = ('Mardi', [1500], ['Interview with the mayor'], '+227 2')
+ok(got_c == want_ and got_b == want_, f'backups: Monday\'s backup restored, Tuesday\'s changes made elsewhere still win ({got_c}, {got_b})')
+bkd = Database(tmp / 'bk_d' / 'carnet.db')
+_saved_ag = bkd.save_agenda_item
+def _broken(*a, **k): raise OSError('disk full')
+bkd.save_agenda_item = _broken
+try:
+    backup.import_backup(bkd, bkz_); ok(False, 'backups: a failure half way is a BackupError')
+except backup.BackupError:
+    ok(True, 'backups: a failure half way is a BackupError')
+bkd.save_agenda_item = _saved_ag
+backup.import_backup(bkd, bkz_)
+dp2_ = bkd.find_project_by_uuid(bkp_.uuid)
+ok([a.title for a in bkd.agenda(dp2_.id)] == ['Interview'] and dp2_.updated_at > '2000', 'backups: a restoring stopped half way is done again in full')
 # hostile data: an identifier or a path from elsewhere never leaves its folder
 from carnet import guards as _gd
 from carnet.media import Placement as _Pl

@@ -536,6 +536,13 @@ _STAMP_RE = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z')
 CLOCK_TOLERANCE = timedelta(days=1)
 
 
+def valid_stamp(stamp: object) -> bool:
+    """Whether `stamp` is a time as Carnet writes them, and not more
+    than a day ahead."""
+    return isinstance(stamp, str) and _STAMP_RE.fullmatch(stamp) is not None \
+        and stamp <= _iso(datetime.now(timezone.utc) + CLOCK_TOLERANCE)
+
+
 def observe_time(stamp: str) -> None:
     """Remember a time seen (from another machine): what is changed here
     afterwards gets a later time, even if this computer's clock is late.
@@ -1399,6 +1406,26 @@ class Database:
                 (name.strip(), role, contact, notes, uuid4().hex,
                  now_iso()))
         return cursor.lastrowid
+
+    def person_updated_at(self, uuid: str) -> str | None:
+        """When a person was last changed here (None: unknown here)."""
+        row = self.conn.execute('SELECT updated_at FROM people WHERE uuid = ?',
+                                (uuid,)).fetchone()
+        return row['updated_at'] if row else None
+
+    def person_id(self, uuid: str) -> int | None:
+        row = self.conn.execute('SELECT id FROM people WHERE uuid = ?',
+                                (uuid,)).fetchone()
+        return row['id'] if row else None
+
+    def set_project_times(self, project_id: int, updated_at: str,
+                          meta_updated_at: str) -> None:
+        """The times of a project, set once it is whole (a restored
+        backup)."""
+        with self.conn:
+            self.conn.execute(
+                'UPDATE projects SET updated_at = ?, meta_updated_at = ? '
+                'WHERE id = ?', (updated_at, meta_updated_at, project_id))
 
     def upsert_person(self, uuid: str, name: str, role: str = '',
                       contact: str = '', notes: str = '',
