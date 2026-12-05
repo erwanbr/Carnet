@@ -74,6 +74,9 @@ class MediaItem(GObject.Object):
     texture = GObject.Property(type=Gdk.Texture)
     available = GObject.Property(type=bool, default=True)
     version = GObject.Property(type=int, default=0)   # its data changed
+    # The file is here, but no picture could be made of it (a RAW of a
+    # kind no reader knows…): said, rather than an empty cell.
+    no_preview = GObject.Property(type=bool, default=False)
 
     def __init__(self, media: Media, path: Path | None):
         super().__init__()
@@ -108,6 +111,8 @@ class ThumbnailLoader:
                     item.path.is_file():
                 path = make_thumbnail(item.path, media.kind, self.folder,
                                       media.uuid)
+                if path is None and media.kind == PHOTO:
+                    GLib.idle_add(self._failed, item)
             if path is None:
                 continue
             try:
@@ -119,6 +124,12 @@ class ThumbnailLoader:
     @staticmethod
     def _set(item: MediaItem, texture: Gdk.Texture) -> bool:
         item.texture = texture
+        return GLib.SOURCE_REMOVE
+
+    @staticmethod
+    def _failed(item: MediaItem) -> bool:
+        item.no_preview = True
+        item.version += 1               # the cell says so
         return GLib.SOURCE_REMOVE
 
 
@@ -990,7 +1001,12 @@ class MediaPage(Gtk.Stack):
                 overlay.add_css_class('letterbox')
             else:
                 overlay.remove_css_class('letterbox')
-            icon.set_from_icon_name(KIND_ICONS[media.kind])
+            unavailable = item.no_preview and item.texture is None
+            icon.set_from_icon_name('eye-not-looking-symbolic'
+                                    if unavailable
+                                    else KIND_ICONS[media.kind])
+            icon.set_tooltip_text(_('Preview unavailable')
+                                  if unavailable else None)
             icon.set_visible(item.texture is None)
             text = []
             if media.kind != PHOTO and media.duration:

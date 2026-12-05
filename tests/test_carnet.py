@@ -514,6 +514,23 @@ struct.pack_into('<I', raw, 8 + 2 + 12 + 8, sub_at)         # SubIFDs
 struct.pack_into('<I', raw, sub_at + 2 + 8, big_at)
 (card / 'DCIM' / '100NZ_6' / 'DSC_0002.NEF').write_bytes(bytes(raw))
 ok(exif.raw_preview(card / 'DCIM' / '100NZ_6' / 'DSC_0002.NEF') == big_jpeg and exif.raw_preview(src_photo) is None, 'largest JPEG preview of a RAW file')
+# an IFD further than the first megabyte is read too
+far = bytearray(b'II*\x00' + struct.pack('<I', 8))
+far += struct.pack('<H', 1) + struct.pack('<HHII', 0x014A, 4, 1, 0) + struct.pack('<I', 0)
+far += bytes(1_500_000)
+far_sub = len(far)
+far += struct.pack('<H', 2) + struct.pack('<HHII', 0x0201, 4, 1, 0) + struct.pack('<HHII', 0x0202, 4, 1, len(big_jpeg)) + struct.pack('<I', 0)
+far_jpeg = len(far); far += big_jpeg
+struct.pack_into('<I', far, 8 + 2 + 8, far_sub); struct.pack_into('<I', far, far_sub + 2 + 8, far_jpeg)
+(tmpd / 'far.NEF').write_bytes(bytes(far))
+ok(exif.raw_preview(tmpd / 'far.NEF') == big_jpeg, 'RAW preview: an IFD past the first megabyte is found')
+# Fujifilm RAF: the header says where its JPEG is, with the camera's EXIF
+raf_jpeg = jpeg_exif(b'2026:12:03 07:40:00', b'X-T4', (13.5, 2.1))
+raf = bytearray(b'FUJIFILMCCD-RAW 0201FF383501X-T4'.ljust(84, b'\0'))
+raf += struct.pack('>II', 148, len(raf_jpeg)); raf = raf.ljust(148, b'\0') + raf_jpeg + bytes(1000)
+(tmpd / 'DSCF0001.RAF').write_bytes(bytes(raf))
+_rm = exif.read_metadata(tmpd / 'DSCF0001.RAF')
+ok(exif.raw_preview(tmpd / 'DSCF0001.RAF') == raf_jpeg and _rm['captured_at'] == '2026-12-03T07:40:00' and _rm['camera'].endswith('X-T4'), f'RAF: preview, date and camera read without a library ({_rm})')
 (card / 'DCIM' / '100NZ_6' / 'DSC_0003.MOV').write_bytes(b'\0' * 3000)
 (card / 'DCIM' / '100NZ_6' / 'DSC_0003.XMP').write_bytes(b'<x/>')
 before = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in card.rglob('*') if p.is_file()}
@@ -2710,6 +2727,32 @@ vfb = _Media(None, vfp.id, 'photo', 'J1/b.NEF', 'b.NEF', 1, 'v2', '', '2026-12-0
 vfdb.save_media([vfa, vfb]); vfdb.set_media_paths({vfb.uuid: str(vfelse / 'renamed.NEF')})
 _vf = sorted((str(p_), n_) for p_, n_ in vault.project_files(vfdb, vfdb.get_project(vfp.id)))
 ok(_vf == sorted([(str(vfroot / 'J1' / 'a.NEF'), 'J1/a.NEF'), (str(vfroot / 'J1' / 'a.xmp'), 'J1/a.xmp'), (str(vfelse / 'renamed.NEF'), 'J1/b.NEF'), (str(vfelse / 'renamed.NEF.xmp'), 'J1/b.NEF.xmp')]), f'border: a media linked again elsewhere is in the vault too ({_vf})')
+# real RAW files that are not TIFF (CR3, RAF from raw.pixls.us, CC0),
+# kept outside the repository: ~/Carnet-demo/RAW-samples
+_samples = Path(os.environ.get('CARNET_RAW_SAMPLES', Path.home() / 'Carnet-demo' / 'RAW-samples'))
+_expect = {'Canon_EOS_R6.CR3': ('Canon EOS R6', '2021-05-12T12:16:33', (5472, 3648)),
+           'Fujifilm_X-T4.RAF': ('Fujifilm X-T4', '2020-05-08T11:18:49', (4416, 2944))}
+if all((_samples / n).is_file() for n in _expect):
+    from carnet import thumbnails as _th, culling as _cu
+    for _n, (_cam, _when, _size) in _expect.items():
+        _f = _samples / _n
+        _pv = exif.raw_preview(_f); _md = exif.read_metadata(_f)
+        ok(_pv is not None and exif._jpeg_size(_pv) == _size and _md['camera'] == _cam and _md['captured_at'] == _when, f'{_f.suffix}: the preview at full size, camera and date ({_md})')
+        _tdir = Path(tempfile.mkdtemp())
+        ok(_th.make_thumbnail(_f, 'photo', _tdir, 'u' + _n[:5]) is not None and _cu.sharpness(_f, raw=True) is not None, f'{_f.suffix}: a thumbnail, and a sharpness for the light table')
+    # held upright: the orientation is read (CR3: in CMT1; RAF: in the EXIF of its JPEG)
+    for _n, _marker in (('Canon_EOS_R6.CR3', b'CMT1'), ('Fujifilm_X-T4.RAF', b'Exif\x00\x00')):
+        _copy = Path(tempfile.mkdtemp()) / _n
+        _buf = bytearray((_samples / _n).read_bytes())
+        _at = _buf.find(_marker) + (4 if _marker == b'CMT1' else 6)
+        _t = exif._Tiff(bytes(_buf[_at:_at + 65536])); _i0, _nx = _t.ifd(_t.first)
+        _entry = _i0[exif.ORIENTATION][2]
+        struct.pack_into(_t.order + 'H', _buf, _at + _entry, 6)
+        _copy.write_bytes(bytes(_buf))
+        _mu = exif.read_metadata(_copy)
+        ok(exif.orientation(_copy) == 6 and _mu['width'] < _mu['height'], f'{_copy.suffix}: a photo held upright is shown upright ({_mu["width"]}x{_mu["height"]})')
+else:
+    print(f'SKIP real CR3 and RAF files (none in {_samples})')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

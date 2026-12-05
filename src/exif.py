@@ -9,7 +9,9 @@
 The orientation (cameras store how they were held instead of rotating the
 pixels, and GTK's own image loaders ignore it), the date the photo was
 taken, the camera, lens, size and GPS position, and the JPEG preview that
-RAW files embed. Handles JPEG files and TIFF based RAW files.
+RAW files embed. Handles JPEG files, TIFF based RAW files (NEF, CR2, ARW,
+DNG…), Fujifilm RAF and Canon CR3; exiv2 (GExiv2), when installed, for
+the others.
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ def orientation(path: str | Path) -> int:
         return _jpeg_orientation(data)
     if data[:4] in (b'II*\x00', b'MM\x00*'):
         return _tiff_orientation(data)
+    if container(data) in (RAF, CR3):
+        return read_metadata(path)['orientation']
     return 1
 
 
@@ -243,12 +247,23 @@ def _read_own(path: str | Path) -> dict:
     found = {'captured_at': '', 'camera': '', 'lens': '', 'width': 0,
              'height': 0, 'latitude': None, 'longitude': None,
              'orientation': 1}
+    kind = ''
     try:
         with open(path, 'rb') as handle:
             data = handle.read(_HEADER_BYTES)
-    except OSError:
+            kind = container(data)
+            if kind == RAF:             # the EXIF of its JPEG
+                where = _raf_jpeg(handle)
+                if where is None:
+                    return found
+                handle.seek(where[0])
+                data = handle.read(min(where[1], _HEAD_BYTES))
+            elif kind == CR3:
+                _read_cr3(_cr3(handle), found)
+                return _upright(found)
+    except (OSError, struct.error, ValueError):
         return found
-    if data[:2] == b'\xff\xd8':
+    if data[:2] == b'\xff\xd8' and kind != RAF:
         found['width'], found['height'] = _jpeg_size(data)
     block = _exif_tiff(data)
     if block is None:
@@ -289,9 +304,49 @@ def _read_own(path: str | Path) -> dict:
                                           or 0)
     except (struct.error, KeyError, IndexError, TypeError, ValueError):
         pass
+    return _upright(found)
+
+
+def _upright(found: dict) -> dict:
+    """Width and height as the photo is shown (turned if it was held
+    upright)."""
     if found['orientation'] in (5, 6, 7, 8):
         found['width'], found['height'] = found['height'], found['width']
     return found
+
+
+def _read_cr3(boxes: dict, found: dict) -> None:
+    """The metadata of a CR3 file, from its TIFF blocks."""
+    try:
+        if 'CMT1' in boxes:
+            tiff = _Tiff(boxes['CMT1'])
+            ifd0, _next = tiff.ifd(tiff.first)
+            make = str(tiff.value(ifd0, MAKE, '') or '')
+            model = str(tiff.value(ifd0, MODEL, '') or '')
+            if make and model.lower().startswith(make.split()[0].lower()):
+                make = ''
+            found['camera'] = ' '.join(p for p in (make, model) if p)
+            orientation = tiff.value(ifd0, ORIENTATION, 1)
+            found['orientation'] = orientation \
+                if orientation in range(1, 9) else 1
+            found['captured_at'] = _exif_date(tiff.value(ifd0, DATE_TIME))
+            found['width'] = int(tiff.value(ifd0, IMAGE_WIDTH, 0) or 0)
+            found['height'] = int(tiff.value(ifd0, IMAGE_LENGTH, 0) or 0)
+        if 'CMT2' in boxes:
+            tiff = _Tiff(boxes['CMT2'])
+            exif_ifd, _next = tiff.ifd(tiff.first)
+            found['captured_at'] = _exif_date(
+                tiff.value(exif_ifd, DATE_ORIGINAL)) or found['captured_at']
+            found['lens'] = str(tiff.value(exif_ifd, LENS_MODEL, '') or '')
+            if not found['width']:
+                found['width'] = int(tiff.value(exif_ifd, PIXEL_X, 0) or 0)
+                found['height'] = int(tiff.value(exif_ifd, PIXEL_Y, 0) or 0)
+        if 'CMT4' in boxes:
+            tiff = _Tiff(boxes['CMT4'])
+            gps_ifd, _next = tiff.ifd(tiff.first)
+            found['latitude'], found['longitude'] = _gps(tiff, gps_ifd)
+    except (struct.error, KeyError, IndexError, TypeError, ValueError):
+        pass
 
 
 def _complete_with_gexiv2(path: str | Path, found: dict) -> None:
@@ -341,46 +396,230 @@ def _complete_with_gexiv2(path: str | Path, found: dict) -> None:
 
 
 def raw_preview(path: str | Path) -> bytes | None:
-    """The largest JPEG preview embedded in a TIFF based RAW file.
+    """The largest JPEG preview embedded in a RAW file.
 
-    NEF, CR2, ARW, DNG, PEF, ORF… all keep one or more JPEG previews,
-    the largest usually as big as the photo. None if there is none.
+    NEF, CR2, ARW, DNG, PEF, ORF… (TIFF based), RAF and CR3 all keep
+    one or more JPEG previews, the largest usually as big as the photo;
+    exiv2 finds those of the others, when installed. None if there is
+    none.
     """
     try:
         with open(path, 'rb') as handle:
-            data = handle.read(_HEADER_BYTES)
-            block = _exif_tiff(data)
-            if block is None or block is not data:
-                return None
-            tiff = _Tiff(data)
-            candidates = []
-            seen = set()
-            pending = [tiff.first]
-            while pending and len(seen) < 32:
-                offset = pending.pop()
-                if not offset or offset in seen or offset >= len(data):
-                    continue
-                seen.add(offset)
-                entries, following = tiff.ifd(offset)
-                pending.append(following)
-                if SUB_IFDS in entries:
-                    pending.extend(tiff.values(entries[SUB_IFDS]))
-                start = tiff.value(entries, JPEG_OFFSET)
-                length = tiff.value(entries, JPEG_LENGTH)
-                if start and length:
-                    candidates.append((length, start))
-                elif tiff.value(entries, COMPRESSION) in (6, 7):
-                    strips = tiff.values(entries[STRIP_OFFSETS]) \
-                        if STRIP_OFFSETS in entries else []
-                    sizes = tiff.values(entries[STRIP_BYTES]) \
-                        if STRIP_BYTES in entries else []
-                    if len(strips) == 1 and len(sizes) == 1:
-                        candidates.append((sizes[0], strips[0]))
-            for length, start in sorted(candidates, reverse=True):
-                handle.seek(start)
-                preview = handle.read(length)
-                if preview[:2] == b'\xff\xd8' and len(preview) == length:
-                    return preview
-    except (OSError, struct.error, KeyError, IndexError, TypeError):
-        return None
+            kind = container(handle.read(16))
+            if kind == RAF:
+                where = _raf_jpeg(handle)
+                return _jpeg_at(handle, *where) if where else None
+            if kind == CR3:
+                for offset, length in sorted(_cr3(handle)['jpegs'],
+                                             key=lambda j: -j[1]):
+                    jpeg = _jpeg_at(handle, offset, length)
+                    if jpeg is not None:
+                        return jpeg
+            elif kind == TIFF:
+                handle.seek(0)
+                found = _tiff_preview(handle)
+                if found is not None:
+                    return found
+    except (OSError, struct.error, KeyError, IndexError, TypeError,
+            ValueError):
+        pass
+    return _gexiv2_preview(path) if is_raw_name(path) else None
+
+
+def is_raw_name(path: str | Path) -> bool:
+    """Whether a file is a RAW file, by its extension (as media.is_raw,
+    which this module does not import)."""
+    return Path(path).suffix.lower() in RAW_SUFFIXES
+
+
+RAW_SUFFIXES = frozenset({
+    '.nef', '.nrw', '.cr2', '.cr3', '.crw', '.arw', '.srf', '.sr2', '.dng',
+    '.raf', '.orf', '.rw2', '.pef', '.srw', '.x3f', '.3fr', '.iiq', '.erf',
+    '.kdc', '.mrw', '.mos'})
+
+
+def _tiff_preview(handle) -> bytes | None:
+    """The largest JPEG of a TIFF based RAW file. Its IFDs are mostly in
+    the first megabyte; those further are read too."""
+    data = handle.read(_HEADER_BYTES)
+    tiff = _Tiff(data)
+    candidates = []
+    seen = set()
+    pending = [tiff.first]
+    while pending and len(seen) < 32:
+        offset = pending.pop()
+        if not offset or offset in seen or offset > _MOST:
+            continue
+        if offset + 4096 > len(data):     # further in the file: read on
+            more = handle.read(offset + 65536 - len(data))
+            if not more:
+                continue
+            data += more
+            tiff.data = data
+        seen.add(offset)
+        try:
+            entries, following = tiff.ifd(offset)
+        except struct.error:
+            continue                    # cut or corrupt: the others
+        pending.append(following)
+        if SUB_IFDS in entries:
+            pending.extend(tiff.values(entries[SUB_IFDS]))
+        start = tiff.value(entries, JPEG_OFFSET)
+        length = tiff.value(entries, JPEG_LENGTH)
+        if start and length:
+            candidates.append((length, start))
+        elif tiff.value(entries, COMPRESSION) in (6, 7):
+            strips = tiff.values(entries[STRIP_OFFSETS]) \
+                if STRIP_OFFSETS in entries else []
+            sizes = tiff.values(entries[STRIP_BYTES]) \
+                if STRIP_BYTES in entries else []
+            if len(strips) == 1 and len(sizes) == 1:
+                candidates.append((sizes[0], strips[0]))
+    for length, start in sorted(candidates, reverse=True):
+        if 0 < length <= _MOST:
+            preview = _jpeg_at(handle, start, length)
+            if preview is not None:
+                return preview
     return None
+
+
+# -- RAW files that are not TIFF ------------------------------------------
+
+TIFF, RAF, CR3 = 'tiff', 'raf', 'cr3'
+_CR3_PREVIEW = bytes.fromhex('eaf42b5e1c984b88b9fbb7dc406e4d16')
+_CR3_METADATA = bytes.fromhex('85c0b687820f11e08111f4ce462b6a48')
+_MOST = 64 * 1024 * 1024        # never read more of a file than this
+
+
+def container(head: bytes) -> str:
+    """What holds a RAW file's data, from its first bytes: TIFF (most),
+    RAF (Fujifilm) or CR3 (Canon, boxes like an MP4); '' if unknown."""
+    if head[:4] in (b'II*\x00', b'MM\x00*', b'IIRO', b'IIU\x00'):
+        return TIFF
+    if head[:16] == b'FUJIFILMCCD-RAW ':
+        return RAF
+    if head[4:8] == b'ftyp' and head[8:12] == b'crx ':
+        return CR3
+    return ''
+
+
+def _raf_jpeg(handle) -> tuple[int, int] | None:
+    """Where the JPEG of a RAF file is (offset, length): in its header.
+    It holds the camera's own EXIF (date, camera, orientation)."""
+    handle.seek(84)
+    offset, length = struct.unpack('>II', handle.read(8))
+    return (offset, length) if offset and 0 < length <= _MOST else None
+
+
+def _boxes(handle, start: int, end: int):
+    """The boxes (type, start of their content, end) between two
+    offsets of an ISO media file (CR3)."""
+    position = start
+    while position + 8 <= end:
+        handle.seek(position)
+        size, kind = struct.unpack('>I4s', handle.read(8))
+        header = 8
+        if size == 1:
+            (size,) = struct.unpack('>Q', handle.read(8))
+            header = 16
+        elif size == 0:
+            size = end - position
+        if size < header:
+            return
+        yield kind, position + header, min(position + size, end)
+        position += size
+
+
+def _cr3(handle) -> dict:
+    """What a CR3 file holds: its TIFF blocks CMT1 (camera, orientation),
+    CMT2 (EXIF), CMT4 (GPS), and where its JPEGs are (offset, length):
+    the full size one of its first track, the preview (PRVW)."""
+    handle.seek(0, 2)
+    size = handle.tell()
+    found: dict = {'jpegs': []}
+    for kind, start, end in _boxes(handle, 0, size):
+        if kind == b'moov':
+            for inner, istart, iend in _boxes(handle, start, end):
+                handle.seek(istart)
+                if inner == b'uuid' and handle.read(16) == _CR3_METADATA:
+                    for tag, tstart, tend in _boxes(handle, istart + 16,
+                                                    iend):
+                        if tag in (b'CMT1', b'CMT2', b'CMT4') and \
+                                tend - tstart < _MOST:
+                            handle.seek(tstart)
+                            found[tag.decode()] = handle.read(tend - tstart)
+                elif inner == b'trak' and 'track' not in found:
+                    found['track'] = True       # the first one only
+                    jpeg = _first_sample(handle, istart, iend)
+                    if jpeg is not None:
+                        found['jpegs'].append(jpeg)
+        elif kind == b'uuid':
+            handle.seek(start)
+            if handle.read(16) == _CR3_PREVIEW:
+                for tag, tstart, tend in _boxes(handle, start + 24, end):
+                    if tag == b'PRVW':
+                        handle.seek(tstart + 12)
+                        (length,) = struct.unpack('>I', handle.read(4))
+                        if tstart + 16 + length <= tend:
+                            found['jpegs'].append((tstart + 16, length))
+    return found
+
+
+def _first_sample(handle, start: int, end: int) -> tuple[int, int] | None:
+    """Offset and length of the first sample of a track (mdia › minf ›
+    stbl: stsz and co64)."""
+    for name in (b'mdia', b'minf', b'stbl'):
+        box = next(((s, e) for k, s, e in _boxes(handle, start, end)
+                    if k == name), None)
+        if box is None:
+            return None
+        start, end = box
+    length = offset = 0
+    for kind, bstart, _bend in _boxes(handle, start, end):
+        handle.seek(bstart)
+        if kind == b'stsz':
+            fixed, count, first = struct.unpack('>4xIII', handle.read(16))
+            length = fixed or (first if count else 0)
+        elif kind in (b'co64', b'stco'):
+            (count,) = struct.unpack('>4xI', handle.read(8))
+            if count:
+                wide = kind == b'co64'
+                (offset,) = struct.unpack('>Q' if wide else '>I',
+                                          handle.read(8 if wide else 4))
+    if length and offset and length <= _MOST:
+        return offset, length
+    return None
+
+
+def _jpeg_at(handle, offset: int, length: int) -> bytes | None:
+    """The JPEG at that place of a file (None if it is not one)."""
+    handle.seek(offset)
+    data = handle.read(length)
+    if len(data) == length and data[:2] == b'\xff\xd8':
+        return data
+    return None
+
+
+def _gexiv2_preview(path: str | Path) -> bytes | None:
+    """The largest preview exiv2 finds (formats this module does not
+    read), or None."""
+    try:
+        import gi
+        try:
+            gi.require_version('GExiv2', '0.16')
+        except ValueError:
+            gi.require_version('GExiv2', '0.10')
+        from gi.repository import GExiv2
+        GExiv2.initialize()
+        metadata = GExiv2.Metadata()
+        metadata.open_path(str(path))
+        previews = metadata.get_preview_properties() or []
+        if not previews:
+            return None
+        largest = max(previews,
+                      key=lambda p: p.get_width() * p.get_height())
+        data = metadata.get_preview_image(largest).get_data()
+    except Exception:   # noqa: BLE001 - missing library or unreadable file
+        return None
+    data = bytes(data) if data else b''
+    return data if data[:2] == b'\xff\xd8' else None
