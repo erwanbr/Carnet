@@ -20,6 +20,7 @@ import queue
 import sys
 import tempfile
 import threading
+from dataclasses import fields as dataclass_fields
 from datetime import date, datetime
 from gettext import gettext as _
 from gettext import ngettext
@@ -2281,13 +2282,18 @@ class MediaPanel(Gtk.ScrolledWindow):
         fresh = self.page.db.media_by_uuid(media.uuid)
         if fresh is None:
             # Removed meanwhile (here, or by another computer): saving
-            # would bring it back. The sheet empties.
+            # would bring it back. The sheet empties, and says why.
             self._form = now
             self._items = []
             clear_box(self.box)
+            self.page.window.toast(_('This media was removed meanwhile: '
+                                     'what was typed is not kept'))
             return GLib.SOURCE_REMOVE
-        for name in now:
-            setattr(media, name, getattr(fresh, name))
+        # Everything as the database has it now (a position or a
+        # checksum changed meanwhile is not written back as it was)…
+        for one in dataclass_fields(fresh):
+            setattr(media, one.name, getattr(fresh, one.name))
+        # …but what was changed in the sheet.
         for name in changed:
             if name == 'tags':
                 # What was typed is applied to the tags it has now: one
