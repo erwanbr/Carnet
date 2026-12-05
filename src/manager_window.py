@@ -131,9 +131,6 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         header.pack_end(Gtk.Button(
             icon_name='preferences-system-symbolic',
             action_name='app.preferences', tooltip_text=_('Preferences')))
-        header.pack_end(Gtk.Button(
-            icon_name='system-search-symbolic', action_name='app.search',
-            tooltip_text=_('Search every project (Ctrl+Shift+F)')))
         app = self.get_application()
         if getattr(app, 'activity', None) is not None:
             header.pack_end(ActivityButton(app.activity))

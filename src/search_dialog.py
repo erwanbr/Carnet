@@ -7,8 +7,8 @@
 """Search (Ctrl+Shift+F): every kind of record, by the words typed and,
 below, by their meaning (see `meaning`): the passages of the interviews
 and notes, and the captions of the media, nearest the question, in any
-language. In the open project only; every project from the project
-manager."""
+language. In the open project only (the project manager has no
+search but its own field)."""
 
 from __future__ import annotations
 

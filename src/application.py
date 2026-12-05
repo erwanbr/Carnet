@@ -213,12 +213,12 @@ class CarnetApplication(Adw.Application):
                 window.flush()
 
     def search(self) -> None:
-        """The search: in the open project, in every project from the
-        project manager only."""
-        project = next((w.project for w in self.get_windows()
-                        if isinstance(w, CarnetWindow)), None)
-        SearchDialog(self, project).present(
-            self.props.active_window or self._main_window())
+        """The search, in the open project only: the project manager has
+        none but its own field, which filters the projects."""
+        window = self.props.active_window
+        if not isinstance(window, CarnetWindow):
+            return
+        SearchDialog(self, window.project).present(window)
 
     def show_hit(self, hit) -> None:
         """Open what the global search found."""
