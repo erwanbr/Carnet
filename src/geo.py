@@ -23,6 +23,8 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from . import sun
+
 MAX_GAP = timedelta(minutes=10)     # beyond, the track says nothing
 GPX_NS = 'http://www.topografix.com/GPX/1/1'
 MERGED = 'carnet-track'             # keyword of the track Carnet keeps
@@ -315,3 +317,18 @@ def xmp_coordinate(value: float, positive: str, negative: str) -> str:
     value = abs(value)
     degrees = int(value)
     return f'{degrees},{(value - degrees) * 60:.6f}{letter}'
+
+
+def local_day(when: datetime, latitude: float, longitude: float,
+              zones: dict | None = None) -> str:
+    """The day of a track point where it was taken (the place's time
+    zone, not the computer's: back home, a day in Niger keeps its
+    evening). `zones` caches them by rounded position."""
+    zones = {} if zones is None else zones
+    key = (round(latitude, 1), round(longitude, 1))
+    if key not in zones:
+        zones[key] = sun.time_zone(latitude, longitude)
+    zone = zones[key]
+    if zone is None or when.tzinfo is None:
+        return when.astimezone().date().isoformat()
+    return when.astimezone(zone).date().isoformat()

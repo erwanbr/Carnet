@@ -2377,6 +2377,17 @@ rp_ = _drp.report('2026-12-02', dm_, tx_, nt_, {7: 'Amadou', 8: 'Fatima'}, tk_, 
 ok((rp_.photos, rp_.kept, rp_.rejected, rp_.videos, rp_.sounds, rp_.video_seconds, rp_.transcribed) == (3, 2, 1, 1, 1, 125.0, 1) and [m.uuid for m in rp_.best] == ['d1', 'd3'], 'day report: photos taken, kept, rejected, the best first')
 ok(rp_.people == ['Amadou', 'Fatima'] and rp_.places == ['Kalsaka, Burkina Faso'] and rp_.spent == {'EUR': 4200, 'XOF': 12500} and rp_.notes == ['Rencontre à la mine'] and 9.5 < rp_.km < 10.5, f'day report: people, places, spending, notes, kilometres ({rp_.km:.1f})')
 ok(_drp.report('2026-12-10', dm_, tx_, nt_, {}).empty, 'day report: an empty day says nothing')
+# standing still, the GPS wanders a few metres: that is not a journey
+import random as _rnd
+_rj = _rnd.Random(4)
+jt_ = [(_dtt(2026, 12, 2, 8, i // 60, i % 60, tzinfo=timezone.utc), 13.27 + _rj.uniform(-0.0002, 0.0002), -2.08 + _rj.uniform(-0.0002, 0.0002)) for i in range(600)]
+ok(_drp.report('2026-12-02', [], [], [], {}, jt_).km < 0.1, 'day report: a GPS wandering around a place standing still adds no kilometres')
+wk_ = [(_dtt(2026, 12, 2, 9, 0, i, tzinfo=timezone.utc), 13.27 + i * 0.00002, -2.08) for i in range(60)]
+ok(0.12 < _drp.report('2026-12-02', [], [], [], {}, wk_).km < 0.14, 'day report: a slow walk, a couple of metres at a time, still counts')
+# the day of a track point is that of the place, not the computer's
+if _sun.time_zone(40.7, -74.0) is not None:
+    ny_ = [(_dtt(2026, 12, 3, 3, tzinfo=timezone.utc), 40.70, -74.0), (_dtt(2026, 12, 3, 3, 30, tzinfo=timezone.utc), 40.75, -74.0)]
+    ok(_drp.report('2026-12-02', [], [], [], {}, ny_).km > 5 and _drp.report('2026-12-03', [], [], [], {}, ny_).km == 0, 'day report: a walk at 10 pm in New York is on that day, wherever the computer is')
 # the photos a day is shown by: the best rated, one per burst, sharp, the latest first, half an hour apart
 def _pk(u, t, r=0, label='', cam='Z9'):
     m = _Media(None, 1, 'photo', u + '.NEF', u, 1, u, uuid=u, captured_at='2026-12-02T' + t, rating=r, label=label)

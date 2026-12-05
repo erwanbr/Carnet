@@ -22,7 +22,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from . import culling
+from . import culling, geo
 from .db import AUDIO, EXPENSE, PHOTO, REJECTED, VIDEO
 
 
@@ -53,15 +53,32 @@ class DayReport:
                     self.spent or self.notes or self.km >= 0.1)
 
 
+JITTER_KM = 0.05        # a GPS standing still wanders that much
+
+
+def _distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Kilometres between two places (haversine)."""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + \
+        math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 6371.0 * 2 * math.asin(min(1.0, math.sqrt(a)))
+
+
 def _km(points: list[tuple[float, float]]) -> float:
+    """The length of a track. A move counts once it is JITTER_KM away
+    from the last place counted: standing still, the GPS wanders a few
+    metres around, which would add up over a day."""
+    if not points:
+        return 0.0
     total = 0.0
-    for (lat1, lon1), (lat2, lon2) in zip(points, points[1:]):
-        p1, p2 = math.radians(lat1), math.radians(lat2)
-        dp, dl = p2 - p1, math.radians(lon2 - lon1)
-        a = math.sin(dp / 2) ** 2 + \
-            math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-        total += 6371.0 * 2 * math.asin(min(1.0, math.sqrt(a)))
-    return total
+    last = points[0]
+    for point in points[1:]:
+        step = _distance(*last, *point)
+        if step >= JITTER_KM:
+            total += step
+            last = point
+    return total + _distance(*last, *points[-1])     # the last metres
 
 
 def _rank(media) -> float:
@@ -176,7 +193,8 @@ def report(day: str, media: Iterable, transactions: Iterable,
         if note.day == day and note.title:
             found.notes.append(note.title)
             found.note_uuids.append(note.uuid)
+    zones: dict = {}
     points = sorted((t, lat, lon) for t, lat, lon in track
-                    if t.astimezone().date().isoformat() == day)
+                    if geo.local_day(t, lat, lon, zones) == day)
     found.km = _km([(lat, lon) for _t, lat, lon in points])
     return found

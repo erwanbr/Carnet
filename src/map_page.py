@@ -291,11 +291,12 @@ class MapPage(Gtk.Box):
                 track = geo.read_gpx(path)
             except ValueError:
                 continue
-            if self.day is not None:     # the part of that day
+            if self.day is not None:     # the part of that day, there
+                zones: dict = {}
                 track = geo.Track(track.name, [
                     point for point in track.points
-                    if point[0].astimezone().date().isoformat()
-                    == self.day], track.waypoints)
+                    if geo.local_day(*point, zones) == self.day],
+                    track.waypoints)
             if not track.points:
                 continue
             colour = Gdk.RGBA()
