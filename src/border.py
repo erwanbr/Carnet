@@ -236,6 +236,9 @@ class BorderDialog(Adw.Dialog):
                         db.own_kind_roots(decoy.uuid)) if decoy else None
         self.close()
         window.get_application().flush_windows()
+        writer = getattr(window.get_application(), 'writer', None)
+        if writer is not None:
+            writer.flush()      # the XMP files put away as described
         # What the vault holds: the project as it is now.
         self._taken = db.get_project(project.id).updated_at
         total = 2 * sum(p.stat().st_size for p, _n in files) + 1

@@ -34,7 +34,7 @@ from .db import AUDIO, LABELS, PHOTO, REJECTED, VIDEO, Media, now_iso
 from .import_dialog import ImportDialog, ProgressDialog
 from .folder_watch import Changes, look, others_files, places
 from .importer import make_media, removable_sources
-from .media import (CATEGORIES, Cancelled, author_name, caption_codes,
+from .media import (CATEGORIES, Cancelled, caption_codes,
                     categories_for, expand_codes,
                     category_label, checksum, developed_folder,
                     duration_text, find_media, is_raw, looks_like_card,
@@ -50,7 +50,7 @@ from .transcript_window import open_transcript
 from .widgets import (anonymity_banner, anonymity_mark, anonymity_sign,
                       clear_box)
 from .lighttable import LightTable, label_name, table_items
-from .xmp import BOTH, fields_for, write as write_xmp, written_for
+from .xmp import written_for
 from .xmp import sidecar_paths as xmp_sidecars
 from . import (caption_suggest, credentials, exif, faces, geonames, images,
                integrity, transcription, xmp_watch)
@@ -136,6 +136,7 @@ class MediaPage(Gtk.Stack):
         self._looking = False
         self._look_again = False
         self._xmp_seen: dict[Path, float] = {}  # sidecar -> mtime read
+        self._listening = False         # to the metadata writer
         self._credentials: dict = {}    # (path, mtime) -> (has, said)
         self._importing = False
         self._looked_at = GLib.get_monotonic_time()
@@ -1474,52 +1475,39 @@ class MediaPage(Gtk.Stack):
         Photos only: inside JPEG files, in XMP sidecars for RAW files
         (see `xmp`); videos and sounds keep theirs in Carnet. A file
         changed inside gets its new checksum. Media not on this computer
-        are skipped.
+        are skipped. The application's one writer does it (see
+        `metadata_writer`): gathered for a moment when `quiet`, with the
+        values the database has then.
         """
         items = [item for item in items if written_for(item.media.kind)]
-        if not items:
+        writer = getattr(self.window.get_application(), 'writer', None)
+        if not items or writer is None:
             return
-        db, project = self.db, self.project
-        people = dict(self._people)
-        author = author_name(db)
-        rights = db.get_setting('copyright')
-        inside = db.get_setting('write_inside', '1') == '1'
-        style = db.get_setting('sidecar_style', BOTH)
-        todo = [(item, item.path) for item in items
-                if item.available and item.path is not None]
-        skipped = len(items) - len(todo)
-        if not todo:
+        if not any(item.available and item.path is not None
+                   for item in items):
             if not quiet:
                 self.window.toast(_('None of these media is on this '
                                     'computer'))
             return
-        jobs = [(item, path, fields_for(item.media, project.title, people,
-                                        author, rights))
-                for item, path in todo]
+        if not self._listening:
+            self._listening = True
+            writer.listen(self._files_rewritten)
+        writer.request([item.media.uuid for item in items], now=not quiet,
+                       done=lambda outcome: self._metadata_written(
+                           outcome, quiet))
 
-        def work() -> None:
-            changed, errors = [], []
-            for item, path, fields in jobs:
-                try:
-                    written = write_xmp(path, fields, inside, style)
-                    if written == path:
-                        changed.append((item, checksum(path),
-                                        path.stat().st_size))
-                except OSError as error:
-                    errors.append(f'{path.name}: {error}')
-            GLib.idle_add(self._metadata_written, len(jobs), changed,
-                          errors, skipped, quiet)
-        threading.Thread(target=work, daemon=True).start()
+    def _files_rewritten(self, changed: dict[str, tuple[str, int]]) -> None:
+        """Photos written inside: their new checksum and size (already
+        saved by the writer) in the media shown here."""
+        for item in self._items:
+            if item.media.uuid in changed:
+                item.media.checksum, item.media.size = \
+                    changed[item.media.uuid]
 
-    def _metadata_written(self, count: int, changed: list, errors: list,
-                          skipped: int, quiet: bool) -> bool:
-        if changed:
-            for item, total, size in changed:
-                item.media.checksum, item.media.size = total, size
-            self.db.save_media([item.media for item, _t, _s in changed],
-                               touch=False)
-        for error in errors:
-            print(f'carnet: metadata not written: {error}', file=sys.stderr)
+    def _metadata_written(self, outcome, quiet: bool) -> None:
+        if self.window.get_application() is None:
+            return                      # the window closed since
+        errors = outcome.errors
         if errors:
             self.window.toast(ngettext(
                 '%d file could not be written', '%d files could not be '
@@ -1527,13 +1515,12 @@ class MediaPage(Gtk.Stack):
         elif not quiet:
             message = ngettext('Metadata written for %d media',
                                'Metadata written for %d media',
-                               count - len(errors)) % (count - len(errors))
-            if skipped:
+                               outcome.count) % outcome.count
+            if outcome.skipped:
                 message += ' · ' + ngettext(
                     '%d not on this computer', '%d not on this computer',
-                    skipped) % skipped
+                    outcome.skipped) % outcome.skipped
             self.window.toast(message)
-        return GLib.SOURCE_REMOVE
 
     def forget(self, items: list[MediaItem]) -> None:
         """Remove media from the project (asked first). Their files stay,

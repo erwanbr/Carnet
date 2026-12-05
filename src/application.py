@@ -67,6 +67,7 @@ class CarnetApplication(Adw.Application):
         self.transcriber: TranscriptionService | None = None
         self.activity = ActivityCenter()
         self.cloud: CloudService | None = None
+        self.writer = None              # MetadataWriter
         self.settings: Gio.Settings | None = None
         self.add_main_option('project', ord('p'), GLib.OptionFlags.NONE,
                              GLib.OptionArg.INT,
@@ -103,6 +104,8 @@ class CarnetApplication(Adw.Application):
         self.faces = FacesService(self)
         self.cloud = CloudService(self)
         self.cloud.start()
+        from .metadata_writer import MetadataWriter
+        self.writer = MetadataWriter(self.db)
         self.checkin = CheckinService(self)
         self.guard = LockGuard(self)
         # Without the compiled schema (e.g. run from the source tree)
@@ -114,6 +117,8 @@ class CarnetApplication(Adw.Application):
     def do_shutdown(self):
         if self.db is not None:
             self.flush_windows()
+            if self.writer is not None:
+                self.writer.flush()     # the files as described
             for window in self.get_windows():
                 if hasattr(window, 'save_size'):
                     window.save_size()

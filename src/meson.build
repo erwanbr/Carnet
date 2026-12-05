@@ -96,6 +96,7 @@ carnet_sources = [
   'meaning.py',
   'media.py',
   'media_page.py',
+  'metadata_writer.py',
   'memo_dialog.py',
   'notes_export.py',
   'notes_page.py',

@@ -2574,6 +2574,46 @@ try:
     vdb_.new_stored_name('../..', 'x.txt'); ok(False, 'guards: no stored file out of files/')
 except _gd.UnsafePath:
     ok(True, 'guards: no stored file out of files/')
+# the one writer of the metadata: gathered, read again from the
+# database when written, one file at a time, never half written
+from carnet.metadata_writer import MetadataWriter
+from carnet import xmp as _xw
+from gi.repository import GdkPixbuf as _PbW
+wdb = Database(tmp / 'writer' / 'carnet.db')
+wp = wdb.save_project(Project(None, 'Writer'))
+wroot = Path(tempfile.mkdtemp()); wdb.set_media_root(wp.uuid, str(wroot))
+(wroot / 'DSC_0001.NEF').write_bytes(b'raw bytes')
+_PbW.Pixbuf.new(_PbW.Colorspace.RGB, False, 8, 64, 48).savev(str(wroot / 'DSC_0002.JPG'), 'jpeg', [], [])
+wn = _Media(None, wp.id, 'photo', 'DSC_0001.NEF', 'DSC_0001.NEF', 9, 'w1', '', '2026-12-02T10:00:00')
+wj = _Media(None, wp.id, 'photo', 'DSC_0002.JPG', 'DSC_0002.JPG', (wroot / 'DSC_0002.JPG').stat().st_size, 'w2', med.checksum(wroot / 'DSC_0002.JPG'), '2026-12-02T10:00:01')
+wv = _Media(None, wp.id, 'video', 'C0001.MP4', 'C0001.MP4', 9, 'w3', '', '2026-12-02T10:00:02')
+wgone = _Media(None, wp.id, 'photo', 'GONE.NEF', 'GONE.NEF', 9, 'w4', '', '2026-12-02T10:00:03')
+wdb.save_media([wn, wj, wv, wgone])
+wn, wj, wv, wgone = (wdb.media_by_uuid(m.uuid) for m in (wn, wj, wv, wgone))
+writer_ = MetadataWriter(wdb)
+told_ = []
+wn.caption = 'First'; wdb.save_media([wn]); writer_.request([wn.uuid])
+wn.caption = 'Second'; wn.rating = 4; wdb.save_media([wn]); writer_.request([wn.uuid, wv.uuid, wgone.uuid], done=told_.append)
+before_ = (wroot / 'DSC_0001.NEF').read_bytes()
+writer_.flush()
+_txt = _xw.sidecar_path(wroot / 'DSC_0001.NEF').read_text()
+ok('Second' in _txt and 'First' not in _txt and (wroot / 'DSC_0001.NEF').read_bytes() == before_, 'metadata writer: asked twice, written once with the values of the database')
+ok(len(told_) == 1 and told_[0].count == 1 and told_[0].skipped == 2 and not told_[0].errors, f'metadata writer: a video and a missing file are not written ({told_})')
+ok(not [x for x in wroot.iterdir() if x.name.endswith('.part')], 'metadata writer: no temporary file left')
+if _xw.gexiv2() is not None:
+    wj.caption = 'Inside'; wdb.save_media([wj]); old_sum = wj.checksum
+    writer_.request([wj.uuid], now=True); writer_.flush()
+    wj2 = wdb.media_by_uuid(wj.uuid)
+    ok(wj2.checksum == med.checksum(wroot / 'DSC_0002.JPG') != old_sum and wj2.size == (wroot / 'DSC_0002.JPG').stat().st_size and not [x for x in wroot.iterdir() if x.name.endswith('.part')], 'metadata writer: a JPEG written through a copy, its new checksum noted')
+    wdb.forget_media([wj.id])
+    told_.clear(); writer_.request([wj.uuid], now=True, done=told_.append); writer_.flush()
+    ok(told_ and told_[0].count == 0 and not told_[0].errors, 'metadata writer: a media removed meanwhile is not written')
+# two writers of the same sidecar never share their temporary file
+import concurrent.futures as _cf
+_sc = Path(tempfile.mkdtemp()) / 'X.NEF'; _sc.write_bytes(b'r')
+with _cf.ThreadPoolExecutor(8) as _ex:
+    _res = list(_ex.map(lambda i: _xw.write_sidecar(_sc, _xw.Fields(caption=f'c{i}')), range(40)))
+ok(_xw.sidecar_path(_sc).read_text().count('xmpmeta') == 2 and not [x for x in _sc.parent.iterdir() if x.name.endswith('.part')], 'XMP: written at the same time, the sidecar stays whole')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

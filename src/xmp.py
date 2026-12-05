@@ -34,10 +34,13 @@ in Carnet clears it in the files. This module does not import GTK.
 from __future__ import annotations
 
 import io
+import os
+import shutil
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from uuid import uuid4
 
 from .geo import xmp_coordinate
 from .media import is_raw
@@ -313,9 +316,15 @@ def write_sidecar(path: Path, fields: Fields,
         existing = sidecar.read_text(encoding='utf-8') \
             if sidecar.is_file() else ''
         text = update_sidecar_text(existing, fields)
-        partial = sidecar.with_name(f'.{sidecar.name}.part')
-        partial.write_text(text, encoding='utf-8')
-        partial.replace(sidecar)
+        # A name of its own: two writers never share the temporary file.
+        partial = sidecar.with_name(f'.{sidecar.name}.{uuid4().hex[:12]}'
+                                    f'.part')
+        try:
+            with open(partial, 'x', encoding='utf-8') as out:
+                out.write(text)
+            partial.replace(sidecar)
+        finally:
+            partial.unlink(missing_ok=True)
         written.append(sidecar)
     return written[0]
 
@@ -376,10 +385,24 @@ def gexiv2():
 
 
 def write_inside(path: Path, fields: Fields) -> None:
-    """Set the fields inside an image file. Raises OSError on failure."""
+    """Set the fields inside an image file. Raises OSError on failure.
+
+    Written into a copy that then takes the file's place: the photo is
+    never left half written (a crash, a full disk) and whoever reads it
+    meanwhile sees the old one, whole."""
     module = gexiv2()
     if module is None:
         raise OSError('GExiv2 is not installed')
+    partial = path.with_name(f'.{path.name}.{uuid4().hex[:12]}.part')
+    try:
+        shutil.copy2(path, partial)
+        _write_inside(module, partial, fields)
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def _write_inside(module, path: Path, fields: Fields) -> None:
     from gi.repository import GLib
     try:
         metadata = module.Metadata()
