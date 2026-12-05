@@ -144,7 +144,9 @@ class CloudService(GObject.Object):
             data = {}
         data = data if isinstance(data, dict) else {}
         destination = data.get('destination')
-        if destination is None:             # never chosen for this project
+        if destination is None or (destination and
+                                   self.destination(destination) is None):
+            # Never chosen for this project, or that server was removed.
             destination = self.default_destination()
         found = ProjectCloud(
             str(destination or ''), bool(data.get('auto', True)),
@@ -179,14 +181,23 @@ class CloudService(GObject.Object):
         return self.db.get_setting('cloud_metered', '0') == '1'
 
     def state(self, project: Project) -> dict:
-        """{'sent': {key: signature}, 'failed': {key: error},
-        'error': '', 'at': ISO time} of a project on this computer."""
+        """{'destination': server id, 'sent': {key: signature},
+        'failed': {key: error}, 'error': '', 'at': ISO time} of a project
+        on this computer, towards its server: what was sent to another
+        one counts for nothing (all of it goes to a new server)."""
         try:
             data = json.loads(self.db.get_setting(
                 f'cloud_state:{project.uuid}', '{}'))
         except ValueError:
             data = {}
-        return data if isinstance(data, dict) else {}
+        data = data if isinstance(data, dict) else {}
+        current = self.settings(project).destination
+        owner = data.get('destination')
+        if owner is None:           # written before servers were noted
+            data['destination'] = current
+        elif owner != current:
+            return {'destination': current}
+        return data
 
     # -- what to send -----------------------------------------------------
 
@@ -421,7 +432,7 @@ class CloudService(GObject.Object):
                 error = f'{type(failure).__name__}: {failure}'
                 print(f'carnet: sending failed: {error}', file=sys.stderr)
             GLib.idle_add(self._sent, project, task, items, report, error,
-                          backup)
+                          backup, destination.id)
 
         threading.Thread(target=work, daemon=True).start()
         self.emit('changed', project.uuid)
@@ -473,23 +484,30 @@ class CloudService(GObject.Object):
             except Exception as failure:  # noqa: BLE001 - keep Carnet up
                 error = f'{type(failure).__name__}: {failure}'
                 print(f'carnet: checking failed: {error}', file=sys.stderr)
-            GLib.idle_add(self._verified, project, task, report, error)
+            GLib.idle_add(self._verified, project, task, report, error,
+                          destination.id)
 
         threading.Thread(target=work, daemon=True).start()
         self.emit('changed', project.uuid)
         return True
 
     def _verified(self, project: Project, task,
-                  report: cloud.Check | None, error: str) -> bool:
+                  report: cloud.Check | None, error: str,
+                  destination: str) -> bool:
         task.finish()
         self.running = ''
         self._stop = None
         state = self.state(project)
+        if state['destination'] != destination:
+            self.emit('changed', project.uuid)
+            return GLib.SOURCE_REMOVE   # another server meanwhile
         if report is not None:
-            sent = dict(state.get('sent') or {})
-            for key in report.bad:
-                sent.pop(key, None)
-            state['sent'] = sent
+            # What the server's manifest does not list (another
+            # server, a manifest lost) is not there either.
+            bad = set(report.bad)
+            state['sent'] = {key: value for key, value in
+                             (state.get('sent') or {}).items()
+                             if key in report.listed and key not in bad}
             state['verified_at'] = now_iso()
             state['verified'] = {'checked': report.checked,
                                  'missing': len(report.missing),
@@ -521,8 +539,11 @@ class CloudService(GObject.Object):
         return GLib.SOURCE_REMOVE
 
     def _record(self, project: Project, sent: dict, failed: dict,
-                error: str, project_size: int | None = None) -> None:
+                error: str, project_size: int | None = None,
+                destination: str | None = None) -> None:
         state = self.state(project)
+        if destination is not None and state['destination'] != destination:
+            return      # its server was changed meanwhile: means nothing
         if project_size is not None:
             state['project_size'] = project_size
         state['sent'] = {**(state.get('sent') or {}), **sent}
@@ -534,7 +555,7 @@ class CloudService(GObject.Object):
 
     def _sent(self, project: Project, task, items: list[Item],
               report: cloud.Report | None, error: str,
-              backup: Path | None) -> bool:
+              backup: Path | None, destination: str) -> bool:
         task.finish()
         self.running = ''
         self._stop = None
@@ -544,9 +565,10 @@ class CloudService(GObject.Object):
             sent = {k: signatures[k] for k in report.sent + report.present
                     if k in signatures}
             self._record(project, sent, report.failed, error,
-                         sizes['project'] if 'project' in sent else None)
+                         sizes['project'] if 'project' in sent else None,
+                         destination)
         else:
-            self._record(project, {}, {}, error)
+            self._record(project, {}, {}, error, destination=destination)
         if backup is not None:
             backup.unlink(missing_ok=True)
         again = self._again

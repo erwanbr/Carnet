@@ -649,6 +649,7 @@ class Check:
     """What a check of a project on its server found."""
 
     checked: int = 0
+    listed: set[str] = field(default_factory=set)  # in its manifest
     missing: list[str] = field(default_factory=list)    # item keys
     wrong: list[str] = field(default_factory=list)      # size differs
 
@@ -675,7 +676,7 @@ def check_project(destination: Destination, keys: Keys | None,
         parent = target.get_parent()
         by_folder.setdefault(parent.get_uri(), (parent, []))[1].append(
             (key, target.get_basename(), entry))
-    report = Check()
+    report = Check(listed=set(manifest.files))
     for parent, entries in by_folder.values():
         if cancel is not None and cancel.is_set():
             raise Cancelled('stopped')
