@@ -49,7 +49,7 @@ from .transcript_window import open_transcript
 from .widgets import (anonymity_banner, anonymity_mark, anonymity_sign,
                       clear_box, confirm)
 from .lighttable import LightTable, label_name, table_items
-from .xmp import BOTH, fields_for, write as write_xmp
+from .xmp import BOTH, fields_for, write as write_xmp, written_for
 from . import (caption_suggest, credentials, exif, faces, geonames, images,
                integrity, transcription, xmp_watch)
 
@@ -253,7 +253,7 @@ class MediaPage(Gtk.Stack):
         # Written as the media are described (Preferences › Author); by
         # hand only when that is off.
         if self.db.get_setting('write_metadata_auto', '1') != '1':
-            menu.append(_('Write metadata of all media'), 'media.write')
+            menu.append(_('Write metadata of all photos'), 'media.write')
         more = Gtk.MenuButton(icon_name='view-more-symbolic', menu_model=menu,
                               tooltip_text=_('More'),
                               visible=menu.get_n_items() > 0)
@@ -1070,6 +1070,7 @@ class MediaPage(Gtk.Stack):
             first.append(_('Copy the path'), 'item.path')
         if single is not None and single.media.latitude is not None:
             first.append(_('Show on the map'), 'item.map')
+        first.append(_('Place on the map…'), 'item.place')
         if any(i.media.kind == PHOTO for i in items):
             first.append(_('Light table'), 'item.table')
         menu.append_section(None, first)
@@ -1087,7 +1088,7 @@ class MediaPage(Gtk.Stack):
         sorting.append_submenu(_('Colour label'), colours)
         menu.append_section(None, sorting)
         files = Gio.Menu()
-        if here:
+        if any(written_for(i.media.kind) for i in here):
             files.append(_('Write metadata'), 'item.write')
         problems = {i.media.uuid for i, _s in self._problems}
         if any(i.media.uuid in problems for i in here):
@@ -1114,6 +1115,7 @@ class MediaPage(Gtk.Stack):
         add('transcript', lambda _v: open_transcript(self, single))
         add('path', lambda _v: self.get_clipboard().set(str(single.path)))
         add('map', lambda _v: self._show_on_map(single))
+        add('place', lambda _v: self.place_on_map(items))
         add('table', lambda _v: self.open_light_table())
         add('rate', lambda value: self._sort(items, rating=value), 'i')
         add('label', lambda value: self._sort(items, label=value), 's')
@@ -1149,6 +1151,32 @@ class MediaPage(Gtk.Stack):
             if label is not None:
                 item.media.label = label
         self.save(items, write=True)
+
+    def place_on_map(self, items: list[MediaItem]) -> None:
+        """Place media by hand on a map (no GPS, no track)."""
+        if not items:
+            return
+        self.panel.flush()
+        from .map_page import PlaceDialog
+        PlaceDialog(self, items).present(self.window)
+
+    def place_items(self, items: list[MediaItem], lat: float,
+                    lon: float) -> None:
+        """Their new position, written into the files at once; their
+        town and country too where none was given."""
+        for item in items:
+            item.media.latitude, item.media.longitude = lat, lon
+        uuids = [item.media.uuid for item in items]
+        self.db.forget_place_named(uuids)
+        self.fill_places([item.media for item in items])
+        self.save(items, write=True)
+        self.panel.show(self.selected_items())
+        dashboard = getattr(self.window, 'dashboard', None)
+        if dashboard is not None:
+            dashboard.map.refresh()
+        self.window.toast(ngettext('%d media placed on the map',
+                                   '%d media placed on the map',
+                                   len(items)) % len(items))
 
     def _show_on_map(self, item: MediaItem) -> None:
         from .map_page import MapWindow
@@ -1428,10 +1456,14 @@ class MediaPage(Gtk.Stack):
                        quiet: bool = False) -> None:
         """Write caption, tags, place, people… into the media files.
 
-        Inside JPEG files, in XMP sidecars for RAW files, videos and
-        sounds (see `xmp`). A file changed inside gets its new checksum.
-        Media not on this computer are skipped.
+        Photos only: inside JPEG files, in XMP sidecars for RAW files
+        (see `xmp`); videos and sounds keep theirs in Carnet. A file
+        changed inside gets its new checksum. Media not on this computer
+        are skipped.
         """
+        items = [item for item in items if written_for(item.media.kind)]
+        if not items:
+            return
         db, project = self.db, self.project
         people = dict(self._people)
         author = author_name(db)
@@ -2096,6 +2128,12 @@ class MediaPanel(Gtk.ScrolledWindow):
         self.place = TokenEntryRow(_('Place'), unique_names([
             *db.media_place_names(project.id), *project.places,
             *db.place_names(), *world_places()]))
+        pin = Gtk.Button(icon_name='mark-location-symbolic',
+                         valign=Gtk.Align.CENTER, css_classes=['flat'],
+                         tooltip_text=_('Place on the map…'))
+        pin.connect('clicked', lambda _b: page.place_on_map(
+            list(self._items)))
+        self.place.add_suffix(pin)
         self.tags = TokenEntryRow(_('Tags (comma separated)') if single
                                   else _('Add tags'),
                                   db.media_tag_names(project.id))

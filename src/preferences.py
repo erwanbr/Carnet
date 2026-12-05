@@ -182,9 +182,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(author)
         files = Adw.PreferencesGroup(
             title=_('IPTC/XMP'),
-            description=_('RAW files, videos and sounds are never '
-                          'modified: their metadata go into a small XMP '
-                          'file beside them.'))
+            description=_('Photos only. RAW files are never modified: '
+                          'their metadata go into a small XMP file beside '
+                          'them. Videos and sounds keep theirs in Carnet.'))
         for key, title, subtitle, default in (
                 ('write_metadata_auto', _('Write it with the media'),
                  _('As soon as you change a caption, tags, place, people '

@@ -84,14 +84,21 @@ class MapPage(Gtk.Box):
     """The map, and beside it the pins and tracks of the project.
 
     `compact`: the card of the dashboard, a small toolbar above the map
-    and a button opening the whole map in its own window.
+    and a button opening the whole map in its own window. `pick`: the
+    map alone, a click gives its position to `pick(lat, lon)` (placing
+    media by hand, `PlaceDialog`).
     """
 
-    def __init__(self, window, compact: bool = False, **kwargs):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL if compact
-                         else Gtk.Orientation.HORIZONTAL, **kwargs)
+    def __init__(self, window, compact: bool = False,
+                 pick: Callable[[float, float], None] | None = None,
+                 **kwargs):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL
+                         if compact or pick else Gtk.Orientation.HORIZONTAL,
+                         **kwargs)
         self.window = window
         self.compact = compact
+        self.pick = pick
+        self.focus: tuple[float, float, float] | None = None
         self.day: str | None = None     # only the media of that day
         self._adding = False
         self._fitted = False
@@ -139,6 +146,15 @@ class MapPage(Gtk.Box):
                                  css_classes=['dim-label', 'caption'])
         self.lists = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                              spacing=12)
+        if pick is not None:
+            self.choice_layer = Shumate.MarkerLayer.new(self.viewport)
+            self.map.add_overlay_layer(self.choice_layer)
+            self.map.get_map().set_cursor_from_name('crosshair')
+            self.append(self.offline)
+            self.append(self.map)
+            self.connect('map', lambda _w: self._fit_once())
+            self.refresh()
+            return
         if compact:
             expand = Gtk.Button(icon_name='view-fullscreen-symbolic',
                                 tooltip_text=_('The whole map'),
@@ -233,10 +249,11 @@ class MapPage(Gtk.Box):
             self.window.media.loader.request(item)
             marker = Shumate.Marker(child=frame)
             marker.set_location(item.media.latitude, item.media.longitude)
-            click = Gtk.GestureClick()
-            click.connect('released', lambda *_a, uuid=item.media.uuid:
-                          self._show_photo(uuid))
-            frame.add_controller(click)
+            if self.pick is None:
+                click = Gtk.GestureClick()
+                click.connect('released', lambda *_a, uuid=item.media.uuid:
+                              self._show_photo(uuid))
+                frame.add_controller(click)
             self.photo_layer.add_marker(marker)
 
     def _fill_pins(self) -> None:
@@ -252,9 +269,11 @@ class MapPage(Gtk.Box):
                                      css_classes=['map-pin-label'],
                                      ellipsize=Pango.EllipsizeMode.END,
                                      max_width_chars=22))
-            click = Gtk.GestureClick()
-            click.connect('released', lambda *_a, p=pin: self._edit_pin(p))
-            box.add_controller(click)
+            if self.pick is None:
+                click = Gtk.GestureClick()
+                click.connect('released',
+                              lambda *_a, p=pin: self._edit_pin(p))
+                box.add_controller(click)
             marker = Shumate.Marker(child=box)
             marker.set_location(pin.latitude, pin.longitude)
             self.pin_layer.add_marker(marker)
@@ -363,7 +382,10 @@ class MapPage(Gtk.Box):
             GLib.idle_add(self._fit_later)
 
     def _fit_later(self) -> bool:
-        self._fit(self._coordinates())
+        if self.focus is not None:
+            self._go_to(*self.focus)
+        else:
+            self._fit(self._coordinates())
         return GLib.SOURCE_REMOVE
 
     def _fit(self, coordinates: list[tuple[float, float]]) -> None:
@@ -405,6 +427,12 @@ class MapPage(Gtk.Box):
 
     def _on_map_click(self, gesture, n_press: int, x: float,
                       y: float) -> None:
+        if self.pick is not None:
+            lat, lon = self.viewport.widget_coords_to_location(
+                self.map.get_map(), x, y)
+            self.show_choice(lat, lon)
+            self.pick(lat, lon)
+            return
         if not self._adding:
             return
         lat, lon = self.viewport.widget_coords_to_location(
@@ -412,6 +440,15 @@ class MapPage(Gtk.Box):
         self.add_pin.set_active(False)
         PinDialog(Pin(None, self.project.id, lat, lon), self._save_pin,
                   None).present(self.get_root())
+
+    def show_choice(self, lat: float, lon: float) -> None:
+        """Where the media will be placed (picking)."""
+        self.choice_layer.remove_all()
+        image = Gtk.Image(icon_name='mark-location-symbolic',
+                          pixel_size=36, css_classes=['map-choice'])
+        marker = Shumate.Marker(child=image)
+        marker.set_location(lat, lon)
+        self.choice_layer.add_marker(marker)
 
     def _edit_pin(self, pin: Pin) -> None:
         PinDialog(pin, self._save_pin,
@@ -715,3 +752,86 @@ class MapWindow(Adw.Window):
         # What changed here shows on the dashboard's map.
         self.connect('close-request', lambda _w: (
             window.dashboard.map.refresh(), False)[1])
+
+
+class PlaceDialog(Adw.Dialog):
+    """Media recorded without GPS nor track placed by hand: a click on
+    the map, among the project's pins, tracks and located media."""
+
+    def __init__(self, media_page, items: list):
+        count = len(items)
+        super().__init__(
+            title=ngettext('Place %d media on the map',
+                           'Place %d media on the map', count) % count,
+            content_width=980, content_height=700)
+        self.media_page = media_page
+        self.items = items
+        self.chosen: tuple[float, float] | None = None
+        window = media_page.window
+        self.page = MapPage(window, pick=self._picked, vexpand=True)
+        located = [(i.media.latitude, i.media.longitude) for i in items
+                   if i.media.latitude is not None
+                   and i.media.longitude is not None]
+        if located:
+            # Where they are now.
+            lat = sorted(p[0] for p in located)[len(located) // 2]
+            lon = sorted(p[1] for p in located)[len(located) // 2]
+            self.page.focus = (lat, lon, 14)
+        elif not self.page._coordinates():
+            # Nothing on the map yet: where the reportage is.
+            where = window.dashboard._where(date.today())
+            if where is not None:
+                self.page.focus = (where[0], where[1], 10)
+
+        header = Adw.HeaderBar()
+        self.gazetteer = window.dashboard._gazetteer()
+        if self.gazetteer is not None:
+            self.search = Gtk.SearchEntry(
+                placeholder_text=_('Search'), width_chars=28)
+            self.search.connect('activate', self._go_to_town)
+            header.set_title_widget(self.search)
+        self.place_button = Gtk.Button(
+            label=_('Confirm'), sensitive=False,
+            css_classes=['suggested-action'])
+        self.place_button.connect('clicked', self._place)
+        header.pack_end(self.place_button)
+
+        already = len(located)
+        self.note = Gtk.Label(wrap=True, xalign=0, margin_top=10,
+                              margin_bottom=10, margin_start=14,
+                              margin_end=14)
+        self._hint = _('Click where it was recorded.') if count == 1 \
+            else _('Click where they were recorded.')
+        if already:
+            self._hint += ' ' + ngettext(
+                '%d already has a position: it will be replaced.',
+                '%d already have a position: it will be replaced.',
+                already) % already
+            self.note.add_css_class('warning')
+        self.note.set_label(self._hint)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        content.append(self.page)
+        content.append(Gtk.Separator())
+        content.append(self.note)
+        view = Adw.ToolbarView(content=content)
+        view.add_top_bar(header)
+        self.set_child(view)
+
+    def _go_to_town(self, entry) -> None:
+        found = self.gazetteer.find(entry.get_text())
+        if found is None:
+            self.note.set_label(_('No town of that name'))
+            return
+        self.note.set_label(self._hint)
+        self.page._go_to(found[0], found[1], 12)
+
+    def _picked(self, lat: float, lon: float) -> None:
+        self.chosen = (lat, lon)
+        self.place_button.set_sensitive(True)
+        self.note.set_label(f'{self._hint} ({lat:.5f}, {lon:.5f})')
+
+    def _place(self, _button) -> None:
+        if self.chosen is None:
+            return
+        self.close()
+        self.media_page.place_items(self.items, *self.chosen)

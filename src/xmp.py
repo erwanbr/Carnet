@@ -10,7 +10,11 @@ Caption, tags, place, people, rating, the reportage (as the event), the
 author and the copyright are written as standard IPTC/XMP fields, which
 Lightroom, darktable, Photo Mechanic, digiKam and the agencies read:
 
-* RAW files, videos and sounds get an XMP sidecar next to them: Adobe's
+Only photos: the XMP of videos and sounds is read by almost nothing
+(Resolve does not, sound uses BWF and iXML), and the originals are never
+changed; their metadata stays in Carnet (`written_for`).
+
+* RAW files get an XMP sidecar next to them: Adobe's
   `DSC_0001.xmp` (Lightroom, Bridge, Capture One, Photo Mechanic,
   digiKam) and darktable's `DSC_0001.NEF.xmp`, or one of them (see
   SIDECAR_STYLES). An existing sidecar is updated: what other software
@@ -431,6 +435,12 @@ def strip_sorting(path: Path) -> None:
         metadata.save_file(str(path))
     except GLib.Error as error:
         raise OSError(error.message) from error
+
+
+def written_for(kind: str) -> bool:
+    """Whether Carnet writes the metadata of this kind of media into
+    the files: photos only."""
+    return kind == 'photo'
 
 
 def write(path: Path, fields: Fields, inside: bool = True,

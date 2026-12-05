@@ -630,3 +630,9 @@ picture.face-crop {
 .near-thumb {
   border-radius: 6px;
 }
+
+/* Where media will be placed by hand. */
+.map-choice {
+  color: @accent_bg_color;
+  -gtk-icon-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}

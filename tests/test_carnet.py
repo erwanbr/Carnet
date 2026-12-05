@@ -898,6 +898,7 @@ xmp.write(raw_file, xmp.Fields(caption='Autre', tags=[]))
 again = xmp.read_sidecar(written)
 ok(again.caption == 'Autre' and again.tags == [] and again.rating == 0 and again.people == [] and 'crs:Exposure2012' in written.read_text(), 'cleared fields are removed from the files')
 ok(xmp.write(xdir / 'CLIP.MOV', fields) == xdir / 'CLIP.xmp' and xmp.sidecar_path(Path('a/b.WAV')) == Path('a/b.xmp'), 'videos and sounds get sidecars too')
+ok(xmp.written_for('photo') and not xmp.written_for('video') and not xmp.written_for('audio'), 'metadata written into the files of photos only (videos and sounds: in Carnet)')
 ok(xmp.writes_inside(Path('x.JPG')) and not xmp.writes_inside(Path('x.NEF')) and not xmp.writes_inside(Path('x.MOV')), 'which files get the fields inside')
 ok(xmp.write(png, fields, inside=False) == png.with_suffix('.xmp'), 'inside writing switched off: a sidecar')
 if xmp.gexiv2() is not None:
