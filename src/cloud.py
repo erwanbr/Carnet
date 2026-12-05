@@ -304,6 +304,10 @@ def mount(file: Gio.File, cancellable: Gio.Cancellable | None = None,
             if (cancellable is not None and cancellable.is_cancelled()) \
                     or time.monotonic() - started > MOUNT_TIMEOUT:
                 own.cancel()
+                # Not waited for: a stuck server may never answer, even
+                # to its cancelling.
+                result['given_up'] = True
+                result['done'] = True
                 return GLib.SOURCE_REMOVE
             return GLib.SOURCE_CONTINUE
 
@@ -321,7 +325,7 @@ def mount(file: Gio.File, cancellable: Gio.Cancellable | None = None,
         context.pop_thread_default()
     if cancellable is not None and cancellable.is_cancelled():
         raise Cancelled('stopped')
-    if 'error' in result and time.monotonic() - started > MOUNT_TIMEOUT:
+    if result.get('given_up'):
         raise CloudError('the server did not answer')
     error = result.get('error')
     if error is not None:

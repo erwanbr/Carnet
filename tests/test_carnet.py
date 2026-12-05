@@ -1404,6 +1404,28 @@ try:
 except cl.CloudError:
     pass
 ok(time.monotonic() - _t0 < 5, 'cloud: a mount that hangs is given up when stopped')
+class _Silent:
+    """A server whose mounting never answers, even to its cancelling."""
+    def get_uri_scheme(self): return 'sftp'
+    def find_enclosing_mount(self, _c): raise GLib.Error('not mounted')
+    def mount_enclosing_volume(self, *_a): pass
+_mt = cl.MOUNT_TIMEOUT; cl.MOUNT_TIMEOUT = 0.3; _t0 = time.monotonic()
+try:
+    cl.mount(_Silent()); _how = 'returned'
+except cl.Cancelled:
+    _how = 'cancelled'
+except cl.CloudError:
+    _how = 'timeout'
+ok(_how == 'timeout' and time.monotonic() - _t0 < 3, f'cloud: a server that never answers is given up after the time limit ({_how})')
+_cn = Gio.Cancellable(); threading.Timer(0.2, _cn.cancel).start(); cl.MOUNT_TIMEOUT = 60; _t0 = time.monotonic()
+try:
+    cl.mount(_Silent(), _cn); _how = 'returned'
+except cl.Cancelled:
+    _how = 'cancelled'
+except cl.CloudError:
+    _how = 'other'
+cl.MOUNT_TIMEOUT = _mt
+ok(_how == 'cancelled' and time.monotonic() - _t0 < 3, f'cloud: a server that never answers is let go at Stop ({_how})')
 th_ = cl.Throttle(1_000_000); t0_ = time.monotonic(); th_.spent(300_000, threading.Event())
 ok(0.25 < time.monotonic() - t0_ < 0.6, 'cloud: speed limit')
 cl.save_destinations(cal_db, [dest_, plain_])
@@ -1449,6 +1471,8 @@ svc_.run(); svc_.stop()
 ok(svc_._end() is True and svc_._cancellable is None, 'cloud: Stop is seen, and the service is free again')
 ok(_tries[-1] == 'Mirrored', 'cloud: a new round tries again the one that failed')
 del svc_._send, svc_._verify_due, svc_.why_waiting
+if svc_._delay:
+    GLib.source_remove(svc_._delay); svc_._delay = 0     # no sending later in the tests
 # the PDF's title and text belong to the project: kept, synchronised, backed up
 pa_ = Database(tmp / 'pitch_a' / 'carnet.db'); pb_ = Database(tmp / 'pitch_b' / 'carnet.db')
 pp_ = pa_.save_project(Project(None, 'Sahel'))
