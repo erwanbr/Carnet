@@ -415,6 +415,9 @@ class CloudService(GObject.Object):
             backup = folder / f'.cloud-{project.uuid}.zip'
             try:
                 self.app.flush_windows()
+                # What was being typed is saved now: the project's time
+                # with it, or the backup would go again next time.
+                project = self.db.get_project(project.id) or project
                 export_backup(self.db, backup, [project.id])
             except OSError as error:
                 self._record(project, {}, {}, str(error))

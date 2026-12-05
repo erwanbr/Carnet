@@ -1480,6 +1480,32 @@ ok(_tries[-1] == 'Mirrored', 'cloud: a new round tries again the one that failed
 del svc_._send, svc_._verify_due, svc_.why_waiting
 if svc_._delay:
     GLib.source_remove(svc_._delay); svc_._delay = 0     # no sending later in the tests
+# what is typed when a sending starts is saved first: the backup sent
+# bears the project's time after it (else it goes again next time)
+zdb = Database(tmp / 'zip_once' / 'carnet.db'); zp = zdb.save_project(Project(None, 'Zip'))
+class _ZApp:
+    db = zdb
+    class activity:
+        @staticmethod
+        def add(*_a):
+            class _T:
+                def update(self, *_a): pass
+                def finish(self): pass
+            return _T()
+    @staticmethod
+    def flush_windows():
+        zdb.save_note(Note(None, zp.id, '2026-12-02', 'Typed', 'just now'))
+zsvc = CloudService(_ZApp())
+cl.save_destinations(zdb, [cl.Destination('z', 'Z', Path(tempfile.mkdtemp()).as_uri(), False)])
+_zitems = []
+_zorig = zsvc.items
+zsvc.items = lambda p, st, b: _zitems.extend(_zorig(p, st, b)) or list(_zitems)
+time.sleep(0.01)
+zsvc._send(zdb.get_project(zp.id), _PC('z', True)); zsvc.stop()
+_zsig = next(i.signature for i in _zitems if i.key == 'project')
+ok(_zsig == zdb.get_project(zp.id).updated_at, 'cloud: the backup sent bears the time of the project once what was typed is saved')
+if zsvc._delay:
+    GLib.source_remove(zsvc._delay); zsvc._delay = 0
 # the PDF's title and text belong to the project: kept, synchronised, backed up
 pa_ = Database(tmp / 'pitch_a' / 'carnet.db'); pb_ = Database(tmp / 'pitch_b' / 'carnet.db')
 pp_ = pa_.save_project(Project(None, 'Sahel'))
