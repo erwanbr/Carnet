@@ -1630,6 +1630,19 @@ ok({r['name'] for r in bdb.list_people() if r['anonymous']} == {'Source protég�
 an_zip = Path(tempfile.mkdtemp()) / 'b.zip'; backup.export_backup(adb, an_zip)
 cdb = Database(tmp / 'anon_c' / 'carnet.db'); backup.import_backup(cdb, an_zip)
 ok({r['name'] for r in cdb.list_people() if r['anonymous']} == {'Source protégée'}, 'anonymity: in backups')
+# the language a person speaks (migration 25): kept, learnt, synchronised, backed up
+lang_id = adb.save_person(None, 'Mohamed Ag Alhassane', language='fr'); adb.add_to_project(ap_.id, lang_id)
+ok([r['language'] for r in adb.project_people(ap_.id) if r['id'] == lang_id] == ['fr'], 'people language: kept')
+adb.save_person(lang_id, 'Mohamed Ag Alhassane', notes='guide')
+ok([r['language'] for r in adb.list_people() if r['id'] == lang_id] == ['fr'], 'people language: kept when the person is edited without saying')
+before_ = adb.get_project(ap_.id).updated_at; time.sleep(0.01)
+adb.set_person_language(lang_id, 'ar')
+ok([r['language'] for r in adb.list_people() if r['id'] == lang_id] == ['ar'] and adb.get_project(ap_.id).updated_at > before_, 'people language: learnt from the interpreter, the project changed')
+sync.synchronize(adb, an_shared); sync.synchronize(bdb, an_shared)
+ok([r['language'] for r in bdb.list_people() if r['name'] == 'Mohamed Ag Alhassane'] == ['ar'], 'people language: synchronised')
+lz_ = Path(tempfile.mkdtemp()) / 'l.zip'; backup.export_backup(adb, lz_)
+ldb = Database(tmp / 'lang_c' / 'carnet.db'); backup.import_backup(ldb, lz_)
+ok([r['language'] for r in ldb.list_people() if r['name'] == 'Mohamed Ag Alhassane'] == ['ar'], 'people language: in backups')
 pm_ = _Media(None, ap_.id, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='an1', rating=4); pm_.people = [anon_id]
 pf_ = _Media(None, ap_.id, 'photo', 'b.NEF', 'b.NEF', 1, 'b', uuid='an2', rating=4); pf_.people = [plain_id]
 sel_ = _dl.Selection(3, (), frozenset(adb.anonymous_people()))
@@ -2241,6 +2254,51 @@ ok(_eod.measured_speed(eodb_, 'srv') == 250000 and _eod.measured_speed(eodb_, 'o
 from carnet import weather as _wx
 at_wx, _days_wx = _wx.from_json('{"at": "2026-12-03T10:00:00", "days": {}}')
 ok(at_wx is not None and at_wx.tzinfo is not None and not _wx.fresh(at_wx, datetime(2026, 12, 4, 20, 0, tzinfo=timezone.utc)), 'weather: a cache dated without a time zone is read as UTC')
+# the interpreter: the request, the answer cleaned, the note, the server
+from carnet import interpreter as _ip
+from datetime import datetime as _ipdt
+t1_ = _ip.Turn(_ip.ME, 'Combien coûte le mil ?', 'fr', 'How much is millet?', 'en', _ipdt(2026, 12, 4, 10, 5))
+t2_ = _ip.Turn(_ip.THEM, 'A third more than last year.', 'en', 'Un tiers de plus que l’an dernier.', 'fr', _ipdt(2026, 12, 4, 10, 6))
+pr_ = _ip.prompt('And   the rice?', 'en', 'fr')
+ok('English sentence below into French' in pr_ and 'English sentence: And the rice?' in pr_ and 'number, quantity, fraction' in pr_ and pr_.rstrip().endswith('<start_of_turn>model'), 'interpreter: the sentence and the languages asked, nothing else')
+ok(_ip.clean('Translation: « Et le riz ? »<end_of_turn>') == 'Et le riz ?' and _ip.clean('\n Et le riz ?\n') == 'Et le riz ?' and _ip.clean('') == '', 'interpreter: the translation alone')
+ok(_ip.first_name(' Mohamed  Ag Alhassane') == 'Mohamed' and _ip.first_name('') == '', 'interpreter: a person called by their first name')
+en_ = _ip.entry([t1_, t2_], {_ip.ME: 'Erwan', _ip.THEM: 'Amadou'})
+ok(en_.startswith('**10:05** · conversation through the interpreter (French – English)') and '**Erwan:** Combien coûte le mil ?\n> How much is millet?' in en_ and '**Amadou:** A third more' in en_ and _ip.entry([]) == '', "interpreter: the conversation for the day's note")
+ok(_ip.add_to_body('', 'b') == 'b' and _ip.add_to_body('a\n', 'b') == 'a\n\nb', 'interpreter: added after the note')
+ok(_ip.heard([(0, 900, ' Et le  riz'), (900, 1500, ' ?'), (1500, 1600, '  ')]) == 'Et le riz ?', 'interpreter: what whisper heard, in one line')
+fake_srv = tmp / 'fake-llama-server'
+fake_srv.write_text("""#!/usr/bin/env python3
+import json, os, sys, socketserver
+from http.server import BaseHTTPRequestHandler
+path = sys.argv[sys.argv.index('--host') + 1]
+class H(BaseHTTPRequestHandler):
+    def address_string(self): return 'local'
+    def log_message(self, *a): pass
+    def _send(self, data):
+        body = json.dumps(data).encode(); self.send_response(200)
+        self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_GET(self): self._send({'status': 'ok'})
+    def do_POST(self):
+        asked = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        self._send({'content': 'Translation: « Et le riz ? »' if 'into French' in asked['prompt'] else '?'})
+class S(socketserver.UnixStreamServer):
+    def get_request(self):
+        request, _ = super().get_request(); return request, ('local', 0)
+S(path, H).serve_forever()
+""")
+fake_srv.chmod(0o755)
+os.environ['CARNET_LLAMA_SERVER'] = str(fake_srv)
+try:
+    sv_ = _ip.Server(Path('/m.gguf'))
+    try:
+        sv_.wait()
+        ok(sv_.translate('And the rice?', 'en', 'fr') == 'Et le riz ?', "interpreter: translated by llama.cpp's server on a socket")
+    finally:
+        folder_ = sv_.folder; sv_.stop()
+    ok(not os.path.exists(folder_), 'interpreter: the server stopped, its socket removed')
+finally:
+    del os.environ['CARNET_LLAMA_SERVER']
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

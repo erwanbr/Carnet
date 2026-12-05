@@ -6,5 +6,6 @@
     <file preprocess="xml-stripblanks">shortcuts-dialog.ui</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/carnet-wallet-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/carnet-quote-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/carnet-interpreter-symbolic.svg</file>
   </gresource>
 </gresources>

@@ -597,3 +597,24 @@ button.small-pill {
   padding: 4px 14px;
   min-height: 0;
 }
+
+/* The interpreter: the translation large, for the other person. */
+.interpreter-big {
+  font-size: 2.4em;
+  font-weight: 700;
+}
+
+.interpreter-said {
+  font-size: 1.15em;
+}
+
+button.interpreter-voice {
+  padding: 14px 24px;
+  font-size: 1.1em;
+}
+
+/* Recording: filled, not the pale red that looks switched off. */
+button.interpreter-voice.destructive-action {
+  background-color: var(--destructive-bg-color);
+  color: var(--destructive-fg-color);
+}

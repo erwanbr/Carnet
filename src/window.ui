@@ -49,6 +49,13 @@
             </child>
             <child type="end">
               <object class="GtkButton">
+                <property name="icon-name">carnet-interpreter-symbolic</property>
+                <property name="tooltip-text" translatable="yes">Interpreter (Ctrl+T)</property>
+                <property name="action-name">win.interpreter</property>
+              </object>
+            </child>
+            <child type="end">
+              <object class="GtkButton">
                 <property name="icon-name">preferences-system-symbolic</property>
                 <property name="tooltip-text" translatable="yes">Preferences</property>
                 <property name="action-name">app.preferences</property>

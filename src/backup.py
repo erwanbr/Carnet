@@ -128,7 +128,8 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
         'people': [{'uuid': row['uuid'], 'name': row['name'],
                     'role': row['role'], 'contact': row['contact'],
                     'notes': row['notes'],
-                    'anonymous': bool(row['anonymous'])}
+                    'anonymous': bool(row['anonymous']),
+                    'language': row['language']}
                    for row in people_by_id.values()
                    if everything or row['id'] in used_people],
         'media': [],  # media are inside their project, see 'projects'
@@ -390,7 +391,9 @@ def import_backup(db: Database, source: str | Path, *,
                 _text(entry.get('role')), _text(entry.get('contact')),
                 _text(entry.get('notes')),
                 anonymous=None if 'anonymous' not in entry
-                else bool(entry['anonymous']))
+                else bool(entry['anonymous']),
+                language=None if 'language' not in entry
+                else _text(entry['language']))
 
         mine = {d.uuid: d for d in db.personal_documents()}
         for item in data.get('personal_documents', []):

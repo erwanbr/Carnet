@@ -80,6 +80,8 @@ carnet_sources = [
   'import_dialog.py',
   'importer.py',
   'integrity.py',
+  'interpreter.py',
+  'interpreter_window.py',
   'lighttable.py',
   'locator_map.py',
   'lock.py',

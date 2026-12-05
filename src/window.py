@@ -93,9 +93,18 @@ class CarnetWindow(Adw.ApplicationWindow):
         border.connect('activate', lambda *_args: BorderDialog(self).present(
             self))
         self.add_action(border)
+        # Someone starts talking: one click (or Ctrl+T) from any tab.
+        talk = Gio.SimpleAction(name='interpreter')
+        talk.connect('activate', lambda *_args: self.open_interpreter())
+        self.add_action(talk)
+        self.interpreter = None
         self.connect('close-request', self._on_close_request)
         # Nothing focused at first: the summary would show up selected.
         self.connect('map', lambda _win: GLib.idle_add(self._unfocus))
+
+    def open_interpreter(self, person=None) -> None:
+        from .interpreter_window import open_interpreter
+        open_interpreter(self, person)
 
     def _unfocus(self) -> bool:
         self.set_focus(None)

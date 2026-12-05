@@ -329,11 +329,18 @@ class DashboardPage(Gtk.ScrolledWindow):
                           tooltip_text=_('Voice memo'))
         memo.connect('clicked',
                      lambda _btn: self.window.notes.record_memo())
+        # The field's tools together: a memo, a conversation.
+        talk = Gtk.Button(icon_name='carnet-interpreter-symbolic',
+                          tooltip_text=_('Interpreter (Ctrl+T)'),
+                          action_name='win.interpreter')
+        tools = Gtk.Box(css_classes=['linked'])
+        tools.append(memo)
+        tools.append(talk)
         buttons = Gtk.Box(spacing=6, valign=Gtk.Align.START)
         buttons.append(steps)
         buttons.append(add_event)
         buttons.append(add_task)
-        buttons.append(memo)
+        buttons.append(tools)
 
         top = Gtk.Box(spacing=12)
         top.append(titles)

@@ -42,6 +42,12 @@
         </child>
         <child>
           <object class="AdwShortcutsItem">
+            <property name="title" translatable="yes" context="shortcut window">Interpreter</property>
+            <property name="accelerator">&lt;Control&gt;t</property>
+          </object>
+        </child>
+        <child>
+          <object class="AdwShortcutsItem">
             <property name="title" translatable="yes" context="shortcut window">Lock Carnet</property>
             <property name="action-name">app.lock</property>
           </object>

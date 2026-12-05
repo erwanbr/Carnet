@@ -231,8 +231,9 @@ def transcribe(source: Path, model: Path, language: str = 'auto',
     whisper = program()
     if whisper is None:
         raise TranscriptionError('whisper.cpp is not installed')
-    if language not in LANGUAGES:
-        language = 'auto'
+    if language not in LANGUAGES and not (len(language) == 2
+                                          and language.isalpha()):
+        language = 'auto'      # (any two letter code: see interpreter)
     with tempfile.TemporaryDirectory(dir=work_dir,
                                      prefix='.transcribe-') as folder:
         sound = Path(folder) / 'sound.wav'

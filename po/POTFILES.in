@@ -33,6 +33,8 @@ src/facts_window.py
 src/files_page.py
 src/geonames.py
 src/import_dialog.py
+src/interpreter.py
+src/interpreter_window.py
 src/lighttable.py
 src/lock_window.py
 src/manager_window.py

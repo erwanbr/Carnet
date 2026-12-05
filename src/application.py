@@ -84,6 +84,7 @@ class CarnetApplication(Adw.Application):
             self.props.active_window or self._main_window()),
             ['<control><shift>f'])
         self.set_accels_for_action('win.focus-search', ['<control>f'])
+        self.set_accels_for_action('win.interpreter', ['<control>t'])
         self.guard: LockGuard | None = None
 
     def do_startup(self):

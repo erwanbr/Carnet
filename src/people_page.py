@@ -19,7 +19,9 @@ from gettext import ngettext
 
 from gi.repository import Adw, Gtk
 
+from .interpreter_window import LANGUAGES
 from .textutils import fold
+from .transcript_window import language_name
 from .widgets import RecordDialog, anonymity_sign, clear_box, plain_row
 
 
@@ -87,6 +89,9 @@ class PeoplePage(Gtk.Stack):
 
     def _row(self, person, stored, count: int) -> Adw.ActionRow:
         details = [d for d in (person['role'], person['contact']) if d]
+        if person['language']:
+            details.append(_('speaks %s') % language_name(
+                person['language']))
         row = plain_row(person['name'], ' · '.join(details),
                         activatable=True, subtitle_lines=2)
         row.person = person
@@ -102,6 +107,13 @@ class PeoplePage(Gtk.Stack):
             show.connect('clicked', lambda _btn: self.window.show_person(
                 person['id']))
             row.add_suffix(show)
+        talk = Gtk.Button(
+            icon_name='carnet-interpreter-symbolic',
+            valign=Gtk.Align.CENTER, css_classes=['flat'],
+            tooltip_text=_('Talk through the interpreter'))
+        talk.connect('clicked',
+                     lambda _btn: self.window.open_interpreter(person))
+        row.add_suffix(talk)
         row.add_suffix(Gtk.Image(icon_name='go-next-symbolic',
                                  css_classes=['dim-label']))
         row.connect('activated', lambda _row: self.edit(person, stored))
@@ -141,7 +153,7 @@ class PeoplePage(Gtk.Stack):
         global_role = values.get('global_role', '')
         person_id = db.save_person(person_id, values['name'], global_role,
                                    values['contact'], values['notes'],
-                                   values['anonymous'])
+                                   values['anonymous'], values['language'])
         db.add_to_project(project.id, person_id, values['role'])
         self.window.people_changed()
 
@@ -168,8 +180,15 @@ class PersonDialog(RecordDialog):
         self.role = Adw.EntryRow(title=_('Description'))
         self.contact = Adw.EntryRow(title=_('Contact (phone, email…)'))
         self.notes = Adw.EntryRow(title=_('Notes'))
+        # The language they speak: the interpreter starts with it.
+        self.language = Adw.ComboRow(
+            title=_('Speaks'), enable_search=True,
+            model=Gtk.StringList.new(
+                [_('Not known')] + [language_name(code)
+                                    for code in LANGUAGES]))
         group = Adw.PreferencesGroup()
-        for row in (self.name, self.role, self.contact, self.notes):
+        for row in (self.name, self.role, self.contact, self.language,
+                    self.notes):
             group.add(row)
         self.content.append(group)
         # Shared by every project: someone protected stays protected.
@@ -184,6 +203,9 @@ class PersonDialog(RecordDialog):
         self.content.append(protection)
         if stored is not None:
             self.anonymous.set_active(bool(stored['anonymous']))
+            if stored['language'] in LANGUAGES:
+                self.language.set_selected(
+                    LANGUAGES.index(stored['language']) + 1)
         if editing:
             self.name.set_text(person['name'])
             self.role.set_text(person['role'])
@@ -206,4 +228,13 @@ class PersonDialog(RecordDialog):
             'contact': self.contact.get_text().strip(),
             'notes': self.notes.get_text().strip(),
             'anonymous': self.anonymous.get_active(),
+            'language': self._language(),
         }
+
+    def _language(self) -> str | None:
+        """The code chosen; None keeps one this list does not offer."""
+        chosen = self.language.get_selected()
+        if chosen == 0 and self._stored is not None and \
+                self._stored['language'] not in LANGUAGES:
+            return None
+        return LANGUAGES[chosen - 1] if chosen > 0 else ''

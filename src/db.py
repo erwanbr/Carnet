@@ -474,6 +474,10 @@ MIGRATIONS = [
         updated_at TEXT NOT NULL DEFAULT ''
     );
     """,
+    # 25: the language a person speaks (code), for the interpreter.
+    """
+    ALTER TABLE people ADD COLUMN language TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 
@@ -1326,9 +1330,10 @@ class Database:
     def upsert_person(self, uuid: str, name: str, role: str = '',
                       contact: str = '', notes: str = '',
                       updated_at: str = '',
-                      anonymous: bool | None = None) -> int:
-        """Create or update the person identified by `uuid` (`anonymous`
-        None: as it was)."""
+                      anonymous: bool | None = None,
+                      language: str | None = None) -> int:
+        """Create or update the person identified by `uuid` (`anonymous`,
+        `language` None: as it was)."""
         updated_at = updated_at or now_iso()
         with self.conn:
             row = self.conn.execute(
@@ -1339,17 +1344,31 @@ class Database:
                     else int(anonymous)
                 self.conn.execute(
                     'UPDATE people SET name = ?, role = ?, contact = ?, '
-                    'notes = ?, updated_at = ?, anonymous = ? '
-                    'WHERE id = ?',
+                    'notes = ?, updated_at = ?, anonymous = ?, '
+                    'language = COALESCE(?, language) WHERE id = ?',
                     (name.strip(), role, contact, notes, updated_at,
-                     hidden, row['id']))
+                     hidden, language, row['id']))
                 return row['id']
             cursor = self.conn.execute(
                 'INSERT INTO people (name, role, contact, notes, uuid, '
-                'updated_at, anonymous) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                'updated_at, anonymous, language) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                 (name.strip(), role, contact, notes, uuid, updated_at,
-                 int(bool(anonymous))))
+                 int(bool(anonymous)), language or ''))
         return cursor.lastrowid
+
+    def set_person_language(self, person_id: int, language: str) -> None:
+        """The language a person speaks, learnt from the interpreter."""
+        with self.conn:
+            changed = self.conn.execute(
+                'UPDATE people SET language = ?, updated_at = ? '
+                'WHERE id = ? AND language != ?',
+                (language, now_iso(), person_id, language)).rowcount
+            if changed:
+                for row in self.conn.execute(
+                        'SELECT project_id FROM project_people '
+                        'WHERE person_id = ?', (person_id,)).fetchall():
+                    self._touch(row['project_id'])
 
     def anonymous_people(self) -> set[int]:
         """The ids of the people who asked for anonymity."""
@@ -1370,23 +1389,27 @@ class Database:
 
     def save_person(self, person_id: int | None, name: str, role: str = '',
                     contact: str = '', notes: str = '',
-                    anonymous: bool | None = None) -> int:
+                    anonymous: bool | None = None,
+                    language: str | None = None) -> int:
         """Create (None) or update a person; returns the person's id.
-        `anonymous` None leaves it as it was."""
+        `anonymous`, `language` None leave them as they were."""
         with self.conn:
             if person_id is None:
                 cursor = self.conn.execute(
                     'INSERT INTO people (name, role, contact, notes, uuid, '
-                    'updated_at, anonymous) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    'updated_at, anonymous, language) '
+                    'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                     (name.strip(), role, contact, notes, uuid4().hex,
-                     now_iso(), int(bool(anonymous))))
+                     now_iso(), int(bool(anonymous)), language or ''))
                 return cursor.lastrowid
             self.conn.execute(
                 'UPDATE people SET name = ?, role = ?, contact = ?, '
                 'notes = ?, updated_at = ?, anonymous = COALESCE(?, '
-                'anonymous) WHERE id = ?',
+                'anonymous), language = COALESCE(?, language) '
+                'WHERE id = ?',
                 (name.strip(), role, contact, notes, now_iso(),
-                 None if anonymous is None else int(anonymous), person_id))
+                 None if anonymous is None else int(anonymous), language,
+                 person_id))
             for row in self.conn.execute(
                     'SELECT project_id FROM project_people '
                     'WHERE person_id = ?', (person_id,)).fetchall():
@@ -1429,6 +1452,7 @@ class Database:
     def project_people(self, project_id: int) -> list[sqlite3.Row]:
         return self.conn.execute(
             'SELECT p.id, p.name, p.contact, p.notes, p.anonymous, '
+            'p.language, '
             "COALESCE(NULLIF(l.role, ''), p.role) AS role "
             'FROM people p JOIN project_people l ON l.person_id = p.id '
             'WHERE l.project_id = ? ORDER BY p.name',

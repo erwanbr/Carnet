@@ -236,7 +236,8 @@ def build_state(db: Database) -> tuple[dict, list, list]:
         'people': [{'uuid': row['uuid'], 'name': row['name'],
                     'role': row['role'], 'contact': row['contact'],
                     'notes': row['notes'], 'updated_at': row['updated_at'],
-                    'anonymous': bool(row['anonymous'])}
+                    'anonymous': bool(row['anonymous']),
+                    'language': row['language']}
                    for row in db.list_people()],
         'projects': [],
         'records': {kind: [] for kind in RECORDS},
@@ -514,12 +515,16 @@ class _Merger:
                                              'contact', 'notes',
                                              'updated_at')}
                 ours['anonymous'] = bool(mine['anonymous'])
+                if 'language' in data:
+                    ours['language'] = mine['language']
             if ours is None or _newer(data, ours):
                 self.people[uuid] = self.db.upsert_person(
                     uuid, _text(data.get('name')), _text(data.get('role')),
                     _text(data.get('contact')), _text(data.get('notes')),
                     _text(data.get('updated_at')),
-                    _flag(data, 'anonymous'))
+                    _flag(data, 'anonymous'),
+                    _text(data['language']) if 'language' in data
+                    else None)
                 self.report.changed.add(('', 'people'))
             else:
                 self.people[uuid] = mine['id']
