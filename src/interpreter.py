@@ -89,10 +89,6 @@ def clean(answer: str) -> str:
 
 # -- the conversation kept ----------------------------------------------------
 
-def note_title() -> str:
-    return _('Conversations')
-
-
 def entry(turns: list[Turn], names: dict[str, str] | None = None) -> str:
     """A conversation as Markdown for the day's note: what each one said,
     and its translation as a quotation."""

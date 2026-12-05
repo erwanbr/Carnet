@@ -1425,7 +1425,7 @@ for enc_ in (True, False):
     sa_.save_note(Note(None, sp_.id, '2026-12-01', 'Source', 'Rencontre confidentielle'))
     secret_doc = tmp / 'Contrat_source.pdf'; secret_doc.write_bytes(b'%PDF contrat')
     from carnet.files_store import add_file as _add_file
-    _add_file(sa_, sp_, secret_doc, 'Documents')
+    _add_file(sa_, sp_, secret_doc, 'documents')
     cloud_sync.synchronize_via(sa_, dsa_, ksa_); cloud_sync.synchronize_via(sb_, dsb_, ksb_)
     spb_ = sb_.find_project_by_uuid(sp_.uuid)
     ok(spb_ is not None and [n.title for n in sb_.notes(spb_.id)] == ['Source'] and [f.name for f in sb_.files(spb_.id)] == ['Contrat_source.pdf'] and sb_.stored_path(sb_.files(spb_.id)[0]).read_bytes() == b'%PDF contrat', f'sync via a server ({"encrypted" if enc_ else "mirror"}): project, notes and documents reach the other computer')
@@ -2429,6 +2429,32 @@ bkd.save_agenda_item = _saved_ag
 backup.import_backup(bkd, bkz_)
 dp2_ = bkd.find_project_by_uuid(bkp_.uuid)
 ok([a.title for a in bkd.agenda(dp2_.id)] == ['Interview'] and dp2_.updated_at > '2000', 'backups: a restoring stopped half way is done again in full')
+# folders and notes made by Carnet: found by their role, whatever the language
+from carnet import roles as _ro
+from carnet.db import Folder as _Fo, Note as _No
+rodb = Database(tmp / 'roles_a' / 'carnet.db'); rodb2 = Database(tmp / 'roles_b' / 'carnet.db')
+rop_ = rodb.save_project(Project(None, 'Langues'))
+old_gps = rodb.save_folder(_Fo(None, rop_.id, None, 'GPS Tracks'))          # before roles
+old_memo = rodb.save_note(_No(None, rop_.id, '2026-12-02', 'Voice memos', 'x'))
+ok(_ro.folder_ids(rodb, rop_.id, _ro.GPS) == {old_gps.id} and _ro.is_of(old_memo, _ro.VOICE), 'roles: those made before roles found by their English name')
+_fr = {'GPS Tracks': 'Traces GPS', 'Voice memos': 'Mémos vocaux', 'Receipts': 'Justificatifs'}
+_ro._ = lambda text: _fr.get(text, text)                               # the interface in French
+try:
+    ok(_ro.folder_for(rodb, rop_, _ro.GPS) == old_gps.id and rodb.folders(rop_.id)[0].role == _ro.GPS, 'roles: in French, the English folder is still the one (and gets its role)')
+    memo_ = _ro.note_of(rodb, rop_.id, '2026-12-02', _ro.VOICE); rodb.save_note(memo_)
+    ok(memo_ is not None and memo_.id == old_memo.id and memo_.role == _ro.VOICE, 'roles: in French, the day\'s English note of memos is still the one')
+    rid_ = _ro.folder_for(rodb, rop_, _ro.RECEIPTS)
+    ok(next(f.name for f in rodb.folders(rop_.id) if f.id == rid_) == 'Justificatifs', 'roles: a new folder named in the language of the interface')
+finally:
+    import gettext as _gt; _ro._ = _gt.gettext
+ok(_ro.folder_for(rodb, rop_, _ro.RECEIPTS) == rid_ and len([f for f in rodb.folders(rop_.id) if f.role == _ro.RECEIPTS]) == 1, 'roles: back in English, the French folder is found, never made twice')
+rosh_ = Path(tempfile.mkdtemp()); sync.synchronize(rodb, rosh_); sync.synchronize(rodb2, rosh_)
+rop2_ = rodb2.find_project_by_uuid(rop_.uuid)
+ok({f.name: f.role for f in rodb2.folders(rop2_.id)} == {'GPS Tracks': 'gps', 'Justificatifs': 'receipts'}, 'roles: synchronised with their folders')
+rz_ = Path(tempfile.mkdtemp()) / 'r.zip'; backup.export_backup(rodb, rz_)
+rodb3 = Database(tmp / 'roles_c' / 'carnet.db'); backup.import_backup(rodb3, rz_)
+rop3_ = rodb3.find_project_by_uuid(rop_.uuid)
+ok({f.role for f in rodb3.folders(rop3_.id)} == {'gps', 'receipts'} and [n.role for n in rodb3.notes(rop3_.id)] == ['voice'], 'roles: kept in backups')
 # hostile data: an identifier or a path from elsewhere never leaves its folder
 from carnet import guards as _gd
 from carnet.media import Placement as _Pl

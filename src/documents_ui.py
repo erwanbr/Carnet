@@ -21,7 +21,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
-from . import documents
+from . import documents, roles
 from .datepicker import DateRow
 from .db import Document, PersonalDocument, StoredFile
 from .files_store import add_file
@@ -275,7 +275,7 @@ class DocumentsCard(Gtk.Box):
             # Kept in the project's Files, folder Documents.
             try:
                 stored = add_file(
-                    self.db, self.project, scan, _('Documents'),
+                    self.db, self.project, scan, roles.DOCUMENTS,
                     name=f'{documents.title_of(document)} – {scan.name}')
             except OSError as error:
                 self.window.toast(_('The scan could not be kept: %s')

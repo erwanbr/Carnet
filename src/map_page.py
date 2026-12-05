@@ -32,7 +32,7 @@ gi.require_version('Graphene', '1.0')
 from gi.repository import (Adw, Gdk, GLib, Graphene, Gtk,  # noqa: E402
                            Pango, Shumate)
 
-from . import geo  # noqa: E402
+from . import geo, roles  # noqa: E402
 from .dates import format_date  # noqa: E402
 from .db import Pin  # noqa: E402
 from .files_store import add_file  # noqa: E402
@@ -41,10 +41,6 @@ from .widgets import (RecordDialog, clear_box, heading,  # noqa: E402
 
 USER_AGENT = 'Carnet/0.1 (GNOME; reportage notebook)'
 TRACK_COLOURS = ('#e01b24', '#3584e4', '#2ec27e', '#e66100', '#9141ac')
-
-
-def tracks_folder() -> str:
-    return _('GPS Tracks')
 
 
 class SquareThumb(Gtk.Widget):
@@ -283,11 +279,9 @@ class MapPage(Gtk.Box):
             self.map.remove_overlay_layer(layer)
         self._path_layers = []
         self._tracks = []
-        folder_name = tracks_folder().casefold()
-        folders = {f.id: f.name.casefold()
-                   for f in self.db.folders(self.project.id)}
+        tracks = roles.folder_ids(self.db, self.project.id, roles.GPS)
         for stored in self.db.files(self.project.id):
-            if folders.get(stored.folder_id) != folder_name and \
+            if stored.folder_id not in tracks and \
                     not stored.name.lower().endswith('.gpx'):
                 continue
             path = self.db.stored_path(stored)
@@ -482,12 +476,10 @@ class MapPage(Gtk.Box):
 
     def _stored_tracks(self) -> list[tuple[object, geo.Track]]:
         """The project's GPS tracks (files) and what they hold."""
-        folder_name = tracks_folder().casefold()
-        folders = {f.id: f.name.casefold()
-                   for f in self.db.folders(self.project.id)}
+        tracks = roles.folder_ids(self.db, self.project.id, roles.GPS)
         found = []
         for stored in self.db.files(self.project.id):
-            if folders.get(stored.folder_id) != folder_name and \
+            if stored.folder_id not in tracks and \
                     not stored.name.lower().endswith('.gpx'):
                 continue
             path = self.db.stored_path(stored)
@@ -536,7 +528,7 @@ class MapPage(Gtk.Box):
             with tempfile.TemporaryDirectory() as folder:
                 merged = Path(folder) / 'track.gpx'
                 geo.write_gpx(result.track, merged)
-                add_file(self.db, project, merged, tracks_folder(),
+                add_file(self.db, project, merged, roles.GPS,
                          name=_('%s – GPS Track.gpx') % project.title,
                          tags=[_('GPS')])
         except OSError as error:

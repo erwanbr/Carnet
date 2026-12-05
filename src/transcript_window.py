@@ -22,7 +22,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from .db import VIDEO, Media, Note
 from .richtext import ITALIC, MARKDOWN, QUOTE, Block, to_markdown
-from . import subtitles
+from . import roles, subtitles
 from .textutils import fold
 from .transcription import LANGUAGES, timestamp
 
@@ -436,14 +436,15 @@ class TranscriptWindow(Adw.Window):
         """Add the sentence to the note of quotes of this recording."""
         db = self.app.db
         day = self.media.captured_at[:10] or None
-        title = _('Quotes — %s') % Path(self.media.rel_path).name
-        note = next((n for n in db.notes(self.media.project_id)
-                     if n.title == title and n.day == day), None)
+        title, english = roles.quotes_titles(Path(self.media.rel_path).name)
+        role = roles.quotes_role(self.media.uuid)
+        note = roles.note_of(db, self.media.project_id, day, role,
+                             (title, english))
         quote = quote_markdown(text, self._who(index), start,
                                self._shown_from)
         if note is None:
             note = Note(None, self.media.project_id, day, title, quote,
-                        body_format=MARKDOWN)
+                        body_format=MARKDOWN, role=role)
         elif note.body_format == MARKDOWN:
             note.body = f'{note.body.rstrip()}\n\n{quote}'
         else:

@@ -53,6 +53,7 @@ src/places.py
 src/preferences.py
 src/project_dialog.py
 src/richeditor.py
+src/roles.py
 src/search.py
 src/search_dialog.py
 src/searchfield.py

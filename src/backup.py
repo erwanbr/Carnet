@@ -179,11 +179,12 @@ def _project_content(db: Database, project: Project,
             'uuid': note.uuid, 'day': note.day, 'title': note.title,
             'body': note.body, 'body_format': note.body_format,
             'created_at': note.created_at, 'updated_at': note.updated_at,
+            'role': note.role,
         } for note in db.notes(project.id)],
         'folders': [{
             'uuid': folder.uuid, 'name': folder.name,
             'parent': folder_uuids.get(folder.parent_id),
-            'updated_at': folder.updated_at,
+            'updated_at': folder.updated_at, 'role': folder.role,
         } for folder in db.folders(project.id)],
         'files': [],
         'media': [_media_entry(item, people_uuids)
@@ -592,8 +593,8 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
             _text(item.get('title')), _text(item.get('body')),
             _text(item.get('created_at')), when(item),
             uuid(item, 'notes'),
-            MARKDOWN if item.get('body_format') == MARKDOWN else PLAIN),
-            touch=False)
+            MARKDOWN if item.get('body_format') == MARKDOWN else PLAIN,
+            _text(item.get('role'))[:80]), touch=False)
 
     folders = _import_folders(db, pid, _entries(entry, 'folders'), when)
     _import_media(db, pid, _entries(entry, 'media'), people, uuid, when)
@@ -729,7 +730,8 @@ def _import_folders(db: Database, project_id: int, entries: list[dict],
                 None, project_id, created.get(parent) if parent else None,
                 _text(item['name']),
                 '' if db.uuid_in_use('folders', key) else key,
-                updated_at=when(item)), touch=False)
+                updated_at=when(item), role=_text(item.get('role'))[:80]),
+                touch=False)
             created[key] = folder.id
         if len(remaining) == len(pending):
             break   # parents missing or in a cycle: those are dropped

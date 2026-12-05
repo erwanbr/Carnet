@@ -19,7 +19,7 @@ from pathlib import Path
 
 from gi.repository import Adw, GLib, Gtk, Pango
 
-from . import interpreter, translation, voice_memo
+from . import interpreter, roles, translation, voice_memo
 from .db import Note
 from .interpreter import ME, THEM, Turn, first_name
 from .media import author_name
@@ -482,16 +482,15 @@ class InterpreterWindow(Adw.Window):
         if not turns:
             return
         day = date.today().isoformat()
-        title = interpreter.note_title()
         names = {ME: author_name(db) or _('Me')}
         if self.person is not None:
             names[THEM] = self.person['name']
         text = interpreter.entry(turns, names)
-        note = next((n for n in db.notes(project.id)
-                     if n.title == title and n.day == day), None)
+        note = roles.note_of(db, project.id, day, roles.CONVERSATIONS)
         if note is None:
-            note = Note(None, project.id, day, title, text,
-                        body_format=MARKDOWN)
+            note = Note(None, project.id, day,
+                        roles.note_title(roles.CONVERSATIONS), text,
+                        body_format=MARKDOWN, role=roles.CONVERSATIONS)
         else:
             note.body = interpreter.add_to_body(note.body, text)
         note = db.save_note(note)

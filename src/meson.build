@@ -110,6 +110,7 @@ carnet_sources = [
   'provenance.py',
   'richeditor.py',
   'richtext.py',
+  'roles.py',
   'search.py',
   'search_dialog.py',
   'search_index.py',

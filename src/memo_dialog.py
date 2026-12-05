@@ -18,7 +18,7 @@ from pathlib import Path
 
 from gi.repository import Adw, GLib, Gtk
 
-from . import transcription, voice_memo
+from . import roles, transcription, voice_memo
 from .db import Note
 from .files_store import add_file
 from .richtext import MARKDOWN
@@ -127,7 +127,7 @@ def keep_memo(window, sound: Path, started: datetime,
     db, project = window.db, window.project
     app = window.get_application()
     try:
-        stored = add_file(db, project, sound, voice_memo.folder_name(),
+        stored = add_file(db, project, sound, roles.VOICE,
                           voice_memo.file_name(started))
     finally:
         sound.unlink(missing_ok=True)
@@ -160,15 +160,14 @@ def keep_memo(window, sound: Path, started: datetime,
     def done(text: str, error: str) -> bool:
         task.finish()
         day = date.today().isoformat()
-        title = voice_memo.note_title()
         if window.project.id != project.id:
             return GLib.SOURCE_REMOVE
-        note = next((n for n in db.notes(project.id)
-                     if n.title == title and n.day == day), None)
+        note = roles.note_of(db, project.id, day, roles.VOICE)
         memo = voice_memo.entry(started, seconds, text, error)
         if note is None:
-            note = Note(None, project.id, day, title, memo,
-                        body_format=MARKDOWN)
+            note = Note(None, project.id, day,
+                        roles.note_title(roles.VOICE), memo,
+                        body_format=MARKDOWN, role=roles.VOICE)
         else:
             note.body = voice_memo.add_to_body(note.body, memo)
         note = db.save_note(note)

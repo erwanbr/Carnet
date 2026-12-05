@@ -29,7 +29,8 @@ from .budget import (CATEGORIES, RATES_SOURCE, SYMBOLS, Totals,
 from .tokenentry import TokenEntryRow
 from .datepicker import DateRow
 from .dates import format_date
-from .db import EXPENSE, INCOME, Folder, StoredFile, Transaction
+from . import roles
+from .db import EXPENSE, INCOME, StoredFile, Transaction
 from .widgets import (RecordDialog, clear_box, heading, mark_invalid,
                       plain_row)
 
@@ -805,12 +806,7 @@ class ReceiptStore:
         return path if path is not None and path.is_file() else None
 
     def _folder(self) -> int:
-        name = _('Receipts')
-        for folder in self.db.folders(self.project.id):
-            if folder.parent_id is None and folder.name == name:
-                return folder.id
-        return self.db.save_folder(
-            Folder(None, self.project.id, None, name)).id
+        return roles.folder_for(self.db, self.project, roles.RECEIPTS)
 
     def add(self, source: Path, label: str = '') -> str:
         """Copy a receipt into the project; returns the file's uuid."""

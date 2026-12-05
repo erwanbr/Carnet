@@ -37,15 +37,6 @@ class RecordingError(Exception):
     pass
 
 
-def folder_name() -> str:
-    """The folder of Files where the memos are kept."""
-    return _('Voice memos')
-
-
-def note_title() -> str:
-    return _('Voice memos')
-
-
 def file_name(when: datetime) -> str:
     # Translators: the file of a voice memo; keep the extension.
     return when.strftime(_('Memo %Y-%m-%d %H.%M.%S.ogg'))

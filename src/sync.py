@@ -403,6 +403,14 @@ def _read_state(device_dir: Path) -> dict | None:
     return data
 
 
+def _role(data: dict, local) -> str:
+    """The role of a folder or note (see `roles`); one from an older
+    Carnet, which does not know it, keeps the one here."""
+    if 'role' in data:
+        return _text(data['role'])[:80]
+    return local.role if local is not None else ''
+
+
 def _deletion_data(row) -> dict:
     data = {'uuid': row['uuid'], 'kind': row['kind'],
             'project': row['project_uuid'], 'deleted_at': row['deleted_at']}
@@ -783,13 +791,14 @@ class _Merger:
                 record_id, pid, _clean_date(data.get('day')),
                 _text(data.get('title')), _text(data.get('body')),
                 _text(data.get('created_at')), updated, uuid,
-                MARKDOWN if data.get('body_format') == MARKDOWN else PLAIN)
+                MARKDOWN if data.get('body_format') == MARKDOWN else PLAIN,
+                _role(data, local))
         if kind == 'folder':
             name = _text(data.get('name')).strip()
             if not name:
                 return None
             return Folder(record_id, pid, self._folder_id(data.get('parent')),
-                          name, uuid, updated)
+                          name, uuid, updated, _role(data, local))
         if kind == 'file':
             return self._build_file(data, project, local, updated)
         if kind == 'pin':

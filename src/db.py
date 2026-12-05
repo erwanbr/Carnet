@@ -504,6 +504,12 @@ MIGRATIONS = [
     """
     ALTER TABLE deletions ADD COLUMN files TEXT NOT NULL DEFAULT '';
     """,
+    # 29: what a folder or a note made by Carnet is for ('gps',
+    # 'voice'…, see `roles`): found by it, never by its translated name.
+    """
+    ALTER TABLE folders ADD COLUMN role TEXT NOT NULL DEFAULT '';
+    ALTER TABLE notes ADD COLUMN role TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 
@@ -701,6 +707,7 @@ class Note:
     updated_at: str = ''
     uuid: str = ''
     body_format: str = 'text'       # 'markdown' or 'text' (see richtext)
+    role: str = ''                  # made by Carnet for… (see `roles`)
 
 
 @dataclass
@@ -713,6 +720,7 @@ class Folder:
     name: str
     uuid: str = ''
     updated_at: str = ''
+    role: str = ''                  # made by Carnet for… (see `roles`)
 
 
 @dataclass

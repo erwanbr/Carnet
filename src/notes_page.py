@@ -16,7 +16,7 @@ from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 from .dates import day_number, default_day, format_date
 from .db import Note
-from . import notes_export, voice_memo
+from . import notes_export, roles
 from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, load, to_markdown, to_plain
 from .textutils import fold
@@ -204,7 +204,7 @@ class NotesPage(Gtk.Stack):
         note = row.note
         title, preview = row.labels
         title.set_label(note_title(note))
-        row.memo.set_visible(note.title == voice_memo.note_title())
+        row.memo.set_visible(roles.is_of(note, roles.VOICE))
         lines = [line for line in note_text(note).strip().split('\n')
                  if line.strip()]
         if not note.title.strip():
