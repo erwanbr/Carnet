@@ -36,6 +36,7 @@ from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
                  StoredFile,
                  Transaction,
                  Transcript, faces_uuid, transcript_uuid)
+from .guards import clean_records
 from .media import source_key
 from .richtext import MARKDOWN, PLAIN
 
@@ -348,7 +349,8 @@ def _read_data(archive: zipfile.ZipFile) -> dict:
     version = data.get('version')
     if not isinstance(version, int) or not 1 <= version <= VERSION:
         raise BackupError(f'unsupported backup version: {version!r}')
-    return data
+    # A record whose identifier could name a path is left out.
+    return clean_records(data)
 
 
 def _extract_cover(db: Database, archive: zipfile.ZipFile,

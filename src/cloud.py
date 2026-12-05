@@ -56,6 +56,8 @@ except ImportError:             # Carnet still starts; encryption cannot
         pass
 from gi.repository import Gio, GLib
 
+from .guards import UnsafePath, inside
+
 ROOT = 'Carnet'
 MAGIC = b'CARNETC1'
 CHUNK = 1024 * 1024
@@ -550,6 +552,10 @@ def remote_file(folder: Gio.File, name: str) -> Gio.File:
     the project's folder (older manifests: bare names under data/)."""
     if '/' not in name and len(name) == 40:
         name = 'data/' + name
+    parts = name.split('/')
+    if not name or name.startswith('/') or '\\' in name or \
+            '\x00' in name or any(p in ('', '.', '..') for p in parts):
+        raise CloudError(f'not a file of the project: {name[:200]!r}')
     return folder.resolve_relative_path(name)
 
 
@@ -750,7 +756,7 @@ def fetch_project(destination: Destination, keys: Keys | None,
     could not be brought back."""
     folder = destination.root.get_child(manifest.project)
     failed = []
-    place = (lambda relative: media_root / relative) \
+    place = (lambda relative: inside(media_root, relative)) \
         if isinstance(media_root, Path) else media_root
     entries = sorted(manifest.files.items(),
                      key=lambda pair: PRIORITY.get(pair[1].get('kind'), 9))
@@ -758,11 +764,15 @@ def fetch_project(destination: Destination, keys: Keys | None,
         relative = str(entry.get('path') or '')
         if key == 'project':
             target = backup_target
-        elif place is None or not relative.startswith('media/') or \
-                '..' in relative.split('/'):
+        elif place is None or not relative.startswith('media/'):
             continue
         else:
-            target = place(relative[len('media/'):])
+            try:
+                target = place(relative[len('media/'):])
+            except UnsafePath:
+                failed.append(f'{relative[:200]}: not a path in the '
+                              'project')
+                continue
             if target.exists():
                 continue
         try:

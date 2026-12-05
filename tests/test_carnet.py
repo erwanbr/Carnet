@@ -2373,6 +2373,50 @@ ok(got_ is not None and _fc.parse(got_.faces)[2].rejected == ['fatima'], 'faces:
 fz_ = Path(tempfile.mkdtemp()) / 'f.zip'; backup.export_backup(fdb, fz_)
 hdb = Database(tmp / 'faces_c' / 'carnet.db'); backup.import_backup(hdb, fz_)
 ok(hdb.faces_of('media-1') is not None and len(_fc.parse(hdb.faces_of('media-1').faces)) == 3, 'faces: in backups')
+# hostile data: an identifier or a path from elsewhere never leaves its folder
+from carnet import guards as _gd
+from carnet.media import Placement as _Pl
+ok(_gd.valid_id('0123456789abcdef0123456789abcdef') and _gd.valid_id('demo0001') and not _gd.valid_id('../..') and not _gd.valid_id('a/b') and not _gd.valid_id('') and not _gd.valid_id(None), 'guards: what an identifier is')
+gr_ = Path(tempfile.mkdtemp())
+bad_ = []
+for rel_ in ('/tmp/x', '../x', 'a/../../x', 'a//b', '', 'a\\b', 'a\x00b', './a'):
+    try:
+        _gd.inside(gr_, rel_); bad_.append(rel_)
+    except _gd.UnsafePath:
+        pass
+ok(not bad_ and _gd.inside(gr_, 'Day 1/a.NEF') == gr_ / 'Day 1' / 'a.NEF', f'guards: a relative path stays inside its folder ({bad_})')
+(gr_ / 'out').symlink_to('/tmp')
+try:
+    _gd.inside(gr_, 'out/x'); ok(False, 'guards: a link out of the folder is refused')
+except _gd.UnsafePath:
+    ok(True, 'guards: a link out of the folder is refused')
+pl_ = _Pl({'photo': gr_, 'video': gr_, 'audio': gr_}, [])
+try:
+    pl_('/tmp/x'); ok(False, 'guards: a restored media never goes out of its folder')
+except _gd.UnsafePath:
+    ok(True, 'guards: a restored media never goes out of its folder')
+from carnet import cloud as _cl_g
+from gi.repository import Gio as _Gio_g
+try:
+    _cl_g.remote_file(_Gio_g.File.new_for_path(str(gr_)), '../../etc/passwd'); ok(False, 'guards: a server entry stays in the project')
+except _cl_g.CloudError:
+    ok(True, 'guards: a server entry stays in the project')
+vdb_ = Database(tmp / 'hostile_a' / 'carnet.db'); xdb_ = Database(tmp / 'hostile_b' / 'carnet.db')
+xdb_.save_personal_document(_PDoc(None, 'passport', expires='2030-01-01'))
+hsh_ = Path(tempfile.mkdtemp())
+sync.synchronize(xdb_, hsh_)
+dev_ = next(d for d in (hsh_ / sync.DEVICES).iterdir())
+st_ = json.loads((dev_ / sync.STATE).read_text())
+st_['written_at'] = '2026-12-05T10:00:00.000Z'
+st_['personal_documents'][0].update(uuid='../..', scan='')
+st_['projects'].append({**st_['projects'][0], 'uuid': '../../x'}) if st_.get('projects') else None
+(dev_ / sync.STATE).write_text(json.dumps(st_))
+rep_h = sync.synchronize(vdb_, hsh_)
+ok(vdb_.path.is_file() and vdb_.files_dir.parent.is_dir() and vdb_.personal_documents() == [] and any('../..' in e for e in rep_h.errors), 'guards: a forged document "../.." deletes nothing, it is left out and said')
+try:
+    vdb_.new_stored_name('../..', 'x.txt'); ok(False, 'guards: no stored file out of files/')
+except _gd.UnsafePath:
+    ok(True, 'guards: no stored file out of files/')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

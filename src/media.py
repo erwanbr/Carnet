@@ -26,6 +26,7 @@ from pathlib import Path
 from . import exif
 from .dates import day_number
 from .db import AUDIO, PHOTO, VIDEO, Media
+from .guards import inside
 
 
 def N_(message: str) -> str:  # noqa: N802
@@ -705,7 +706,8 @@ class Placement:
         return kind or PHOTO
 
     def __call__(self, relative: str) -> Path:
-        return self.roots[self.kind(relative)] / relative
+        """Raises UnsafePath for a path that would leave its folder."""
+        return inside(self.roots[self.kind(relative)], relative)
 
 
 def developed_folder(db, project_uuid: str) -> str:

@@ -26,6 +26,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from .guards import UnsafePath, valid_id
 from .textutils import unique_names
 
 DEFAULT_NAMING_TEMPLATE = (
@@ -978,6 +979,12 @@ class MediaFaces:
     updated_at: str = ''
 
 
+def _project_folder_ok(project_uuid: str) -> bool:
+    """Whether a project's files can be kept in `files/<project_uuid>`
+    (never `files/personal`, nor a path)."""
+    return valid_id(project_uuid) and project_uuid != 'personal'
+
+
 def faces_uuid(media_uuid: str) -> str:
     """The uuid of the faces of a media (the same everywhere)."""
     return hashlib.blake2b(f'faces:{media_uuid}'.encode(),
@@ -1695,6 +1702,8 @@ class Database:
         """
         if self.files_dir is None:
             raise OSError('this database has no file storage')
+        if not _project_folder_ok(project_uuid):
+            raise UnsafePath(f'project {project_uuid[:80]!r}')
         folder = f'{project_uuid}/{uuid4().hex}'
         (self.files_dir / folder).mkdir(parents=True, exist_ok=True)
         return f'{folder}/{safe_filename(filename)}'
@@ -1722,7 +1731,8 @@ class Database:
                 pass
 
     def _remove_project_files(self, project_uuid: str) -> None:
-        folder = self.stored_path(project_uuid) if project_uuid else None
+        folder = self.stored_path(project_uuid) \
+            if _project_folder_ok(project_uuid) else None
         if folder is not None and folder.is_dir():
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -2243,16 +2253,25 @@ class Database:
                 self.conn.execute(
                     'DELETE FROM personal_documents WHERE id = ?',
                     (document_id,))
-        if row is not None and self.files_dir is not None:
-            shutil.rmtree(self.files_dir / 'personal' / row['uuid'],
-                          ignore_errors=True)
+        if row is not None:
+            folder = self._personal_folder(row['uuid'])
+            if folder is not None:
+                shutil.rmtree(folder, ignore_errors=True)
+
+    def _personal_folder(self, uuid: str) -> Path | None:
+        """The folder of the scan of one's own document; None if there
+        is no file storage or `uuid` could not name a folder (never one
+        outside `files/personal`)."""
+        if self.files_dir is None or not valid_id(uuid):
+            return None
+        return self.files_dir / 'personal' / uuid
 
     def personal_scan(self, document: PersonalDocument) -> Path | None:
         """Where the scan of one's own document is (None if none)."""
-        if not document.scan or self.files_dir is None:
+        folder = self._personal_folder(document.uuid)
+        if not document.scan or folder is None:
             return None
-        path = self.files_dir / 'personal' / document.uuid / \
-            safe_filename(document.scan)
+        path = folder / safe_filename(document.scan)
         return path if path.is_file() else None
 
     def set_personal_scan(self, document: PersonalDocument,
@@ -2263,7 +2282,9 @@ class Database:
             return
         if not document.uuid:
             document.uuid = uuid4().hex
-        folder = self.files_dir / 'personal' / document.uuid
+        folder = self._personal_folder(document.uuid)
+        if folder is None:
+            raise UnsafePath(f'document {document.uuid[:80]!r}')
         shutil.rmtree(folder, ignore_errors=True)
         document.scan = ''
         if source is None:

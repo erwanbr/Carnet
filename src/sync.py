@@ -48,6 +48,7 @@ from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS, TASK,
                  PersonalDocument, Pin, Project, Sequence, Shot, StoredFile,
                  Transcript, transcript_uuid, faces_uuid,
                  Transaction, now_iso, observe_time, safe_filename)
+from .guards import clean_records, valid_id
 from .richtext import MARKDOWN, PLAIN
 
 FORMAT = 'carnet-sync'
@@ -357,6 +358,8 @@ def _share_files(own: Path, blobs: list, covers: list) -> None:
     files_dir.mkdir(exist_ok=True)
     wanted = set()
     for path, uuid, name in blobs:
+        if not valid_id(uuid):
+            continue
         wanted.add(uuid)
         target = files_dir / uuid / name
         if target.is_file() and target.stat().st_size == path.stat().st_size:
@@ -395,6 +398,11 @@ def _read_state(device_dir: Path) -> dict | None:
             not isinstance(data.get('version'), int) or \
             data['version'] > VERSION:
         return None
+    # Nothing it names may become a path out of Carnet's folders.
+    dropped: list[str] = []
+    data = clean_records(data, dropped)
+    if dropped:
+        data['_dropped'] = dropped
     return data
 
 
@@ -1001,6 +1009,8 @@ def synchronize(db: Database, folder: str | Path | None = None,
         state = _read_state(device_dir)
         if state is None:
             continue
+        report.errors.extend(f'{device_dir.name}: {what} ignored'
+                             for what in state.pop('_dropped', []))
         written = _text(state.get('written_at'))
         observe_time(written)
         if written and db.get_setting(f'seen:{device_dir.name}') == written:

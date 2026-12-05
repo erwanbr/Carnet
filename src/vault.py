@@ -43,6 +43,8 @@ except ImportError:             # Carnet still starts; encryption cannot
     class InvalidTag(Exception):
         pass
 
+from .guards import UnsafePath, inside
+
 MAGIC = b'CARNETV1'
 CHUNK = 1024 * 1024
 N, R, P = 2 ** 15, 8, 1
@@ -390,10 +392,10 @@ def open_vault(source: Path, passphrase: str, backup_target: Path,
         elif member.name == 'project.zip':
             _copy(handle, backup_target)
         elif member.name.startswith('media/') and place is not None:
-            relative = member.name[6:]
-            if relative.startswith('/') or '..' in relative.split('/'):
-                continue
-            destination = place(relative)
+            try:
+                destination = place(member.name[6:])
+            except UnsafePath:
+                continue                # never out of its folder
             if destination.exists():
                 continue
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -408,7 +410,7 @@ def placing(target: Target) -> Callable[[str], Path] | None:
     """Where each file goes, from a folder or a function."""
     if target is None or callable(target):
         return target
-    return lambda relative: Path(target) / relative
+    return lambda relative: inside(target, relative)
 
 
 def _copy(handle, destination: Path) -> None:

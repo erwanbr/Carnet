@@ -26,6 +26,7 @@ from . import cloud
 from .backup import BackupError, import_backup
 from .cloud import CloudError, Manifest
 from .cloud_service import lookup_passphrase, store_passphrase
+from .db import safe_filename
 from .media import (Placement, default_kind_roots, restore_roots,
                     set_restored_roots)
 
@@ -172,8 +173,8 @@ class RestoreDialog(Adw.Dialog):
         keys = self.keys
         media_root, roots, place = None, {}, None
         if self.media_row.get_active():
-            name = (manifest.media_root or manifest.title
-                    or manifest.project).replace('/', '_')
+            name = safe_filename(manifest.media_root or manifest.title
+                                 or manifest.project)
             media_root = self.folder / name
             # Each kind into its folder of the Preferences, if it has one.
             roots = restore_roots(default_kind_roots(self.app.db),

@@ -78,6 +78,7 @@ carnet_sources = [
   'folder_watch.py',
   'geo.py',
   'geonames.py',
+  'guards.py',
   'gnome_calendar.py',
   'images.py',
   'import_dialog.py',
