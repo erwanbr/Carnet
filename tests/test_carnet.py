@@ -2563,6 +2563,11 @@ with zipfile.ZipFile(plz_) as z_:
 ok(kept_['places'][0]['parent'] == 'Burkina Faso', 'backups: places keep their parent region (a name, not an identifier)')
 pres_ = backup.import_backup(Database(tmp / 'places_b' / 'carnet.db'), plz_)
 ok(pres_.left_out == ["uuid '../../x'"], f'backups: a forged record is left out and said ({pres_.left_out})')
+_prow = {r['name']: dict(r) for r in Database(tmp / 'places_b' / 'carnet.db').list_places()}
+ok(_prow.get('Ouagadougou') == {'name': 'Ouagadougou', 'kind': 'city', 'parent': 'Burkina Faso', 'latitude': 12.4, 'longitude': -1.5}, f'backups: places restored with their kind, region and position ({_prow})')
+_pd2 = Database(tmp / 'places_d' / 'carnet.db'); _pd2.complete_place('Ouagadougou', 'capital', None, 12.37, None)
+backup.import_backup(_pd2, plz_)
+ok({r['name']: (r['kind'], r['latitude'], r['longitude']) for r in _pd2.list_places()}['Ouagadougou'] == ('capital', 12.37, -1.5), 'backups: a place known here keeps what it has, gets only what it lacks')
 code, out, err = run('import', str(plz_), '--db', str(tmp / 'places_c' / 'carnet.db'))
 ok(code == 0 and "../../x" in err, 'backups: the command line says what was left out')
 # folders and notes made by Carnet: found by their role, whatever the language

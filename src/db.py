@@ -1389,6 +1389,33 @@ class Database:
         rows = self.conn.execute('SELECT name FROM places ORDER BY name')
         return [row['name'] for row in rows]
 
+    def complete_place(self, name: str, kind: str | None = None,
+                       parent: str | None = None,
+                       latitude: float | None = None,
+                       longitude: float | None = None) -> None:
+        """Give a place what is known of it (from a backup): only what it
+        lacks here, never over what is already set."""
+        name = name.strip()
+        if not name:
+            return
+        with self.conn:
+            self.conn.execute('INSERT OR IGNORE INTO places (name) '
+                              'VALUES (?)', (name,))
+            parent_id = None
+            if parent and parent.strip() and \
+                    parent.strip().casefold() != name.casefold():
+                self.conn.execute('INSERT OR IGNORE INTO places (name) '
+                                  'VALUES (?)', (parent.strip(),))
+                parent_id = self.conn.execute(
+                    'SELECT id FROM places WHERE name = ?',
+                    (parent.strip(),)).fetchone()['id']
+            self.conn.execute(
+                'UPDATE places SET kind = COALESCE(kind, ?), '
+                'parent_id = COALESCE(parent_id, ?), '
+                'latitude = COALESCE(latitude, ?), '
+                'longitude = COALESCE(longitude, ?) WHERE name = ?',
+                (kind or None, parent_id, latitude, longitude, name))
+
     def list_places(self) -> list[sqlite3.Row]:
         return self.conn.execute(
             'SELECT p.name, p.kind, parent.name AS parent, '

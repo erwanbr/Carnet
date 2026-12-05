@@ -421,6 +421,17 @@ def import_backup(db: Database, source: str | Path, *,
     return result
 
 
+def _text_or_none(value: object) -> str | None:
+    return value[:200] if isinstance(value, str) and value else None
+
+
+def _coordinate(value: object) -> float | None:
+    """A coordinate from a backup (None if it is not one)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if -180 <= value <= 180 else None
+
+
 def _import_data(db: Database, archive: zipfile.ZipFile, data: dict,
                  result: ImportResult, overwrite: bool) -> None:
     # What has no time of its own (older backups) is as old as the
@@ -462,6 +473,13 @@ def _import_data(db: Database, archive: zipfile.ZipFile, data: dict,
         _restore_scan(db, archive, document)
         db.save_personal_document(document, stamp=False)
 
+    # Places: their kind, region and position, where unknown here.
+    for entry in data.get('places', []):
+        if isinstance(entry, dict) and isinstance(entry.get('name'), str):
+            db.complete_place(entry['name'], _text_or_none(entry.get('kind')),
+                              _text_or_none(entry.get('parent')),
+                              _coordinate(entry.get('latitude')),
+                              _coordinate(entry.get('longitude')))
     for entry in data.get('projects', []):
         if not isinstance(entry, dict) or not _text(entry.get('title')):
             raise BackupError('a project in the backup has no title')
