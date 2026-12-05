@@ -2697,6 +2697,19 @@ _sc = Path(tempfile.mkdtemp()) / 'X.NEF'; _sc.write_bytes(b'r')
 with _cf.ThreadPoolExecutor(8) as _ex:
     _res = list(_ex.map(lambda i: _xw.write_sidecar(_sc, _xw.Fields(caption=f'c{i}')), range(40)))
 ok(_xw.sidecar_path(_sc).read_text().count('xmpmeta') == 2 and not [x for x in _sc.parent.iterdir() if x.name.endswith('.part')], 'XMP: written at the same time, the sidecar stays whole')
+# a vault names where its media come back: never a hidden or system folder
+ok(_gd.restorable_folder(Path.home() / 'Images' / 'Carnet') and _gd.restorable_folder('/media/disk/Reportages') and not _gd.restorable_folder(Path.home() / '.config' / 'autostart') and not _gd.restorable_folder('/etc/cron.d') and not _gd.restorable_folder('relative/dir') and not _gd.restorable_folder(Path.home()) and not _gd.restorable_folder(None) and _gd.restorable_folder('/srv/Photos/2026', ['/srv/Photos']) and not _gd.restorable_folder('/srv/Photos/.x', ['/srv/Photos']), 'guards: media come back only into the person\'s folders or a disk')
+# a media linked again elsewhere (moved, renamed) goes into the vault
+# under its name in the project
+vfdb = Database(tmp / 'vfiles' / 'carnet.db'); vfp = vfdb.save_project(Project(None, 'Coffre'))
+vfroot = Path(tempfile.mkdtemp()); vfdb.set_media_root(vfp.uuid, str(vfroot))
+(vfroot / 'J1').mkdir(); (vfroot / 'J1' / 'a.NEF').write_bytes(b'a'); (vfroot / 'J1' / 'a.xmp').write_bytes(b'x')
+vfelse = Path(tempfile.mkdtemp()); (vfelse / 'renamed.NEF').write_bytes(b'b'); (vfelse / 'renamed.NEF.xmp').write_bytes(b'y')
+vfa = _Media(None, vfp.id, 'photo', 'J1/a.NEF', 'a.NEF', 1, 'v1', '', '2026-12-02T10:00:00')
+vfb = _Media(None, vfp.id, 'photo', 'J1/b.NEF', 'b.NEF', 1, 'v2', '', '2026-12-02T10:00:01')
+vfdb.save_media([vfa, vfb]); vfdb.set_media_paths({vfb.uuid: str(vfelse / 'renamed.NEF')})
+_vf = sorted((str(p_), n_) for p_, n_ in vault.project_files(vfdb, vfdb.get_project(vfp.id)))
+ok(_vf == sorted([(str(vfroot / 'J1' / 'a.NEF'), 'J1/a.NEF'), (str(vfroot / 'J1' / 'a.xmp'), 'J1/a.xmp'), (str(vfelse / 'renamed.NEF'), 'J1/b.NEF'), (str(vfelse / 'renamed.NEF.xmp'), 'J1/b.NEF.xmp')]), f'border: a media linked again elsewhere is in the vault too ({_vf})')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

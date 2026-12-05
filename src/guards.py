@@ -8,6 +8,7 @@ reach `shutil.rmtree` or an `open(…, 'wb')`.
 """
 
 import re
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -105,3 +106,31 @@ def within(root: Path | str, path: Path | str) -> Path:
     if resolved != base and not resolved.is_relative_to(base):
         raise UnsafePath(str(path)[:200])
     return target
+
+
+# Where media may come back from a vault or a server: the person's own
+# folders and external disks, never a hidden folder (~/.config…) nor
+# the system's.
+RESTORE_PLACES = ('/media', '/run/media', '/mnt')
+
+
+def restorable_folder(path: Path | str,
+                      trusted: Iterable[Path | str] = ()) -> bool:
+    """Whether a folder named by a vault (read from elsewhere, perhaps
+    forged) may receive its media: absolute, under the home folder, an
+    external disk or a folder this computer already uses for media
+    (`trusted`), with no hidden part."""
+    if not isinstance(path, (str, Path)) or not str(path) or \
+            '\x00' in str(path):
+        return False
+    path = Path(path)
+    if not path.is_absolute():
+        return False
+    resolved = path.resolve()
+    for base in (Path.home(), *map(Path, RESTORE_PLACES),
+                 *(Path(t) for t in trusted if t)):
+        base = base.resolve()
+        if resolved != base and resolved.is_relative_to(base):
+            parts = resolved.relative_to(base).parts
+            return not any(part.startswith('.') for part in parts)
+    return False

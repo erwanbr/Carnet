@@ -26,13 +26,14 @@ from gi.repository import Adw, GLib, Gtk
 
 from .backup import BackupError, export_backup, import_backup
 from .db import Database
-from .guards import valid_id
+from .guards import restorable_folder, valid_id
 from .media import (Placement, default_kind_roots, restore_roots,
                     set_restored_roots)
 from .sync_service import forget_cache, sync_destination
 from .thumbnails import thumbnail_file
 from .vault import (MINIMUM_PASSPHRASE, SUFFIX, VaultContent, VaultError,
-                    media_files, open_vault, temporary_dir, write_vault)
+                    open_vault, project_files, temporary_dir,
+                    write_vault)
 
 
 class Working(Adw.Dialog):
@@ -298,19 +299,6 @@ class BorderDialog(Adw.Dialog):
         return GLib.SOURCE_REMOVE
 
 
-def project_files(db, project) -> list[tuple[Path, str]]:
-    """The project's media files on this computer (and their XMP), with
-    their name in the vault: from the folder of each kind."""
-    items = db.media(project.id)
-    found: list[tuple[Path, str]] = []
-    for kind, root in db.kind_roots(project.uuid).items():
-        if root:
-            found += [entry for entry in media_files(
-                Path(root), [m.rel_path for m in items if m.kind == kind])
-                if entry not in found]
-    return found
-
-
 def put_away(app, project, files: list[tuple[Path, str]]) -> None:
     """Remove a project from this computer only (its vault is checked),
     with the copy of the others' synchronised data, which holds it too."""
@@ -382,16 +370,25 @@ class OpenVaultDialog(Adw.Dialog):
 
         defaults = default_kind_roots(app.db)
 
+        # The vault names where its media go: only the person's own
+        # folders or a disk (a forged vault could name ~/.config…).
+        trusted = [*defaults.values(),
+                   app.db.get_setting('default_media_base')]
+
         def media_folder(manifest: dict) -> Path:
-            root = Path(manifest.get('media_root') or '')
-            if root.is_absolute() and (root.is_dir()
-                                       or root.parent.is_dir()):
-                return root
+            root = manifest.get('media_root') or ''
+            if restorable_folder(root, trusted) and (
+                    Path(root).is_dir() or Path(root).parent.is_dir()):
+                return Path(root)
             return restored
 
         def media_roots(manifest: dict) -> dict[str, Path]:
-            return restore_roots(defaults, media_folder(manifest),
-                                 manifest.get('kind_roots'))
+            own = manifest.get('kind_roots')
+            own = {kind: folder for kind, folder in own.items()
+                   if isinstance(kind, str)
+                   and restorable_folder(folder, trusted)
+                   } if isinstance(own, dict) else {}
+            return restore_roots(defaults, media_folder(manifest), own)
 
         def media_target(manifest: dict) -> Placement:
             return Placement(media_roots(manifest), manifest['files'])

@@ -439,6 +439,31 @@ def media_files(root: Path, relative_paths: Iterable[str],
     return found
 
 
+def project_files(db, project) -> list[tuple[Path, str]]:
+    """The project's media files on this computer (and their XMP), with
+    their name in the vault: from the folder of each kind, or where a
+    media was linked again (moved, renamed) — it comes back under its
+    name in the project."""
+    items = db.media(project.id)
+    roots = db.kind_roots(project.uuid)
+    paths = db.media_paths(items)
+    found: list[tuple[Path, str]] = []
+    for item in items:
+        path = db.locate(item, roots, paths)
+        if path is None or not path.is_file():
+            continue
+        relative = item.rel_path
+        named = [(path, relative)]
+        for sidecar, name in (
+                (path.with_suffix('.xmp'),
+                 str(Path(relative).with_suffix('.xmp'))),
+                (path.with_name(path.name + '.xmp'), relative + '.xmp')):
+            if sidecar.is_file():
+                named.append((sidecar, name))
+        found += [entry for entry in named if entry not in found]
+    return found
+
+
 def temporary_dir(near: Path) -> tempfile.TemporaryDirectory:
     """A private temporary folder next to Carnet's data."""
     near.mkdir(parents=True, exist_ok=True)
