@@ -27,7 +27,9 @@ On the server, under the chosen folder:
 Without encryption the server is a mirror, readable by people and by
 another Carnet: Carnet/<project uuid>/project.zip and media/<the media's
 own folders and names>. Another computer told where that folder is
-(a NAS, or the very computer receiving it) finds the media there.
+(a NAS, or the very computer receiving it) finds the media there. Over
+SSH, that folder is found alone: the Carnet of the computer reached
+tells it (`find_mirror`), else it is the home folder of the account.
 
 The manifest is read before sending, so that two computers sending to
 the same server share it. This module does not import GTK.
@@ -116,6 +118,115 @@ def make_uri(scheme: str, host: str, port: int = 0, user: str = '',
     path = '/'.join(quote(part) for part in folder.strip('/').split('/')
                     if part)
     return f'{scheme}://{who}{where}/{path}'
+
+
+# -- the mirror's folder, found on the other computer -------------------
+
+# A Carnet tells the computers that reach it over SSH where its mirror is
+# (the folder that holds Carnet/<project>/media): a small file beside
+# its database, which `find_mirror` reads there. Nobody has to type the
+# folder of another computer of theirs.
+WHEREABOUTS = 'mirror.json'
+APP_ID = 'io.github.erwanbr.Carnet'
+# Where that file is under a home folder: installed, or in Flatpak.
+WHEREABOUTS_PLACES = ('.local/share/carnet',
+                      f'.var/app/{APP_ID}/data/carnet')
+
+
+def write_whereabouts(folder: Path, mirror: str) -> None:
+    """Tell, in `folder` (that of the database), where the mirror is
+    on this computer. Never fails: it is only a help to the others."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / WHEREABOUTS
+        data = json.dumps({'mirror': mirror},
+                          ensure_ascii=False).encode('utf-8')
+        if target.exists() and target.read_bytes() == data:
+            return
+        temporary = folder / (WHEREABOUTS + '.part')
+        temporary.write_bytes(data)
+        os.replace(temporary, target)
+    except OSError:
+        pass
+
+
+def _usable_folder(value) -> str:
+    """An absolute folder, without '..', as a string ('' if not)."""
+    if not isinstance(value, str) or not value.startswith('/') or \
+            '\x00' in value:
+        return ''
+    parts = [part for part in value.split('/') if part]
+    if any(part in ('.', '..') for part in parts):
+        return ''
+    return '/' + '/'.join(parts)
+
+
+def read_whereabouts(home: Gio.File, cancellable=None) -> str:
+    """The mirror's folder another Carnet tells under its `home` folder
+    ('' if none is told there)."""
+    for place in WHEREABOUTS_PLACES:
+        file = home.resolve_relative_path(f'{place}/{WHEREABOUTS}')
+        try:
+            data = _read_all(file, cancellable)
+        except Cancelled:
+            raise
+        except CloudError:
+            continue                # unreadable: as if it were not there
+        if data is None:
+            continue
+        try:
+            told = json.loads(data.decode('utf-8'))
+        except (ValueError, UnicodeDecodeError):
+            continue
+        folder = _usable_folder(told.get('mirror')
+                                if isinstance(told, dict) else None)
+        if folder:
+            return folder
+    return ''
+
+
+def remote_path(file: Gio.File) -> str:
+    """'/home/me' of 'sftp://me@host/home/me' (the path on the server,
+    not that of GVfs on this computer)."""
+    from urllib.parse import unquote, urlsplit
+    if file.get_uri_scheme() == 'file':
+        return file.get_path() or ''
+    return unquote(urlsplit(file.get_uri()).path) or '/'
+
+
+def remote_home(server: Gio.File, cancellable=None) -> Gio.File | None:
+    """The home folder of the account on a mounted server (where GVfs
+    opens it), or None if the server does not say."""
+    try:
+        mount = server.find_enclosing_mount(cancellable)
+    except GLib.Error:
+        return None
+    home = mount.get_default_location()
+    if home is None or remote_path(home) in ('', '/'):
+        return None
+    return home
+
+
+def find_mirror(server: Gio.File, cancellable=None) -> tuple[str, bool]:
+    """Where to put a mirror on another computer, reached (and mounted)
+    at `server`: (its folder there, whether Carnet runs there and told
+    it). The folder of the mirror that Carnet tells; else, a NAS or a
+    computer without Carnet, the home folder of the account; ('', False)
+    if even that is unknown: then the person says where."""
+    home = remote_home(server, cancellable)
+    if home is None:
+        return '', False
+    told = read_whereabouts(home, cancellable)
+    if told:
+        return told, True
+    return remote_path(home), False
+
+
+def with_folder(uri: str, folder: str) -> str:
+    """'sftp://me@host/home/me' of 'sftp://me@host/' and '/home/me'."""
+    path = '/'.join(quote(part) for part in folder.strip('/').split('/')
+                    if part)
+    return uri.rstrip('/') + '/' + path
 
 
 def load_destinations(db) -> list[Destination]:

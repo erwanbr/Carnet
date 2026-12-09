@@ -1518,6 +1518,42 @@ _mm = _Media(None, home_p.id, 'photo', 'P/m.NEF', 'm.NEF', 1, 'mm1', '', '2026-1
 _mo = _Media(None, other_p.id, 'photo', 'P/o.NEF', 'o.NEF', 1, 'mo1', '', '2026-12-02T10:00:00')
 home_.save_media([_mm, _mo])
 ok(svc_.own_files({_mm.uuid, _mo.uuid, 'gone' * 8}) == {_mo.uuid} and svc_.in_mirror(mirror_dir / 'Carnet') and not svc_.in_mirror(own_), 'cloud mirror: what the synchronisation brings is never written into the mirror\'s files')
+# the folder of a mirror over SSH, found on the other computer: its
+# Carnet tells it beside its database, read there by the one adding it
+import json as _js
+from gi.repository import Gio as _Gio
+ok(_js.loads((tmp / 'home' / cl.WHEREABOUTS).read_text()) == {'mirror': str(mirror_dir)}, 'mirror over SSH: a computer tells where its mirror is, beside its database')
+_rh = Path(tempfile.mkdtemp()); _rhome = _Gio.File.new_for_path(str(_rh))
+ok(cl.read_whereabouts(_rhome) == '', 'mirror over SSH: nothing told on a NAS without Carnet')
+cl.write_whereabouts(_rh / '.local' / 'share' / 'carnet', '/srv/miroir/')
+ok(cl.read_whereabouts(_rhome) == '/srv/miroir' and not list((_rh / '.local' / 'share' / 'carnet').glob('*.part')), 'mirror over SSH: the folder told by an installed Carnet')
+_fh = Path(tempfile.mkdtemp()); cl.write_whereabouts(_fh / '.var' / 'app' / cl.APP_ID / 'data' / 'carnet', '/home/e/Images/Carnet')
+ok(cl.read_whereabouts(_Gio.File.new_for_path(str(_fh))) == '/home/e/Images/Carnet', 'mirror over SSH: the folder told by Carnet in Flatpak')
+for _bad in (b'{"mirror": "Images/Carnet"}', b'{"mirror": "/home/e/../../etc"}', b'{"mirror": 3}', b'["/srv"]', b'not json', b'\xff\xfe'):
+    (_rh / '.local' / 'share' / 'carnet' / cl.WHEREABOUTS).write_bytes(_bad)
+    ok(cl.read_whereabouts(_rhome) == '', f'mirror over SSH: what is told is checked ({_bad!r})')
+cl.write_whereabouts(_rh / '.local' / 'share' / 'carnet', '/srv/miroir')
+_real_home = cl.remote_home
+cl.remote_home = lambda server, cancellable=None: _rhome
+ok(cl.find_mirror(_rhome) == ('/srv/miroir', True), 'mirror over SSH: the folder of the Carnet there, found alone')
+cl.remote_home = lambda server, cancellable=None: _Gio.File.new_for_path(str(_fh / 'nas'))
+ok(cl.find_mirror(_rhome) == (str(_fh / 'nas'), False), 'mirror over SSH: without Carnet there (a NAS), the home folder of the account')
+cl.remote_home = lambda server, cancellable=None: None
+ok(cl.find_mirror(_rhome) == ('', False), 'mirror over SSH: nothing known, the person says where')
+cl.remote_home = _real_home
+ok(cl.remote_home(_rhome) is None, 'mirror over SSH: a folder of this computer has no home on a server')
+ok(cl.remote_path(_Gio.File.new_for_uri('sftp://moi@maison/home/m%C3%A9/Images')) == '/home/mé/Images' and cl.with_folder(cl.make_uri('sftp', 'maison', 0, 'moi'), '/home/mé/Mes images') == 'sftp://moi@maison/home/m%C3%A9/Mes%20images', 'mirror over SSH: the address with the folder found')
+# a computer without a mirror of its own tells the folder of its media;
+# what another computer sends there is found here as in a mirror
+nb_ = Database(tmp / 'nomirror' / 'carnet.db'); nb_base = Path(tempfile.mkdtemp())
+nb_.set_setting('default_media_base', str(nb_base))
+class _A3: pass
+_a3 = _A3(); _a3.db = nb_; nbs_ = CloudService(_a3)
+nbp_ = nb_.save_project(Project(None, 'Carnet')); (nb_base / 'Carnet' / nbp_.uuid / 'media').mkdir(parents=True)
+ok(nbs_.link_mirrors() == 1 and nb_.media_root(nbp_.uuid) == str(nb_base / 'Carnet' / nbp_.uuid / 'media') and _js.loads((tmp / 'nomirror' / cl.WHEREABOUTS).read_text()) == {'mirror': str(nb_base)}, 'mirror over SSH: sent into the folder of the media of a computer without a mirror, and found there')
+ok(nbs_.in_mirror(nb_base / 'Carnet' / nbp_.uuid / 'media' / 'a.NEF') and not nbs_.in_mirror(nb_base / 'Carnet') and not nbs_.in_mirror(nb_base / 'Carnet' / 'DSC_1.NEF') and not nbs_.in_mirror(nb_base / 'Kherson'), 'mirror over SSH: the projects of that folder stay its own, even one titled Carnet')
+cl.save_destinations(nb_, [cl.Destination('n1', 'NAS', 'sftp://nas/x', False)]); nbs_.set_mirror_folder(nbs_.destinations()[0], '/mnt/nas')
+ok(_js.loads((tmp / 'nomirror' / cl.WHEREABOUTS).read_text()) == {'mirror': '/mnt/nas'}, 'mirror over SSH: a mirror given by the person is told first')
 # a project whose server fails never keeps the others from being sent
 from carnet.cloud_service import ProjectCloud as _PC
 cl.save_destinations(home_, [cl.Destination('m1', 'NAS', 'sftp://nas/x', False)])

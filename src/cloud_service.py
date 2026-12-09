@@ -18,6 +18,7 @@ in the main thread; the worker thread gets files and paths.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import threading
 import time
@@ -36,6 +37,9 @@ from .backup import export_backup  # noqa: E402
 from .cloud import CloudError, Destination, Item, Manifest  # noqa: E402
 from .db import AUDIO, LABELS, PHOTO, VIDEO, Project, now_iso  # noqa: E402
 from .delivery import Selection  # noqa: E402
+from .media import base_directory  # noqa: E402
+
+_UUID = re.compile(r'[0-9a-f]{32}|[0-9a-f-]{36}')
 
 CHECK_SECONDS = 10 * 60
 VERIFY_EVERY_HOURS = 24         # what the server holds, looked at again
@@ -296,7 +300,13 @@ class CloudService(GObject.Object):
             if folder and (path == Path(folder)
                            or Path(folder) in path.parents):
                 return True
-        return False
+        # The mirror of `base_mirror` holds only Carnet/<project uuid>/: a
+        # project titled "Carnet" may have its own folder named so there.
+        implicit = Path(self.base_mirror()) / cloud.ROOT
+        if implicit not in path.parents:
+            return False
+        return _UUID.fullmatch(path.relative_to(implicit).parts[0]) \
+            is not None
 
     def own_files(self, uuids: set[str]) -> set[str]:
         """The media whose file is not in a mirror: another computer
@@ -315,6 +325,32 @@ class CloudService(GObject.Object):
                 kept.add(uuid)
         return kept
 
+    def base_mirror(self) -> str:
+        """The mirror of this computer when the person gave none: the
+        folder of the media (Preferences > General), where another
+        computer reaching this one over SSH sends its own."""
+        return base_directory(self.db)
+
+    def mirror_folders(self) -> list[str]:
+        """The folders of this computer that hold mirrors: those the
+        person gave, then `base_mirror`."""
+        found = []
+        for destination in self.destinations():
+            folder = self.mirror_folder(destination)
+            if folder and not destination.encrypt and folder not in found:
+                found.append(folder)
+        base = self.base_mirror()
+        if base and base not in found:
+            found.append(base)
+        return found
+
+    def tell_where(self) -> None:
+        """Tell the other computers, beside the database, where the
+        mirror is here (see `cloud.find_mirror`)."""
+        if getattr(self.db, 'path', None) is not None:
+            cloud.write_whereabouts(self.db.path.parent,
+                                    self.mirror_folders()[0])
+
     def set_mirror_folder(self, destination: Destination,
                           folder: str) -> int:
         self.db.set_setting(f'cloud_local:{destination.id}', folder)
@@ -325,10 +361,8 @@ class CloudService(GObject.Object):
         mirror found here (another computer sent them). Returns how many
         projects were linked."""
         linked = 0
-        for destination in self.destinations():
-            local = self.mirror_folder(destination)
-            if destination.encrypt or not local:
-                continue
+        self.tell_where()
+        for local in self.mirror_folders():
             for project in self.db.list_projects():
                 media = Path(local) / cloud.ROOT / project.uuid / 'media'
                 current = self.db.media_root(project.uuid)

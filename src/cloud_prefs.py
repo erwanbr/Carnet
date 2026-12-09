@@ -50,20 +50,35 @@ def limit_label(limit: int) -> str:
 
 
 def connect(parent: Gtk.Widget, destination: Destination,
-            passphrase: str, on_done) -> None:
+            passphrase: str, on_done, find: bool = False) -> None:
     """Connect interactively, then check (or set up) the passphrase in a
-    thread; `on_done(error)` in the main thread."""
+    thread; `on_done(error, told)` in the main thread.
+
+    With `find`, the destination is a computer's address without its
+    folder: once connected, Carnet looks there for the folder (see
+    `cloud.find_mirror`) and sets it in `destination.uri`; `told` is
+    whether a Carnet of that computer told it."""
     root = destination.root
     operation = Gtk.MountOperation(parent=parent.get_root())
+    found = {'told': False}
 
     def checked(error: str) -> bool:
-        on_done(error)
+        on_done(error, found['told'])
         return GLib.SOURCE_REMOVE
 
     def check() -> None:
         error = ''
         try:
             cloud.mount(root)
+            if find:
+                folder, found['told'] = cloud.find_mirror(
+                    Gio.File.new_for_uri(destination.uri))
+                if not folder:
+                    raise CloudError(_(
+                        'Carnet cannot tell which folder to use on this '
+                        'computer: write it in Folder there.'))
+                destination.uri = cloud.with_folder(destination.uri,
+                                                    folder)
             cloud.open_keys(destination, passphrase, create=True)
             if not destination.encrypt:
                 cloud._make_dirs(root, None)
@@ -156,6 +171,9 @@ class ServerDialog(Adw.Dialog):
         self.host_row = Adw.EntryRow(title=_('Address of the computer'))
         self.user_row = Adw.EntryRow(title=_('User'))
         self.path_row = Adw.EntryRow(title=_('Folder there'))
+        self.path_row.set_tooltip_text(_(
+            'Over SSH, leave it empty: Carnet asks the other computer '
+            'where its media go, else uses your home folder there.'))
         self.uri_row = Adw.EntryRow(title=_('Address (sftp://…)'))
         for row in (self.name_row, self.place_row, self.folder_row,
                     self.host_row, self.user_row, self.path_row,
@@ -250,6 +268,8 @@ class ServerDialog(Adw.Dialog):
         self.host_row.set_title(_('Address of the computer')
                                 if scheme == 'sftp'
                                 else _('Address of the server'))
+        self.path_row.set_title(_('Folder there (optional)')
+                                if scheme == 'sftp' else _('Folder there'))
         self.secret.set_visible(encrypt)
         self.again_row.set_visible(self.existing is None)
         passphrase = self.pass_row.get_text()
@@ -278,20 +298,27 @@ class ServerDialog(Adw.Dialog):
         passphrase = self.pass_row.get_text()
         local = self.folder if self.existing is None and \
             self._scheme() == 'file' and not destination.encrypt else ''
+        # Over SSH, the folder is found there unless it is given.
+        find = self.existing is None and self._scheme() == 'sftp' and \
+            not self.path_row.get_text().strip()
         self.button.set_sensitive(False)
         self.status.set_text(_('Connecting…'))
 
-        def done(error: str) -> None:
+        def done(error: str, told: bool) -> None:
             if error:
+                if find:            # tried again: found again
+                    destination.uri = self._uri()
                 self.status.set_text(error)
                 self.button.set_sensitive(True)
                 return
             if destination.encrypt:
                 store_passphrase(destination, passphrase)
-            self.on_added(destination, local)
+            self.on_added(destination, local,
+                          cloud.remote_path(Gio.File.new_for_uri(
+                              destination.uri)) if find else '', told)
             self.close()
 
-        connect(self, destination, passphrase, done)
+        connect(self, destination, passphrase, done, find)
 
 
 class CloudPrefs:
@@ -573,12 +600,20 @@ class CloudPrefs:
 
         dialog.select_folder(self.dialog.get_root(), None, chosen)
 
-    def _added(self, destination: Destination, local: str = '') -> None:
+    def _added(self, destination: Destination, local: str = '',
+               found: str = '', told: bool = False) -> None:
         destinations = [d for d in self.app.cloud.destinations()
                         if d.id != destination.id] + [destination]
         cloud.save_destinations(self.db, destinations)
         if local:                       # the mirror is a folder here
             self.app.cloud.set_mirror_folder(destination, local)
+        else:
+            self.app.cloud.tell_where()
+        if found:                       # the folder there, found alone
+            self.dialog.add_toast(Adw.Toast(
+                title=(_('Folder given by Carnet there: %s') if told
+                       else _('No Carnet there: your home folder, %s'))
+                % found, timeout=8))
         self.show()
         self.app.cloud.soon()
 
@@ -590,6 +625,7 @@ class CloudPrefs:
             forget_passphrase(destination)
             if self.db.get_setting('sync_destination') == destination.id:
                 self.app.sync.set_destination('')
+            self.app.cloud.tell_where()
             self.show()
 
         confirm(self.dialog, _('Remove %s?') % destination.name,

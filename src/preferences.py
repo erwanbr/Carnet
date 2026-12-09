@@ -1312,6 +1312,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
     def _set_base(self, folder: str) -> None:
         self.db.set_setting('default_media_base', folder)
         self._show_base()
+        cloud = getattr(self.app, 'cloud', None)
+        if cloud is not None:       # the other computers find it there
+            cloud.tell_where()
 
     def _choose_base(self) -> None:
         dialog = Gtk.FileDialog(title=_('Media folders go in'))
