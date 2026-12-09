@@ -2804,6 +2804,69 @@ _rfdb = Database(tmp / 'restored_folder' / 'carnet.db'); _rfdb.set_setting('defa
 _chosen = Path('/home/x/Restored/Sahel')
 ok(_rf(_rfdb, 'Sahel', _chosen, {'photo': Path('/lib/Photos'), 'video': _chosen, 'audio': Path('/lib/Sons')}) == _chosen, 'restore: the folder chosen is the project\'s when a kind comes back into it')
 ok(_rf(_rfdb, 'Le Sahel', _chosen, {'photo': Path('/lib/Photos'), 'video': Path('/lib/Videos'), 'audio': Path('/lib/Sons')}) == Path('/data/Carnet') / med.project_slug('Le Sahel'), 'restore: every kind in its folder, the project\'s folder is the one made here for it')
+# currencies: wherever one is asked, it is chosen in a list, never typed
+import ast as _ast
+_INPUTS = {'EntryRow', 'PasswordEntryRow', 'TokenEntryRow', 'Entry', 'SearchEntry', 'Text', 'EditableLabel', 'TextView', 'SpinRow', 'SpinButton', 'ComboRow', 'DropDown', 'CurrencyRow'}
+def _widget(call):
+    f = call.func
+    return f.attr if isinstance(f, _ast.Attribute) else f.id if isinstance(f, _ast.Name) else ''
+def _texts(call):
+    for arg in [*call.args, *(k.value for k in call.keywords)]:
+        for sub in _ast.walk(arg):
+            if isinstance(sub, _ast.Constant) and isinstance(sub.value, str):
+                yield sub.value
+def _target(node):
+    return node.attr if isinstance(node, _ast.Attribute) else node.id if isinstance(node, _ast.Name) else ''
+_cur_asked = {}   # (file, line): widget
+for _py in sorted((Path(__file__).resolve().parent.parent / 'src').glob('*.py')):
+    _tree = _ast.parse(_py.read_text(), str(_py))
+    for _n in _ast.walk(_tree):
+        if isinstance(_n, _ast.Call) and _widget(_n) in _INPUTS and any('currenc' in t.lower() for t in _texts(_n)):
+            _cur_asked[(_py.name, _n.lineno)] = _widget(_n)
+        if isinstance(_n, _ast.Assign) and isinstance(_n.value, _ast.Call) and _widget(_n.value) in _INPUTS and any('currenc' in _target(t).lower() for t in _n.targets):
+            _cur_asked[(_py.name, _n.value.lineno)] = _widget(_n.value)
+_cur_typed = sorted(f'{f}:{n} ({w})' for (f, n), w in _cur_asked.items() if w != 'CurrencyRow')
+ok(not _cur_typed, 'currencies: never typed, always chosen in a list: ' + ', '.join(_cur_typed))
+ok({f for f, _l in _cur_asked} >= {'budget_page.py', 'project_dialog.py', 'preferences.py'} and len(_cur_asked) >= 4, f'currencies: every place that asks for one is found (budget line, reference, project, preferences: {sorted(_cur_asked)})')
+gi.require_version('Adw', '1')
+from gi.repository import Adw, Gtk
+if Gtk.init_check():
+    Adw.init()
+    from carnet.budget import DEFAULT_CURRENCY as _DC, is_currency as _isc
+    from carnet.budget_page import CurrencyRow as _CR, RatesDialog as _RD, TransactionDialog as _TD
+    _cr = _CR('Currency', 'xof', first=['USD', 'EUR', 'USD', 'dollar', 'eur'])
+    _items = [_cr.get_model().get_string(i) for i in range(_cr.get_model().get_n_items())]
+    ok(_cr.code == 'XOF' and [i.split(' – ')[0] for i in _items[:3]] == ['USD', 'EUR', 'AED'], f'currency list: the chosen one selected, those of the project first, then every currency ({_items[:3]})')
+    ok(len(_items) > 150 and len(set(_items)) == len(_items) and all(_isc(i.split(' – ')[0]) for i in _items) and 'XOF – ' in _items[_cr.get_selected()], 'currency list: only currencies, each once, with its name')
+    ok(all(_isc(_cr._codes[i]) for i in range(len(_items))) and all((_cr.set_selected(i), _cr.code)[1] == _items[i].split(' – ')[0] for i in (0, 1, 50, len(_items) - 1)), 'currency list: whatever is chosen is a currency code')
+    _cr.set_code('XOF'); _cr.set_selected(Gtk.INVALID_LIST_POSITION)
+    ok(_cr.code == 'XOF', 'currency list: a currency is always chosen, never none')
+    _cr.set_code('dollars'); _bad = _cr.code; _cr.set_code(''); _empty = _cr.code; _cr.set_code('xyz')
+    ok(_bad == _DC and _empty == _DC and _cr.code == 'XYZ' and _cr.get_model().get_n_items() == len(_items) + 1, 'currency list: what is not a code gives the default, a code iso-codes lacks is kept')
+    ok(_cr.get_enable_search() and _cr.get_search_match_mode() == Gtk.StringFilterMatchMode.SUBSTRING, 'currency list: searchable')
+    _flt = Gtk.StringFilter.new(_cr.get_expression()); _flt.set_match_mode(_cr.get_search_match_mode()); _flt.set_ignore_case(True)
+    def _found(text):
+        _flt.set_search(text)
+        return [_cr.get_model().get_string(i).split(' – ')[0] for i in range(_cr.get_model().get_n_items()) if _flt.match(_cr.get_model().get_item(i))]
+    ok('XOF' in _found('CFA') and 'XAF' in _found('cfa') and _found('xof') == ['XOF'] and 'EUR' in _found('euro'), 'currency list: found by part of its code or of its name')
+    _saved = []
+    _td = _TD(1, 'expense', date(2026, 12, 2), 'gbp', _saved.append, _saved.append, currencies=['XOF', 'EUR'])
+    _td.amount_row.set_text('12,50')
+    ok(isinstance(_td.currency_row, _CR) and _td.currency_row.code == 'GBP' and _td.validate() and _td.collect().currency == 'GBP', 'budget line: its currency chosen in the list')
+    _td.currency_row.set_code('XOF')
+    ok(_td.collect().currency == 'XOF' and _td.currency_row.get_model().get_string(0).startswith('XOF'), 'budget line: the currencies of the project first')
+    _rd = _RD('EUR', ['XOF', 'USD'], {}, lambda *a: None)
+    ok(isinstance(_rd.reference, _CR) and _rd._ref() == 'EUR', 'reference currency: chosen in the list')
+    _rd.reference.set_code('USD')
+    ok(_rd._ref() == 'USD', 'reference currency: changed in the list')
+    from carnet.project_dialog import ProjectDialog as _PD
+    _pdb = Database(tmp / 'currency_dialogs' / 'carnet.db'); _pdb.set_setting('default_currency', 'CHF')
+    _pd = _PD(_pdb, lambda p: None)
+    ok(isinstance(_pd.currency_row, _CR) and _pd.currency_row.code == 'CHF', 'new project: its currency chosen in the list, the one of Preferences first')
+    _pd2 = _PD(_pdb, lambda p: None, project=_pdb.save_project(Project(None, 'Kyiv', currency='UAH')))
+    ok(_pd2.currency_row.code == 'UAH', 'edit project: its currency selected in the list')
+else:
+    print('SKIP currency lists (no display)')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
