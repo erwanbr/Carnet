@@ -26,8 +26,9 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from .contacts import contact_keys, split_contact, with_rest
 from .guards import UnsafePath, valid_id, valid_stamp  # noqa: F401
-from .textutils import unique_names
+from .textutils import fold, unique_names
 
 DEFAULT_NAMING_TEMPLATE = (
     '{date:%Y-%m-%d}/{category}/{camera}_{counter:04d}{ext}')
@@ -509,6 +510,18 @@ MIGRATIONS = [
     """
     ALTER TABLE folders ADD COLUMN role TEXT NOT NULL DEFAULT '';
     ALTER TABLE notes ADD COLUMN role TEXT NOT NULL DEFAULT '';
+    """,
+    # 30: how to reach a person, in three fields instead of one free
+    # 'contact' (sorted by `_split_contacts`, then left empty).
+    """
+    ALTER TABLE people ADD COLUMN phone TEXT NOT NULL DEFAULT '';
+    ALTER TABLE people ADD COLUMN email TEXT NOT NULL DEFAULT '';
+    ALTER TABLE people ADD COLUMN social TEXT NOT NULL DEFAULT '';
+    """,
+    # 31: a person merged into another (two records of one person): the
+    # uuid of the one kept, so that every machine merges them too.
+    """
+    ALTER TABLE deletions ADD COLUMN into_uuid TEXT NOT NULL DEFAULT '';
     """,
 ]
 
@@ -1102,6 +1115,23 @@ class Database:
             self.conn.executescript(
                 f'BEGIN;{MIGRATIONS[index]}'
                 f'PRAGMA user_version = {index + 1};COMMIT;')
+            if index + 1 == 30:
+                self._split_contacts()
+
+    def _split_contacts(self) -> None:
+        """The free 'contact' of every person sorted into phone, e-mail
+        and social (what fits none of them goes to the notes); their times
+        are kept: every machine sorts its own the same way."""
+        with self.conn:
+            for row in self.conn.execute(
+                    "SELECT id, contact, notes FROM people "
+                    "WHERE contact != ''").fetchall():
+                found = split_contact(row['contact'])
+                self.conn.execute(
+                    "UPDATE people SET phone = ?, email = ?, social = ?, "
+                    "notes = ?, contact = '' WHERE id = ?",
+                    (found['phone'], found['email'], found['social'],
+                     with_rest(row['notes'], found['rest']), row['id']))
 
     # -- covers -----------------------------------------------------------
 
@@ -1299,15 +1329,16 @@ class Database:
 
     def _bury(self, kind: str, uuid: str, project_uuid: str,
               deleted_at: str | None = None,
-              files: Iterable[str] = ()) -> None:
+              files: Iterable[str] = (), into: str = '') -> None:
         """Remember that a record was deleted (and, for a media, the
-        `source_key`s of its file); the caller commits."""
+        `source_key`s of its file; for a person merged into another, the
+        uuid of that one); the caller commits."""
         files = sorted(set(files))
         self.conn.execute(
             'INSERT OR REPLACE INTO deletions (uuid, kind, project_uuid, '
-            'deleted_at, files) VALUES (?, ?, ?, ?, ?)',
+            'deleted_at, files, into_uuid) VALUES (?, ?, ?, ?, ?, ?)',
             (uuid, kind, project_uuid, deleted_at or now_iso(),
-             json.dumps(files) if files else ''))
+             json.dumps(files) if files else '', into))
 
     def removed_files(self, project_uuid: str) -> set[str]:
         """The `source_key`s of the files of media removed from a
@@ -1425,14 +1456,15 @@ class Database:
 
     # -- people (collaborators) -------------------------------------------
 
-    def add_person(self, name: str, role: str = '', contact: str = '',
-                   notes: str = '') -> int:
+    def add_person(self, name: str, role: str = '', notes: str = '', *,
+                   phone: str = '', email: str = '',
+                   social: str = '') -> int:
         with self.conn:
             cursor = self.conn.execute(
-                'INSERT INTO people (name, role, contact, notes, uuid, '
-                'updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-                (name.strip(), role, contact, notes, uuid4().hex,
-                 now_iso()))
+                'INSERT INTO people (name, role, phone, email, social, '
+                'notes, uuid, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                (name.strip(), role, phone, email, social, notes,
+                 uuid4().hex, now_iso()))
         return cursor.lastrowid
 
     def person_updated_at(self, uuid: str) -> str | None:
@@ -1456,11 +1488,11 @@ class Database:
                 'WHERE id = ?', (updated_at, meta_updated_at, project_id))
 
     def upsert_person(self, uuid: str, name: str, role: str = '',
-                      contact: str = '', notes: str = '',
-                      updated_at: str = '',
+                      notes: str = '', updated_at: str = '',
                       anonymous: bool | None = None,
                       language: str | None = None,
-                      avatar: str | None = None) -> int:
+                      avatar: str | None = None, *, phone: str = '',
+                      email: str = '', social: str = '') -> int:
         """Create or update the person identified by `uuid` (`anonymous`,
         `language`, `avatar` None: as it was)."""
         updated_at = updated_at or now_iso()
@@ -1472,19 +1504,21 @@ class Database:
                 hidden = row['anonymous'] if anonymous is None \
                     else int(anonymous)
                 self.conn.execute(
-                    'UPDATE people SET name = ?, role = ?, contact = ?, '
+                    'UPDATE people SET name = ?, role = ?, phone = ?, '
+                    'email = ?, social = ?, '
                     'notes = ?, updated_at = ?, anonymous = ?, '
                     'language = COALESCE(?, language), '
                     'avatar = COALESCE(?, avatar) WHERE id = ?',
-                    (name.strip(), role, contact, notes, updated_at,
-                     hidden, language, avatar, row['id']))
+                    (name.strip(), role, phone, email, social, notes,
+                     updated_at, hidden, language, avatar, row['id']))
                 return row['id']
             cursor = self.conn.execute(
-                'INSERT INTO people (name, role, contact, notes, uuid, '
-                'updated_at, anonymous, language, avatar) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                (name.strip(), role, contact, notes, uuid, updated_at,
-                 int(bool(anonymous)), language or '', avatar or ''))
+                'INSERT INTO people (name, role, phone, email, social, '
+                'notes, uuid, updated_at, anonymous, language, avatar) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (name.strip(), role, phone, email, social, notes, uuid,
+                 updated_at, int(bool(anonymous)), language or '',
+                 avatar or ''))
         return cursor.lastrowid
 
     def set_person_avatar(self, person_id: int, media_uuid: str) -> None:
@@ -1533,26 +1567,29 @@ class Database:
                 (project_id, person_id, role))
 
     def save_person(self, person_id: int | None, name: str, role: str = '',
-                    contact: str = '', notes: str = '',
+                    notes: str = '',
                     anonymous: bool | None = None,
-                    language: str | None = None) -> int:
+                    language: str | None = None, *, phone: str = '',
+                    email: str = '', social: str = '') -> int:
         """Create (None) or update a person; returns the person's id.
         `anonymous`, `language` None leave them as they were."""
         with self.conn:
             if person_id is None:
                 cursor = self.conn.execute(
-                    'INSERT INTO people (name, role, contact, notes, uuid, '
-                    'updated_at, anonymous, language) '
-                    'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                    (name.strip(), role, contact, notes, uuid4().hex,
-                     now_iso(), int(bool(anonymous)), language or ''))
+                    'INSERT INTO people (name, role, phone, email, social, '
+                    'notes, uuid, updated_at, anonymous, language) '
+                    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    (name.strip(), role, phone, email, social, notes,
+                     uuid4().hex, now_iso(), int(bool(anonymous)),
+                     language or ''))
                 return cursor.lastrowid
             self.conn.execute(
-                'UPDATE people SET name = ?, role = ?, contact = ?, '
+                'UPDATE people SET name = ?, role = ?, phone = ?, '
+                'email = ?, social = ?, '
                 'notes = ?, updated_at = ?, anonymous = COALESCE(?, '
                 'anonymous), language = COALESCE(?, language) '
                 'WHERE id = ?',
-                (name.strip(), role, contact, notes, now_iso(),
+                (name.strip(), role, phone, email, social, notes, now_iso(),
                  None if anonymous is None else int(anonymous), language,
                  person_id))
             for row in self.conn.execute(
@@ -1596,12 +1633,192 @@ class Database:
 
     def project_people(self, project_id: int) -> list[sqlite3.Row]:
         return self.conn.execute(
-            'SELECT p.id, p.name, p.contact, p.notes, p.anonymous, '
+            'SELECT p.id, p.name, p.phone, p.email, p.social, p.notes, '
+            'p.anonymous, '
             'p.language, p.uuid, p.avatar, '
             "COALESCE(NULLIF(l.role, ''), p.role) AS role "
             'FROM people p JOIN project_people l ON l.person_id = p.id '
             'WHERE l.project_id = ? ORDER BY p.name',
             (project_id,)).fetchall()
+
+    # -- one person met in several projects ------------------------------
+
+    def duplicate_people(self) -> list[list[sqlite3.Row]]:
+        """Groups of people who seem to be one: the same name and the same
+        phone number or e-mail address (those said to be different people
+        left out). The one with the most projects first."""
+        distinct = self.distinct_people()
+        by_name: dict[str, list[sqlite3.Row]] = {}
+        for row in self.list_people():
+            by_name.setdefault(' '.join(fold(row['name']).split()),
+                               []).append(row)
+        counts = {row['person_id']: row['n'] for row in self.conn.execute(
+            'SELECT person_id, count(*) AS n FROM project_people '
+            'GROUP BY person_id')}
+        groups = []
+        for rows in by_name.values():
+            if len(rows) < 2:
+                continue
+            keys = {row['id']: contact_keys(row['phone'], row['email'])
+                    for row in rows}
+            # People linked by a shared key, step by step.
+            left = list(rows)
+            while left:
+                group = [left.pop(0)]
+                grown = True
+                while grown:
+                    grown = False
+                    for row in list(left):
+                        if any(keys[row['id']] & keys[g['id']] and
+                               frozenset((row['uuid'], g['uuid']))
+                               not in distinct for g in group):
+                            group.append(row)
+                            left.remove(row)
+                            grown = True
+                if len(group) > 1:
+                    group.sort(key=lambda r: (-counts.get(r['id'], 0),
+                                              r['id']))
+                    groups.append(group)
+        return sorted(groups, key=lambda g: fold(g[0]['name']))
+
+    def distinct_people(self) -> set[frozenset]:
+        """Pairs of uuids said to be two different people."""
+        try:
+            pairs = json.loads(self.get_setting('distinct_people', '[]'))
+        except ValueError:
+            return set()
+        return {frozenset(p) for p in pairs if isinstance(p, list)
+                and len(p) == 2 and all(isinstance(u, str) for u in p)}
+
+    def set_distinct(self, uuids: Iterable[str]) -> None:
+        """These people are not one: never offered as such again."""
+        uuids = sorted(set(uuids))
+        pairs = self.distinct_people()
+        pairs.update(frozenset((a, b)) for i, a in enumerate(uuids)
+                     for b in uuids[i + 1:])
+        self.set_setting('distinct_people', json.dumps(
+            sorted(sorted(p) for p in pairs)))
+
+    def person_projects(self, person_id: int) -> list[str]:
+        """The titles of the projects a person is in."""
+        return [row['title'] for row in self.conn.execute(
+            'SELECT p.title FROM projects p JOIN project_people l '
+            'ON l.project_id = p.id WHERE l.person_id = ? '
+            'ORDER BY p.start_date DESC, p.title', (person_id,))]
+
+    def merged_into(self, uuid: str) -> str:
+        """The uuid of the person a merged one became ('' if none)."""
+        seen = {uuid}
+        found = ''
+        while True:
+            row = self.conn.execute(
+                "SELECT into_uuid FROM deletions WHERE uuid = ? "
+                "AND kind = 'person' AND into_uuid != ''",
+                (uuid,)).fetchone()
+            if row is None or row['into_uuid'] in seen:
+                return found
+            found = uuid = row['into_uuid']
+            seen.add(uuid)
+
+    def merged_people(self) -> dict[str, str]:
+        """uuid of every merged person -> the uuid they became."""
+        return {row['uuid']: self.merged_into(row['uuid'])
+                for row in self.conn.execute(
+                    "SELECT uuid FROM deletions WHERE kind = 'person' "
+                    "AND into_uuid != ''")}
+
+    def merge_people(self, keep_id: int, other_ids: Iterable[int],
+                     when: str | None = None) -> None:
+        """Make one person of several: the others' projects, media,
+        faces go to `keep_id`, what it lacks is taken from them, and they
+        are gone (remembered, so that other machines merge them too)."""
+        when = when or now_iso()
+        with self.conn:
+            keep = self.conn.execute('SELECT * FROM people WHERE id = ?',
+                                     (keep_id,)).fetchone()
+            if keep is None:
+                return
+            merged = dict(keep)
+            for other_id in other_ids:
+                if other_id == keep_id:
+                    continue
+                other = self.conn.execute(
+                    'SELECT * FROM people WHERE id = ?',
+                    (other_id,)).fetchone()
+                if other is None:
+                    continue
+                self._merge_person(merged, other, when)
+            self.conn.execute(
+                'UPDATE people SET role = ?, phone = ?, email = ?, '
+                'social = ?, notes = ?, anonymous = ?, language = ?, '
+                'avatar = ?, updated_at = ? WHERE id = ?',
+                (merged['role'], merged['phone'], merged['email'],
+                 merged['social'], merged['notes'], merged['anonymous'],
+                 merged['language'], merged['avatar'],
+                 max(now_iso(), when), keep_id))
+
+    def _merge_person(self, merged: dict, other, when: str) -> None:
+        """Fold one person into `merged` (a row of the one kept); the
+        caller commits."""
+        keep_id, keep_uuid = merged['id'], merged['uuid']
+        for key in ('role', 'phone', 'email', 'social', 'language',
+                    'avatar'):
+            if not merged[key] and other[key]:
+                merged[key] = other[key]
+        if other['social'] and other['social'] not in merged['social']:
+            merged['social'] = f"{merged['social']}, {other['social']}"
+        for line in (other['notes'] or '').splitlines():
+            if line.strip() and line not in merged['notes']:
+                merged['notes'] = (f"{merged['notes']}\n{line}"
+                                   if merged['notes'] else line)
+        merged['anonymous'] = max(merged['anonymous'], other['anonymous'])
+        # Their projects, with the role they had there.
+        for link in self.conn.execute(
+                'SELECT project_id, role FROM project_people '
+                'WHERE person_id = ?', (other['id'],)).fetchall():
+            self.conn.execute(
+                'INSERT OR IGNORE INTO project_people '
+                '(project_id, person_id, role) VALUES (?, ?, ?)',
+                (link['project_id'], keep_id, link['role']))
+            if link['role']:
+                self.conn.execute(
+                    "UPDATE project_people SET role = ? WHERE "
+                    "project_id = ? AND person_id = ? AND role = ''",
+                    (link['role'], link['project_id'], keep_id))
+            self._touch(link['project_id'], meta=True)
+        # The media they appear in (changed, so other machines see it).
+        media = [row['media_id'] for row in self.conn.execute(
+            'SELECT media_id FROM media_people WHERE person_id = ?',
+            (other['id'],))]
+        for media_id in media:
+            self.conn.execute(
+                'INSERT OR IGNORE INTO media_people (media_id, person_id) '
+                'VALUES (?, ?)', (media_id, keep_id))
+        if media:
+            self.conn.execute(
+                f'UPDATE media SET updated_at = ? WHERE id IN '
+                f'({", ".join("?" * len(media))})', (now_iso(), *media))
+        # The faces named as them.
+        for row in self.conn.execute(
+                'SELECT id, faces FROM media_faces WHERE faces LIKE ?',
+                (f'%{other["uuid"]}%',)).fetchall():
+            try:
+                faces = json.loads(row['faces'])
+            except ValueError:
+                continue
+            for face in faces if isinstance(faces, list) else ():
+                if not isinstance(face, dict):
+                    continue
+                if face.get('person') == other['uuid']:
+                    face['person'] = keep_uuid
+                if isinstance(face.get('not'), list):
+                    face['not'] = sorted({keep_uuid if u == other['uuid']
+                                          else u for u in face['not']})
+            self.conn.execute(
+                'UPDATE media_faces SET faces = ?, updated_at = ? '
+                'WHERE id = ?', (json.dumps(faces), now_iso(), row['id']))
+        self.conn.execute('DELETE FROM people WHERE id = ?', (other['id'],))
+        self._bury('person', other['uuid'], '', when, into=keep_uuid)
 
     def person_links(self, project_id: int) -> list[sqlite3.Row]:
         """Raw project/person links (the role set for this project only)."""

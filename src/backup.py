@@ -38,6 +38,7 @@ from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
                  Transaction,
                  Transcript, faces_uuid, now_iso, transcript_uuid,
                  valid_stamp)
+from .contacts import contact_entry, read_contact
 from .guards import clean_records
 from .media import source_key
 from .richtext import MARKDOWN, PLAIN
@@ -137,7 +138,7 @@ def build_backup(db: Database, project_ids: Iterable[int] | None = None,
         'places': [dict(row) for row in db.list_places()
                    if everything or row['name'].casefold() in used_places],
         'people': [{'uuid': row['uuid'], 'name': row['name'],
-                    'role': row['role'], 'contact': row['contact'],
+                    'role': row['role'], **contact_entry(row),
                     'notes': row['notes'],
                     'anonymous': bool(row['anonymous']),
                     'language': row['language'], 'avatar': row['avatar'],
@@ -443,15 +444,19 @@ def _import_data(db: Database, archive: zipfile.ZipFile, data: dict,
         if not isinstance(entry, dict) or not entry.get('uuid'):
             continue
         uuid = entry['uuid']
+        into = db.merged_into(uuid)
+        if into and db.person_id(into) is not None:
+            people[uuid] = db.person_id(into)   # merged here into them
+            continue
         when = _stamp(entry.get('updated_at'), made)
         here = db.person_updated_at(uuid)
         if here is not None and here >= when:
             people[uuid] = db.person_id(uuid)     # the one here is newer
             continue
+        found, notes = read_contact(entry, _text(entry.get('notes')))
         people[uuid] = db.upsert_person(
             uuid, _text(entry.get('name')),
-            _text(entry.get('role')), _text(entry.get('contact')),
-            _text(entry.get('notes')), updated_at=when,
+            _text(entry.get('role')), notes, updated_at=when, **found,
             anonymous=None if 'anonymous' not in entry
             else bool(entry['anonymous']),
             language=None if 'language' not in entry

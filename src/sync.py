@@ -42,6 +42,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .backup import _clean_date, _names, _text, _time
+from .contacts import contact_entry, read_contact
 from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS, TASK,
                  AgendaItem, Database, Document, FactCheck, Folder, Media,
                  MediaFaces, Note,
@@ -234,6 +235,14 @@ def _personal_data(document) -> dict:
             if f.name != 'id'}
 
 
+def _person_data(row) -> dict:
+    return {'uuid': row['uuid'], 'name': row['name'], 'role': row['role'],
+            **contact_entry(row), 'notes': row['notes'],
+            'updated_at': row['updated_at'],
+            'anonymous': bool(row['anonymous']),
+            'language': row['language'], 'avatar': row['avatar']}
+
+
 def build_state(db: Database) -> tuple[dict, list, list]:
     """This machine's state, with the files and covers to share.
 
@@ -244,12 +253,7 @@ def build_state(db: Database) -> tuple[dict, list, list]:
     state = {
         'format': FORMAT,
         'version': VERSION,
-        'people': [{'uuid': row['uuid'], 'name': row['name'],
-                    'role': row['role'], 'contact': row['contact'],
-                    'notes': row['notes'], 'updated_at': row['updated_at'],
-                    'anonymous': bool(row['anonymous']),
-                    'language': row['language'], 'avatar': row['avatar']}
-                   for row in db.list_people()],
+        'people': [_person_data(row) for row in db.list_people()],
         'projects': [],
         'records': {kind: [] for kind in RECORDS},
         'personal_documents': [_personal_data(d)
@@ -423,6 +427,8 @@ def _role(data: dict, local) -> str:
 def _deletion_data(row) -> dict:
     data = {'uuid': row['uuid'], 'kind': row['kind'],
             'project': row['project_uuid'], 'deleted_at': row['deleted_at']}
+    if row['into_uuid']:
+        data['into'] = row['into_uuid']
     if row['files']:
         try:
             data['files'] = json.loads(row['files'])
@@ -467,6 +473,10 @@ def _rates(value) -> dict:
                                       'date': _text(entry.get('date')),
                                       'source': _text(entry.get('source'))}
     return found
+
+
+# What every version writes of a person (the others: when they do).
+_PERSON_KEYS = ('uuid', 'name', 'role', 'notes', 'updated_at', 'anonymous')
 
 
 def _newer(theirs: dict, ours: dict, stamp: str = 'updated_at') -> bool:
@@ -540,36 +550,40 @@ class _Merger:
 
     def _people(self) -> None:
         local = {row['uuid']: row for row in self.db.list_people()}
+        merged = self.db.merged_people()
         for data in _dicts(self.state.get('people')):
             uuid = _text(data.get('uuid'))
             if not uuid:
                 continue
             observe_time(_text(data.get('updated_at')))
+            if uuid in merged:
+                continue            # merged here into another person
             mine = local.get(uuid)
-            ours = dict(mine) if mine else None
-            if ours is not None:
-                ours = {k: ours[k] for k in ('uuid', 'name', 'role',
-                                             'contact', 'notes',
-                                             'updated_at')}
-                ours['anonymous'] = bool(mine['anonymous'])
-                for key in ('language', 'avatar'):
-                    if key in data:
-                        ours[key] = mine[key]
+            ours = None
+            if mine is not None:
+                # What they would have written of the person here.
+                ours = {key: value
+                        for key, value in _person_data(mine).items()
+                        if key in data or key in _PERSON_KEYS}
             if ours is None or _newer(data, ours):
+                found, notes = read_contact(data, _text(data.get('notes')))
                 self.people[uuid] = self.db.upsert_person(
                     uuid, _text(data.get('name')), _text(data.get('role')),
-                    _text(data.get('contact')), _text(data.get('notes')),
-                    _text(data.get('updated_at')),
+                    notes, _text(data.get('updated_at')),
                     _flag(data, 'anonymous'),
                     _text(data['language']) if 'language' in data
                     else None,
                     _text(data['avatar'])[:64] if 'avatar' in data
-                    else None)
+                    else None, **found)
                 self.report.changed.add(('', 'people'))
             else:
                 self.people[uuid] = mine['id']
         for row in self.db.list_people():
             self.people.setdefault(row['uuid'], row['id'])
+        # Those merged: what is linked to them goes to who they became.
+        for uuid, into in merged.items():
+            if into in self.people:
+                self.people.setdefault(uuid, self.people[into])
 
     def _personal_documents(self) -> None:
         """The reporter's own documents, shared by every reportage."""
@@ -979,6 +993,19 @@ class _Merger:
                     if local is None:
                         self._bury(kind, uuid, uuid, when)
                 continue
+            if kind == 'person':
+                into = _text(data.get('into'))
+                into = into if valid_id(into) else ''
+                local = self.db.person_id(uuid)
+                target = self.db.person_id(into) if into else None
+                if not into or target is None or into == uuid:
+                    continue        # only merges travel, never a removal
+                if local is not None:
+                    self.db.merge_people(target, [local], when)
+                    self.report.changed.add(('', 'people'))
+                else:
+                    self._bury(kind, uuid, '', when, into=into)
+                continue
             if kind == 'personal_document':
                 mine = {d.uuid: d for d in self.db.personal_documents()}
                 local = mine.get(uuid)
@@ -1018,9 +1045,9 @@ class _Merger:
             self.report.changed.add((project_uuid, kind))
 
     def _bury(self, kind: str, uuid: str, project_uuid: str,
-              when: str, files: list[str] = ()) -> None:
+              when: str, files: list[str] = (), into: str = '') -> None:
         with self.db.conn:
-            self.db._bury(kind, uuid, project_uuid, when, files)
+            self.db._bury(kind, uuid, project_uuid, when, files, into)
 
 
 # -- all together -----------------------------------------------------------

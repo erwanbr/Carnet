@@ -60,6 +60,38 @@ lp = m.list_projects()[0]
 ok(lp.title == 'legacy' and len(lp.uuid) == 32 and lp.updated_at and lp.cover_path == '', 'migration v1->v2 backfills uuid/updated_at')
 ok(m.conn.execute('PRAGMA user_version').fetchone()[0] == len(dbm.MIGRATIONS) and len(m.list_people()[0]['uuid']) == 32, 'schema up to date, people uuid backfilled')
 ok(Database(old).conn.execute('PRAGMA user_version').fetchone()[0] == len(dbm.MIGRATIONS), 'reopening does not re-migrate')
+# contacts: the free 'Contact' of older versions sorted into phone, email, social
+from carnet import contacts as ct
+old29 = tmp / 'v29.db'
+con = sqlite3.connect(old29)
+for script in dbm.MIGRATIONS[:29]:
+    con.executescript(script)
+con.execute("INSERT INTO people (name, contact, notes, uuid, updated_at) VALUES ('Moussa', '+227 90 12 34 56, moussa@gmail.com, fb.com/moussa.ag', '', 'm29', '2026-01-01T00:00:00.000Z')")
+con.execute("INSERT INTO people (name, contact, notes, uuid, updated_at) VALUES ('Ali', 'WhatsApp 0022796000000 ou 96 11 22 33', 'chauffeur', 'a29', '2026-01-01T00:00:00.000Z')")
+con.execute("INSERT INTO people (name, contact, notes, uuid, updated_at) VALUES ('Awa', 'à l''hôtel Terminus', '', 'w29', '2026-01-01T00:00:00.000Z')")
+con.execute('PRAGMA user_version = 29'); con.commit(); con.close()
+m29 = {r['uuid']: r for r in Database(old29).list_people()}
+ok((m29['m29']['phone'], m29['m29']['email'], m29['m29']['social'], m29['m29']['contact']) == ('+227 90 12 34 56', 'moussa@gmail.com', 'fb.com/moussa.ag', ''), f"migration: an old contact sorted into phone, email, social ({dict(m29['m29'])})")
+ok(m29['a29']['phone'] == '+227 96000000' and m29['a29']['notes'] == 'chauffeur\nContact: WhatsApp, 96 11 22 33', f"migration: what fits no field (a second number, a word) goes to the notes ({m29['a29']['phone']!r}, {m29['a29']['notes']!r})")
+ok(m29['w29']['notes'] == "Contact: à l'hôtel Terminus" and not m29['w29']['phone'] and all(r['updated_at'] == '2026-01-01T00:00:00.000Z' for r in m29.values()), 'migration: a contact that is no number nor address kept in the notes; times kept')
+ok(ct.split_phone('+227 90 12 34 56') == ('NE', '90 12 34 56') and ct.split_phone('00227 90123456') == ('NE', '90123456') and ct.split_phone('06 12 34 56 78') == (None, '06 12 34 56 78'), 'phone: its calling code found, 00 read as +, a local number kept')
+ok(ct.split_phone('+1 876 555 1234')[0] == 'JM' and ct.split_phone('+1 212 555 1234')[0] == 'US' and ct.split_phone('+44 1481 123456')[0] == 'GG' and ct.split_phone('+7 701 123 4567')[0] == 'RU' and ct.split_phone('+7 701 123 4567', 'KZ')[0] == 'KZ', 'phone: shared calling codes told apart by their digits, else the main country, else the one chosen before')
+ok(ct.join_phone('NE', ' 90-12 34 56 abc') == '+227 90-12 34 56' and ct.join_phone('JM', '555 1234') == '+1 876 555 1234' and ct.join_phone('JM', '876 555 1234') == '+1 876 555 1234' and ct.join_phone('NE', '') == '' and ct.join_phone('', '90 12') == '90 12', 'phone: stored as +code number, only digits and separators')
+ok(all(ct.join_phone(*ct.split_phone(ct.join_phone(c, '555 0100'), c)) == ct.join_phone(c, '555 0100') for c in ct.CALLING_CODES), 'phone: every country\'s number read back the same')
+_iso = {e['alpha_2'] for e in json.load(open('/usr/share/iso-codes/json/iso_3166-1.json'))['3166-1']} if Path('/usr/share/iso-codes/json/iso_3166-1.json').is_file() else set(ct.CALLING_CODES)
+ok(set(ct.CALLING_CODES) == _iso and all(ct.digits(v) and set(v) <= set('0123456789 ') for v in ct.CALLING_CODES.values()) and all(ct.PRIMARY[k] in ct.CALLING_CODES and ct.digits(ct.CALLING_CODES[ct.PRIMARY[k]]) == k for k in ct.PRIMARY), f'calling codes: one for every country of ISO 3166 ({sorted(_iso ^ set(ct.CALLING_CODES))})')
+ok(ct.flag('ne') == '\U0001F1F3\U0001F1EA' and ct.flag('') == '' and ct.country_label('NE').endswith('(+227)') and ct.country_label('NE').startswith(ct.flag('NE')), 'calling codes: shown with flag, country name and code')
+ok(ct.split_social('WhatsApp: +227 90, instagram.com/moussa; Twitter: @a\n@b@mastodon.social, @c') == [('whatsapp', '+227 90'), ('instagram', 'instagram.com/moussa'), ('x', '@a'), ('mastodon', '@b@mastodon.social'), ('', '@c')], 'social: each account and its network, from a name or a link')
+ok(ct.join_social([('whatsapp', '+227 90'), ('instagram', 'instagram.com/m'), ('signal', ''), ('', '@c'), ('x', 'a, b')]) == 'WhatsApp: +227 90, instagram.com/m, @c, X: a b' and ct.split_social(ct.join_social([('telegram', '@t')])) == [('telegram', '@t')], 'social: stored as one line, read back the same')
+from carnet import languages as lg
+_spk = lg.spoken_languages()
+ok(_spk[:len(lg.INTERPRETED)] == sorted(lg.INTERPRETED, key=lambda c: textutils.fold(lg.language_name(c))) and len(_spk) > 5000 and len(set(_spk)) == len(_spk) and {'taq', 'dje', 'ha', 'bm', 'wo', 'ff'} <= set(_spk), f'languages: those of the interpreter first, then every living language ({len(_spk)})')
+ok(all(lg.language_name(c) not in ('', c) for c in ('fr', 'taq', 'ha')) and lg.language_name('zz') == 'zz' and lg.language_name('fr') == lg._world().get('fr', lg.language_name('fr')), 'languages: named (by iso-codes in the language of the interface), by their shortest code')
+_vc = ct.vcard('Moussa Ag Ahmed', 'fixeur; Agadez', '+227 90 12 34 56', 'moussa@example.org', 'WhatsApp: +227 96, https://instagram.com/moussa', 'Tamasheq')
+ok(_vc.startswith('BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Moussa Ag Ahmed\r\nN:Ahmed;Moussa Ag;;;\r\n') and 'TITLE:fixeur\\; Agadez\r\n' in _vc and 'TEL;TYPE=CELL:+227 90 12 34 56' in _vc and 'EMAIL;TYPE=INTERNET:moussa@example.org' in _vc and 'X-SOCIALPROFILE;TYPE=whatsapp:+227 96' in _vc and 'URL:https://instagram.com/moussa' in _vc and _vc.endswith('END:VCARD\r\n'), 'contact card: name, role, phone, email, accounts')
+ok(all(len(l.encode()) <= 75 for l in ct.vcard('É' * 60, phone='+1').split('\r\n')), 'contact card: long lines folded')
+ok(ct.is_email('a.b+c@d-e.fr') and not ct.is_email('a@b') and not ct.is_email('moussa'), 'email: an address is checked')
+ok(ct.read_contact({'contact': '+227 90 00 00 00 x@y.org'}, 'n') == ({'phone': '+227 90 00 00 00', 'email': 'x@y.org', 'social': ''}, 'n') and ct.read_contact({'phone': '+33 6', 'email': 5, 'contact': 'ignored'}, '') == ({'phone': '+33 6', 'email': '', 'social': ''}, ''), 'contacts: read from an older version (contact) or a newer one (three fields)')
 
 # covers
 cov = d.new_cover_path('.jpg'); cov.write_bytes(b'\xff\xd8fake')
@@ -70,7 +102,7 @@ ok(outside.exists(), 'remove_cover never touches files outside covers dir')
 ok(d.new_cover_path().parent == d.covers_dir, 'new cover path is inside covers dir')
 
 # export
-amal = d.add_person('Amal', 'fixeur', '+972', 'n')
+amal = d.add_person('Amal', 'fixeur', 'n', phone='+972 50 123 4567')
 d.link_person(a.id, amal, 'fixeur principal')
 zip_a = tmp / 'a.zip'
 ok(backup.export_backup(d, zip_a) == 3, 'export all = 3 projects')
@@ -728,7 +760,7 @@ except sync.SyncError:
 # on the field, with the laptop
 lp = laptop.save_project(Project(None, 'Sahel', '2026-11-28', '2026-12-08', places=['Agadez'], tags=['or']))
 cover = laptop.new_cover_path('.jpg'); cover.write_bytes(b'\xff\xd8cover'); lp.cover_path = str(cover); laptop.save_project(lp)
-moussa = laptop.save_person(None, 'Moussa', contact='+227')
+moussa = laptop.save_person(None, 'Moussa', phone='+227 90 12 34 56', email='moussa@example.org', social='@moussa')
 laptop.add_to_project(lp.id, moussa, 'fixeur')
 note = laptop.save_note(Note(None, lp.id, '2026-12-02', 'Gare routière', 'Les camions', body_format='markdown'))
 expense = laptop.save_transaction(Transaction(None, lp.id, 'expense', '2026-12-02', 'transport', 'Taxi', 1500, 'EUR'))
@@ -2641,7 +2673,7 @@ bka = Database(tmp / 'bk_a' / 'carnet.db'); bkb = Database(tmp / 'bk_b' / 'carne
 bkp_ = bka.save_project(Project(None, 'Lundi'))
 bkx_ = bka.save_transaction(Transaction(None, bkp_.id, dbm.EXPENSE, '2026-12-01', 'food', 'Riz', 1200, 'XOF'))
 bkv_ = bka.save_agenda_item(AgendaItem(None, bkp_.id, dbm.EVENT, 'Interview', '2026-12-02'))
-bkpid_ = bka.upsert_person('a' * 32, 'Amadou', contact='+227 1')
+bkpid_ = bka.upsert_person('a' * 32, 'Amadou', phone='+227 1')
 bka.save_project(bka.get_project(bkp_.id), person_links=[(bkpid_, '')])
 bksh_ = Path(tempfile.mkdtemp()); sync.synchronize(bka, bksh_); sync.synchronize(bkb, bksh_)
 bkz_ = Path(tempfile.mkdtemp()) / 'monday.zip'; backup.export_backup(bka, bkz_)
@@ -2649,15 +2681,15 @@ _time_b.sleep(0.01)
 bbp_ = bkb.find_project_by_uuid(bkp_.uuid)
 tx_ = next(t for t in bkb.transactions(bbp_.id)); tx_.amount = 1500; bkb.save_transaction(tx_)
 ag_ = next(a for a in bkb.agenda(bbp_.id)); ag_.title = 'Interview with the mayor'; bkb.save_agenda_item(ag_)
-bkb.upsert_person('a' * 32, 'Amadou', contact='+227 2')
+bkb.upsert_person('a' * 32, 'Amadou', phone='+227 2')
 bbp_.title = 'Mardi'; bkb.save_project(bbp_)
 sync.synchronize(bkb, bksh_)
 bkc = Database(tmp / 'bk_c' / 'carnet.db'); backup.import_backup(bkc, bkz_)
 cp_ = bkc.find_project_by_uuid(bkp_.uuid)
 ok(cp_.updated_at < bkb.find_project_by_uuid(bkp_.uuid).updated_at and next(t for t in bkc.transactions(cp_.id)).updated_at == bkx_.updated_at, 'backups: what is restored keeps its own time')
 sync.synchronize(bkc, bksh_); sync.synchronize(bkb, bksh_)
-got_c = (bkc.find_project_by_uuid(bkp_.uuid).title, [t.amount for t in bkc.transactions(cp_.id)], [a.title for a in bkc.agenda(cp_.id)], bkc.conn.execute('SELECT contact FROM people').fetchone()[0])
-got_b = (bkb.find_project_by_uuid(bkp_.uuid).title, [t.amount for t in bkb.transactions(bbp_.id)], [a.title for a in bkb.agenda(bbp_.id)], bkb.conn.execute('SELECT contact FROM people').fetchone()[0])
+got_c = (bkc.find_project_by_uuid(bkp_.uuid).title, [t.amount for t in bkc.transactions(cp_.id)], [a.title for a in bkc.agenda(cp_.id)], bkc.conn.execute('SELECT phone FROM people').fetchone()[0])
+got_b = (bkb.find_project_by_uuid(bkp_.uuid).title, [t.amount for t in bkb.transactions(bbp_.id)], [a.title for a in bkb.agenda(bbp_.id)], bkb.conn.execute('SELECT phone FROM people').fetchone()[0])
 want_ = ('Mardi', [1500], ['Interview with the mayor'], '+227 2')
 ok(got_c == want_ and got_b == want_, f'backups: Monday\'s backup restored, Tuesday\'s changes made elsewhere still win ({got_c}, {got_b})')
 bkd = Database(tmp / 'bk_d' / 'carnet.db')
@@ -2960,6 +2992,118 @@ if Gtk.init_check():
     ok(_pd2.currency_row.code == 'UAH', 'edit project: its currency selected in the list')
 else:
     print('SKIP currency lists (no display)')
+# contacts: a machine with an older version (one free contact) and one with the three fields
+from carnet import sync as _sync_c
+_cn = Database(tmp / 'contacts_new' / 'carnet.db'); _csh = Path(tempfile.mkdtemp())
+_cid = _cn.save_person(None, 'Haoua', phone='+227 90 11 22 33', email='haoua@example.org', social='@haoua')
+_sync_c.synchronize(_cn, _csh)
+_cstate = json.loads(next(_csh.glob('devices/*/state.json')).read_text())
+_cp = next(p for p in _cstate['people'] if p['name'] == 'Haoua')
+ok((_cp['phone'], _cp['email'], _cp['social'], _cp['contact']) == ('+227 90 11 22 33', 'haoua@example.org', '@haoua', '+227 90 11 22 33 · haoua@example.org · @haoua'), f'synchronization: the three fields, and one line for older versions ({_cp})')
+_old_dir = _csh / 'devices' / 'oldmachine'; _old_dir.mkdir(parents=True)
+_old_state = dict(_cstate, people=[{'uuid': 'b' * 32, 'name': 'Boubacar', 'role': '', 'contact': 'boubacar@example.org / +223 76 00 00 00', 'notes': '', 'updated_at': '2026-12-01T00:00:00.000Z'}], projects=[], personal_documents=[], deletions=[], records={k: [] for k in _cstate['records']})
+(_old_dir / 'state.json').write_text(json.dumps(_old_state))
+_sync_c.synchronize(_cn, _csh)
+_cb = next(r for r in _cn.list_people() if r['name'] == 'Boubacar')
+ok((_cb['phone'], _cb['email'], _cb['social']) == ('+223 76 00 00 00', 'boubacar@example.org', ''), f'synchronization: a person from an older version gets their contact sorted ({dict(_cb)})')
+_cz = Path(tempfile.mkdtemp()) / 'c.zip'; backup.export_backup(_cn, _cz)
+_cr_db = Database(tmp / 'contacts_restored' / 'carnet.db'); backup.import_backup(_cr_db, _cz)
+ok({(r['name'], r['phone'], r['email'], r['social']) for r in _cr_db.list_people()} == {('Haoua', '+227 90 11 22 33', 'haoua@example.org', '@haoua'), ('Boubacar', '+223 76 00 00 00', 'boubacar@example.org', '')}, 'backups: phone, email and social kept')
+# one person recorded twice (two projects, two computers): found, made one everywhere
+from carnet.db import Media as _TwMedia, MediaFaces as _TwFaces
+_tw = Database(tmp / 'twins_a' / 'carnet.db'); _twsh = Path(tempfile.mkdtemp())
+_twp1 = _tw.save_project(Project(None, 'Agadez 2025')); _twp2 = _tw.save_project(Project(None, 'Niamey 2026'))
+_tw1 = _tw.save_person(None, 'Moussa Ag Ahmed', 'fixeur', 'connaît la gare', phone='+227 90 12 34 56', language='fr')
+_tw2 = _tw.save_person(None, 'moussa ag  ahmed', '', 'cousin du chauffeur', phone='90123456', email='moussa@example.org', anonymous=True)
+_tw3 = _tw.save_person(None, 'Moussa Ag Ahmed', phone='+227 96 00 00 00')
+_tw4 = _tw.save_person(None, 'Haoua', email='haoua@example.org'); _tw5 = _tw.save_person(None, 'Haoua', email='HAOUA@example.org')
+_tw.add_to_project(_twp1.id, _tw1, 'fixeur'); _tw.add_to_project(_twp2.id, _tw2, 'guide'); _tw.add_to_project(_twp2.id, _tw3)
+_tw.add_to_project(_twp2.id, _tw4); _tw.add_to_project(_twp2.id, _tw5)
+_twm = _TwMedia(None, _twp2.id, 'photo', 'Photos/m.jpg', 'm.jpg', 1, 'm.jpg|1', 'b:1', '2026-01-02T10:00:00', people=[_tw2]); _tw.save_media(_twm)
+_tw_uuid = {r['id']: r['uuid'] for r in _tw.list_people()}
+_tw.save_faces(_TwFaces(None, _twp2.id, _twm.uuid, json.dumps([{'box': [0, 0, 1, 1], 'px': 40, 'vec': '', 'person': _tw_uuid[_tw2], 'how': 'confirmed'}, {'box': [0, 0, 1, 1], 'px': 40, 'vec': '', 'not': [_tw_uuid[_tw2]]}])))
+_twg = _tw.duplicate_people()
+ok([sorted(r['id'] for r in g) for g in _twg] == [[_tw4, _tw5], [_tw1, _tw2]], f'twins: same name and same number (with or without its code) or address; not the same name with another number ({[[r["id"] for r in g] for g in _twg]})')
+_sync_c.synchronize(_tw, _twsh)
+_twb = Database(tmp / 'twins_b' / 'carnet.db'); _sync_c.synchronize(_twb, _twsh)
+_tw.set_distinct([_tw_uuid[_tw4], _tw_uuid[_tw5]])
+ok([sorted(r['id'] for r in g) for g in _tw.duplicate_people()] == [[_tw1, _tw2]], 'twins: those said to be different people are not offered again')
+_tw.merge_people(_tw1, [_tw2])
+_twk = next(r for r in _tw.list_people() if r['id'] == _tw1)
+ok(_tw.person_id(_tw_uuid[_tw2]) is None and (_twk['phone'], _twk['email'], _twk['language'], _twk['anonymous']) == ('+227 90 12 34 56', 'moussa@example.org', 'fr', 1) and _twk['notes'] == 'connaît la gare\ncousin du chauffeur', f'twins made one: what one lacks taken from the other, protection kept ({dict(_twk)})')
+ok(sorted(_tw.person_projects(_tw1)) == ['Agadez 2025', 'Niamey 2026'] and next(p for p in _tw.project_people(_twp2.id) if p['id'] == _tw1)['role'] == 'guide' and _tw.media(_twp2.id)[0].people == [_tw1], 'twins made one: every project (with its role there) and photo')
+_twf = json.loads(_tw.faces_of(_twm.uuid).faces)
+ok(_twf[0]['person'] == _tw_uuid[_tw1] and _twf[1]['not'] == [_tw_uuid[_tw1]] and _tw.merged_into(_tw_uuid[_tw2]) == _tw_uuid[_tw1] and not _tw.duplicate_people(), 'twins made one: faces named as them; remembered as merged')
+_sync_c.synchronize(_tw, _twsh); _sync_c.synchronize(_twb, _twsh)
+_twbm = {r['uuid']: r for r in _twb.list_people()}
+_twbp2 = _twb.find_project_by_uuid(_twp2.uuid)
+ok(_tw_uuid[_tw2] not in _twbm and _twbm[_tw_uuid[_tw1]]['email'] == 'moussa@example.org' and _twb.media(_twbp2.id)[0].people == [_twb.person_id(_tw_uuid[_tw1])] and _twb.merged_into(_tw_uuid[_tw2]) == _tw_uuid[_tw1], 'twins: made one on the other computer too')
+(_twsh / 'devices' / 'oldmachine').mkdir(parents=True, exist_ok=True)
+(_twsh / 'devices' / 'oldmachine' / 'state.json').write_text(json.dumps(dict(_old_state, people=[{'uuid': _tw_uuid[_tw2], 'name': 'Moussa Ag Ahmed', 'role': '', 'contact': '90123456', 'notes': '', 'updated_at': '2099-01-01T00:00:00.000Z'}])))
+_sync_c.synchronize(_tw, _twsh)
+ok(_tw.person_id(_tw_uuid[_tw2]) is None and len([r for r in _tw.list_people() if textutils.fold(r['name']).startswith('moussa')]) == 2, 'twins: a computer that never heard of it does not bring the merged one back')
+_twz = Path(tempfile.mkdtemp()) / 'old.zip'; backup.export_backup(_twb, _twz)
+_twc = Database(tmp / 'twins_c' / 'carnet.db'); _sync_c.synchronize(_twc, _twsh)
+backup.import_backup(_twc, _twz)
+ok(_twc.person_id(_tw_uuid[_tw2]) is None and sorted(_twc.person_projects(_twc.person_id(_tw_uuid[_tw1]))) == ['Agadez 2025', 'Niamey 2026'], 'twins: a backup restored does not bring the merged one back')
+# calling codes: wherever one is asked, it is chosen in a list, never typed
+_cc_asked = {}   # (file, line): (class, widget) of what asks for a calling code
+for _py in sorted((Path(__file__).resolve().parent.parent / 'src').glob('*.py')):
+    for _cls in [None, *(_c for _c in _ast.walk(_ast.parse(_py.read_text(), str(_py))) if isinstance(_c, _ast.ClassDef))]:
+        _body = _ast.parse(_py.read_text(), str(_py)) if _cls is None else _cls
+        for _n in _ast.walk(_body):
+            if isinstance(_n, _ast.Call) and (_widget(_n) in _INPUTS | {'__init__', 'PhoneCodeButton'}) and any(w in t.lower() for t in _texts(_n) for w in ('country code', 'calling code', 'indicatif')):
+                _cc_asked[(_py.name, _n.lineno)] = (_cls.name if _cls else '', _widget(_n))
+            if isinstance(_n, _ast.Assign) and isinstance(_n.value, _ast.Call) and _widget(_n.value) in _INPUTS | {'PhoneCodeButton'} and any(w in _target(t).lower() for t in _n.targets for w in ('country', 'calling')):
+                _cc_asked[(_py.name, _n.value.lineno)] = (_cls.name if _cls else '', _widget(_n.value))
+_cc_typed = sorted(f'{f}:{n} {c}.{w}' for (f, n), (c, w) in _cc_asked.items() if not (c == 'PhoneCodeButton' or w == 'PhoneCodeButton'))
+ok(_cc_asked and not _cc_typed and any(w == 'PhoneCodeButton' for _c, w in _cc_asked.values()) and 'class PhoneCodeButton(Gtk.DropDown)' in (Path(__file__).resolve().parent.parent / 'src' / 'people_page.py').read_text(), f'calling codes: chosen in a list, never typed ({_cc_typed})')
+if Gtk.init_check():
+    from carnet.people_page import PhoneCodeButton as _PCR, PersonDialog as _PDlg, country_of_places as _cop
+    _pcr = _PCR('ne')
+    _pitems = [_pcr.get_model().get_string(i) for i in range(_pcr.get_model().get_n_items())]
+    ok(_pcr.country == 'NE' and len(_pitems) == len(ct.CALLING_CODES) + 1 and len(set(_pitems)) == len(_pitems) and _pitems[_pcr.get_selected()] == ct.country_label('NE'), 'calling code list: every country once, the chosen one selected')
+    _pcr.set_country('xx'); _none = _pcr.country; _pcr.set_selected(Gtk.INVALID_LIST_POSITION)
+    ok(_none == '' and _pcr.country == '' and _pcr.get_enable_search(), 'calling code list: none or a country, never typed; searchable')
+    _pflt = Gtk.StringFilter.new(_pcr.get_expression()); _pflt.set_match_mode(_pcr.get_search_match_mode()); _pflt.set_ignore_case(True)
+    def _pfound(text):
+        _pflt.set_search(text)
+        return [_pcr._countries[i] for i in range(_pcr.get_model().get_n_items()) if _pflt.match(_pcr.get_model().get_item(i))]
+    ok('NE' in _pfound('niger') and _pfound('+227') == ['NE'] and 'FR' in _pfound('+33'), 'calling code list: found by country name or by code')
+    ok(_cop(['Sahel', 'Agadez (Niger)']) == 'NE' and _cop(['Mali']) == 'ML' and _cop(['Sahel']) == '', 'calling code: a new number gets the country of the project')
+    _pvals = []
+    _pdlg = _PDlg(None, None, _pvals.append, lambda p: None, country='NE')
+    _pdlg.name.set_text('Issa'); _pdlg.phone.set_text('+223 76 00 00 00')
+    ok(_pdlg.country.country == 'ML' and _pdlg.phone.get_text() == '76 00 00 00', 'person: a number pasted with its code sets the list')
+    _pdlg.email.set_text('issa@'); _bad_email = _pdlg.validate(); _pdlg.email.set_text('issa@example.org')
+    ok(_pdlg.country.get_parent() is not None and _pdlg.country.get_ancestor(Adw.EntryRow) is _pdlg.phone, 'person: the calling code on the line of the number')
+    ok([r.network for r in _pdlg.social_rows] == ['whatsapp'] and _pdlg.social_rows[0].get_title() == 'WhatsApp', 'person: one social account to fill, WhatsApp first')
+    _pdlg.social_rows[0].network = 'instagram'; _pdlg.social_rows[0].set_text('@issa'); _pdlg._add_social('signal', '+223 76 00 00 00'); _pdlg._add_social('', '')
+    _pc = _pdlg.collect()
+    ok(not _bad_email and _pdlg.validate() and (_pc['phone'], _pc['email'], _pc['social']) == ('+223 76 00 00 00', 'issa@example.org', 'Instagram: @issa, Signal: +223 76 00 00 00'), f"person: phone, email (checked) and social accounts saved ({_pc['social']!r})")
+    ok(_pdlg.email.get_index() < _pdlg.phone.get_index() and _pdlg.phone.get_index() < _pdlg.social_rows[0].get_index(), 'person: email first, then phone, then social accounts')
+    _pdlg.language.set_selected(_pdlg.languages.index('taq') + 1)
+    ok(_pdlg.collect()['language'] == 'taq' and isinstance(_pdlg.language.get_model().get_string(1), str) and _pdlg.language.get_enable_search(), 'person: every living language offered (Tamasheq)')
+    ok('TEL;TYPE=CELL:+223 76 00 00 00' in _pdlg.card() and 'X-LANGUAGE:Tamasheq' in _pdlg.card() and 'notes' not in _pdlg.card().lower(), 'person: exported as a contact card, without the notes')
+    _pdlg._remove_social(_pdlg.social_rows[0])
+    _pdlg2 = _PDlg({'id': 1, 'name': 'Issa', 'role': '', 'notes': '', 'phone': '+223 76 00 00 00', 'email': '', 'social': 'Instagram: @issa, fb.com/issa, @issa@mastodon.social'}, None, _pvals.append, lambda p: None)
+    ok([(r.network, r.get_text()) for r in _pdlg2.social_rows] == [('instagram', '@issa'), ('facebook', 'fb.com/issa'), ('mastodon', '@issa@mastodon.social')] and len(_pdlg.social_rows) == 2 and _pdlg2.country.country == 'ML', 'person: each account on its line, with its network')
+    _icons = Path(__file__).resolve().parent.parent / 'src' / 'icons' / 'scalable' / 'actions'
+    _gres = (Path(__file__).resolve().parent.parent / 'src' / 'carnet.gresource.xml').read_text()
+    ok(all((_icons / f'{ct.social_icon(k)}.svg').is_file() and f'{ct.social_icon(k)}.svg' in _gres for k, _n, _h in ct.SOCIAL_NETWORKS if k not in ct.NO_LOGO), 'social networks: each logo shipped and in the resources')
+    from carnet.people_page import TwinsDialog as _TwD
+    _twu = Database(tmp / 'twins_ui' / 'carnet.db')
+    _twu1 = _twu.save_person(None, 'Ali', phone='+227 90 00 00 01'); _twu2 = _twu.save_person(None, 'Ali', phone='90000001')
+    _twu3 = _twu.save_person(None, 'Awa', email='awa@example.org'); _twu4 = _twu.save_person(None, 'Awa', email='awa@example.org')
+    _twcalls = []
+    _twd = _TwD(_twu, _twu.duplicate_people(), lambda: _twcalls.append(1))
+    _twgroups = _twu.duplicate_people()
+    _twd._decide(Adw.PreferencesGroup(), _twgroups[0], True); _twd.page.add(Adw.PreferencesGroup())
+    ok(len(_twu.list_people()) == 3 and _twcalls == [1] and [[r['name'] for r in g] for g in _twu.duplicate_people()] == [['Awa', 'Awa']], 'twins dialog: « Same person » makes them one')
+    _twd._decide(Adw.PreferencesGroup(), _twu.duplicate_people()[0], False)
+    ok(not _twu.duplicate_people() and len(_twu.list_people()) == 3, 'twins dialog: « Different people » keeps both, never offered again')
+else:
+    print('SKIP calling code list (no display)')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

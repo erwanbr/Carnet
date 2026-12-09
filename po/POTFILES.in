@@ -20,6 +20,7 @@ src/cloud_prefs.py
 src/cloud_restore.py
 src/cloud_service.py
 src/cloud_sync.py
+src/contacts.py
 src/copies_dialog.py
 src/dashboard.py
 src/day_report_ui.py
@@ -37,6 +38,7 @@ src/geonames.py
 src/import_dialog.py
 src/interpreter.py
 src/interpreter_window.py
+src/languages.py
 src/lighttable.py
 src/lock_window.py
 src/manager_window.py
