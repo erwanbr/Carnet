@@ -509,15 +509,12 @@ class MapPage(Gtk.Box):
         project = self.project
         stored = self._stored_tracks()
         kept = [(s, t) for s, t in stored if t.merged]
-        others = [t for _s, t in stored if not t.merged]
-        current = None
-        for _s, older in kept:       # two computers made one each
-            current = geo.merge(current, [], older).track
         days = [date.fromisoformat(d) if d else None
                 for d in (project.start_date, project.end_date)]
         pins = [(p.title, p.latitude, p.longitude)
                 for p in self.db.pins(project.id)]
-        result = geo.merge(current, others, track, days[0], days[1], pins)
+        result = geo.import_track([t for _s, t in stored], track,
+                                  days[0], days[1], pins)
         if not result.added and not result.waypoints:
             self._toast(_('No point of this track is within the dates of '
                           'the reportage') if result.outside

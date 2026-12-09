@@ -1692,6 +1692,99 @@ ok(_geo.merge(None, [_geo.Track('other', [(t, 0.0, 0.0) for t, _a, _o in _pts([8
 gpx_ = Path(tempfile.mkdtemp()) / 't.gpx'; _geo.write_gpx(r2.track, gpx_)
 back_ = _geo.read_gpx(gpx_)
 ok(back_.merged and back_.points == r2.track.points and len(back_.waypoints) == 2 and gpx_.read_text().count('<trkseg>') == 2, 'track: written as GPX and read back (segments where it stopped)')
+# GPS tracks: a day exported and imported two or three times, as it goes
+# on, with real GPX files (what the phone writes, what Carnet keeps)
+_gday = Path(tempfile.mkdtemp())
+def _gpx_file(name, minutes, day=2, wpts=(), offset='Z', fraction=''):
+    """A phone's export: a point each minute of `minutes` (from midnight UTC)."""
+    out = ['<?xml version="1.0" encoding="UTF-8"?>',
+           '<gpx version="1.1" creator="phone" xmlns="http://www.topografix.com/GPX/1/1">']
+    out += [f'<wpt lat="{la}" lon="{lo}"><name>{n}</name></wpt>' for n, la, lo in wpts]
+    out.append('<trk><name>Track</name><trkseg>')
+    for m in minutes:
+        h, mm = divmod(m, 60)
+        when = f'2026-12-{day:02d}T{h:02d}:{mm:02d}:00{fraction}Z'
+        if offset != 'Z':           # the same moment, in local time
+            when = _dt.fromisoformat(when.replace('Z', '+00:00')).astimezone(
+                _dt.fromisoformat('2026-01-01T00:00:00' + offset).tzinfo).isoformat()
+        out.append(f'<trkpt lat="{13.5 + m / 10000:.9f}" lon="{2.1 + m / 20000:.9f}"><time>{when}</time></trkpt>')
+    out.append('</trkseg></trk></gpx>')
+    path = _gday / name
+    path.write_text('\n'.join(out))
+    return path
+class _GpsFolder:
+    """The project's GPS folder and its pins, imported into as the map does."""
+    def __init__(self):
+        self.folder = Path(tempfile.mkdtemp()); self.pins = []; self.n = 0
+    def files(self):
+        return sorted(self.folder.glob('*.gpx'))
+    def tracks(self):
+        return [_geo.read_gpx(f) for f in self.files()]
+    def kept(self):
+        kept = [t for t in self.tracks() if t.merged]
+        return kept[0] if len(kept) == 1 else None
+    def add(self, path):
+        stored = self.files()
+        result = _geo.import_track([_geo.read_gpx(f) for f in stored], _geo.read_gpx(path),
+                                   _date(2026, 12, 1), _date(2026, 12, 6), self.pins)
+        if result.added or result.waypoints:
+            self.n += 1
+            _geo.write_gpx(result.track, self.folder / f'track-{self.n}.gpx')
+            for old in stored:
+                if _geo.read_gpx(old).merged:
+                    old.unlink()
+            self.pins += result.waypoints
+        return result
+def _unique(track):
+    times = [p[0] for p in track.points]
+    return len(times) == len(set(times)) and times == sorted(times)
+g = _GpsFolder()
+r = g.add(_gpx_file('matin.gpx', range(480, 600), wpts=[('Puits', '13.512344996', '2.112345004')]))
+ok(r.added == 120 and r.known == 0 and len(g.pins) == 1, 'GPX imports: the morning, first import of the day')
+r = g.add(_gpx_file('midi.gpx', range(480, 840)))
+ok(r.added == 240 and r.known == 120 and len(g.kept().points) == 360, f'GPX imports: the day goes on, a second export: only the afternoon added ({r.added}, {r.known})')
+r = g.add(_gpx_file('soir.gpx', range(480, 1140), wpts=[('Puits', '13.512344996', '2.112345004'), ('Marché', '13.6', '2.2')]))
+ok(r.added == 300 and r.known == 360 and [w[0] for w in r.waypoints] == ['Marché'] and len(g.kept().points) == 660 and _unique(g.kept()), f'GPX imports: a third, longer export: the evening added, nothing doubled ({r.added}, {r.known})')
+ok(len(g.files()) == 1 and len(g.kept().waypoints) == 2, 'GPX imports: one track kept, the older ones replaced')
+before = g.files()
+r = g.add(_gday / 'soir.gpx')
+ok(r.added == 0 and r.known == 660 and not r.waypoints and g.files() == before, 'GPX imports: the same export again adds nothing, the track not rewritten')
+r = g.add(_gday / 'matin.gpx')
+ok(r.added == 0 and r.known == 120 and len(g.kept().points) == 660, 'GPX imports: an older, shorter export imported after the longer one adds nothing')
+# overlapping exports, out of order, and the same moments written otherwise
+g = _GpsFolder()
+ok(g.add(_gpx_file('b.gpx', range(660, 960))).added == 300, 'GPX overlaps: an export of the middle of the day')
+r = g.add(_gpx_file('a.gpx', range(480, 720)))
+ok(r.added == 180 and r.known == 60, f'GPX overlaps: one ending inside it: only what came before ({r.added}, {r.known})')
+r = g.add(_gpx_file('c.gpx', range(420, 1200)))
+ok(r.added == 300 and r.known == 480 and len(g.kept().points) == 780 and _unique(g.kept()), f'GPX overlaps: one around both: only both ends added ({r.added}, {r.known})')
+r = g.add(_gpx_file('local.gpx', range(420, 1200), offset='+01:00', fraction='.400'))
+ok(r.added == 0 and r.known == 780, f'GPX overlaps: the same moments in local time, with fractions of a second, are the same points ({r.added})')
+r = g.add(_gpx_file('d3.gpx', range(480, 600), day=3))
+ok(r.added == 120 and len(g.kept().points) == 900 and _unique(g.kept()), 'GPX overlaps: the next day completes the same track')
+# a waypoint whose pin was moved or removed does not come back: Carnet's
+# file keeps 7 decimals, the phone's more, on either side of a rounding
+g = _GpsFolder()
+r = g.add(_gpx_file('w1.gpx', range(480, 490), wpts=[('Puits', '13.512344996', '2.112345004'), ('Gué', '-6.904305033', '1.0')]))
+ok(len(r.waypoints) == 2, 'GPX waypoints: first import makes pins')
+g.pins = []                         # the person removed or moved them
+r = g.add(_gday / 'w1.gpx')
+ok(not r.waypoints and r.added == 0, f'GPX waypoints: removed pins not brought back by the same export ({r.waypoints})')
+ok(len(_geo.merge(None, [], _geo.Track('x', [], [('Puits', 13.6, 2.1)]), places=[('Puits', 13.51, 2.11)]).waypoints) == 1, 'GPX waypoints: another place of the same name is new')
+# two computers each kept a track of the same day (synchronisation)
+g = _GpsFolder()
+g.add(_gpx_file('pc1.gpx', range(480, 720)))
+(g.folder / 'track-1.gpx').rename(g.folder / 'computer-1.gpx')
+g2 = _GpsFolder(); g2.add(_gpx_file('pc2.gpx', range(600, 900)))
+(g2.folder / 'track-1.gpx').rename(g.folder / 'computer-2.gpx')
+ok(len([t for t in g.tracks() if t.merged]) == 2, 'GPX two computers: two kept tracks')
+r = g.add(_gpx_file('pc3.gpx', range(840, 960)))
+ok(r.added == 60 and r.known == 60 and len(g.files()) == 1 and len(g.kept().points) == 480 and _unique(g.kept()), f'GPX two computers: their tracks become one, nothing doubled ({r.added}, {len(g.kept().points)})')
+# a GPX file put among the project's files by hand is not a kept track
+g = _GpsFolder()
+import shutil as _sh; _sh.copy(_gpx_file('raw.gpx', range(480, 600)), g.folder / 'raw.gpx')
+r = g.add(_gpx_file('raw2.gpx', range(480, 660)))
+ok(r.added == 60 and r.known == 120 and len(g.files()) == 2, 'GPX imports: the points of another GPX file of the project are not taken again')
 # a folder per kind of media, and a library shared by every projects
 kdb = Database(Path(tempfile.mkdtemp()) / 'k.db')
 kp = kdb.save_project(Project(None, 'Sahel', '2026-12-01', '2026-12-03'))
