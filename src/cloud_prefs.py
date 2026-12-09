@@ -76,7 +76,8 @@ def connect(parent: Gtk.Widget, destination: Destination,
                 if not folder:
                     raise CloudError(_(
                         'Carnet cannot tell which folder to use on this '
-                        'computer: write it in Folder there.'))
+                        'computer: give it in Another address '
+                        '(sftp://computer/folder).'))
                 destination.uri = cloud.with_folder(destination.uri,
                                                     folder)
             cloud.open_keys(destination, passphrase, create=True)
@@ -103,6 +104,15 @@ def connect(parent: Gtk.Widget, destination: Destination,
     else:
         root.mount_enclosing_volume(Gio.MountMountFlags.NONE, operation,
                                     None, mounted)
+
+
+def should_sync_through(db, destination: Destination) -> bool:
+    """Whether the computers start synchronising through a server just
+    added: one of the person's own (a mirror), when none was chosen and
+    the synchronisation was never turned off."""
+    return (not destination.encrypt
+            and not db.get_setting('sync_destination')
+            and db.get_setting('sync_auto') != '0')
 
 
 # Where a server is, as people say it (a scheme of GIO, or a folder).
@@ -170,10 +180,8 @@ class ServerDialog(Adw.Dialog):
         self.folder_row.connect('activated', lambda _r: self._choose())
         self.host_row = Adw.EntryRow(title=_('Address of the computer'))
         self.user_row = Adw.EntryRow(title=_('User'))
+        # Not asked over SSH: Carnet finds the folder there.
         self.path_row = Adw.EntryRow(title=_('Folder there'))
-        self.path_row.set_tooltip_text(_(
-            'Over SSH, leave it empty: Carnet asks the other computer '
-            'where its media go, else uses your home folder there.'))
         self.uri_row = Adw.EntryRow(title=_('Address (sftp://…)'))
         for row in (self.name_row, self.place_row, self.folder_row,
                     self.host_row, self.user_row, self.path_row,
@@ -255,21 +263,21 @@ class ServerDialog(Adw.Dialog):
             return ''
         return cloud.make_uri(scheme, host, 0,
                               self.user_row.get_text().strip(),
-                              self.path_row.get_text())
+                              '' if scheme == 'sftp'
+                              else self.path_row.get_text())
 
     def _check(self) -> bool:
         encrypt = self.theirs.get_active() if self.existing is None \
             else self.existing.encrypt
         scheme = self._scheme()
         self.folder_row.set_visible(scheme == 'file')
-        for row in (self.host_row, self.user_row, self.path_row):
+        for row in (self.host_row, self.user_row):
             row.set_visible(scheme not in ('file', ''))
+        self.path_row.set_visible(scheme not in ('file', '', 'sftp'))
         self.uri_row.set_visible(scheme == '')
         self.host_row.set_title(_('Address of the computer')
                                 if scheme == 'sftp'
                                 else _('Address of the server'))
-        self.path_row.set_title(_('Folder there (optional)')
-                                if scheme == 'sftp' else _('Folder there'))
         self.secret.set_visible(encrypt)
         self.again_row.set_visible(self.existing is None)
         passphrase = self.pass_row.get_text()
@@ -298,9 +306,9 @@ class ServerDialog(Adw.Dialog):
         passphrase = self.pass_row.get_text()
         local = self.folder if self.existing is None and \
             self._scheme() == 'file' and not destination.encrypt else ''
-        # Over SSH, the folder is found there unless it is given.
-        find = self.existing is None and self._scheme() == 'sftp' and \
-            not self.path_row.get_text().strip()
+        # Over SSH, the folder is found there (to choose one: Another
+        # address, sftp://…/folder).
+        find = self.existing is None and self._scheme() == 'sftp'
         self.button.set_sensitive(False)
         self.status.set_text(_('Connecting…'))
 
@@ -466,8 +474,11 @@ class CloudPrefs:
                             ServerDialog(self.app, self._added, d).present(
                                 self.dialog))
                 row.add_suffix(key)
+            # A mirror reached by the network that may also be a folder
+            # here (a NAS mounted on this computer). Not over SSH: the
+            # computer sent to finds it alone.
             if not destination.encrypt and \
-                    destination.uri.startswith('file:') is False:
+                    not destination.uri.startswith(('file:', 'sftp:')):
                 here = Gtk.Button(icon_name='folder-open-symbolic',
                                   valign=Gtk.Align.CENTER,
                                   css_classes=['flat'],
@@ -602,9 +613,17 @@ class CloudPrefs:
 
     def _added(self, destination: Destination, local: str = '',
                found: str = '', told: bool = False) -> None:
-        destinations = [d for d in self.app.cloud.destinations()
+        known = self.app.cloud.destinations()
+        new = all(d.id != destination.id for d in known)
+        destinations = [d for d in known
                         if d.id != destination.id] + [destination]
         cloud.save_destinations(self.db, destinations)
+        if new and should_sync_through(self.db, destination):
+            # One of my computers: they synchronise through it, with
+            # nothing more to do (the other one adopts it alone).
+            self.app.sync.set_destination(destination.id)
+            self.app.sync.set_automatic(True)
+            self.app.sync.run()
         if local:                       # the mirror is a folder here
             self.app.cloud.set_mirror_folder(destination, local)
         else:

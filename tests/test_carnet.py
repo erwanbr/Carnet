@@ -1655,6 +1655,14 @@ ok(not adopt_base_mirror(ab_) and len(cl.load_destinations(ab_)) == 1, 'mirror o
 class _A4: pass
 _a4 = _A4(); _a4.db = ab_; abs_ = CloudService(_a4)
 ok(abs_.default_destination() == '' and abs_.is_here(sync_destination(ab_)), 'mirror over SSH: the projects of this computer are never sent into its own folder')
+# adding one of my computers starts the synchronisation through it
+from carnet.cloud_prefs import should_sync_through
+sst_ = Database(tmp / 'sst' / 'carnet.db')
+ok(should_sync_through(sst_, cl.Destination('m', 'Maison', 'sftp://maison/home/e', False)) and not should_sync_through(sst_, cl.Destination('h', 'Hébergeur', 'davs://h/x', True)), 'adding a server: synchronised through one of my computers, never a hosting service')
+sst_.set_setting('sync_destination', 'autre')
+ok(not should_sync_through(sst_, cl.Destination('m', 'Maison', 'sftp://maison/home/e', False)), 'adding a server: a synchronisation already chosen is kept')
+sst_.set_setting('sync_destination', ''); sst_.set_setting('sync_auto', '0')
+ok(not should_sync_through(sst_, cl.Destination('m', 'Maison', 'sftp://maison/home/e', False)), 'adding a server: a synchronisation turned off stays off')
 # pins sorted by category: kept, synchronised, backed up
 from carnet.db import Pin as _Pin
 pa2 = Database(tmp / 'pins_a' / 'carnet.db'); pb2 = Database(tmp / 'pins_b' / 'carnet.db')
