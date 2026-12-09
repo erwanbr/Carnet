@@ -80,8 +80,8 @@ def connect(parent: Gtk.Widget, destination: Destination,
                 destination.uri = cloud.with_folder(destination.uri,
                                                     folder)
             cloud.open_keys(destination, passphrase, create=True)
-            if not destination.encrypt:
-                cloud._make_dirs(root, None)
+            if not destination.encrypt:     # in the folder found, if any
+                cloud._make_dirs(destination.root, None)
         except CloudError as failure:
             error = str(failure)
         except GLib.Error as failure:
