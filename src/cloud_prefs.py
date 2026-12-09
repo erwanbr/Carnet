@@ -117,7 +117,7 @@ def should_sync_through(db, destination: Destination) -> bool:
 
 # Where a server is, as people say it (a scheme of GIO, or a folder).
 PLACES = (
-    ('file', N_('A folder of this computer')),
+    ('file', N_('An external drive, or a folder here')),
     ('sftp', N_('Another computer (SSH)')),
     ('davs', N_('Nextcloud, WebDAV')),
     ('smb', N_('A Windows share, a NAS (Samba)')),
@@ -174,14 +174,15 @@ class ServerDialog(Adw.Dialog):
             title=_('It is'), model=Gtk.StringList.new(
                 [_(label) for _s, label in PLACES]))
         self.place_row.set_selected(1)
-        self.folder_row = Adw.ActionRow(title=_('Folder'), activatable=True)
+        self.folder_row = Adw.ActionRow(title=_('Drive or folder'),
+                                        activatable=True)
         self.folder_row.add_suffix(Gtk.Image(
             icon_name='folder-open-symbolic'))
         self.folder_row.connect('activated', lambda _r: self._choose())
         self.host_row = Adw.EntryRow(title=_('Address of the computer'))
         self.user_row = Adw.EntryRow(title=_('User'))
         # Not asked over SSH: Carnet finds the folder there.
-        self.path_row = Adw.EntryRow(title=_('Folder there'))
+        self.path_row = Adw.EntryRow(title=_('Folder on the server'))
         self.uri_row = Adw.EntryRow(title=_('Address (sftp://…)'))
         for row in (self.name_row, self.place_row, self.folder_row,
                     self.host_row, self.user_row, self.path_row,
@@ -240,7 +241,7 @@ class ServerDialog(Adw.Dialog):
         return PLACES[self.place_row.get_selected()][0]
 
     def _choose(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Folder of the mirror'))
+        dialog = Gtk.FileDialog(title=_('Drive or folder for the copies'))
 
         def chosen(source, result) -> None:
             try:
@@ -274,6 +275,9 @@ class ServerDialog(Adw.Dialog):
         for row in (self.host_row, self.user_row):
             row.set_visible(scheme not in ('file', ''))
         self.path_row.set_visible(scheme not in ('file', '', 'sftp'))
+        # A Windows share's address begins with the share's name.
+        self.path_row.set_title(_('Share and folder') if scheme == 'smb'
+                                else _('Folder on the server'))
         self.uri_row.set_visible(scheme == '')
         self.host_row.set_title(_('Address of the computer')
                                 if scheme == 'sftp'

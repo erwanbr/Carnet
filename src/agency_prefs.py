@@ -63,7 +63,7 @@ class AgencyDialog(Adw.Dialog):
                 [_(label) for _s, label in PROTOCOLS]))
         self.host_row = Adw.EntryRow(title=_('Address of the server'))
         self.user_row = Adw.EntryRow(title=_('User'))
-        self.path_row = Adw.EntryRow(title=_('Folder there'))
+        self.path_row = Adw.EntryRow(title=_('Folder on the server'))
         self.uri_row = Adw.EntryRow(title=_('Address (ftp://…)'))
         self.size_row = Adw.ComboRow(
             title=_('Size of the photos'),
