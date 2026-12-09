@@ -1642,6 +1642,19 @@ for enc_ in (True, False):
 old_ = Database(tmp / 'oldsync' / 'carnet.db'); old_.set_setting('sync_folder', str(tmp / 'Carnet-Sync'))
 adopt_shared_folder(old_)
 ok(sync_destination(old_) is not None and sync_destination(old_).uri.endswith('Carnet-Sync') and not sync_destination(old_).encrypt and old_.get_setting('sync_folder') == '', 'the shared folder of earlier versions becomes a server')
+# another computer sends over SSH into the folder of the media here and
+# synchronises there: that folder becomes this computer's server, alone
+from carnet.sync_service import adopt_base_mirror
+ab_ = Database(tmp / 'adopt' / 'carnet.db'); ab_base = Path(tempfile.mkdtemp()); ab_.set_setting('default_media_base', str(ab_base))
+ok(not adopt_base_mirror(ab_) and sync_destination(ab_) is None, 'mirror over SSH: nothing adopted while no other computer synchronises here')
+(ab_base / 'Carnet' / 'sync' / 'devices' / sync.device_id(ab_)).mkdir(parents=True)
+ok(not adopt_base_mirror(ab_), 'mirror over SSH: this computer alone there adopts nothing')
+(ab_base / 'Carnet' / 'sync' / 'devices' / ('b' * 32)).mkdir()
+ok(adopt_base_mirror(ab_) and Path(Gio.File.new_for_uri(sync_destination(ab_).uri).get_path()) == ab_base and not sync_destination(ab_).encrypt and ab_.get_setting('sync_auto') == '1', 'mirror over SSH: the folder another computer synchronises in becomes the server, switched on')
+ok(not adopt_base_mirror(ab_) and len(cl.load_destinations(ab_)) == 1, 'mirror over SSH: adopted once')
+class _A4: pass
+_a4 = _A4(); _a4.db = ab_; abs_ = CloudService(_a4)
+ok(abs_.default_destination() == '' and abs_.is_here(sync_destination(ab_)), 'mirror over SSH: the projects of this computer are never sent into its own folder')
 # pins sorted by category: kept, synchronised, backed up
 from carnet.db import Pin as _Pin
 pa2 = Database(tmp / 'pins_a' / 'carnet.db'); pb2 = Database(tmp / 'pins_b' / 'carnet.db')

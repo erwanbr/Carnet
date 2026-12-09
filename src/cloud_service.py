@@ -171,9 +171,16 @@ class CloudService(GObject.Object):
         uid = self.db.get_setting('sync_destination')
         destination = self.destination(uid) if uid else None
         if destination is None or destination.encrypt or \
-                self.mirror_folder(destination):
+                self.mirror_folder(destination) or self.is_here(destination):
             return ''
         return destination.id
+
+    def is_here(self, destination: Destination) -> bool:
+        """Whether a server is the folder of the media of this computer,
+        where another computer sends its mirror (`base_mirror`)."""
+        file = Gio.File.new_for_uri(destination.uri)
+        return file.get_path() is not None and \
+            Path(file.get_path()) == Path(self.base_mirror())
 
     def set_settings(self, project: Project, settings: ProjectCloud) -> None:
         self.db.set_setting(f'cloud:{project.uuid}', json.dumps(

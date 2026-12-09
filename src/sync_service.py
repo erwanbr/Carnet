@@ -27,7 +27,9 @@ from . import cloud, cloud_sync
 from .cloud import CloudError, Destination
 from .cloud_service import lookup_passphrase
 from .db import Database
-from .sync import SyncError, SyncReport
+from .guards import valid_id
+from .media import base_directory
+from .sync import DEVICES, SyncError, SyncReport, device_id
 
 INTERVAL_SECONDS = 60
 FIRST_DELAY_SECONDS = 3
@@ -52,6 +54,33 @@ def adopt_shared_folder(db: Database) -> None:
                             + [destination])
     db.set_setting('sync_destination', destination.id)
     db.set_setting('sync_folder', '')
+
+
+def adopt_base_mirror(db: Database) -> bool:
+    """Another computer reaching this one over SSH sends into the folder
+    of its media (`cloud.find_mirror`) and synchronises there. When this
+    computer synchronises through nothing yet, that folder becomes its
+    server, switched on: nothing to do here. Whether it was adopted."""
+    if db.get_setting('sync_destination'):
+        return False
+    base = Path(base_directory(db))
+    devices = base / cloud.ROOT / cloud_sync.SYNC / DEVICES
+    own = device_id(db)
+    try:
+        others = [entry for entry in devices.iterdir()
+                  if entry.is_dir() and entry.name != own
+                  and valid_id(entry.name)]
+    except OSError:
+        return False
+    if not others:
+        return False
+    destination = Destination(uuid4().hex, _('This computer'),
+                              base.as_uri(), False)
+    cloud.save_destinations(db, cloud.load_destinations(db)
+                            + [destination])
+    db.set_setting('sync_destination', destination.id)
+    db.set_setting('sync_auto', '1')
+    return True
 
 
 def synchronise(db: Database, destination: Destination,
@@ -86,6 +115,7 @@ class SyncService(GObject.Object):
         self.last_error = ''
         self._timer = 0
         adopt_shared_folder(app.db)
+        adopt_base_mirror(app.db)
 
     @property
     def db(self) -> Database:
@@ -110,20 +140,23 @@ class SyncService(GObject.Object):
         self.start()
 
     def start(self) -> None:
-        """(Re)start the timer: first run soon, then every minute."""
+        """(Re)start the timer: first run soon, then every minute. The
+        timer runs even when switched off: another computer may start
+        sending here (`adopt_base_mirror`)."""
         if self._timer:
             GLib.source_remove(self._timer)
             self._timer = 0
         if self.automatic:
             GLib.timeout_add_seconds(FIRST_DELAY_SECONDS, self._first)
-            self._timer = GLib.timeout_add_seconds(INTERVAL_SECONDS,
-                                                   self._tick)
+        self._timer = GLib.timeout_add_seconds(INTERVAL_SECONDS, self._tick)
 
     def _first(self) -> bool:
         self._tick()
         return GLib.SOURCE_REMOVE
 
     def _tick(self) -> bool:
+        if self.db is not None and self.destination is None:
+            adopt_base_mirror(self.db)
         if self.automatic:
             self.run()
         return GLib.SOURCE_CONTINUE
