@@ -122,14 +122,28 @@ def _key(moment: datetime) -> int:
     return int(moment.timestamp())
 
 
-def _point_key(point: tuple[datetime, float, float]) -> tuple:
-    """A point of another track: its time and where (another device may
-    have recorded the same seconds elsewhere)."""
-    return _key(point[0]), round(point[1], 5), round(point[2], 5)
+NEAR = 1e-5                         # degrees: about a metre, the same place
 
 
-def _place_key(name: str, lat: float, lon: float) -> tuple:
-    return name.strip().casefold(), round(lat, 5), round(lon, 5)
+def _near(a: tuple[float, float], b: tuple[float, float]) -> bool:
+    """The same place, to about a metre. Not a rounding: a track written
+    by Carnet keeps 7 decimals, and two values on either side of a
+    rounding's half (13.512344996 and 13.5123450) are still one place."""
+    return abs(a[0] - b[0]) <= NEAR and abs(a[1] - b[1]) <= NEAR
+
+
+class _Places:
+    """Places already known, by a key (a time, a name), to look up near."""
+
+    def __init__(self) -> None:
+        self._by: dict = {}
+
+    def add(self, key, lat: float, lon: float) -> None:
+        self._by.setdefault(key, []).append((lat, lon))
+
+    def has(self, key, lat: float, lon: float) -> bool:
+        return any(_near(where, (lat, lon))
+                   for where in self._by.get(key, ()))
 
 
 @dataclass
@@ -159,7 +173,10 @@ def merge(kept: Track | None, others: Iterable[Track], new: Track,
     """
     kept = kept or Track(new.name)
     points = {_key(p[0]): p for p in kept.points}
-    elsewhere = {_point_key(p) for t in others for p in t.points}
+    elsewhere = _Places()
+    for track in others:
+        for moment, lat, lon in track.points:
+            elsewhere.add(_key(moment), lat, lon)
     low = datetime.combine(first, datetime.min.time()).astimezone() \
         - DATE_MARGIN if first else None
     high = datetime.combine(last, datetime.max.time()).astimezone() \
@@ -169,24 +186,43 @@ def merge(kept: Track | None, others: Iterable[Track], new: Track,
         key = _key(point[0])
         if (low and point[0] < low) or (high and point[0] > high):
             result.outside += 1
-        elif key in points or _point_key(point) in elsewhere:
+        elif key in points or elsewhere.has(key, *point[1:]):
             result.known += 1
         else:
             points[key] = point
             result.added += 1
-    seen = {_place_key(*w) for w in kept.waypoints}
-    seen |= {_place_key(*w) for t in others for w in t.waypoints}
-    seen |= {_place_key(*p) for p in places}
+    seen = _Places()
+    for name, lat, lon in [*kept.waypoints, *places,
+                           *(w for t in others for w in t.waypoints)]:
+        seen.add(name.strip().casefold(), lat, lon)
     waypoints = list(kept.waypoints)
     for waypoint in new.waypoints:
-        if _place_key(*waypoint) not in seen:
-            seen.add(_place_key(*waypoint))
+        name = waypoint[0].strip().casefold()
+        if not seen.has(name, *waypoint[1:]):
+            seen.add(name, *waypoint[1:])
             waypoints.append(waypoint)
             result.waypoints.append(waypoint)
     result.track = Track(kept.name or new.name,
                          sorted(points.values(), key=lambda p: p[0]),
                          waypoints, merged=True)
     return result
+
+
+def import_track(stored: Iterable[Track], new: Track,
+                 first: date | None = None, last: date | None = None,
+                 places: Iterable[tuple[str, float, float]] = ()) -> Merge:
+    """Import `new` into a project whose GPS files hold `stored`.
+
+    The tracks Carnet kept (two computers may each have made one) become
+    one; the other GPX files of the project are left as they are, their
+    points not taken again (see `merge`).
+    """
+    stored = list(stored)
+    current = None
+    for older in (t for t in stored if t.merged):
+        current = merge(current, [], older).track
+    return merge(current, [t for t in stored if not t.merged], new,
+                 first, last, places)
 
 
 def write_gpx(track: Track, path: str | Path) -> None:
