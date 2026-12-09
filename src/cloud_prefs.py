@@ -94,7 +94,7 @@ def connect(parent: Gtk.Widget, destination: Destination,
         except GLib.Error as error:
             if not error.matches(Gio.io_error_quark(),
                                  Gio.IOErrorEnum.ALREADY_MOUNTED):
-                on_done(error.message)
+                on_done(error.message, False)
                 return
         threading.Thread(target=check, daemon=True).start()
 
