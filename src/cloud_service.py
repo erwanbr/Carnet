@@ -17,6 +17,7 @@ in the main thread; the worker thread gets files and paths.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -53,6 +54,7 @@ _UUID = re.compile(r'[0-9a-f]{32}|[0-9a-f-]{36}')
 def _sent_beside(top: Path, path: Path) -> bool:
     """Whether a file is in a media folder another computer sent beside
     Carnet/ in the mirror `top` (earlier versions)."""
+    top = cloud.mirror_root(top).parent
     if top not in path.parents:
         return False
     return (top / path.relative_to(top).parts[0] / cloud.MARKER).is_file()
@@ -76,20 +78,40 @@ def _template_values(media, project, counter: int) -> dict:
 
 
 def _move(source: Path, target: Path) -> None:
+    """Move a file. To another disk: copied beside its target under a
+    hidden name, written to the disk, then given its name, and only then
+    the source removed: a stop never leaves half a file under its name."""
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.replace(source, target)
-    except OSError:                 # another disk
-        shutil.move(str(source), str(target))
+        return
+    except OSError as error:
+        if error.errno != errno.EXDEV:
+            raise
+    partial = target.with_name(f'.{target.name}.part')
+    shutil.copy2(source, partial)       # one left by a stop: replaced
+    with open(partial, 'rb') as written:
+        os.fsync(written.fileno())
+    os.replace(partial, target)
+    source.unlink()
 
 
-def place_received(db, top: Path, project) -> list[str]:
+# Why media another computer sent wait in the mirror, not placed.
+NOT_KNOWN = 'not-known'         # their project or record not here yet
+NO_FOLDER = 'no-folder'         # the folder of their kind is not there
+
+
+def place_received(db, top: Path, project,
+                   waiting: dict[str, int] | None = None) -> list[str]:
     """Put the media another computer sent into the mirror `top` (a folder
     of this computer) where this computer's own rules put them: its
     folders of each kind, its naming templates. Written down beside the
     manifest (`cloud.PLACED`), so that the computer sending still checks
-    them, there. Returns the paths placed."""
-    folder = top / cloud.ROOT / project.uuid
+    them, there. Returns the paths placed; those left waiting are counted
+    in `waiting` by reason. The folder of a kind that is not there (a
+    disk unplugged) is never made: its media wait."""
+    waiting = {} if waiting is None else waiting
+    folder = cloud.mirror_root(top) / project.uuid
     try:
         info = json.loads((folder / 'manifest').read_bytes())
     except (OSError, ValueError):
@@ -101,13 +123,14 @@ def place_received(db, top: Path, project) -> list[str]:
     received = cloud.local_media_folder(top, project.uuid)
     current = db.media_root(project.uuid)
     if not current or _sent_beside(top, Path(current)) or \
-            (top / cloud.ROOT) in Path(current).parents:
-        # Its own folder, as for a project made here.
+            cloud.mirror_root(top) in Path(current).parents:
+        # Its own folder, as for a project made here (never the folder of
+        # the media itself when it is not there).
         own = Path(base_directory(db)) / project_slug(project.title)
         if (own / cloud.MARKER).exists():   # media sent by an earlier version
             own = own.with_name(own.name + ' (2)')
         try:
-            own.mkdir(parents=True, exist_ok=True)
+            own.mkdir(exist_ok=True)
         except OSError:
             return []
         db.set_media_root(project.uuid, str(own))
@@ -127,6 +150,10 @@ def place_received(db, top: Path, project) -> list[str]:
             if isinstance(entry, dict) else ''
         item = by_uuid.get(key)
         if item is None or not relative.startswith('media/'):
+            if item is None and ':' not in key and \
+                    relative.startswith('media/') and \
+                    (received / relative[len('media/'):]).is_file():
+                waiting[NOT_KNOWN] = waiting.get(NOT_KNOWN, 0) + 1
             continue                # a sidecar, or not synchronised yet
         if key in placed and Path(placed[key]).is_file():
             continue
@@ -134,8 +161,11 @@ def place_received(db, top: Path, project) -> list[str]:
             source = inside(received, relative[len('media/'):])
         except UnsafePath:
             continue
+        if not source.is_file():
+            continue
         root = roots.get(item.kind)
-        if not source.is_file() or not root:
+        if not root or not Path(root).is_dir():
+            waiting[NO_FOLDER] = waiting.get(NO_FOLDER, 0) + 1
             continue
         try:
             wanted = render(effective_template(db, project, item.kind),
@@ -173,34 +203,51 @@ def place_received(db, top: Path, project) -> list[str]:
     return done
 
 
-# -- the mirror of this computer, in Carnet's own folder ---------------
+def _count_unknown(top: Path, known: set[str],
+                   waiting: dict[str, int]) -> None:
+    """Count the media waiting in a mirror for a project this computer
+    does not have (yet)."""
+    root = cloud.mirror_root(top)
+    for entry in _mirror_entries(root):
+        if entry.name in known or not _UUID.fullmatch(entry.name):
+            continue
+        try:
+            info = json.loads((entry / 'manifest').read_bytes())
+        except (OSError, ValueError):
+            continue
+        files = info.get('files') if isinstance(info, dict) else None
+        received = cloud.local_media_folder(top, entry.name)
+        for key, item in (files.items() if isinstance(files, dict) else ()):
+            relative = str(item.get('path') or '') \
+                if isinstance(item, dict) else ''
+            if ':' not in key and relative.startswith('media/') and \
+                    (received / relative[len('media/'):]).is_file():
+                waiting[NOT_KNOWN] = waiting.get(NOT_KNOWN, 0) + 1
 
-MIRROR = 'mirror'
 
+# -- the mirror of this computer, hidden in its folder of media ---------
 
 def own_mirror(db) -> Path:
     """Where another computer reaching this one over SSH sends its
-    mirror: Carnet's own folder, beside the database, hidden from the
-    person (what it receives is placed in their folders, see
-    `place_received`). The folder of the media without a database."""
-    if getattr(db, 'path', None) is not None:
-        return Path(db.path).parent / MIRROR
-    return Path(base_directory(db))
+    mirror: hidden at the top of the folder of the media (Preferences >
+    General), on the disk of the media; what it receives is placed in
+    this computer's folders from there (`place_received`)."""
+    return Path(base_directory(db)) / cloud.MIRROR
 
 
-def former_mirror(db) -> Path | None:
-    """The mirror earlier versions kept in the folder of the media
-    (Preferences > General), while it is still there (None if not)."""
-    former = Path(base_directory(db))
-    if former == own_mirror(db) or not _mirror_entries(former / cloud.ROOT):
+def own_sync(db) -> Path | None:
+    """Where the synchronisation of that mirror is: in Carnet's own
+    folder, beside the database (`<it>/sync`), there even when the disk
+    of the media is unplugged."""
+    if getattr(db, 'path', None) is None:
         return None
-    return former
+    return Path(db.path).parent
 
 
 def _mirror_entries(root: Path) -> list[Path]:
-    """What a computer sent into Carnet/ of a mirror: a folder for each
-    project, and that of the synchronisation (a project of this computer
-    titled "Carnet" may have its own folders there too)."""
+    """What a computer sent into the projects' folder of a mirror: a
+    folder for each project, and that of the synchronisation (a project
+    of this computer titled "Carnet" may have its own folders there)."""
     try:
         return [entry for entry in root.iterdir() if entry.is_dir() and (
             _UUID.fullmatch(entry.name) or entry.name == _SYNC)]
@@ -208,59 +255,108 @@ def _mirror_entries(root: Path) -> list[Path]:
         return []
 
 
+def former_mirrors(db) -> list[Path]:
+    """Where earlier versions, or this one before the folder of the media
+    changed, kept the mirror, while something is still there: Carnet/ in
+    the folder of the media, `mirror` beside the database, the hidden
+    mirror of the former folder of the media."""
+    own = own_mirror(db)
+    found = [Path(base_directory(db))]
+    if own_sync(db) is not None:
+        found.append(own_sync(db) / 'mirror')
+    previous = db.get_setting('mirror_at')
+    if previous:
+        found.append(Path(previous))
+    return [top for top in dict.fromkeys(found) if top != own
+            and _mirror_entries(cloud.mirror_root(top))]
+
+
 def own_mirrors(db) -> list[Path]:
-    """The former mirror first (told to the others until it is moved,
-    see `move_former_mirror`), then this computer's."""
-    former = former_mirror(db)
-    return ([former] if former else []) + [own_mirror(db)]
+    """The former mirrors first (told to the others until they are
+    moved, see `move_former_mirror`), then this computer's."""
+    return former_mirrors(db) + [own_mirror(db)]
 
 
 def _merge(source: Path, target: Path) -> None:
-    """Move `source` into `target`; what `target` already holds wins
-    (written there since)."""
-    if not target.exists():
-        target.parent.mkdir(parents=True, exist_ok=True)
-        _move(source, target)
-        return
-    if source.is_dir() and target.is_dir():
+    """Move `source` into `target`; of two files, the one written last
+    wins."""
+    if source.is_dir() and not source.is_symlink():
+        if not target.exists():
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(source, target)      # the same disk: at once
+                return
+            except OSError as error:
+                if error.errno != errno.EXDEV:
+                    raise
+            target.mkdir()
+        if not target.is_dir():
+            shutil.rmtree(source)
+            return
         for child in list(source.iterdir()):
             _merge(child, target / child.name)
         source.rmdir()
-    elif source.is_dir():
-        shutil.rmtree(source)
-    else:
+    elif target.exists() and \
+            target.stat().st_mtime_ns >= source.stat().st_mtime_ns:
         source.unlink()
+    else:
+        _move(source, target)
+
+
+def make_own_mirror(db) -> bool:
+    """Make the hidden mirror, only where the folder of the media is (a
+    disk unplugged: nothing is made, see `cloud.require_mirror`); the
+    folder of the media itself only when it is the default one, in the
+    Pictures folder. Whether the mirror is there."""
+    own = own_mirror(db)
+    base = own.parent
+    try:
+        if not base.is_dir() and not db.get_setting('default_media_base'):
+            base.mkdir(parents=True, exist_ok=True)
+        if base.is_dir():
+            own.mkdir(exist_ok=True)
+    except OSError:
+        pass
+    return own.is_dir()
 
 
 def move_former_mirror(db) -> bool:
-    """Move the mirror of an earlier version (Carnet/ in the folder of
-    the media) into Carnet's own folder, once its media are placed: the
-    other computers follow it (`cloud.follow_mirror`), nothing is sent
-    again. The settings of this computer that named it follow too.
-    Whether it was moved."""
-    former = former_mirror(db)
-    if former is None:
+    """Move what is in the former mirrors (`former_mirrors`) into the
+    hidden one, the synchronisation beside the database, once their
+    media are placed: the other computers follow (`cloud.follow_mirror`),
+    nothing is sent again. The settings of this computer that named them
+    follow too. Whether anything was moved."""
+    formers = former_mirrors(db)
+    if not formers or not make_own_mirror(db) or own_sync(db) is None:
         return False
-    new = own_mirror(db)
-    old_root, new_root = former / cloud.ROOT, new / cloud.ROOT
-    try:
-        for entry in _mirror_entries(old_root):
-            _merge(entry, new_root / entry.name)
-            db.moved_folder(str(entry), str(new_root / entry.name))
-        if not any(old_root.iterdir()):
-            old_root.rmdir()
-    except OSError as error:
-        print(f'carnet: moving the mirror failed: {error}', file=sys.stderr)
-        return False
-    old_uri, new_uri = former.as_uri(), new.as_uri()
-    destinations = cloud.load_destinations(db)
-    for destination in destinations:
-        if destination.uri.rstrip('/') == old_uri:
-            destination.uri = new_uri
-        key = f'cloud_local:{destination.id}'
-        if db.get_setting(key) == str(former):
-            db.set_setting(key, str(new))
-    cloud.save_destinations(db, destinations)
+    new, sync = own_mirror(db), own_sync(db)
+    for former in formers:
+        root = cloud.mirror_root(former)
+        try:
+            for entry in _mirror_entries(root):
+                target = sync / _SYNC if entry.name == _SYNC \
+                    else new / entry.name
+                _merge(entry, target)
+                db.moved_folder(str(entry), str(target))
+            if root != former and not any(root.iterdir()):
+                root.rmdir()
+            if former.name in (cloud.MIRROR, 'mirror') and \
+                    not any(former.iterdir()):
+                former.rmdir()
+        except OSError as error:
+            print(f'carnet: moving the mirror failed: {error}',
+                  file=sys.stderr)
+            return False
+        destinations = cloud.load_destinations(db)
+        for destination in destinations:
+            if destination.uri.rstrip('/') == former.as_uri():
+                destination.uri = new.as_uri()
+                destination.sync = str(sync)
+            key = f'cloud_local:{destination.id}'
+            if db.get_setting(key) == str(former):
+                db.set_setting(key, str(new))
+        cloud.save_destinations(db, destinations)
+    db.set_setting('mirror_at', str(new))
     return True
 
 
@@ -356,6 +452,9 @@ class CloudService(GObject.Object):
         self._delay = 0
         self._placing = False
         self._placed: set[str] | None = None
+        # Media another computer sent that wait in the mirror, by reason
+        # (`NOT_KNOWN`, `NO_FOLDER`), as found by the last placing.
+        self.waiting: dict[str, int] = {}
         monitor = Gio.NetworkMonitor.get_default()
         monitor.connect('network-changed', self._on_network)
 
@@ -459,7 +558,7 @@ class CloudService(GObject.Object):
         destination = self.destination(settings.destination)
         local = self.mirror_folder(destination) if destination and \
             not destination.encrypt else ''
-        mirror = (Path(local) / cloud.ROOT).resolve() if local else None
+        mirror = cloud.mirror_root(Path(local)).resolve() if local else None
         stars = db.get_setting(f'deliver_stars:{project.uuid}', '3')
         label = db.get_setting(f'deliver_label:{project.uuid}', '0')
         chosen = Selection(
@@ -539,6 +638,11 @@ class CloudService(GObject.Object):
                 return True
         if own_mirror(self.db) in path.parents:
             return True
+        for top in former_mirrors(self.db):     # not moved yet
+            root = cloud.mirror_root(top)
+            if root in path.parents and _UUID.fullmatch(
+                    path.relative_to(root).parts[0]):
+                return True
         # The former mirror, in the folder of the media, holds only
         # Carnet/<project uuid>/: a project titled "Carnet" may have its
         # own folder named so there.
@@ -592,10 +696,18 @@ class CloudService(GObject.Object):
 
     def tell_where(self) -> None:
         """Tell the other computers, beside the database, where the
-        mirror is here (see `cloud.find_mirror`)."""
-        if getattr(self.db, 'path', None) is not None:
-            cloud.write_whereabouts(self.db.path.parent,
-                                    self.mirror_folders()[0])
+        mirror is here (see `cloud.find_told`): the hidden one, made if
+        the folder of the media is there, its synchronisation beside the
+        database; a former one while it is not moved."""
+        if getattr(self.db, 'path', None) is None:
+            return
+        if make_own_mirror(self.db) and not former_mirrors(self.db):
+            self.db.set_setting('mirror_at', str(own_mirror(self.db)))
+        mirror = self.mirror_folders()[0]
+        cloud.write_whereabouts(
+            self.db.path.parent, mirror,
+            str(own_sync(self.db)) if mirror == str(own_mirror(self.db))
+            else '')
 
     def set_mirror_folder(self, destination: Destination,
                           folder: str) -> int:
@@ -615,7 +727,8 @@ class CloudService(GObject.Object):
                 if not media.is_dir() or str(media) == current:
                     continue
                 # Moved beside Carnet/ by the computer sending: followed.
-                former = Path(local) / cloud.ROOT / project.uuid / 'media'
+                former = cloud.mirror_root(Path(local)) / project.uuid / \
+                    'media'
                 if current and Path(current).is_dir() and \
                         Path(current) != former:
                     continue        # this computer has its own
@@ -639,7 +752,7 @@ class CloudService(GObject.Object):
             found = set()
             for local in self.mirror_folders():
                 try:
-                    folders = list((Path(local) / cloud.ROOT).iterdir())
+                    folders = list(cloud.mirror_root(Path(local)).iterdir())
                 except OSError:
                     continue
                 for folder in folders:
@@ -660,14 +773,17 @@ class CloudService(GObject.Object):
         path, folders = self.db.path, self.mirror_folders()
 
         def work() -> None:
-            placed, moved = [], False
+            placed, moved, waiting = [], False, {}
             try:
                 db = Database(path)
                 try:
+                    projects = db.list_projects()
                     for local in folders:
-                        for project in db.list_projects():
+                        for project in projects:
                             placed += place_received(db, Path(local),
-                                                     project)
+                                                     project, waiting)
+                        _count_unknown(Path(local),
+                                       {p.uuid for p in projects}, waiting)
                     # Placed from where they were first: then moved.
                     moved = move_former_mirror(db)
                 finally:
@@ -675,13 +791,15 @@ class CloudService(GObject.Object):
             except Exception as error:  # noqa: BLE001 - keep Carnet up
                 print(f'carnet: placing received media failed: {error}',
                       file=sys.stderr)
-            GLib.idle_add(self._placed_done, placed, moved)
+            GLib.idle_add(self._placed_done, placed, moved, waiting)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _placed_done(self, placed: list[str], moved: bool = False) -> bool:
+    def _placed_done(self, placed: list[str], moved: bool = False,
+                     waiting: dict[str, int] | None = None) -> bool:
         self._placing = False
         self._placed = None
+        self.waiting = dict(waiting or {})
         if moved:
             self.tell_where()       # the others follow it there
         return GLib.SOURCE_REMOVE
@@ -830,6 +948,7 @@ class CloudService(GObject.Object):
         def work() -> None:
             report, error = None, ''
             try:
+                self._follow(destination, cancellable)
                 keys = cloud.open_keys(destination, passphrase, create=True)
                 started = time.monotonic()
                 report = cloud.send_project(destination, keys, info, items,
@@ -849,6 +968,26 @@ class CloudService(GObject.Object):
         threading.Thread(target=work, daemon=True).start()
         self.emit('changed', project.uuid)
         return True
+
+    def _follow(self, destination: Destination, cancellable=None) -> None:
+        """(In a worker thread.) The Carnet of the computer reached over
+        SSH moved its mirror: followed, before anything is sent there or
+        checked (`cloud.follow_mirror`); saved in the main thread."""
+        try:
+            if not cloud.follow_mirror(destination, cancellable):
+                return
+        except (CloudError, GLib.Error):
+            return                  # what is done next says what fails
+        GLib.idle_add(self._followed, destination.id, destination.uri,
+                      destination.sync)
+
+    def _followed(self, uid: str, uri: str, sync: str) -> bool:
+        destinations = self.destinations()
+        for known in destinations:
+            if known.id == uid:
+                known.uri, known.sync = uri, sync
+        cloud.save_destinations(self.db, destinations)
+        return GLib.SOURCE_REMOVE
 
     # -- checking what the server holds ----------------------------------
 
@@ -886,6 +1025,7 @@ class CloudService(GObject.Object):
         def work() -> None:
             report, error = None, ''
             try:
+                self._follow(destination, cancellable)
                 keys = cloud.open_keys(destination, passphrase,
                                        create=False)
                 report = cloud.check_project(destination, keys,
@@ -975,6 +1115,9 @@ class CloudService(GObject.Object):
         stopped = self._end()
         signatures = {i.key: i.signature for i in items}
         sizes = {i.key: i.size for i in items}
+        if report is not None and report.full and not error:
+            error = _('The disk of that server is nearly full: the rest is '
+                      'sent once there is room.')
         if report is not None:
             sent = {k: signatures[k] for k in report.sent + report.present
                     if k in signatures}

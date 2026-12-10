@@ -25,7 +25,8 @@ from gi.repository import GLib, GObject
 
 from . import cloud, cloud_sync
 from .cloud import CloudError, Destination
-from .cloud_service import lookup_passphrase, own_mirrors
+from .cloud_service import lookup_passphrase, own_mirror, own_mirrors, \
+    own_sync
 from .db import Database
 from .guards import valid_id
 from .sync import DEVICES, SyncError, SyncReport, device_id
@@ -64,8 +65,12 @@ def adopt_base_mirror(db: Database) -> bool:
     if db.get_setting('sync_destination'):
         return False
     own = device_id(db)
-    for base in own_mirrors(db):
-        devices = base / cloud.ROOT / cloud_sync.SYNC / DEVICES
+    # Beside the database (`own_sync`), else where a former mirror is.
+    places = ([(own_mirror(db), own_sync(db))] if own_sync(db) else []) + \
+        [(base, None) for base in own_mirrors(db)[:-1]]
+    for base, sync in places:
+        devices = (sync or cloud.mirror_root(base)) / cloud_sync.SYNC / \
+            DEVICES
         try:
             if any(entry.is_dir() and entry.name != own
                    and valid_id(entry.name) for entry in devices.iterdir()):
@@ -75,7 +80,8 @@ def adopt_base_mirror(db: Database) -> bool:
     else:
         return False
     destination = Destination(uuid4().hex, _('This computer'),
-                              base.as_uri(), False)
+                              base.as_uri(), False,
+                              str(sync) if sync else '')
     cloud.save_destinations(db, cloud.load_destinations(db)
                             + [destination])
     db.set_setting('sync_destination', destination.id)
@@ -95,7 +101,7 @@ def follow(db: Database, destination: Destination) -> None:
     destinations = cloud.load_destinations(db)
     for known in destinations:
         if known.id == destination.id:
-            known.uri = destination.uri
+            known.uri, known.sync = destination.uri, destination.sync
     cloud.save_destinations(db, destinations)
 
 

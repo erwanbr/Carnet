@@ -29,10 +29,16 @@ another Carnet: Carnet/<project uuid>/project.zip and media/<the media's
 own folders and names>. Another computer told where that folder is
 (a NAS, or the very computer receiving it) finds the media there. Over
 SSH, that folder is found alone: the Carnet of the computer reached
-tells it (`find_mirror`), else it is the home folder of the account.
+tells it (`find_told`), else it is the home folder of the account.
+That Carnet keeps it hidden at the top of its folder of media
+(`MIRROR`: the projects right in it, no Carnet/), and its
+synchronisation beside its database; it alone ever makes them
+(`require_mirror`: a disk unplugged is never made again from here).
 A Carnet that has the mirror among its folders places the media it
 receives as it places its own (its folders, its names) and writes down
-where (`PLACED`): the computer sending checks them there.
+where (`PLACED`): the computer sending checks them there, and never
+makes a folder of theirs either (a disk of theirs unplugged:
+unavailable, not lost).
 
 The manifest is read before sending, so that two computers sending to
 the same server share it. This module does not import GTK.
@@ -59,11 +65,17 @@ except ImportError:             # Carnet still starts; encryption cannot
 
     class InvalidTag(Exception):
         pass
+from gettext import gettext as _
+
 from gi.repository import Gio, GLib
 
 from .guards import UnsafePath, inside
 
 ROOT = 'Carnet'
+# The mirror a Carnet keeps for the computers that reach it over SSH:
+# hidden at the top of its folder of media, the projects right in it
+# (no Carnet/ inside). Its synchronisation is elsewhere (`Destination.sync`).
+MIRROR = '.carnet-mirror'
 MAGIC = b'CARNETC1'
 CHUNK = 1024 * 1024
 MOUNT_TIMEOUT = 60              # seconds
@@ -103,10 +115,60 @@ class Destination:
     name: str
     uri: str
     encrypt: bool = True
+    # The folder (an absolute path on that server) holding sync/, when
+    # the Carnet there told one apart from its mirror ('': in `root`).
+    sync: str = ''
+
+    @property
+    def hidden(self) -> bool:
+        """Whether this is the hidden mirror of a Carnet (`MIRROR`): it
+        holds the projects itself, and only that Carnet ever creates it."""
+        return self.uri.rstrip('/').rsplit('/', 1)[-1] == MIRROR
 
     @property
     def root(self) -> Gio.File:
+        if self.hidden:
+            return Gio.File.new_for_uri(self.uri.rstrip('/'))
         return Gio.File.new_for_uri(self.uri.rstrip('/') + '/' + ROOT)
+
+
+def mirror_root(top: Path) -> Path:
+    """Where the projects are in a mirror that is a folder of this
+    computer: in it if it is a Carnet's hidden one, else in Carnet/."""
+    return top if top.name == MIRROR else top / ROOT
+
+
+def sync_root(destination: Destination) -> Gio.File:
+    """The folder holding sync/ on a server."""
+    if destination.sync:
+        return _at_path(Gio.File.new_for_uri(destination.uri),
+                        destination.sync)
+    return destination.root
+
+
+def require_mirror(destination: Destination, cancellable=None,
+                   sync: bool = False) -> None:
+    """A Carnet's hidden mirror (or, with `sync`, the folder of its
+    synchronisation: not on the disk of the media) is never created from
+    here: absent, its disk is unplugged or that Carnet has not run yet.
+    Then nothing is written, nothing concluded. Raises CloudError. Other
+    servers create their folder as ever."""
+    folders = []
+    if sync and destination.sync:
+        folders.append(sync_root(destination))
+    elif destination.hidden:
+        folders.append(destination.root)
+    for folder in folders:
+        try:
+            kind = folder.query_file_type(Gio.FileQueryInfoFlags.NONE,
+                                          cancellable)
+        except GLib.Error:
+            kind = Gio.FileType.UNKNOWN
+        if kind != Gio.FileType.DIRECTORY:
+            raise CloudError(_(
+                'The folder of the mirror is missing on that computer '
+                '(its disk unplugged?): nothing is sent there until it '
+                'is back.'))
 
 
 def make_uri(scheme: str, host: str, port: int = 0, user: str = '',
@@ -138,14 +200,17 @@ WHEREABOUTS_PLACES = ('.local/share/carnet',
                       f'.var/app/{APP_ID}/data/carnet')
 
 
-def write_whereabouts(folder: Path, mirror: str) -> None:
+def write_whereabouts(folder: Path, mirror: str, sync: str = '') -> None:
     """Tell, in `folder` (that of the database), where the mirror is
-    on this computer. Never fails: it is only a help to the others."""
+    on this computer, and where its synchronisation is when elsewhere.
+    Never fails: it is only a help to the others."""
     try:
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / WHEREABOUTS
-        data = json.dumps({'mirror': mirror},
-                          ensure_ascii=False).encode('utf-8')
+        told = {'mirror': mirror}
+        if sync:
+            told['sync'] = sync
+        data = json.dumps(told, ensure_ascii=False).encode('utf-8')
         if target.exists() and target.read_bytes() == data:
             return
         temporary = folder / (WHEREABOUTS + '.part')
@@ -169,6 +234,12 @@ def _usable_folder(value) -> str:
 def read_whereabouts(home: Gio.File, cancellable=None) -> str:
     """The mirror's folder another Carnet tells under its `home` folder
     ('' if none is told there)."""
+    return read_told(home, cancellable)[0]
+
+
+def read_told(home: Gio.File, cancellable=None) -> tuple[str, str]:
+    """(the mirror's folder, that of its synchronisation if apart) that
+    another Carnet tells under its `home` folder (('', '') if none)."""
     for place in WHEREABOUTS_PLACES:
         file = home.resolve_relative_path(f'{place}/{WHEREABOUTS}')
         try:
@@ -183,11 +254,12 @@ def read_whereabouts(home: Gio.File, cancellable=None) -> str:
             told = json.loads(data.decode('utf-8'))
         except (ValueError, UnicodeDecodeError):
             continue
-        folder = _usable_folder(told.get('mirror')
-                                if isinstance(told, dict) else None)
+        if not isinstance(told, dict):
+            continue
+        folder = _usable_folder(told.get('mirror'))
         if folder:
-            return folder
-    return ''
+            return folder, _usable_folder(told.get('sync'))
+    return '', ''
 
 
 def remote_path(file: Gio.File) -> str:
@@ -218,31 +290,45 @@ def find_mirror(server: Gio.File, cancellable=None) -> tuple[str, bool]:
     it). The folder of the mirror that Carnet tells; else, a NAS or a
     computer without Carnet, the home folder of the account; ('', False)
     if even that is unknown: then the person says where."""
+    folder, told, _sync = find_told(server, cancellable)
+    return folder, told
+
+
+def find_told(server: Gio.File, cancellable=None) -> tuple[str, bool, str]:
+    """`find_mirror`, and the folder of the synchronisation the Carnet
+    there tells apart from its mirror ('' if none)."""
     home = remote_home(server, cancellable)
     if home is None:
-        return '', False
-    told = read_whereabouts(home, cancellable)
-    if told:
-        return told, True
-    return remote_path(home), False
+        return '', False, ''
+    folder, sync = read_told(home, cancellable)
+    if folder:
+        return folder, True, sync
+    return remote_path(home), False, ''
 
 
 def follow_mirror(destination: Destination, cancellable=None) -> bool:
     """A mirror over SSH on a computer whose Carnet told its folder
-    (`find_mirror`): when that Carnet moved it, follow (the folder is set
-    in `destination.uri`). Whether it moved. Blocking."""
-    from urllib.parse import urlsplit, urlunsplit
-    if destination.encrypt or not destination.uri.startswith('sftp:'):
+    (`find_told`): when that Carnet moved it, or its synchronisation,
+    follow (set in `destination`). Whether anything moved. Blocking."""
+    from urllib.parse import urlsplit
+    if destination.encrypt or \
+            not destination.uri.startswith(('sftp:', 'file:')):
         return False
     server = Gio.File.new_for_uri(destination.uri)
     mount(server, cancellable)
-    folder, told = find_mirror(server, cancellable)
-    if not told or folder == _usable_folder(remote_path(server)):
+    folder, told, sync = find_told(server, cancellable)
+    if not told:
         return False
-    parts = urlsplit(destination.uri)
-    destination.uri = with_folder(urlunsplit(
-        (parts.scheme, parts.netloc, '', '', '')), folder)
-    return True
+    moved = False
+    if folder != _usable_folder(remote_path(server)):
+        parts = urlsplit(destination.uri)
+        destination.uri = f'{parts.scheme}://{parts.netloc}/' + '/'.join(
+            quote(part) for part in folder.strip('/').split('/') if part)
+        moved = True
+    if sync != destination.sync:
+        destination.sync = sync
+        moved = True
+    return moved
 
 
 def with_folder(uri: str, folder: str) -> str:
@@ -263,7 +349,8 @@ def load_destinations(db) -> list[Destination]:
             found.append(Destination(str(item['id']), str(item.get('name')
                                                           or item['uri']),
                                      str(item['uri']),
-                                     bool(item.get('encrypt', True))))
+                                     bool(item.get('encrypt', True)),
+                                     _usable_folder(item.get('sync'))))
     return found
 
 
@@ -828,16 +915,18 @@ def _at_path(near: Gio.File, path: str) -> Gio.File:
 
 def local_media_folder(top: Path, project: str) -> Path:
     """Where a mirror that is a folder of this computer holds a project's
-    media: the folder its manifest names, else Carnet/<project>/media."""
-    folder = top / ROOT / project
+    media: the folder its manifest names (earlier versions, beside
+    Carnet/), else <projects>/<project>/media (`mirror_root`)."""
+    folder = mirror_root(top) / project
     try:
         info = json.loads((folder / 'manifest').read_bytes())
     except (OSError, ValueError):
         info = None
     name = _usable_name(info.get('media_folder')) \
         if isinstance(info, dict) else ''
-    if name and (top / name).is_dir():
-        return top / name
+    beside = mirror_root(top).parent
+    if name and (beside / name).is_dir():
+        return beside / name
     return folder / 'media'
 
 
@@ -877,6 +966,7 @@ class Report:
     present: list[str] = field(default_factory=list)    # already there
     failed: dict[str, str] = field(default_factory=dict)
     bytes: int = 0
+    full: bool = False          # stopped: the disk there is nearly full
 
 
 def send_project(destination: Destination, keys: Keys | None,
@@ -894,8 +984,10 @@ def send_project(destination: Destination, keys: Keys | None,
     report = Report()
     root = destination.root
     mount(root, cancellable)
+    require_mirror(destination, cancellable)
     folder = root.get_child(manifest_info.project)
     _make_dirs(folder.get_child('data') if keys else folder, cancellable)
+    free = free_space(folder, cancellable)
     manifest = read_manifest(folder, manifest_info.project, keys,
                              repair=True, cancellable=cancellable)
     manifest.title = manifest_info.title
@@ -916,6 +1008,15 @@ def send_project(destination: Destination, keys: Keys | None,
             break
         name = remote_name(item.relative, keys)
         target = entry_file(folder, manifest, name, item.key, placed)
+        if free is not None and item.size + FREE_MARGIN > free:
+            report.full = True      # never fills the disk there
+            break
+        if item.key in placed and not _is_folder(target.get_parent(),
+                                                 cancellable):
+            # Placed on a disk of that computer that is not there now:
+            # its folders are never made from here.
+            report.failed[item.key] = 'unavailable'
+            continue
         try:
             _make_dirs(target.get_parent(), cancellable)
             size = send_file(item.path, target, keys, cancel,
@@ -937,6 +1038,8 @@ def send_project(destination: Destination, keys: Keys | None,
         report.sent.append(item.key)
         report.bytes += size
         written_since += size
+        if free is not None:
+            free -= size
         if item.kind == 'project' or written_since > 50 * CHUNK:
             write_manifest(folder, manifest, keys, cancellable)
             written_since = 0
@@ -944,6 +1047,31 @@ def send_project(destination: Destination, keys: Keys | None,
     # most: Stop must stop).
     write_manifest(folder, manifest, keys, _deadline(MANIFEST_GRACE))
     return report
+
+
+# Left free on the disk of a server, always.
+FREE_MARGIN = 2 * 1024 ** 3
+
+
+def free_space(folder: Gio.File, cancellable=None) -> int | None:
+    """The bytes free on the disk of a server's folder (None if the
+    server does not say)."""
+    try:
+        info = folder.query_filesystem_info(
+            Gio.FILE_ATTRIBUTE_FILESYSTEM_FREE, cancellable)
+    except GLib.Error:
+        return None
+    if not info.has_attribute(Gio.FILE_ATTRIBUTE_FILESYSTEM_FREE):
+        return None
+    return info.get_attribute_uint64(Gio.FILE_ATTRIBUTE_FILESYSTEM_FREE)
+
+
+def _is_folder(folder: Gio.File, cancellable=None) -> bool:
+    try:
+        return folder.query_file_type(Gio.FileQueryInfoFlags.NONE,
+                                      cancellable) == Gio.FileType.DIRECTORY
+    except GLib.Error:
+        return False
 
 
 def _deadline(seconds: float) -> Gio.Cancellable:
@@ -965,6 +1093,8 @@ class Check:
     listed: set[str] = field(default_factory=set)  # in its manifest
     missing: list[str] = field(default_factory=list)    # item keys
     wrong: list[str] = field(default_factory=list)      # size differs
+    # Placed by the Carnet there on a disk it does not have now.
+    unavailable: list[str] = field(default_factory=list)
 
     @property
     def bad(self) -> list[str]:
@@ -982,6 +1112,7 @@ def check_project(destination: Destination, keys: Keys | None,
     concluded."""
     root = destination.root
     mount(root, cancellable)
+    require_mirror(destination, cancellable)    # absent: nothing concluded
     folder = root.get_child(project)
     manifest = read_manifest(folder, project, keys, repair=True,
                              cancellable=cancellable)
@@ -997,6 +1128,12 @@ def check_project(destination: Destination, keys: Keys | None,
     for parent, entries in by_folder.values():
         if cancel is not None and cancel.is_set():
             raise Cancelled('stopped')
+        if any(key in placed for key, _name, _entry in entries) and \
+                not _is_folder(parent, cancellable):
+            # Placed on a disk of that computer that is unplugged:
+            # unavailable, not lost (never sent again from here).
+            report.unavailable += [key for key, _n, _e in entries]
+            continue
         sizes = _sizes(parent, cancellable)
         for key, name, entry in entries:
             report.checked += 1
@@ -1043,6 +1180,7 @@ def list_projects(destination: Destination,
     """The projects a server holds."""
     root = destination.root
     mount(root)
+    require_mirror(destination)
     try:
         children = root.enumerate_children(
             Gio.FILE_ATTRIBUTE_STANDARD_NAME, Gio.FileQueryInfoFlags.NONE,

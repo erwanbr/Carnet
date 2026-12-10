@@ -14,7 +14,8 @@ brought down; after it, what this one publishes is sent up. One server
 then does everything: the copies of the projects, the mirror of the
 media and the synchronisation, without Syncthing.
 
-On the server, under Carnet/sync/devices/<computer id>/:
+On the server, under Carnet/sync/devices/<computer id>/ (or sync/ in the
+folder the Carnet of the computer reached tells, beside its database):
 
     index           what the computer publishes (JSON, sealed if the
                     server is encrypted): path → name on the server, size
@@ -54,7 +55,9 @@ def cache_dir(destination: Destination) -> Path:
 
 
 def remote_devices(destination: Destination) -> Gio.File:
-    return destination.root.get_child(SYNC).get_child(DEVICES)
+    """sync/devices on the server: under Carnet/, or where the Carnet of
+    the computer reached tells (`Destination.sync`)."""
+    return cloud.sync_root(destination).get_child(SYNC).get_child(DEVICES)
 
 
 def _stamp(path: Path) -> str:
@@ -199,6 +202,7 @@ def synchronize_via(db, destination: Destination, keys: Keys | None,
     (cache / DEVICES).mkdir(parents=True, exist_ok=True)
     own = device_id(db)
     cloud.mount(destination.root)
+    cloud.require_mirror(destination, sync=True)    # never made here
     progress('pull')
     pull(destination, keys, cache, own, cancel)
     progress('merge')

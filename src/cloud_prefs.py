@@ -32,7 +32,8 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from . import cloud, cloud_sync
 from .agency_prefs import AgenciesGroup
 from .cloud import MINIMUM_PASSPHRASE, CloudError, Destination
-from .cloud_service import (LIMITS, forget_passphrase, lookup_passphrase,
+from .cloud_service import (LIMITS, NO_FOLDER, NOT_KNOWN,
+                            forget_passphrase, lookup_passphrase,
                             store_passphrase)
 from .sync import device_id, device_name, host_name, list_devices
 from .widgets import confirm
@@ -71,7 +72,7 @@ def connect(parent: Gtk.Widget, destination: Destination,
         try:
             cloud.mount(root)
             if find:
-                folder, found['told'] = cloud.find_mirror(
+                folder, found['told'], destination.sync = cloud.find_told(
                     Gio.File.new_for_uri(destination.uri))
                 if not folder:
                     raise CloudError(_(
@@ -81,7 +82,9 @@ def connect(parent: Gtk.Widget, destination: Destination,
                 destination.uri = cloud.with_folder(destination.uri,
                                                     folder)
             cloud.open_keys(destination, passphrase, create=True)
-            if not destination.encrypt:     # in the folder found, if any
+            if destination.hidden:      # made only by the Carnet there
+                cloud.require_mirror(destination)
+            elif not destination.encrypt:   # in the folder found, if any
                 cloud._make_dirs(destination.root, None)
         except CloudError as failure:
             error = str(failure)
@@ -500,6 +503,29 @@ class CloudPrefs:
             row.add_suffix(remove)
             self.servers.add(row)
             self._server_rows.append(row)
+        self._show_waiting()
+
+    def _show_waiting(self) -> None:
+        """Media another computer sent that wait in the mirror here, not
+        placed in this computer's folders, and why."""
+        waiting = getattr(self.app.cloud, 'waiting', None) or {}
+        count = sum(waiting.values())
+        if not count:
+            return
+        reasons = []
+        if waiting.get(NO_FOLDER):
+            reasons.append(_('the folder of their kind is not there (a disk '
+                             'unplugged?)'))
+        if waiting.get(NOT_KNOWN):
+            reasons.append(_('their project has not reached this computer '
+                             'yet'))
+        row = Adw.ActionRow(
+            title=ngettext('%d media received waits to be filed',
+                           '%d media received wait to be filed', count)
+            % count, subtitle='; '.join(reasons), subtitle_lines=2)
+        row.add_prefix(Gtk.Image(icon_name='dialog-warning-symbolic'))
+        self.servers.add(row)
+        self._server_rows.append(row)
 
     def _show_sync(self) -> None:
         destinations = self.app.cloud.destinations()

@@ -1314,7 +1314,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._show_base()
         cloud = getattr(self.app, 'cloud', None)
         if cloud is not None:       # the other computers find it there
-            cloud.tell_where()
+            cloud.tell_where()      # the former mirror, until moved:
+            cloud.place_soon()      # then moved beside it, and told
 
     def _choose_base(self) -> None:
         dialog = Gtk.FileDialog(title=_('Media folders go in'))

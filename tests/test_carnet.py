@@ -1589,44 +1589,104 @@ ok(_psvc.in_mirror(_pphoto) and _psvc.in_mirror(_pvideo) and not _psvc.in_mirror
 _ox = Path(tempfile.mkdtemp()); (_ox / 'Carnet' / ('cd' * 16)).mkdir(parents=True); (_ox / 'Vieux').mkdir()
 (_ox / 'Carnet' / ('cd' * 16) / 'manifest').write_text(json.dumps({'media_folder': 'Vieux', 'files': {}}))
 ok(cl.local_media_folder(_ox, 'cd' * 16) == _ox / 'Vieux' and cl.local_media_folder(_ox, 'ef' * 16) == _ox / 'Carnet' / ('ef' * 16) / 'media', 'placing: media sent beside Carnet/ by an earlier version are found')
-# the mirror of this computer is Carnet's own folder, hidden; the one an
-# earlier version kept in the folder of the media is moved there once its
-# media are placed, and the computer sending follows it
-from carnet.cloud_service import own_mirror, own_mirrors, move_former_mirror
+# the mirror of this computer is hidden at the top of its folder of media
+# (.carnet-mirror/<project>), its synchronisation beside the database;
+# the former ones (Carnet/ in the folder of the media, `mirror` beside the
+# database) are moved there once their media are placed
+import errno as _errno
+from carnet import cloud_service as _cs
+from carnet.cloud_service import own_mirror, own_sync, own_mirrors, former_mirrors, move_former_mirror, make_own_mirror, NO_FOLDER, NOT_KNOWN
 from carnet.sync_service import follow as _follow
 _hdb = Database(tmp / 'hidden' / 'carnet.db'); _hx = Path(tempfile.mkdtemp()); _hdb.set_setting('default_media_base', str(_hx))
 _hsvc = CloudService(type('_A', (), {'db': _hdb})())
-ok(own_mirror(_hdb) == tmp / 'hidden' / 'mirror' and _hsvc.base_mirror() == str(tmp / 'hidden' / 'mirror') and _hsvc.mirror_folders() == [str(tmp / 'hidden' / 'mirror')], 'hidden mirror: beside the database')
+_hown = _hx / '.carnet-mirror'
+ok(own_mirror(_hdb) == _hown and own_sync(_hdb) == tmp / 'hidden' and _hsvc.base_mirror() == str(_hown) and _hsvc.mirror_folders() == [str(_hown)], 'hidden mirror: at the top of the folder of the media, its synchronisation beside the database')
 _hsvc.tell_where()
-ok(_js.loads((tmp / 'hidden' / cl.WHEREABOUTS).read_text()) == {'mirror': str(tmp / 'hidden' / 'mirror')} and not move_former_mirror(_hdb), 'hidden mirror: told to the others; nothing to move')
-_hp = _hdb.save_project(Project(None, 'Odessa')); _hq = _hdb.save_project(Project(None, 'Carnet'))
+ok(_hown.is_dir() and _js.loads((tmp / 'hidden' / cl.WHEREABOUTS).read_text()) == {'mirror': str(_hown), 'sync': str(tmp / 'hidden')} and not move_former_mirror(_hdb), 'hidden mirror: made and told to the others, with its synchronisation; nothing to move')
+_habsent = Path(tempfile.mkdtemp()) / 'disque' / 'Carnet'
+_hdb.set_setting('default_media_base', str(_habsent)); _hsvc.tell_where()
+ok(not make_own_mirror(_hdb) and not _habsent.parent.exists(), 'hidden mirror: a folder of the media on a disk unplugged is never made')
+_hdb.set_setting('default_media_base', str(_hx)); _hsvc.tell_where()
+ok(cl.mirror_root(_hown) == _hown and cl.mirror_root(_hx) == _hx / 'Carnet' and cl.Destination('d', 'D', _hown.as_uri(), False).root.get_path() == str(_hown) and cl.Destination('n', 'NAS', 'sftp://nas/x', False).root.get_uri() == 'sftp://nas/x/Carnet', 'hidden mirror: the projects right in it; a NAS keeps Carnet/')
+# the former ones: Carnet/ in the folder of the media, then `mirror` beside
+# the database (and a project titled Carnet that has its own folder there)
+_hp = _hdb.save_project(Project(None, 'Odessa')); _hq = _hdb.save_project(Project(None, 'Carnet')); _hr = _hdb.save_project(Project(None, 'Lviv'))
 (_hx / 'Carnet' / _hp.uuid / 'media' / 'P').mkdir(parents=True); (_hx / 'Carnet' / _hp.uuid / 'manifest').write_text('{}'); (_hx / 'Carnet' / _hp.uuid / 'media' / 'P' / 'a.NEF').write_bytes(b'a')
-(_hx / 'Carnet' / 'sync' / 'devices' / ('b' * 32)).mkdir(parents=True); (_hx / 'Carnet' / 'Images').mkdir(); (_hx / 'Carnet' / 'Images' / 'mine.jpg').write_bytes(b'm')
+(_hx / 'Carnet' / 'sync' / 'devices' / ('b' * 32)).mkdir(parents=True); (_hx / 'Carnet' / 'sync' / 'devices' / ('b' * 32) / 'index').write_text('i')
+(_hx / 'Carnet' / 'Images').mkdir(); (_hx / 'Carnet' / 'Images' / 'mine.jpg').write_bytes(b'm')
+(tmp / 'hidden' / 'mirror' / 'Carnet' / _hr.uuid).mkdir(parents=True); (tmp / 'hidden' / 'mirror' / 'Carnet' / _hr.uuid / 'manifest').write_text('{"r": 1}')
 _hdb.set_media_root(_hp.uuid, str(_hx / 'Carnet' / _hp.uuid / 'media')); _hdb.set_media_root(_hq.uuid, str(_hx / 'Carnet'))
 _hdb.set_media_paths({'u1': str(_hx / 'Carnet' / _hp.uuid / 'media' / 'P' / 'a.NEF')})
 _hd = cl.Destination('hd', 'This computer', _hx.as_uri(), False); cl.save_destinations(_hdb, [_hd]); _hdb.set_setting('sync_destination', 'hd')
 _hsvc.tell_where()
-ok(own_mirrors(_hdb)[0] == _hx and _js.loads((tmp / 'hidden' / cl.WHEREABOUTS).read_text()) == {'mirror': str(_hx)} and _hsvc.is_here(_hd), 'hidden mirror: the former one is still told until it is moved')
-ok(move_former_mirror(_hdb), 'hidden mirror: the former one is moved')
-_hnew = tmp / 'hidden' / 'mirror' / 'Carnet'
-ok((_hnew / _hp.uuid / 'manifest').is_file() and (_hnew / _hp.uuid / 'media' / 'P' / 'a.NEF').read_bytes() == b'a' and (_hnew / 'sync' / 'devices' / ('b' * 32)).is_dir() and not (_hx / 'Carnet' / _hp.uuid).exists() and not (_hx / 'Carnet' / 'sync').exists(), 'hidden mirror: what the other computer sent goes into it')
-ok((_hx / 'Carnet' / 'Images' / 'mine.jpg').read_bytes() == b'm' and _hdb.media_root(_hq.uuid) == str(_hx / 'Carnet') and own_mirrors(_hdb) == [tmp / 'hidden' / 'mirror'], 'hidden mirror: the folder of a project titled Carnet stays where it is')
-ok(_hdb.media_root(_hp.uuid) == str(_hnew / _hp.uuid / 'media') and _hdb.media_paths([type('_M', (), {'uuid': 'u1'})()]) == {'u1': str(_hnew / _hp.uuid / 'media' / 'P' / 'a.NEF')} and cl.load_destinations(_hdb)[0].uri == (tmp / 'hidden' / 'mirror').as_uri(), 'hidden mirror: the settings that named it follow')
-ok(not _hsvc.in_mirror(_hx / 'Carnet' / 'Images' / 'mine.jpg') and _hsvc.in_mirror(_hnew / _hp.uuid / 'media' / 'P' / 'a.NEF') and _hsvc.is_here(cl.load_destinations(_hdb)[0]), 'hidden mirror: what is in it is the other computer\'s')
-(_hx / 'Carnet' / ('ab' * 16)).mkdir(); (_hx / 'Carnet' / ('ab' * 16) / 'manifest').write_text('old'); (_hnew / ('ab' * 16)).mkdir(); (_hnew / ('ab' * 16) / 'manifest').write_text('new'); (_hx / 'Carnet' / ('ab' * 16) / 'project.zip').write_text('z')
-ok(move_former_mirror(_hdb) and (_hnew / ('ab' * 16) / 'manifest').read_text() == 'new' and (_hnew / ('ab' * 16) / 'project.zip').read_text() == 'z' and not (_hx / 'Carnet' / ('ab' * 16)).exists(), 'hidden mirror: merged, what was written there since wins')
-# the computer sending follows the folder the Carnet there tells
-_fm, _fmount = cl.find_mirror, cl.mount
-cl.mount = lambda file, cancellable=None, operation=None: None
-cl.find_mirror = lambda server, cancellable=None: ('/home/me/.local/share/carnet/mirror', True)
-_fdb = Database(tmp / 'follow' / 'carnet.db'); _fd = cl.Destination('fd', 'Maison', 'sftp://me@maison/home/me/Images/Carnet', False); _fnas = cl.Destination('fn', 'NAS', 'sftp://nas/x', True)
-cl.save_destinations(_fdb, [_fd, _fnas])
-_follow(_fdb, _fd)
-ok(_fd.uri == 'sftp://me@maison/home/me/.local/share/carnet/mirror' and cl.load_destinations(_fdb)[0].uri == _fd.uri and cl.load_destinations(_fdb)[1].uri == 'sftp://nas/x', 'hidden mirror: the computer sending follows it')
-ok(not cl.follow_mirror(_fd) and not cl.follow_mirror(_fnas), 'hidden mirror: followed once; an encrypted server never')
-cl.find_mirror = lambda server, cancellable=None: ('/home/me', False)
-ok(not cl.follow_mirror(cl.Destination('n2', 'NAS', 'sftp://nas/home/me/autre', False)), 'hidden mirror: a folder no Carnet told is kept')
-cl.find_mirror, cl.mount = _fm, _fmount
+ok(own_mirrors(_hdb) == [_hx, tmp / 'hidden' / 'mirror', _hown] and _js.loads((tmp / 'hidden' / cl.WHEREABOUTS).read_text()) == {'mirror': str(_hx)} and _hsvc.is_here(_hd), 'hidden mirror: a former one is still told until it is moved')
+ok(_hsvc.in_mirror(tmp / 'hidden' / 'mirror' / 'Carnet' / _hr.uuid / 'manifest') and not _hsvc.in_mirror(_hx / 'Carnet' / 'Images' / 'mine.jpg'), 'hidden mirror: what a former one holds is the other computer\'s')
+ok(move_former_mirror(_hdb), 'hidden mirror: the former ones are moved')
+ok((_hown / _hp.uuid / 'manifest').is_file() and (_hown / _hp.uuid / 'media' / 'P' / 'a.NEF').read_bytes() == b'a' and (_hown / _hr.uuid / 'manifest').read_text() == '{"r": 1}' and (tmp / 'hidden' / 'sync' / 'devices' / ('b' * 32) / 'index').read_text() == 'i' and not (_hown / 'sync').exists() and not (_hx / 'Carnet' / _hp.uuid).exists() and not (_hx / 'Carnet' / 'sync').exists() and not (tmp / 'hidden' / 'mirror').exists(), 'hidden mirror: what the other computer sent goes into it, the synchronisation beside the database')
+ok((_hx / 'Carnet' / 'Images' / 'mine.jpg').read_bytes() == b'm' and _hdb.media_root(_hq.uuid) == str(_hx / 'Carnet') and own_mirrors(_hdb) == [_hown], 'hidden mirror: the folder of a project titled Carnet stays where it is')
+_hdest = cl.load_destinations(_hdb)[0]
+ok(_hdb.media_root(_hp.uuid) == str(_hown / _hp.uuid / 'media') and _hdb.media_paths([type('_M', (), {'uuid': 'u1'})()]) == {'u1': str(_hown / _hp.uuid / 'media' / 'P' / 'a.NEF')} and _hdest.uri == _hown.as_uri() and _hdest.sync == str(tmp / 'hidden') and _hdb.get_setting('mirror_at') == str(_hown), 'hidden mirror: the settings that named them follow')
+_hsvc.tell_where()
+ok(_js.loads((tmp / 'hidden' / cl.WHEREABOUTS).read_text()) == {'mirror': str(_hown), 'sync': str(tmp / 'hidden')} and _hsvc.is_here(_hdest) and cl.sync_root(_hdest).get_path() == str(tmp / 'hidden'), 'hidden mirror: then told where it is now')
+ok(not _hsvc.in_mirror(_hx / 'Carnet' / 'Images' / 'mine.jpg') and _hsvc.in_mirror(_hown / _hp.uuid / 'media' / 'P' / 'a.NEF'), 'hidden mirror: what is in it is the other computer\'s')
+# merged: of two files, the one written last wins
+(_hx / 'Carnet' / ('ab' * 16)).mkdir(); (_hown / ('ab' * 16)).mkdir()
+(_hown / ('ab' * 16) / 'placed').write_text('old'); (_hx / 'Carnet' / ('ab' * 16) / 'manifest').write_text('old')
+time.sleep(0.02)
+(_hx / 'Carnet' / ('ab' * 16) / 'placed').write_text('new'); (_hown / ('ab' * 16) / 'manifest').write_text('new'); (_hx / 'Carnet' / ('ab' * 16) / 'project.zip').write_text('z')
+ok(move_former_mirror(_hdb) and (_hown / ('ab' * 16) / 'manifest').read_text() == 'new' and (_hown / ('ab' * 16) / 'placed').read_text() == 'new' and (_hown / ('ab' * 16) / 'project.zip').read_text() == 'z' and not (_hx / 'Carnet' / ('ab' * 16)).exists(), 'hidden mirror: merged, the file written last wins')
+# the folder of the media changes: the mirror follows it
+_hy = Path(tempfile.mkdtemp()); _hdb.set_setting('default_media_base', str(_hy)); _hsvc.tell_where()
+ok(former_mirrors(_hdb) == [_hown] and _js.loads((tmp / 'hidden' / cl.WHEREABOUTS).read_text()) == {'mirror': str(_hown)}, 'hidden mirror: the folder of the media changed, the former mirror told until moved')
+ok(move_former_mirror(_hdb) and (_hy / '.carnet-mirror' / _hp.uuid / 'media' / 'P' / 'a.NEF').read_bytes() == b'a' and not _hown.exists() and cl.load_destinations(_hdb)[0].uri == (_hy / '.carnet-mirror').as_uri() and _hdb.media_root(_hp.uuid) == str(_hy / '.carnet-mirror' / _hp.uuid / 'media'), 'hidden mirror: moved beside the new folder of the media, the settings with it')
+_hsvc.tell_where()
+ok(_js.loads((tmp / 'hidden' / cl.WHEREABOUTS).read_text()) == {'mirror': str(_hy / '.carnet-mirror'), 'sync': str(tmp / 'hidden')}, 'hidden mirror: and told there')
+# the computer sending never makes it: absent (a disk unplugged), nothing
+# is written there, nothing concluded; a NAS still gets its folder made
+_hgone = Path(tempfile.mkdtemp()) / 'disque'
+_hgd = cl.Destination('g', 'Maison', (_hgone / '.carnet-mirror').as_uri(), False)
+def _hraises(f):
+    try:
+        f(); return False
+    except cl.CloudError as e:
+        return 'missing' in str(e)
+ok(_hraises(lambda: cl.send_project(_hgd, None, cl.Manifest('ab' * 16, 'X'), [])) and _hraises(lambda: cl.check_project(_hgd, None, 'ab' * 16)) and _hraises(lambda: cl.list_projects(_hgd, None)) and not _hgone.exists(), 'hidden mirror: absent there, never made from here, nothing concluded')
+_hgs = cl.Destination('gs', 'Maison', _hown.as_uri(), False, str(_hgone / 'carnet'))
+ok(_hraises(lambda: cl.require_mirror(_hgs, sync=True)) and not _hgone.exists(), 'hidden mirror: the folder of the synchronisation is never made from here either')
+_hnas = Path(tempfile.mkdtemp()) / 'nas'
+ok(not cl.send_project(cl.Destination('n', 'NAS', _hnas.as_uri(), False), None, cl.Manifest('ab' * 16, 'X'), []).sent and (_hnas / 'Carnet' / ('ab' * 16)).is_dir(), 'hidden mirror: a NAS gets its Carnet/ made as ever')
+# never fills the disk there
+_hfree = cl.free_space
+cl.free_space = lambda folder, cancellable=None: cl.FREE_MARGIN + 5
+_hfd = Path(tempfile.mkdtemp()); (_hfd / 'Carnet').mkdir(); (_hfd / 'gros.mov').write_bytes(b'v' * 10)
+_hfrep = cl.send_project(cl.Destination('f', 'NAS', _hfd.as_uri(), False), None, cl.Manifest('ab' * 16, 'X'), [cl.Item('g', _hfd / 'gros.mov', 'media/gros.mov', 'video', 10, cl.signature_of(_hfd / 'gros.mov'))])
+cl.free_space = _hfree
+ok(_hfrep.full and _hfrep.sent == [] and not (_hfd / 'Carnet' / ('ab' * 16) / 'media' / 'gros.mov').exists() and isinstance(cl.free_space(_Gio2.File.new_for_path(str(_hfd))), int), 'hidden mirror: nothing sent past what the disk there has free, less a margin')
+# placing: the folder of a kind on a disk unplugged is never made, its
+# media wait in the mirror (counted)
+_kdb = Database(tmp / 'kindgone' / 'carnet.db'); _kx = Path(tempfile.mkdtemp()); _kdb.set_setting('default_media_base', str(_kx))
+_kgone = Path(tempfile.mkdtemp()) / 'video-disk'; _kdb.set_setting('default_folder_video', str(_kgone))
+_kp = _kdb.save_project(Project(None, 'Bakhmout')); _kv = _Media(None, _kp.id, 'video', 'V/C1.MP4', 'C1.MP4', 3, 'k', '', '2026-12-01T11:00:00'); _kdb.save_media([_kv])
+(_kx / '.carnet-mirror' / _kp.uuid / 'media' / 'V').mkdir(parents=True); (_kx / '.carnet-mirror' / _kp.uuid / 'media' / 'V' / 'C1.MP4').write_bytes(b'abc')
+(_kx / '.carnet-mirror' / _kp.uuid / 'manifest').write_text(json.dumps({'files': {_kv.uuid: {'path': 'media/V/C1.MP4'}, 'z' * 32: {'path': 'media/V/C2.MP4'}}}))
+(_kx / '.carnet-mirror' / _kp.uuid / 'media' / 'V' / 'C2.MP4').write_bytes(b'z')
+_kwait = {}
+ok(place_received(_kdb, _kx / '.carnet-mirror', _kp, _kwait) == [] and _kwait == {NO_FOLDER: 1, NOT_KNOWN: 1} and not _kgone.exists() and (_kx / '.carnet-mirror' / _kp.uuid / 'media' / 'V' / 'C1.MP4').is_file(), f'hidden mirror: a folder of a kind unplugged is never made, its media wait ({_kwait})')
+_kgone.mkdir()
+ok(len(place_received(_kdb, _kx / '.carnet-mirror', _kp)) == 1 and not (_kx / '.carnet-mirror' / _kp.uuid / 'media' / 'V' / 'C1.MP4').exists(), 'hidden mirror: placed once that disk is back')
+# to another disk: copied under a hidden name, then named, then removed
+_mvd = Path(tempfile.mkdtemp()); (_mvd / 'a.MOV').write_bytes(b'x' * 1000); (_mvd / 'out').mkdir(); (_mvd / 'out' / '.a.MOV.part').write_bytes(b'stale')
+_mvreal = _cs.os.replace
+def _mvcross(source, target):
+    if Path(source) == _mvd / 'a.MOV':
+        raise OSError(_errno.EXDEV, 'Invalid cross-device link')
+    return _mvreal(source, target)
+_cs.os.replace = _mvcross
+try:
+    _cs._move(_mvd / 'a.MOV', _mvd / 'out' / 'a.MOV')
+finally:
+    _cs.os.replace = _mvreal
+ok((_mvd / 'out' / 'a.MOV').read_bytes() == b'x' * 1000 and not (_mvd / 'a.MOV').exists() and not list((_mvd / 'out').glob('.*.part')), 'hidden mirror: moved to another disk whole, no .part left')
 # a project whose server fails never keeps the others from being sent
 from carnet.cloud_service import ProjectCloud as _PC
 cl.save_destinations(home_, [cl.Destination('m1', 'NAS', 'sftp://nas/x', False)])
@@ -1728,6 +1788,56 @@ ok(not adopt_base_mirror(ab_) and len(cl.load_destinations(ab_)) == 1, 'mirror o
 class _A4: pass
 _a4 = _A4(); _a4.db = ab_; abs_ = CloudService(_a4)
 ok(abs_.default_destination() == '' and abs_.is_here(sync_destination(ab_)), 'mirror over SSH: the projects of this computer are never sent into its own folder')
+# end to end: a laptop set up by an earlier version (the mirror in Carnet/
+# of the folder of the media at home) follows the house alone once its
+# Carnet moves the mirror into .carnet-mirror: nothing is sent again
+from carnet.cloud_service import move_former_mirror as _emove
+_eh = Path(tempfile.mkdtemp()); _edata = _eh / '.local' / 'share' / 'carnet'
+_emdb = Database(_edata / 'carnet.db'); _ebase = _eh / 'Images' / 'Carnet'; _ebase.mkdir(parents=True); _emdb.set_setting('default_media_base', str(_ebase))
+_eldb = Database(tmp / 'e2e-laptop' / 'carnet.db')
+_elp = _eldb.save_project(Project(None, 'Kherson'))
+_elm = _Media(None, _elp.id, 'photo', 'P/DSC_9.NEF', 'DSC_9.NEF', 5, 'k9', '', '2026-12-03T09:00:00'); _eldb.save_media([_elm])
+_elf = Path(tempfile.mkdtemp()); (_elf / 'DSC_9.NEF').write_bytes(b'n' * 5)
+def _eitems():
+    return [cl.Item(_elm.uuid, _elf / 'DSC_9.NEF', 'media/P/DSC_9.NEF', 'photo', (_elf / 'DSC_9.NEF').stat().st_size, cl.signature_of(_elf / 'DSC_9.NEF'))]
+_eld = cl.Destination('maison', 'Maison', _ebase.as_uri(), False)
+cl.save_destinations(_eldb, [_eld]); _eldb.set_setting('sync_destination', 'maison')
+cloud_sync.synchronize_via(_eldb, _eld, None)
+ok(cl.send_project(_eld, None, cl.Manifest(_elp.uuid, 'Kherson'), _eitems()).sent == [_elm.uuid] and (_ebase / 'Carnet' / _elp.uuid / 'media' / 'P' / 'DSC_9.NEF').is_file() and (_ebase / 'Carnet' / 'sync' / 'devices' / sync.device_id(_eldb)).is_dir(), 'mirror end to end: an earlier version sent into Carnet/ of the folder of the media at home')
+ok(adopt_base_mirror(_emdb), 'mirror end to end: the house synchronises through it')
+cloud_sync.synchronize_via(_emdb, sync_destination(_emdb), None)
+_emp = _emdb.find_project_by_uuid(_elp.uuid)
+ok(_emp is not None and [m.uuid for m in _emdb.media(_emp.id)] == [_elm.uuid], 'mirror end to end: the project and its media reached the house')
+_ephoto = Path(place_received(_emdb, _ebase, _emp)[0])
+_emsvc = CloudService(type('_A', (), {'db': _emdb})())
+ok(_emove(_emdb) and not (_ebase / 'Carnet').exists() and (_ebase / '.carnet-mirror' / _elp.uuid / 'placed').is_file() and (_edata / 'sync' / 'devices' / sync.device_id(_eldb)).is_dir() and _ephoto.read_bytes() == b'n' * 5, 'mirror end to end: placed in the folders of the house, then the mirror moved, nothing left in sight')
+_emsvc.tell_where()
+_erh = cl.remote_home
+cl.remote_home = lambda server, cancellable=None: _Gio2.File.new_for_path(str(_eh))
+try:
+    _follow(_eldb, _eld)
+finally:
+    cl.remote_home = _erh
+ok(_eld.uri == (_ebase / '.carnet-mirror').as_uri() and _eld.sync == str(_edata) and (cl.load_destinations(_eldb)[0].uri, cl.load_destinations(_eldb)[0].sync) == (_eld.uri, _eld.sync), 'mirror end to end: the laptop follows alone')
+ok(not cl.check_project(_eld, None, _elp.uuid).bad and cl.send_project(_eld, None, cl.Manifest(_elp.uuid, 'Kherson'), _eitems()).sent == [] and cloud_sync.push(_eld, None, cloud_sync.cache_dir(_eld), sync.device_id(_eldb)) == 0, 'mirror end to end: nothing sent again, the copies still checked')
+_eldb.save_note(Note(None, _elp.id, '2026-12-03', 'Du portable', 'x'))
+cloud_sync.synchronize_via(_eldb, _eld, None); cloud_sync.synchronize_via(_emdb, sync_destination(_emdb), None)
+ok('Du portable' in [n.title for n in _emdb.notes(_emp.id)] and not (_ebase / '.carnet-mirror' / 'sync').exists(), 'mirror end to end: the synchronisation goes on, beside the database of the house')
+# a disk of the house unplugged: what was placed on it is unavailable,
+# never lost, never made again from the laptop
+_eaway = _ephoto.parent.parent.with_name('away'); _ephoto.parent.parent.rename(_eaway)
+_echeck = cl.check_project(_eld, None, _elp.uuid)
+(_elf / 'DSC_9.NEF').write_bytes(b'm' * 6)
+_erep = cl.send_project(_eld, None, cl.Manifest(_elp.uuid, 'Kherson'), _eitems())
+ok(_echeck.unavailable == [_elm.uuid] and not _echeck.bad and _erep.failed == {_elm.uuid: 'unavailable'} and not _ephoto.parent.exists(), f'mirror end to end: placed on a disk unplugged, unavailable, never made again from here ({_echeck}, {_erep})')
+_eaway.rename(_ephoto.parent.parent)
+ok(cl.send_project(_eld, None, cl.Manifest(_elp.uuid, 'Kherson'), _eitems()).sent == [_elm.uuid] and _ephoto.read_bytes() == b'm' * 6, 'mirror end to end: the disk back, the new version goes there')
+_eld.uri = (_eh / 'absent' / '.carnet-mirror').as_uri()
+try:
+    cloud_sync.synchronize_via(_eldb, _eld, None); _esync = True
+except cl.CloudError:
+    _esync = False
+ok(_esync, 'mirror end to end: the synchronisation never waits for the disk of the media')
 # adding one of my computers starts the synchronisation through it
 from carnet.cloud_prefs import should_sync_through
 sst_ = Database(tmp / 'sst' / 'carnet.db')
