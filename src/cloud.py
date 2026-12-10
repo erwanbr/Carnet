@@ -128,7 +128,9 @@ def make_uri(scheme: str, host: str, port: int = 0, user: str = '',
 # A Carnet tells the computers that reach it over SSH where its mirror is
 # (the folder that holds Carnet/<project>/media): a small file beside
 # its database, which `find_mirror` reads there. Nobody has to type the
-# folder of another computer of theirs.
+# folder of another computer of theirs. That folder is Carnet's own,
+# hidden (`mirror` beside the database): the media it receives are then
+# placed in that computer's own folders (`PLACED`).
 WHEREABOUTS = 'mirror.json'
 APP_ID = 'io.github.erwanbr.Carnet'
 # Where that file is under a home folder: installed, or in Flatpak.
@@ -223,6 +225,24 @@ def find_mirror(server: Gio.File, cancellable=None) -> tuple[str, bool]:
     if told:
         return told, True
     return remote_path(home), False
+
+
+def follow_mirror(destination: Destination, cancellable=None) -> bool:
+    """A mirror over SSH on a computer whose Carnet told its folder
+    (`find_mirror`): when that Carnet moved it, follow (the folder is set
+    in `destination.uri`). Whether it moved. Blocking."""
+    from urllib.parse import urlsplit, urlunsplit
+    if destination.encrypt or not destination.uri.startswith('sftp:'):
+        return False
+    server = Gio.File.new_for_uri(destination.uri)
+    mount(server, cancellable)
+    folder, told = find_mirror(server, cancellable)
+    if not told or folder == _usable_folder(remote_path(server)):
+        return False
+    parts = urlsplit(destination.uri)
+    destination.uri = with_folder(urlunsplit(
+        (parts.scheme, parts.netloc, '', '', '')), folder)
+    return True
 
 
 def with_folder(uri: str, folder: str) -> str:

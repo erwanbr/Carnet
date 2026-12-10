@@ -2388,6 +2388,18 @@ class Database:
                 found[row['media_uuid']] = row['path']
         return found
 
+    def moved_folder(self, old: str, new: str) -> None:
+        """A folder of this machine moved: the media folders and paths
+        that were in it follow."""
+        prefix = old.rstrip('/') + '/'
+        with self.conn:
+            for table in ('media_roots', 'media_kind_roots', 'media_paths'):
+                self.conn.execute(
+                    f'UPDATE {table} SET path = ? || substr(path, ?) '
+                    f'WHERE path = ? OR substr(path, 1, ?) = ?',
+                    (new.rstrip('/'), len(old.rstrip('/')) + 1,
+                     old.rstrip('/'), len(prefix), prefix))
+
     def set_media_paths(self, paths: dict[str, str]) -> None:
         """Remember where media are on this machine (see `media_paths`)."""
         with self.conn:

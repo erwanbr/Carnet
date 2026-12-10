@@ -37,6 +37,7 @@ from gi.repository import Gio, GLib, GObject, Secret  # noqa: E402
 from . import cloud  # noqa: E402
 from .backup import export_backup  # noqa: E402
 from .cloud import CloudError, Destination, Item, Manifest  # noqa: E402
+from .cloud_sync import SYNC as _SYNC  # noqa: E402
 from .db import (AUDIO, LABELS, PHOTO, VIDEO, Database,  # noqa: E402
                  Project, now_iso)
 from .delivery import Selection  # noqa: E402
@@ -170,6 +171,97 @@ def place_received(db, top: Path, project) -> list[str]:
     if paths:
         db.set_media_paths(paths)
     return done
+
+
+# -- the mirror of this computer, in Carnet's own folder ---------------
+
+MIRROR = 'mirror'
+
+
+def own_mirror(db) -> Path:
+    """Where another computer reaching this one over SSH sends its
+    mirror: Carnet's own folder, beside the database, hidden from the
+    person (what it receives is placed in their folders, see
+    `place_received`). The folder of the media without a database."""
+    if getattr(db, 'path', None) is not None:
+        return Path(db.path).parent / MIRROR
+    return Path(base_directory(db))
+
+
+def former_mirror(db) -> Path | None:
+    """The mirror earlier versions kept in the folder of the media
+    (Preferences > General), while it is still there (None if not)."""
+    former = Path(base_directory(db))
+    if former == own_mirror(db) or not _mirror_entries(former / cloud.ROOT):
+        return None
+    return former
+
+
+def _mirror_entries(root: Path) -> list[Path]:
+    """What a computer sent into Carnet/ of a mirror: a folder for each
+    project, and that of the synchronisation (a project of this computer
+    titled "Carnet" may have its own folders there too)."""
+    try:
+        return [entry for entry in root.iterdir() if entry.is_dir() and (
+            _UUID.fullmatch(entry.name) or entry.name == _SYNC)]
+    except OSError:
+        return []
+
+
+def own_mirrors(db) -> list[Path]:
+    """The former mirror first (told to the others until it is moved,
+    see `move_former_mirror`), then this computer's."""
+    former = former_mirror(db)
+    return ([former] if former else []) + [own_mirror(db)]
+
+
+def _merge(source: Path, target: Path) -> None:
+    """Move `source` into `target`; what `target` already holds wins
+    (written there since)."""
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _move(source, target)
+        return
+    if source.is_dir() and target.is_dir():
+        for child in list(source.iterdir()):
+            _merge(child, target / child.name)
+        source.rmdir()
+    elif source.is_dir():
+        shutil.rmtree(source)
+    else:
+        source.unlink()
+
+
+def move_former_mirror(db) -> bool:
+    """Move the mirror of an earlier version (Carnet/ in the folder of
+    the media) into Carnet's own folder, once its media are placed: the
+    other computers follow it (`cloud.follow_mirror`), nothing is sent
+    again. The settings of this computer that named it follow too.
+    Whether it was moved."""
+    former = former_mirror(db)
+    if former is None:
+        return False
+    new = own_mirror(db)
+    old_root, new_root = former / cloud.ROOT, new / cloud.ROOT
+    try:
+        for entry in _mirror_entries(old_root):
+            _merge(entry, new_root / entry.name)
+            db.moved_folder(str(entry), str(new_root / entry.name))
+        if not any(old_root.iterdir()):
+            old_root.rmdir()
+    except OSError as error:
+        print(f'carnet: moving the mirror failed: {error}', file=sys.stderr)
+        return False
+    old_uri, new_uri = former.as_uri(), new.as_uri()
+    destinations = cloud.load_destinations(db)
+    for destination in destinations:
+        if destination.uri.rstrip('/') == old_uri:
+            destination.uri = new_uri
+        key = f'cloud_local:{destination.id}'
+        if db.get_setting(key) == str(former):
+            db.set_setting(key, str(new))
+    cloud.save_destinations(db, destinations)
+    return True
 
 
 CHECK_SECONDS = 10 * 60
@@ -314,7 +406,7 @@ class CloudService(GObject.Object):
         where another computer sends its mirror (`base_mirror`)."""
         file = Gio.File.new_for_uri(destination.uri)
         return file.get_path() is not None and \
-            Path(file.get_path()) == Path(self.base_mirror())
+            Path(file.get_path()) in own_mirrors(self.db)
 
     def set_settings(self, project: Project, settings: ProjectCloud) -> None:
         self.db.set_setting(f'cloud:{project.uuid}', json.dumps(
@@ -445,9 +537,12 @@ class CloudService(GObject.Object):
             if folder and (path == Path(folder)
                            or Path(folder) in path.parents):
                 return True
-        # The mirror of `base_mirror` holds only Carnet/<project uuid>/: a
-        # project titled "Carnet" may have its own folder named so there.
-        base = Path(self.base_mirror())
+        if own_mirror(self.db) in path.parents:
+            return True
+        # The former mirror, in the folder of the media, holds only
+        # Carnet/<project uuid>/: a project titled "Carnet" may have its
+        # own folder named so there.
+        base = Path(base_directory(self.db))
         implicit = base / cloud.ROOT
         if implicit in path.parents:
             return _UUID.fullmatch(path.relative_to(implicit).parts[0]) \
@@ -477,22 +572,22 @@ class CloudService(GObject.Object):
         return kept
 
     def base_mirror(self) -> str:
-        """The mirror of this computer when the person gave none: the
-        folder of the media (Preferences > General), where another
-        computer reaching this one over SSH sends its own."""
-        return base_directory(self.db)
+        """The mirror of this computer when the person gave none, where
+        another computer reaching this one over SSH sends its own
+        (`own_mirror`; the former one while it is not moved)."""
+        return str(own_mirrors(self.db)[0])
 
     def mirror_folders(self) -> list[str]:
         """The folders of this computer that hold mirrors: those the
-        person gave, then `base_mirror`."""
+        person gave, then `own_mirrors`."""
         found = []
         for destination in self.destinations():
             folder = self.mirror_folder(destination)
             if folder and not destination.encrypt and folder not in found:
                 found.append(folder)
-        base = self.base_mirror()
-        if base and base not in found:
-            found.append(base)
+        for base in map(str, own_mirrors(self.db)):
+            if base not in found:
+                found.append(base)
         return found
 
     def tell_where(self) -> None:
@@ -565,7 +660,7 @@ class CloudService(GObject.Object):
         path, folders = self.db.path, self.mirror_folders()
 
         def work() -> None:
-            placed = []
+            placed, moved = [], False
             try:
                 db = Database(path)
                 try:
@@ -573,18 +668,22 @@ class CloudService(GObject.Object):
                         for project in db.list_projects():
                             placed += place_received(db, Path(local),
                                                      project)
+                    # Placed from where they were first: then moved.
+                    moved = move_former_mirror(db)
                 finally:
                     db.close()
             except Exception as error:  # noqa: BLE001 - keep Carnet up
                 print(f'carnet: placing received media failed: {error}',
                       file=sys.stderr)
-            GLib.idle_add(self._placed_done, placed)
+            GLib.idle_add(self._placed_done, placed, moved)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _placed_done(self, placed: list[str]) -> bool:
+    def _placed_done(self, placed: list[str], moved: bool = False) -> bool:
         self._placing = False
         self._placed = None
+        if moved:
+            self.tell_where()       # the others follow it there
         return GLib.SOURCE_REMOVE
 
     def _tick_once(self) -> bool:

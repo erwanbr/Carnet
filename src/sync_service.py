@@ -25,10 +25,9 @@ from gi.repository import GLib, GObject
 
 from . import cloud, cloud_sync
 from .cloud import CloudError, Destination
-from .cloud_service import lookup_passphrase
+from .cloud_service import lookup_passphrase, own_mirrors
 from .db import Database
 from .guards import valid_id
-from .media import base_directory
 from .sync import DEVICES, SyncError, SyncReport, device_id
 
 INTERVAL_SECONDS = 60
@@ -57,22 +56,23 @@ def adopt_shared_folder(db: Database) -> None:
 
 
 def adopt_base_mirror(db: Database) -> bool:
-    """Another computer reaching this one over SSH sends into the folder
-    of its media (`cloud.find_mirror`) and synchronises there. When this
-    computer synchronises through nothing yet, that folder becomes its
-    server, switched on: nothing to do here. Whether it was adopted."""
+    """Another computer reaching this one over SSH sends into the mirror
+    of this one (`own_mirror`, told: `cloud.find_mirror`) and
+    synchronises there. When this computer synchronises through nothing
+    yet, that folder becomes its server, switched on: nothing to do
+    here. Whether it was adopted."""
     if db.get_setting('sync_destination'):
         return False
-    base = Path(base_directory(db))
-    devices = base / cloud.ROOT / cloud_sync.SYNC / DEVICES
     own = device_id(db)
-    try:
-        others = [entry for entry in devices.iterdir()
-                  if entry.is_dir() and entry.name != own
-                  and valid_id(entry.name)]
-    except OSError:
-        return False
-    if not others:
+    for base in own_mirrors(db):
+        devices = base / cloud.ROOT / cloud_sync.SYNC / DEVICES
+        try:
+            if any(entry.is_dir() and entry.name != own
+                   and valid_id(entry.name) for entry in devices.iterdir()):
+                break
+        except OSError:
+            continue
+    else:
         return False
     destination = Destination(uuid4().hex, _('This computer'),
                               base.as_uri(), False)
@@ -81,6 +81,22 @@ def adopt_base_mirror(db: Database) -> bool:
     db.set_setting('sync_destination', destination.id)
     db.set_setting('sync_auto', '1')
     return True
+
+
+def follow(db: Database, destination: Destination) -> None:
+    """The Carnet of the computer reached over SSH moved its mirror
+    (`cloud.follow_mirror`): this computer follows it, for the
+    synchronisation and the media sent there alike."""
+    try:
+        if not cloud.follow_mirror(destination):
+            return
+    except (CloudError, GLib.Error):
+        return                      # the synchronisation says what fails
+    destinations = cloud.load_destinations(db)
+    for known in destinations:
+        if known.id == destination.id:
+            known.uri = destination.uri
+    cloud.save_destinations(db, destinations)
 
 
 def synchronise(db: Database, destination: Destination,
@@ -188,6 +204,7 @@ class SyncService(GObject.Object):
             try:
                 db = Database(path)
                 try:
+                    follow(db, destination)
                     report = synchronise(db, destination, passphrase)
                 finally:
                     db.close()
