@@ -661,6 +661,10 @@ class Manifest:
     updated_at: str = ''
     media_root: str = ''
     files: dict[str, dict] = field(default_factory=dict)
+    # On a mirror that another Carnet told (see `find_mirror`): the folder,
+    # beside Carnet/, where the media are, as that Carnet keeps its own
+    # projects' media ('' : under Carnet/<project>/media).
+    media_folder: str = ''
 
     def to_json(self) -> bytes:
         return json.dumps({'format': 'carnet-cloud-project', 'version': 1,
@@ -681,7 +685,8 @@ class Manifest:
                    str(info.get('updated_at') or ''),
                    str(info.get('media_root') or ''),
                    {str(k): v for k, v in (files or {}).items()
-                    if isinstance(v, dict) and v.get('remote')})
+                    if isinstance(v, dict) and v.get('remote')},
+                   _usable_name(info.get('media_folder')))
 
     def has(self, item: Item) -> bool:
         entry = self.files.get(item.key)
@@ -704,11 +709,109 @@ def remote_file(folder: Gio.File, name: str) -> Gio.File:
     the project's folder (older manifests: bare names under data/)."""
     if '/' not in name and len(name) == 40:
         name = 'data/' + name
+    return _child(folder, name)
+
+
+def entry_file(folder: Gio.File, manifest: Manifest, name: str) -> Gio.File:
+    """The file of a manifest entry: a media's is in the manifest's
+    `media_folder` (beside Carnet/) when it has one."""
+    if manifest.media_folder and name.startswith('media/'):
+        top = folder.get_parent().get_parent()
+        return _child(top.get_child(manifest.media_folder),
+                      name[len('media/'):])
+    return remote_file(folder, name)
+
+
+def _child(folder: Gio.File, name: str) -> Gio.File:
     parts = name.split('/')
     if not name or name.startswith('/') or '\\' in name or \
             '\x00' in name or any(p in ('', '.', '..') for p in parts):
         raise CloudError(f'not a file of the project: {name[:200]!r}')
     return folder.resolve_relative_path(name)
+
+
+# A media folder beside Carnet/ says which project it belongs to: another
+# folder of that name (the receiving computer's own project) is not used.
+MARKER = '.carnet-project'
+
+
+def _usable_name(value) -> str:
+    """A folder name fit to stand beside Carnet/ ('' if not)."""
+    if not isinstance(value, str):
+        return ''
+    name = ' '.join(value.replace('/', ' ').replace('\\', ' ')
+                    .replace('\x00', ' ').split())
+    if name in ('', '.', '..', ROOT) or name.startswith('.'):
+        return ''
+    return name
+
+
+def told_here(destination: Destination, cancellable=None) -> bool:
+    """Whether the folder of a mirror is the one the Carnet of that
+    computer told (`find_mirror`): its media then go where it keeps them,
+    beside Carnet/, in a folder for each project."""
+    server = Gio.File.new_for_uri(destination.uri)
+    home = remote_home(server, cancellable)
+    if home is None:
+        return False
+    told = read_whereabouts(home, cancellable)
+    return bool(told) and told == _usable_folder(remote_path(server))
+
+
+def choose_media_folder(top: Gio.File, wanted: str, project: str,
+                        cancellable=None) -> str:
+    """The folder, in `top`, for a project's media: `wanted` (its name on
+    the computer sending), else 'wanted (2)'… when another project's or
+    a folder of the computer there has that name. Marked as the
+    project's."""
+    base = _usable_name(wanted) or project[:8]
+    for number in range(1, 100):
+        name = base if number == 1 else f'{base} ({number})'
+        child = top.get_child(name)
+        marker = _read_all(child.get_child(MARKER), cancellable)
+        if marker is not None:
+            if marker.decode('utf-8', 'replace').strip() == project:
+                return name
+            continue
+        if child.query_exists(cancellable):
+            continue                # the receiving computer's own folder
+        _make_dirs(child, cancellable)
+        _write_all(child.get_child(MARKER), project.encode(), cancellable)
+        return name
+    raise CloudError('no free folder for the media of this project')
+
+
+def _move_media(folder: Gio.File, before: Manifest, after: Manifest,
+                cancellable=None) -> None:
+    """Move the media already sent to where `after` puts them; those that
+    cannot be moved leave the manifest (sent again)."""
+    for key, entry in list(after.files.items()):
+        name = str(entry.get('remote') or '')
+        if not name.startswith('media/'):
+            continue
+        try:
+            source = entry_file(folder, before, name)
+            target = entry_file(folder, after, name)
+            _make_dirs(target.get_parent(), cancellable)
+            source.move(target, Gio.FileCopyFlags.OVERWRITE, cancellable,
+                        None, None)
+        except (CloudError, GLib.Error):
+            after.files.pop(key, None)
+
+
+def local_media_folder(top: Path, project: str) -> Path:
+    """Where a mirror that is a folder of this computer holds a project's
+    media: the folder its manifest names, else Carnet/<project>/media."""
+    folder = top / ROOT / project
+    try:
+        info = json.loads((folder / 'manifest').read_bytes())
+    except (OSError, ValueError):
+        info = None
+    name = _usable_name(info.get('media_folder')) \
+        if isinstance(info, dict) else ''
+    if name and (top / name).is_dir():
+        return top / name
+    return folder / 'media'
 
 
 def read_manifest(folder: Gio.File, project: str, keys: Keys | None,
@@ -771,6 +874,15 @@ def send_project(destination: Destination, keys: Keys | None,
     manifest.title = manifest_info.title
     manifest.updated_at = manifest_info.updated_at
     manifest.media_root = manifest_info.media_root or manifest.media_root
+    if keys is None and not manifest.media_folder and \
+            told_here(destination, cancellable):
+        # A Carnet there: the media go where it keeps its projects'.
+        before = Manifest(manifest.project, files=manifest.files)
+        manifest.media_folder = choose_media_folder(
+            root.get_parent(), manifest_info.media_root
+            or manifest_info.title, manifest.project, cancellable)
+        _move_media(folder, before, manifest, cancellable)
+        write_manifest(folder, manifest, keys, cancellable)
     throttle = Throttle(limit)
     pending = []
     for item in sorted(items, key=lambda i: i.priority):
@@ -784,7 +896,7 @@ def send_project(destination: Destination, keys: Keys | None,
         if cancel is not None and cancel.is_set():
             break
         name = remote_name(item.relative, keys)
-        target = remote_file(folder, name)
+        target = entry_file(folder, manifest, name)
         try:
             _make_dirs(target.get_parent(), cancellable)
             size = send_file(item.path, target, keys, cancel,
@@ -856,7 +968,7 @@ def check_project(destination: Destination, keys: Keys | None,
                              cancellable=cancellable)
     by_folder: dict[str, tuple[Gio.File, list]] = {}
     for key, entry in manifest.files.items():
-        target = remote_file(folder, str(entry['remote']))
+        target = entry_file(folder, manifest, str(entry['remote']))
         parent = target.get_parent()
         by_folder.setdefault(parent.get_uri(), (parent, []))[1].append(
             (key, target.get_basename(), entry))
@@ -967,7 +1079,8 @@ def fetch_project(destination: Destination, keys: Keys | None,
             if target.exists():
                 continue
         try:
-            fetch_file(remote_file(folder, entry['remote']), target, keys,
+            fetch_file(entry_file(folder, manifest, entry['remote']),
+                       target, keys,
                        cancel, progress, cancellable)
         except Cancelled:
             raise

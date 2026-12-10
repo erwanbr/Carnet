@@ -41,6 +41,15 @@ from .media import base_directory  # noqa: E402
 
 _UUID = re.compile(r'[0-9a-f]{32}|[0-9a-f-]{36}')
 
+
+def _sent_beside(top: Path, path: Path) -> bool:
+    """Whether a file is in a media folder another computer sent beside
+    Carnet/ in the mirror `top` (`cloud.choose_media_folder`)."""
+    if top not in path.parents:
+        return False
+    return (top / path.relative_to(top).parts[0] / cloud.MARKER).is_file()
+
+
 CHECK_SECONDS = 10 * 60
 VERIFY_EVERY_HOURS = 24         # what the server holds, looked at again
 SPEED_SAMPLE = 4_000_000       # bytes sent before a speed is believed
@@ -258,7 +267,9 @@ class CloudService(GObject.Object):
             path = db.locate(item, root, paths)
             if path is None or not path.is_file():
                 continue
-            if mirror is not None and mirror in path.resolve().parents:
+            if mirror is not None and (
+                    mirror in path.resolve().parents
+                    or _sent_beside(Path(local).resolve(), path.resolve())):
                 continue
             relative = f'media/{item.rel_path}'
             found.append(Item(item.uuid, path, relative, kind,
@@ -309,11 +320,17 @@ class CloudService(GObject.Object):
                 return True
         # The mirror of `base_mirror` holds only Carnet/<project uuid>/: a
         # project titled "Carnet" may have its own folder named so there.
-        implicit = Path(self.base_mirror()) / cloud.ROOT
-        if implicit not in path.parents:
-            return False
-        return _UUID.fullmatch(path.relative_to(implicit).parts[0]) \
-            is not None
+        base = Path(self.base_mirror())
+        implicit = base / cloud.ROOT
+        if implicit in path.parents:
+            return _UUID.fullmatch(path.relative_to(implicit).parts[0]) \
+                is not None
+        # Beside it, the media another computer sent in a folder of their
+        # own, marked as the project's (`cloud.choose_media_folder`).
+        if base in path.parents:
+            first = path.relative_to(base).parts[0]
+            return (base / first / cloud.MARKER).is_file()
+        return False
 
     def own_files(self, uuids: set[str]) -> set[str]:
         """The media whose file is not in a mirror: another computer
@@ -371,11 +388,14 @@ class CloudService(GObject.Object):
         self.tell_where()
         for local in self.mirror_folders():
             for project in self.db.list_projects():
-                media = Path(local) / cloud.ROOT / project.uuid / 'media'
+                media = cloud.local_media_folder(Path(local), project.uuid)
                 current = self.db.media_root(project.uuid)
                 if not media.is_dir() or str(media) == current:
                     continue
-                if current and Path(current).is_dir():
+                # Moved beside Carnet/ by the computer sending: followed.
+                former = Path(local) / cloud.ROOT / project.uuid / 'media'
+                if current and Path(current).is_dir() and \
+                        Path(current) != former:
                     continue        # this computer has its own
                 self.db.set_media_root(project.uuid, str(media))
                 linked += 1
