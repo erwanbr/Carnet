@@ -20,6 +20,7 @@ everything inside it (agenda, budget, notes, folders, files and media).
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import sqlite3
 import tempfile
@@ -397,11 +398,15 @@ def _extract_cover(db: Database, archive: zipfile.ZipFile,
 
 
 def import_backup(db: Database, source: str | Path, *,
-                  overwrite: bool = False) -> ImportResult:
+                  overwrite: bool = False,
+                  expect: str | None = None) -> ImportResult:
     """Merge a backup archive into the database.
 
     Projects are matched by `uuid`. An existing project is only replaced
     when the archive's version is newer, unless `overwrite` is set.
+    `expect`: the uuid of the only project the archive may hold (a
+    border vault's); anything else raises BackupError. Nothing is
+    changed when it fails.
     """
     result = ImportResult()
     try:
@@ -409,16 +414,28 @@ def import_backup(db: Database, source: str | Path, *,
     except (zipfile.BadZipFile, OSError) as error:
         raise BackupError(f'cannot read {source}: {error}') from error
 
-    with archive_file as archive:
-        try:
-            _import_data(db, archive, _read_data(archive, result.left_out),
-                         result, overwrite)
-        except BackupError:
-            raise
-        except (OSError, ValueError, KeyError, TypeError,
-                sqlite3.Error, zipfile.BadZipFile) as error:
-            raise BackupError(f'cannot restore {source}: {error}') \
-                from error
+    # All or nothing: what was here comes back if the archive turns out
+    # to be damaged half way (a project is emptied before it is filled).
+    before = sqlite3.connect(':memory:')
+    db.conn.backup(before)
+    try:
+        with archive_file as archive:
+            try:
+                _import_data(db, archive,
+                             _read_data(archive, result.left_out),
+                             result, overwrite, expect)
+            except BackupError:
+                raise
+            except Exception as error:  # noqa: BLE001 - nothing half done
+                raise BackupError(f'cannot restore {source}: {error}') \
+                    from error
+    except BaseException:
+        if db.conn.in_transaction:
+            db.conn.rollback()
+        before.backup(db.conn)
+        raise
+    finally:
+        before.close()
     return result
 
 
@@ -435,7 +452,13 @@ def _coordinate(value: object, limit: float) -> float | None:
 
 
 def _import_data(db: Database, archive: zipfile.ZipFile, data: dict,
-                 result: ImportResult, overwrite: bool) -> None:
+                 result: ImportResult, overwrite: bool,
+                 expect: str | None = None) -> None:
+    if expect is not None:
+        projects = [entry.get('uuid') if isinstance(entry, dict) else None
+                    for entry in data.get('projects', [])]
+        if projects != [expect]:
+            raise BackupError('the archive is not the project of its vault')
     # What has no time of its own (older backups) is as old as the
     # backup: never more recent than what was changed since.
     made = _stamp(data.get('exported_at'), '')
@@ -773,7 +796,10 @@ def _import_folders(db: Database, project_id: int, entries: list[dict],
 
 
 def _number(value: object, kind: type, default=0):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    """A number of a backup (`default` if it is none, infinite, or too
+    large for the database)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not math.isfinite(value) or abs(value) > 2 ** 62:
         return default
     return kind(value)
 

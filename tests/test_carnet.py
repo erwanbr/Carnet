@@ -3103,6 +3103,92 @@ _twz = Path(tempfile.mkdtemp()) / 'old.zip'; backup.export_backup(_twb, _twz)
 _twc = Database(tmp / 'twins_c' / 'carnet.db'); _sync_c.synchronize(_twc, _twsh)
 backup.import_backup(_twc, _twz)
 ok(_twc.person_id(_tw_uuid[_tw2]) is None and sorted(_twc.person_projects(_twc.person_id(_tw_uuid[_tw1]))) == ['Agadez 2025', 'Niamey 2026'], 'twins: a backup restored does not bring the merged one back')
+# twins merged on two computers, each keeping the other record: the one
+# with the smaller uuid is kept everywhere, and edits travel again
+_xa = Database(tmp / 'cross_a' / 'carnet.db'); _xb = Database(tmp / 'cross_b' / 'carnet.db'); _xsh = Path(tempfile.mkdtemp())
+_xp = _xa.save_project(Project(None, 'Zinder'))
+_x1 = _xa.save_person(None, 'Ibrahim', phone='+227 90 11 22 33'); _x2 = _xa.save_person(None, 'Ibrahim', phone='90 11 22 33', notes='second')
+_xa.add_to_project(_xp.id, _x2, 'chauffeur')
+_sync_c.synchronize(_xa, _xsh); _sync_c.synchronize(_xb, _xsh)
+_xu = {r['id']: r['uuid'] for r in _xa.list_people()}
+_xbid = {r['uuid']: r['id'] for r in _xb.list_people()}
+_xa.merge_people(_x1, [_x2]); _xb.merge_people(_xbid[_xu[_x2]], [_xbid[_xu[_x1]]])
+for _ in range(2):
+    _sync_c.synchronize(_xa, _xsh); _sync_c.synchronize(_xb, _xsh)
+_xkeep = min(_xu[_x1], _xu[_x2])
+ok([r['uuid'] for r in _xa.list_people()] == [_xkeep] and [r['uuid'] for r in _xb.list_people()] == [_xkeep], f'twins merged on both computers, each keeping another: the same one kept everywhere ({[r["uuid"] for r in _xa.list_people()]} / {[r["uuid"] for r in _xb.list_people()]})')
+_xbp = _xb.find_project_by_uuid(_xp.uuid)
+ok([p['uuid'] for p in _xa.project_people(_xp.id)] == [_xkeep] and [p['uuid'] for p in _xb.project_people(_xbp.id)] == [_xkeep], 'twins merged on both computers: their projects follow the one kept')
+_xa.upsert_person(_xkeep, 'Ibrahim Moussa', notes='changé sur A')
+for _ in range(2):
+    _sync_c.synchronize(_xa, _xsh); _sync_c.synchronize(_xb, _xsh)
+ok([(r['name'], r['notes']) for r in _xb.list_people()] == [('Ibrahim Moussa', 'changé sur A')], 'twins merged on both computers: a change made afterwards reaches the other')
+# a computer still on the older version changes a person: what it sends
+# back (one 'contact' line) does not undo the three fields
+_oa = Database(tmp / 'oldv_a' / 'carnet.db'); _osh = Path(tempfile.mkdtemp())
+_o1 = _oa.save_person(None, 'Alice', phone='+33 6 12 34 56 78', email='alice@example.org', social='WhatsApp: +227 96 00 00 00, @alice@mastodon.social')
+_sync_c.synchronize(_oa, _osh)
+_ost = json.loads((_osh / 'devices' / _sync_c.device_id(_oa) / 'state.json').read_text())
+_oper = {k: v for k, v in _ost['people'][0].items() if k not in ('phone', 'email', 'social')}
+time.sleep(0.01); _oper.update(notes='vue au marché', updated_at=dbm.now_iso())
+(_osh / 'devices' / 'oldversion').mkdir()
+(_osh / 'devices' / 'oldversion' / 'state.json').write_text(json.dumps(dict(_ost, people=[_oper], projects=[], records={}, deletions=[])))
+_sync_c.synchronize(_oa, _osh)
+_or = _oa.list_people()[0]
+ok((_or['phone'], _or['email'], _or['social'], _or['notes']) == ('+33 6 12 34 56 78', 'alice@example.org', 'WhatsApp: +227 96 00 00 00, @alice@mastodon.social', 'vue au marché'), f'older version: its change kept, the fields it could not hold untouched ({dict(_or)})')
+# a backup that fails half way changes nothing
+_ia = Database(tmp / 'atomic_a' / 'carnet.db'); _ip = _ia.save_project(Project(None, 'Tahoua'))
+_ia.save_note(Note(None, _ip.id, '2026-12-01', 'Ici', 'à garder'))
+_iz = Path(tempfile.mkdtemp()) / 'b.zip'; backup.export_backup(_ia, _iz)
+_ia.save_note(Note(None, _ip.id, '2026-12-02', 'Après', 'aussi'))
+_iorig = backup._import_content
+def _iboom(*_a, **_k):
+    raise RuntimeError('cut short')
+backup._import_content = _iboom
+try:
+    backup.import_backup(_ia, _iz, overwrite=True); ok(False, 'a failing backup raises')
+except backup.BackupError:
+    pass
+finally:
+    backup._import_content = _iorig
+ok(sorted(n.title for n in _ia.notes(_ip.id)) == ['Après', 'Ici'], 'a backup failing half way: the project is as it was')
+_izd = json.loads(zipfile.ZipFile(_iz).read('carnet.json'))
+_izd['projects'][0]['updated_at'] = '2099-01-01T00:00:00.000Z'
+_izd['projects'][0]['exchange_rates'] = {}
+_izd['projects'][0]['media'] = [{'uuid': 'm' * 32, 'kind': 'photo', 'rel_path': 'Photos/x.jpg', 'name': 'x.jpg', 'size': float('inf'), 'source_key': 'x', 'hash': 'h'}]
+_izb = _iz.with_name('inf.zip')
+with zipfile.ZipFile(_izb, 'w') as _zw:
+    _zw.writestr('carnet.json', json.dumps(_izd))
+_ib = Database(tmp / 'atomic_b' / 'carnet.db')
+try:
+    backup.import_backup(_ib, _izb); _ibok = True
+except backup.BackupError:
+    _ibok = True
+ok(_ibok, 'a backup with an infinite number: restored or refused, never a crash')
+# a vault's archive must be the project its manifest names
+_vx = Database(tmp / 'vexp' / 'carnet.db'); _vxp = _vx.save_project(Project(None, 'Maradi'))
+_vx.save_note(Note(None, _vxp.id, '2026-12-01', 'Garder', 'x'))
+_vz = Path(tempfile.mkdtemp()) / 'v.zip'; backup.export_backup(_vx, _vz, [_vxp.id])
+try:
+    backup.import_backup(_vx, _vz, overwrite=True, expect='f' * 32); ok(False, 'a vault naming another project is refused')
+except backup.BackupError:
+    pass
+ok([n.title for n in _vx.notes(_vxp.id)] == ['Garder'], 'a vault whose archive is another project: refused, that project untouched')
+ok(backup.import_backup(_vx, _vz, overwrite=True, expect=_vxp.uuid) is not None, 'a vault whose archive is its own project: restored')
+# synchronising through a server: the names of its folders never lead
+# out of the cache
+from carnet import cloud as _cl2, cloud_sync as _cs2
+_ss = Path(tempfile.mkdtemp()); _sd = _cl2.Destination('evil', 'E', _ss.as_uri(), False)
+_sdev = _ss / 'Carnet' / 'sync' / 'devices'
+_outside = Path(tempfile.mkdtemp())
+for _sn in ('a b', 'zz'):
+    (_sdev / _sn).mkdir(parents=True)
+    (_sdev / _sn / 'state.json').write_text('{}')
+    (_sdev / _sn / 'index').write_text(json.dumps({'files': {'state.json': {'remote': 'state.json', 'size': 2}}}))
+_scache = Path(tempfile.mkdtemp())
+(_scache / 'devices').mkdir(); (_scache / 'devices' / 'zz').symlink_to(_outside)
+_cs2.pull(_sd, None, _scache, 'me')
+ok(not (_scache / 'devices' / 'a b').exists() and not list(_outside.iterdir()), 'sync via a server: a folder that is no computer id, or leads out of the cache, is left alone')
 # calling codes: wherever one is asked, it is chosen in a list, never typed
 _cc_asked = {}   # (file, line): (class, widget) of what asks for a calling code
 for _py in sorted((Path(__file__).resolve().parent.parent / 'src').glob('*.py')):

@@ -1720,6 +1720,14 @@ class Database:
             found = uuid = row['into_uuid']
             seen.add(uuid)
 
+    def forget_merge(self, uuid: str) -> None:
+        """Forget that a person was merged into another (it comes back
+        from the other machines)."""
+        with self.conn:
+            self.conn.execute(
+                "DELETE FROM deletions WHERE uuid = ? AND kind = 'person' "
+                "AND into_uuid != ''", (uuid,))
+
     def merged_people(self) -> dict[str, str]:
         """uuid of every merged person -> the uuid they became."""
         return {row['uuid']: self.merged_into(row['uuid'])

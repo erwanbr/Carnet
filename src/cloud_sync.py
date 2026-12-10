@@ -39,6 +39,7 @@ from gi.repository import Gio, GLib
 
 from . import cloud
 from .cloud import CloudError, Destination, Keys
+from .guards import UnsafePath, inside, valid_id
 from .sync import DEVICES, TEMPORARY, SyncReport, device_id, synchronize
 
 SYNC = 'sync'
@@ -107,13 +108,18 @@ def pull(destination: Destination, keys: Keys | None, cache: Path,
         raise CloudError(error.message) from error
     for info in children:
         name = info.get_name()
-        if name == own or name.startswith('.'):
+        # The name comes from the server: a computer's id, nothing else
+        # ('a/../..' would lead out of the cache).
+        if name == own or not valid_id(name):
             continue
         remote = devices.get_child(name)
         files = _read_index(remote, keys)
         if files is None:
             continue
-        local = cache / DEVICES / name
+        try:
+            local = inside(cache / DEVICES, name)
+        except UnsafePath:
+            continue
         known = _load(local / LOCAL_INDEX)
         for relative, entry in files.items():
             if cancel is not None and cancel.is_set():
@@ -121,7 +127,10 @@ def pull(destination: Destination, keys: Keys | None, cache: Path,
             path = _safe(relative)
             if path is None or not isinstance(entry, dict):
                 continue
-            target = local / path
+            try:
+                target = inside(local, path)
+            except UnsafePath:
+                continue
             if known.get(relative) == entry and target.is_file():
                 continue
             target.unlink(missing_ok=True)
@@ -130,8 +139,12 @@ def pull(destination: Destination, keys: Keys | None, cache: Path,
                              target, keys, cancel)
         for relative in set(known) - set(files):     # gone over there
             path = _safe(relative)
-            if path is not None:
-                (local / path).unlink(missing_ok=True)
+            if path is None:
+                continue
+            try:
+                inside(local, path).unlink(missing_ok=True)
+            except UnsafePath:
+                pass
         _save(local / LOCAL_INDEX, files)
 
 

@@ -548,7 +548,27 @@ class _Merger:
 
     # people and projects
 
+    def _crossed_merges(self) -> None:
+        """Two people merged each into the other, here and over there
+        (one duplicate merged on two computers, each keeping another
+        record): the one with the smaller uuid is kept everywhere. Where
+        the other was kept, the merge done here is forgotten, so that the
+        one kept comes back from over there and the other is merged into
+        it (see `_deletions`)."""
+        merged = self.db.merged_people()
+        for data in _dicts(self.state.get('deletions')):
+            uuid = _text(data.get('uuid'))
+            into = _text(data.get('into'))
+            if _text(data.get('kind')) != 'person' or not valid_id(into) \
+                    or uuid == into or merged.get(into) != uuid:
+                continue
+            keep = min(uuid, into)
+            if keep == into and self.db.person_id(uuid) is not None:
+                self.db.forget_merge(into)
+                merged.pop(into, None)
+
     def _people(self) -> None:
+        self._crossed_merges()
         local = {row['uuid']: row for row in self.db.list_people()}
         merged = self.db.merged_people()
         for data in _dicts(self.state.get('people')):
@@ -566,7 +586,8 @@ class _Merger:
                         for key, value in _person_data(mine).items()
                         if key in data or key in _PERSON_KEYS}
             if ours is None or _newer(data, ours):
-                found, notes = read_contact(data, _text(data.get('notes')))
+                found, notes = read_contact(data, _text(data.get('notes')),
+                                            mine)
                 self.people[uuid] = self.db.upsert_person(
                     uuid, _text(data.get('name')), _text(data.get('role')),
                     notes, _text(data.get('updated_at')),

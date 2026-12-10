@@ -270,10 +270,14 @@ def contact_entry(row) -> dict[str, str]:
                                     row['social'])}
 
 
-def read_contact(data: dict, notes: str) -> tuple[dict[str, str], str]:
+def read_contact(data: dict, notes: str,
+                 mine=None) -> tuple[dict[str, str], str]:
     """The phone, email and social of a person from a backup or another
     machine, and their notes; from an older version, its free 'contact'
-    is sorted (what fits no field goes to the notes)."""
+    is sorted (what fits no field goes to the notes). `mine`: the person
+    here, whose fields are kept when that 'contact' is the very line
+    written of them for older versions (sorting it again would lose
+    what it cannot tell apart: 'WhatsApp: +227…' is no second phone)."""
     def text(key: str) -> str:
         value = data.get(key)
         return value.strip()[:500] if isinstance(value, str) else ''
@@ -281,6 +285,10 @@ def read_contact(data: dict, notes: str) -> tuple[dict[str, str], str]:
     if any(key in data for key in ('phone', 'email', 'social')):
         return {'phone': text('phone'), 'email': text('email'),
                 'social': text('social')}, notes
+    if mine is not None and text('contact') == contact_line(
+            mine['phone'], mine['email'], mine['social'])[:500].strip():
+        return {'phone': mine['phone'], 'email': mine['email'],
+                'social': mine['social']}, notes
     found = split_contact(text('contact'))
     rest = found.pop('rest')
     return found, with_rest(notes, rest)

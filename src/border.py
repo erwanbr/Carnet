@@ -421,10 +421,13 @@ class OpenVaultDialog(Adw.Dialog):
                 raise BackupError('not a Carnet vault (no project)')
             # A project put away comes back whole; one still here (the
             # decoy, opened under pressure) is only shown, as it is.
-            away = uuid in db.hidden_projects() or \
-                db.find_project_by_uuid(uuid) is None
-            db.set_hidden(uuid, False)
-            import_backup(db, backup, overwrite=away)
+            # Only a project put away is replaced whole; the archive
+            # must be the very project its manifest names.
+            hidden = uuid in db.hidden_projects()
+            away = hidden or db.find_project_by_uuid(uuid) is None
+            import_backup(db, backup, overwrite=hidden, expect=uuid)
+            if hidden:
+                db.set_hidden(uuid, False)
             if away:
                 found = db.find_project_by_uuid(uuid)
                 set_restored_roots(db, uuid, restored_folder(
