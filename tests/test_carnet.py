@@ -1554,37 +1554,41 @@ ok(nbs_.link_mirrors() == 1 and nb_.media_root(nbp_.uuid) == str(nb_base / 'Carn
 ok(nbs_.in_mirror(nb_base / 'Carnet' / nbp_.uuid / 'media' / 'a.NEF') and not nbs_.in_mirror(nb_base / 'Carnet') and not nbs_.in_mirror(nb_base / 'Carnet' / 'DSC_1.NEF') and not nbs_.in_mirror(nb_base / 'Kherson'), 'mirror over SSH: the projects of that folder stay its own, even one titled Carnet')
 cl.save_destinations(nb_, [cl.Destination('n1', 'NAS', 'sftp://nas/x', False)]); nbs_.set_mirror_folder(nbs_.destinations()[0], '/mnt/nas')
 ok(_js.loads((tmp / 'nomirror' / cl.WHEREABOUTS).read_text()) == {'mirror': '/mnt/nas'}, 'mirror over SSH: a mirror given by the person is told first')
-# a mirror told by the Carnet there: the media go where that Carnet keeps
-# its projects' media (beside Carnet/, a folder for each project), those
-# already sent under Carnet/<project>/media are moved there
+# what another computer sends into a mirror here is placed as this
+# computer places its own media (its folders of each kind, its naming
+# templates); the computer sending still checks the files, there
 from gi.repository import Gio as _Gio2
-_bx = Path(tempfile.mkdtemp()); _bh = Path(tempfile.mkdtemp())
-_bdest = cl.Destination('bx', 'Maison', _bx.as_uri(), False)
-_bpr = '9a' * 16
-_brh = cl.remote_home
-cl.remote_home = lambda server, cancellable=None: None
-ok(sorted(cl.send_project(_bdest, None, cl.Manifest(_bpr, 'Kherson', '2026', 'Kherson'), items_()).sent) == ['a', 'project', 'v'] and (_bx / 'Carnet' / _bpr / 'media' / 'Sons' / 'son.wav').is_file(), 'media beside: without a Carnet there, under Carnet/<project>/media')
-cl.write_whereabouts(_bh / '.local' / 'share' / 'carnet', str(_bx))
-cl.remote_home = lambda server, cancellable=None: _Gio2.File.new_for_path(str(_bh))
-ok(cl.told_here(_bdest) and not cl.told_here(cl.Destination('o', 'O', (_bx / 'autre').as_uri(), False)), 'media beside: the folder the Carnet there told is known')
-(_bx / 'Kherson').mkdir()          # the receiving computer's own project
-_brep = cl.send_project(_bdest, None, cl.Manifest(_bpr, 'Kherson', '2026', 'Kherson'), items_())
-_bman = cl.read_manifest(_Gio2.File.new_for_path(str(_bx / 'Carnet' / _bpr)), _bpr, None)
-ok(_brep.sent == [] and _bman.media_folder == 'Kherson (2)' and (_bx / 'Kherson (2)' / 'Sons' / 'son.wav').read_bytes() == (med_ / 'son.wav').read_bytes() and (_bx / 'Kherson (2)' / 'film.mov').is_file() and not (_bx / 'Carnet' / _bpr / 'media' / 'Sons' / 'son.wav').exists() and (_bx / 'Kherson (2)' / cl.MARKER).read_text() == _bpr and not list((_bx / 'Kherson').iterdir()), f'media beside: moved into a folder of their own, beside Carnet/, nothing sent again, another folder of that name left alone ({_brep}, {_bman.media_folder!r})')
-ok(not cl.check_project(_bdest, None, _bpr).bad and cl.send_project(_bdest, None, cl.Manifest(_bpr, 'Kherson'), items_()).sent == [], 'media beside: found there by the check, kept there')
-(med_ / 'nouveau.wav').write_bytes(b'n' * 50)
-ok(cl.send_project(_bdest, None, cl.Manifest(_bpr, 'Kherson'), items_() + [cl.Item('n', med_ / 'nouveau.wav', 'media/Sons/nouveau.wav', 'audio', 50, cl.signature_of(med_ / 'nouveau.wav'))]).sent == ['n'] and (_bx / 'Kherson (2)' / 'Sons' / 'nouveau.wav').is_file(), 'media beside: what is new goes there too')
-_bback = Path(tempfile.mkdtemp())
-ok(not cl.fetch_project(_bdest, None, _bman, _bback / 'p.zip', _bback / 'm') and (_bback / 'm' / 'Sons' / 'son.wav').is_file(), 'media beside: brought back from there')
-ok(cl.local_media_folder(_bx, _bpr) == _bx / 'Kherson (2)' and cl.local_media_folder(_bx, 'cd' * 16) == _bx / 'Carnet' / ('cd' * 16) / 'media', 'media beside: found by a computer that has the mirror')
-cl.remote_home = _brh
-# the computer there uses them as they are, as its own project's folder
-_bdb = Database(tmp / 'beside' / 'carnet.db'); _bdb.set_setting('default_media_base', str(_bx))
-_bp = _bdb.save_project(Project(None, 'Kherson', uuid=_bpr))
-_bdb.set_media_root(_bpr, str(_bx / 'Carnet' / _bpr / 'media'))     # linked before the move
-_bsvc = CloudService(type('_A', (), {'db': _bdb})())
-ok(_bsvc.link_mirrors() == 1 and _bdb.media_root(_bpr) == str(_bx / 'Kherson (2)'), 'media beside: the computer there follows them, in its folder of media')
-ok(_bsvc.in_mirror(_bx / 'Kherson (2)' / 'Sons' / 'son.wav') and not _bsvc.in_mirror(_bx / 'Kherson' / 'a.NEF'), 'media beside: sent by the other computer, never written into; its own folders stay its own')
+from carnet.cloud_service import place_received
+_px = Path(tempfile.mkdtemp()); _pv = Path(tempfile.mkdtemp()); _plap = Path(tempfile.mkdtemp())
+_pdb = Database(tmp / 'placing' / 'carnet.db'); _pdb.set_setting('default_media_base', str(_px))
+_pdb.set_setting('default_template_photo', 'Images/{year}/{name}{ext}'); _pdb.set_setting('default_folder_video', str(_pv))
+_pp = _pdb.save_project(Project(None, 'Kherson'))
+_pm1 = _Media(None, _pp.id, 'photo', 'P/DSC_1.NEF', 'DSC_1.NEF', 10, 'k1', '', '2026-12-01T10:00:00')
+_pm2 = _Media(None, _pp.id, 'video', 'V/C0001.MP4', 'C0001.MP4', 20, 'k2', '', '2026-12-01T11:00:00')
+_pdb.save_media([_pm1, _pm2])
+(_plap / 'DSC_1.NEF').write_bytes(b'p' * 10); (_plap / 'DSC_1.NEF.xmp').write_bytes(b'<x/>'); (_plap / 'C0001.MP4').write_bytes(b'v' * 20)
+def _pitems():
+    return [cl.Item(_pm1.uuid, _plap / 'DSC_1.NEF', 'media/P/DSC_1.NEF', 'photo', (_plap / 'DSC_1.NEF').stat().st_size, cl.signature_of(_plap / 'DSC_1.NEF')),
+            cl.Item(f'{_pm1.uuid}:DSC_1.NEF.xmp', _plap / 'DSC_1.NEF.xmp', 'media/P/DSC_1.NEF.xmp', 'sidecar', 4, cl.signature_of(_plap / 'DSC_1.NEF.xmp')),
+            cl.Item(_pm2.uuid, _plap / 'C0001.MP4', 'media/V/C0001.MP4', 'video', 20, cl.signature_of(_plap / 'C0001.MP4'))]
+_pdest = cl.Destination('px', 'Maison', _px.as_uri(), False)
+ok(sorted(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems()).sent) == sorted([_pm1.uuid, f'{_pm1.uuid}:DSC_1.NEF.xmp', _pm2.uuid]), 'placing: the other computer sends into the mirror')
+_pplaced = place_received(_pdb, _px, _pp)
+_pphoto = _px / 'Kherson' / 'Images' / '2026' / 'DSC_1.NEF'; _pvideo = _pv / 'Videos' / '2026-12-01' / 'C0001.MP4'
+ok(sorted(_pplaced) == sorted([str(_pphoto), str(_pvideo)]) and _pphoto.read_bytes() == b'p' * 10 and (_pphoto.parent / 'DSC_1.NEF.xmp').read_bytes() == b'<x/>' and _pvideo.is_file() and not (_px / 'Carnet' / _pp.uuid / 'media' / 'P' / 'DSC_1.NEF').exists(), f'placing: in the folders and names of this computer ({_pplaced})')
+ok(_pdb.media_root(_pp.uuid) == str(_px / 'Kherson') and _pdb.locate(_pm1, _pdb.kind_roots(_pp.uuid), _pdb.media_paths([_pm1])) == _pphoto and _pdb.locate(_pm2, _pdb.kind_roots(_pp.uuid), _pdb.media_paths([_pm2])) == _pvideo, 'placing: this computer finds them there')
+ok(len(cl.read_placed_here(_px / 'Carnet' / _pp.uuid)) == 3 and place_received(_pdb, _px, _pp) == [], 'placing: written down, done once')
+ok(not cl.check_project(_pdest, None, _pp.uuid).bad and cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems()).sent == [], 'placing: the computer sending checks them where they were placed, sends nothing again')
+(_plap / 'DSC_1.NEF').write_bytes(b'q' * 12)
+ok(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems()).sent == [_pm1.uuid] and _pphoto.read_bytes() == b'q' * 12 and not (_px / 'Carnet' / _pp.uuid / 'media' / 'P' / 'DSC_1.NEF').exists(), 'placing: a new version goes where the file was placed')
+_pback = Path(tempfile.mkdtemp())
+ok(not cl.fetch_project(_pdest, None, cl.list_projects(_pdest, None)[0], _pback / 'p.zip', _pback / 'm') and (_pback / 'm' / 'P' / 'DSC_1.NEF').read_bytes() == b'q' * 12, 'placing: brought back from there')
+_psvc = CloudService(type('_A', (), {'db': _pdb})())
+ok(_psvc.in_mirror(_pphoto) and _psvc.in_mirror(_pvideo) and not _psvc.in_mirror(_px / 'Kherson' / 'Images' / 'autre.NEF') and _psvc.own_files({_pm1.uuid, _pm2.uuid}) == set(), 'placing: the files of the other computer are never written into here')
+# media sent beside Carnet/ by an earlier version are found, then placed
+_ox = Path(tempfile.mkdtemp()); (_ox / 'Carnet' / ('cd' * 16)).mkdir(parents=True); (_ox / 'Vieux').mkdir()
+(_ox / 'Carnet' / ('cd' * 16) / 'manifest').write_text(json.dumps({'media_folder': 'Vieux', 'files': {}}))
+ok(cl.local_media_folder(_ox, 'cd' * 16) == _ox / 'Vieux' and cl.local_media_folder(_ox, 'ef' * 16) == _ox / 'Carnet' / ('ef' * 16) / 'media', 'placing: media sent beside Carnet/ by an earlier version are found')
 # a project whose server fails never keeps the others from being sent
 from carnet.cloud_service import ProjectCloud as _PC
 cl.save_destinations(home_, [cl.Destination('m1', 'NAS', 'sftp://nas/x', False)])

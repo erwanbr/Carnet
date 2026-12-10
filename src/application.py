@@ -308,6 +308,7 @@ class CarnetApplication(Adw.Application):
         """Other machines changed things: show them."""
         if self.cloud is not None:
             self.cloud.link_mirrors()   # new projects: their media here
+            self.cloud.place_soon()     # their files, in this one's folders
         self.write_synced(report)
         for window in list(self.get_windows()):
             if isinstance(window, CarnetWindow):

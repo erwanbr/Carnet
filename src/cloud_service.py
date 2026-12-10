@@ -18,7 +18,9 @@ in the main thread; the worker thread gets files and paths.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import sys
 import threading
 import time
@@ -35,22 +37,143 @@ from gi.repository import Gio, GLib, GObject, Secret  # noqa: E402
 from . import cloud  # noqa: E402
 from .backup import export_backup  # noqa: E402
 from .cloud import CloudError, Destination, Item, Manifest  # noqa: E402
-from .db import AUDIO, LABELS, PHOTO, VIDEO, Project, now_iso  # noqa: E402
+from .db import (AUDIO, LABELS, PHOTO, VIDEO, Database,  # noqa: E402
+                 Project, now_iso)
 from .delivery import Selection  # noqa: E402
-from .media import base_directory  # noqa: E402
+from .media import (TemplateError, apply_default_kind_roots,  # noqa: E402
+                    base_directory, effective_template, project_slug,
+                    render, unique_path)
+from .dates import day_number  # noqa: E402
+from .guards import UnsafePath, inside  # noqa: E402
 
 _UUID = re.compile(r'[0-9a-f]{32}|[0-9a-f-]{36}')
 
 
 def _sent_beside(top: Path, path: Path) -> bool:
     """Whether a file is in a media folder another computer sent beside
-    Carnet/ in the mirror `top` (`cloud.choose_media_folder`)."""
+    Carnet/ in the mirror `top` (earlier versions)."""
     if top not in path.parents:
         return False
     return (top / path.relative_to(top).parts[0] / cloud.MARKER).is_file()
 
 
+def _template_values(media, project, counter: int) -> dict:
+    """What `render` needs, of a media already imported elsewhere."""
+    try:
+        captured = datetime.fromisoformat(media.captured_at)
+    except ValueError:
+        captured = datetime.now()
+    stem, dot, extension = (media.original_name or
+                            Path(media.rel_path).name).rpartition('.')
+    if not dot:
+        stem, extension = media.original_name, ''
+    return {'captured': captured, 'name': stem,
+            'ext': f'.{extension}' if extension else '',
+            'camera': media.camera,
+            'reportage_day': day_number(captured.date(), project.start_date),
+            'project': project_slug(project.title), 'counter': counter}
+
+
+def _move(source: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.replace(source, target)
+    except OSError:                 # another disk
+        shutil.move(str(source), str(target))
+
+
+def place_received(db, top: Path, project) -> list[str]:
+    """Put the media another computer sent into the mirror `top` (a folder
+    of this computer) where this computer's own rules put them: its
+    folders of each kind, its naming templates. Written down beside the
+    manifest (`cloud.PLACED`), so that the computer sending still checks
+    them, there. Returns the paths placed."""
+    folder = top / cloud.ROOT / project.uuid
+    try:
+        info = json.loads((folder / 'manifest').read_bytes())
+    except (OSError, ValueError):
+        return []
+    files = info.get('files') if isinstance(info, dict) else None
+    if not isinstance(files, dict):
+        return []
+    placed = cloud.read_placed_here(folder)
+    received = cloud.local_media_folder(top, project.uuid)
+    current = db.media_root(project.uuid)
+    if not current or _sent_beside(top, Path(current)) or \
+            (top / cloud.ROOT) in Path(current).parents:
+        # Its own folder, as for a project made here.
+        own = Path(base_directory(db)) / project_slug(project.title)
+        if (own / cloud.MARKER).exists():   # media sent by an earlier version
+            own = own.with_name(own.name + ' (2)')
+        try:
+            own.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return []
+        db.set_media_root(project.uuid, str(own))
+        apply_default_kind_roots(db, project.uuid)
+    roots = db.kind_roots(project.uuid)
+    media = db.media(project.id)
+    by_uuid = {m.uuid: m for m in media}
+    counters: dict[str, int] = {}
+    numbers = {}
+    for item in media:
+        counters[item.kind] = counters.get(item.kind, 0) + 1
+        numbers[item.uuid] = counters[item.kind]
+    taken: set[str] = set()
+    done, paths = [], {}
+    for key, entry in files.items():
+        relative = str(entry.get('path') or '') \
+            if isinstance(entry, dict) else ''
+        item = by_uuid.get(key)
+        if item is None or not relative.startswith('media/'):
+            continue                # a sidecar, or not synchronised yet
+        if key in placed and Path(placed[key]).is_file():
+            continue
+        try:
+            source = inside(received, relative[len('media/'):])
+        except UnsafePath:
+            continue
+        root = roots.get(item.kind)
+        if not source.is_file() or not root:
+            continue
+        try:
+            wanted = render(effective_template(db, project, item.kind),
+                            _template_values(item, project,
+                                             numbers[item.uuid]))
+        except TemplateError:
+            wanted = item.rel_path
+        target = Path(root) / unique_path(Path(root), wanted, taken)
+        taken.add(str(target.relative_to(root)))
+        _move(source, target)
+        placed[key] = str(target)
+        paths[key] = str(target)
+        done.append(str(target))
+        for other, sidecar in files.items():
+            if not other.startswith(key + ':') or not isinstance(sidecar,
+                                                                 dict):
+                continue
+            name = other.split(':', 1)[1]
+            try:
+                origin = inside(received, str(sidecar.get(
+                    'path') or '')[len('media/'):])
+            except UnsafePath:
+                continue
+            if not origin.is_file():
+                continue
+            beside = target.with_name(target.name + '.xmp') \
+                if name == source.name + '.xmp' \
+                else target.with_suffix('.xmp')
+            _move(origin, beside)
+            placed[other] = str(beside)
+        # Written after each file: a stop never loses where one went.
+        cloud.write_placed_here(folder, placed)
+    if paths:
+        db.set_media_paths(paths)
+    return done
+
+
 CHECK_SECONDS = 10 * 60
+PLACE_SECONDS = 60             # media received, placed
 VERIFY_EVERY_HOURS = 24         # what the server holds, looked at again
 SPEED_SAMPLE = 4_000_000       # bytes sent before a speed is believed
 FIRST_DELAY_SECONDS = 20
@@ -139,6 +262,8 @@ class CloudService(GObject.Object):
         # next, and never keeps the others from being sent.
         self._tried: set[str] = set()
         self._delay = 0
+        self._placing = False
+        self._placed: set[str] | None = None
         monitor = Gio.NetworkMonitor.get_default()
         monitor.connect('network-changed', self._on_network)
 
@@ -313,6 +438,8 @@ class CloudService(GObject.Object):
         if not path:
             return False
         path = Path(path)
+        if str(path) in self.placed_paths():
+            return True             # placed here, the other computer's
         for destination in self.destinations():
             folder = self.mirror_folder(destination)
             if folder and (path == Path(folder)
@@ -326,7 +453,7 @@ class CloudService(GObject.Object):
             return _UUID.fullmatch(path.relative_to(implicit).parts[0]) \
                 is not None
         # Beside it, the media another computer sent in a folder of their
-        # own, marked as the project's (`cloud.choose_media_folder`).
+        # own, marked as the project's (earlier versions).
         if base in path.parents:
             first = path.relative_to(base).parts[0]
             return (base / first / cloud.MARKER).is_file()
@@ -404,7 +531,61 @@ class CloudService(GObject.Object):
     def start(self) -> None:
         GLib.timeout_add_seconds(FIRST_DELAY_SECONDS, self._tick_once)
         self.link_mirrors()
+        self.place_soon()
         GLib.timeout_add_seconds(CHECK_SECONDS, self._tick)
+        GLib.timeout_add_seconds(PLACE_SECONDS, self._place_tick)
+
+    # -- media received, placed as this computer places its own ---------
+
+    def placed_paths(self) -> set[str]:
+        """The files of this computer that another one sent and that were
+        placed in its own folders (`place_received`)."""
+        if self._placed is None:
+            found = set()
+            for local in self.mirror_folders():
+                try:
+                    folders = list((Path(local) / cloud.ROOT).iterdir())
+                except OSError:
+                    continue
+                for folder in folders:
+                    found.update(cloud.read_placed_here(folder).values())
+            self._placed = found
+        return self._placed
+
+    def _place_tick(self) -> bool:
+        self.place_soon()
+        return GLib.SOURCE_CONTINUE
+
+    def place_soon(self) -> None:
+        """Place what another computer sent here (in a worker thread with
+        its own database connection: files may move between disks)."""
+        if self._placing or getattr(self.db, 'path', None) is None:
+            return
+        self._placing = True
+        path, folders = self.db.path, self.mirror_folders()
+
+        def work() -> None:
+            placed = []
+            try:
+                db = Database(path)
+                try:
+                    for local in folders:
+                        for project in db.list_projects():
+                            placed += place_received(db, Path(local),
+                                                     project)
+                finally:
+                    db.close()
+            except Exception as error:  # noqa: BLE001 - keep Carnet up
+                print(f'carnet: placing received media failed: {error}',
+                      file=sys.stderr)
+            GLib.idle_add(self._placed_done, placed)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _placed_done(self, placed: list[str]) -> bool:
+        self._placing = False
+        self._placed = None
+        return GLib.SOURCE_REMOVE
 
     def _tick_once(self) -> bool:
         self.run()
