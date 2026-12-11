@@ -195,11 +195,15 @@ def place_received(db, top: Path, project,
                     (received / relative[len('media/'):]).is_file():
                 waiting[NOT_KNOWN] = waiting.get(NOT_KNOWN, 0) + 1
             continue                # a sidecar, or not synchronised yet
-        if key in placed and Path(placed[key]).is_file():
-            continue
         try:
             source = inside(received, relative[len('media/'):])
         except UnsafePath:
+            continue
+        if key in placed and Path(placed[key]).is_file():
+            # Placed before: a sidecar made since joins it there.
+            if _place_sidecars(files, key, received, source.name,
+                               Path(placed[key]), placed):
+                cloud.write_placed_here(folder, placed)
             continue
         if not source.is_file():
             continue
@@ -219,28 +223,38 @@ def place_received(db, top: Path, project,
         placed[key] = str(target)
         paths[key] = str(target)
         done.append(str(target))
-        for other, sidecar in files.items():
-            if not other.startswith(key + ':') or not isinstance(sidecar,
-                                                                 dict):
-                continue
-            name = other.split(':', 1)[1]
-            try:
-                origin = inside(received, str(sidecar.get(
-                    'path') or '')[len('media/'):])
-            except UnsafePath:
-                continue
-            if not origin.is_file():
-                continue
-            beside = target.with_name(target.name + '.xmp') \
-                if name == source.name + '.xmp' \
-                else target.with_suffix('.xmp')
-            _move(origin, beside)
-            placed[other] = str(beside)
+        _place_sidecars(files, key, received, source.name, target, placed)
         # Written after each file: a stop never loses where one went.
         cloud.write_placed_here(folder, placed)
     if paths:
         db.set_media_paths(paths)
     return done
+
+
+def _place_sidecars(files: dict, key: str, received: Path, name: str,
+                    target: Path, placed: dict[str, str]) -> bool:
+    """Move the sidecars received of the media `key` (its file `name`
+    when sent) beside `target`, where it was placed; those placed already
+    stay (a new version is sent straight there). Whether any moved."""
+    moved = False
+    for other, sidecar in files.items():
+        if not other.startswith(key + ':') or other in placed or \
+                not isinstance(sidecar, dict):
+            continue
+        try:
+            origin = inside(received, str(sidecar.get(
+                'path') or '')[len('media/'):])
+        except UnsafePath:
+            continue
+        if not origin.is_file():
+            continue
+        beside = target.with_name(target.name + '.xmp') \
+            if other.split(':', 1)[1] == name + '.xmp' \
+            else target.with_suffix('.xmp')
+        _move(origin, beside)
+        placed[other] = str(beside)
+        moved = True
+    return moved
 
 
 def _count_unknown(top: Path, known: set[str],
@@ -653,7 +667,8 @@ class CloudService(GObject.Object):
         items.append(Item('project', Path(), 'project.zip', 'project',
                           size if isinstance(size, int) else 0,
                           project.updated_at))
-        done = [i for i in items if sent.get(i.key) == i.signature]
+        done = [i for i in items
+                if cloud.same_signature(sent.get(i.key), i.signature)]
         return Summary(len(items), sum(i.size for i in items),
                        len(done), sum(i.size for i in done),
                        len(state.get('failed') or {}))
@@ -1002,7 +1017,8 @@ class CloudService(GObject.Object):
             # Their metadata go into them first: sent once, as they are.
             items = [i for i in items
                      if i.key.split(':')[0] not in writer.unwritten]
-        todo = [i for i in items if sent.get(i.key) != i.signature]
+        todo = [i for i in items
+                if not cloud.same_signature(sent.get(i.key), i.signature)]
         # The media whose file is no longer here (a mirror only: there
         # the other computer writes their metadata from then on).
         gone = None if destination.encrypt else self.gone_files(project)

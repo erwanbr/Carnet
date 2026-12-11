@@ -28,6 +28,7 @@ from gi.repository import Adw, Gdk, GLib, Graphene, Gtk, Pango
 
 from . import culling, day_report, exif, images, shotlist
 from .budget import category_label, format_amount
+from .cloud import same_signature
 from .db import AUDIO, EXPENSE, PHOTO, VIDEO
 from .media import duration_text, is_raw
 from .thumbnails import thumbnail_file
@@ -750,7 +751,7 @@ class DayReportCard(Gtk.Box):
             for item in service.items(window.project, settings, None):
                 if item.key.split(':')[0] not in day:
                     continue
-                if sent.get(item.key) == item.signature:
+                if same_signature(sent.get(item.key), item.signature):
                     done += item.size
                 else:
                     todo += item.size

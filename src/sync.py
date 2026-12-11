@@ -1115,9 +1115,11 @@ def synchronize(db: Database, folder: str | Path | None = None,
         observe_time(written)
         if written and db.get_setting(f'seen:{device_dir.name}') == written:
             continue                # nothing new from that machine
-        waiting = report.waiting
+        waiting, errors = report.waiting, len(report.errors)
         _Merger(db, device_dir, state, report, own_name).run()
-        if report.waiting == waiting:
+        # A record that could not be taken (a full disk…) is tried
+        # again next time, even if that machine writes nothing new.
+        if report.waiting == waiting and len(report.errors) == errors:
             db.set_setting(f'seen:{device_dir.name}', written)
     own = root / me
     own.mkdir(exist_ok=True)

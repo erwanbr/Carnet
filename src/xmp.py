@@ -338,6 +338,8 @@ def write_sidecar(path: Path, fields: Fields,
         try:
             with open(partial, 'x', encoding='utf-8') as out:
                 out.write(text)
+                out.flush()
+                os.fsync(out.fileno())  # on the disk before its name
             _unchanged(sidecar, before)
             partial.replace(sidecar)
         finally:
@@ -415,10 +417,21 @@ def write_inside(path: Path, fields: Fields) -> None:
         before = _mtime(path)
         shutil.copy2(path, partial)
         _write_inside(module, partial, fields)
+        _on_disk(partial)       # never a photo renamed before written
         _unchanged(path, before)
         os.replace(partial, path)
     finally:
         partial.unlink(missing_ok=True)
+
+
+def _on_disk(path: Path) -> None:
+    """Wait until a file written is on the disk (a power cut then
+    leaves the old version or the new, never an empty file)."""
+    handle = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
 
 
 def _write_inside(module, path: Path, fields: Fields) -> None:

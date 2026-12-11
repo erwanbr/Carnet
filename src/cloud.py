@@ -689,6 +689,8 @@ def fetch_file(source: Gio.File, target: Path, keys: Keys | None,
                 out.write(opener.feed(data) if opener else data)
             if opener is not None:
                 out.write(opener.feed(b'', last=True))
+            out.flush()
+            os.fsync(out.fileno())      # on the disk before its name
         if target.exists():
             raise CloudError(f'{target} already exists')
         os.replace(partial, target)
@@ -765,7 +767,23 @@ def signature_of(path: Path) -> str:
         stat = path.stat()
     except OSError:
         return ''
-    return f'{stat.st_size}:{int(stat.st_mtime)}'
+    return f'{stat.st_size}:{stat.st_mtime_ns}'
+
+
+def same_signature(noted, current: str) -> bool:
+    """Whether a file is as it was noted. Earlier versions noted the
+    time to the second: such a note still stands for the same file, to
+    the nanosecond now (two writes of one size in one second were taken
+    for one)."""
+    if not isinstance(noted, str):
+        return False
+    if noted == current:
+        return True
+    old, _sep, seconds = noted.partition(':')
+    size, _sep, nanoseconds = current.partition(':')
+    return old == size and seconds.isdigit() and nanoseconds.isdigit() \
+        and len(seconds) < 13 and len(nanoseconds) > 15 and \
+        int(nanoseconds) // 1_000_000_000 == int(seconds)
 
 
 @dataclass
@@ -805,8 +823,8 @@ class Manifest:
 
     def has(self, item: Item) -> bool:
         entry = self.files.get(item.key)
-        return entry is not None and entry.get('signature') == \
-            item.signature
+        return entry is not None and same_signature(
+            entry.get('signature'), item.signature)
 
 
 def remote_name(item_relative: str, keys: Keys | None) -> str:

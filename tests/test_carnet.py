@@ -930,6 +930,20 @@ r8 = sync.synchronize(thumb_b, th_shared)
 ok((thumb_b.thumbnails_dir / f'{tm.uuid}.jpg').read_bytes() == b'\xff\xd8thumb' and (tp_.uuid, 'media') in r8.changed, 'shared thumbnails reach the other computer')
 thumb_a.set_setting('sync_thumbnails', '0'); sync.synchronize(thumb_a, th_shared)
 ok(not (th_shared / 'devices' / sync.device_id(thumb_a) / 'thumbnails').exists(), 'switched off: the shared thumbnails are removed')
+# a record that could not be taken (a full disk…) is taken at the next
+# synchronisation, even if the other computer wrote nothing new since
+se_a = Database(tmp / 'sea' / 'carnet.db'); se_b = Database(tmp / 'seb' / 'carnet.db'); se_dir = Path(tempfile.mkdtemp())
+se_p = se_a.save_project(Project(None, 'Erreur')); se_a.save_note(Note(None, se_p.id, '2026-12-01', 'Retenue', 'x'))
+sync.synchronize(se_a, se_dir)
+_se_save = se_b.save_note
+def _se_full(*_a, **_k):
+    raise OSError('disk full')
+se_b.save_note = _se_full
+_se_r1 = sync.synchronize(se_b, se_dir)
+se_b.save_note = _se_save
+_se_r2 = sync.synchronize(se_b, se_dir)
+_se_bp = se_b.find_project_by_uuid(se_p.uuid)
+ok(_se_r1.errors and _se_bp is not None and [n.title for n in se_b.notes(_se_bp.id)] == ['Retenue'], f'sync: a record that failed is taken next time ({_se_r1.errors})')
 
 # captions written into the media files ----------------------------------
 from carnet import xmp, lock
@@ -1579,6 +1593,19 @@ ok(sorted(_pplaced) == sorted([str(_pphoto), str(_pvideo)]) and _pphoto.read_byt
 ok(_pdb.media_root(_pp.uuid) == str(_px / 'Kherson') and _pdb.locate(_pm1, _pdb.kind_roots(_pp.uuid), _pdb.media_paths([_pm1])) == _pphoto and _pdb.locate(_pm2, _pdb.kind_roots(_pp.uuid), _pdb.media_paths([_pm2])) == _pvideo, 'placing: this computer finds them there')
 ok(len(cl.read_placed_here(_px / 'Carnet' / _pp.uuid)) == 3 and place_received(_pdb, _px, _pp) == [], 'placing: written down, done once')
 ok(not cl.check_project(_pdest, None, _pp.uuid).bad and cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems()).sent == [], 'placing: the computer sending checks them where they were placed, sends nothing again')
+# a file is known to the nanosecond: two writes of one size in one second
+# are two versions; what earlier versions noted to the second still holds
+_sgf = Path(tempfile.mkdtemp()) / 'x.xmp'; _sgf.write_bytes(b'abcd'); _sg1 = cl.signature_of(_sgf)
+os.utime(_sgf, ns=(_sgf.stat().st_atime_ns, _sgf.stat().st_mtime_ns + 1000)); _sg2 = cl.signature_of(_sgf)
+_sgold = f'4:{_sgf.stat().st_mtime_ns // 1_000_000_000}'
+ok(_sg1 != _sg2 and not cl.same_signature(_sg1, _sg2) and cl.same_signature(_sgold, _sg2) and not cl.same_signature(f'5:{_sgold[2:]}', _sg2) and not cl.same_signature(None, _sg2) and not cl.same_signature('2026-12-01T10:00:00.000Z', _sg2), 'cloud: a file known to the nanosecond, the notes of earlier versions still hold')
+# a sidecar made after its media was placed joins it there
+(_plap / 'C0001.xmp').write_bytes(b'<v/>')
+_pvside = cl.Item(f'{_pm2.uuid}:C0001.xmp', _plap / 'C0001.xmp', 'media/V/C0001.xmp', 'sidecar', 4, cl.signature_of(_plap / 'C0001.xmp'))
+ok(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_pvside]).sent == [_pvside.key] and place_received(_pdb, _px, _pp) == [] and (_pvideo.with_suffix('.xmp')).read_bytes() == b'<v/>' and not (_px / 'Carnet' / _pp.uuid / 'media' / 'V' / 'C0001.xmp').exists() and cl.read_placed_here(_px / 'Carnet' / _pp.uuid).get(_pvside.key) == str(_pvideo.with_suffix('.xmp')), 'placing: a sidecar made after its media was placed joins it there')
+(_plap / 'C0001.xmp').write_bytes(b'<v2/>')
+ok(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [cl.Item(_pvside.key, _plap / 'C0001.xmp', 'media/V/C0001.xmp', 'sidecar', 5, cl.signature_of(_plap / 'C0001.xmp'))]).sent == [_pvside.key] and _pvideo.with_suffix('.xmp').read_bytes() == b'<v2/>', 'placing: its next version goes straight there')
+(_plap / 'C0001.xmp').unlink()
 (_plap / 'DSC_1.NEF').write_bytes(b'q' * 12)
 ok(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems()).sent == [_pm1.uuid] and _pphoto.read_bytes() == b'q' * 12 and not (_px / 'Carnet' / _pp.uuid / 'media' / 'P' / 'DSC_1.NEF').exists(), 'placing: a new version goes where the file was placed')
 _pback = Path(tempfile.mkdtemp())
