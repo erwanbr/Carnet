@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import stat as _stat
 import string
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -226,12 +227,22 @@ def scan(folder: str | Path, cancelled: Callable[[], bool] = lambda: False,
     return found
 
 
+def is_plain_file(path: Path) -> bool:
+    """Whether `path` is a file of its own: not a link (that could lead
+    anywhere on the computer), a pipe or a device (that never end)."""
+    try:
+        return _stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
 def source_file(path: Path,
                 read_info: Callable[[Path], dict] | None = None,
                 ) -> SourceFile | None:
-    """One media file, dated as `scan` does (None if unreadable)."""
+    """One media file, dated as `scan` does (None if unreadable, or if
+    it is no plain file, see `is_plain_file`)."""
     kind = kind_of(path.name)
-    if kind is None:
+    if kind is None or not is_plain_file(path):
         return None
     try:
         stat = path.stat()
@@ -437,8 +448,15 @@ def copy_verified(source: Path, target: Path,
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(f'.{target.name}.part')
     digest = hashlib.blake2b()
+    # Never through a link, nor from a pipe or a device, even one put in
+    # its place since it was found.
+    handle = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if not _stat.S_ISREG(os.fstat(handle).st_mode):
+        os.close(handle)
+        raise OSError(f'{source} is not a plain file')
+    os.set_blocking(handle, True)
     try:
-        with open(source, 'rb') as reader, open(partial, 'wb') as writer:
+        with open(handle, 'rb') as reader, open(partial, 'wb') as writer:
             while chunk := reader.read(CHUNK):
                 if cancelled():
                     raise Cancelled

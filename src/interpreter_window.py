@@ -37,8 +37,11 @@ class InterpreterWindow(Adw.Window):
     def __init__(self, window, person=None):
         """`person`: someone of the project (a row of `project_people`),
         whose language is used and learnt, and who is named."""
+        # One of the application's windows: hidden with the others when
+        # Carnet is locked (what is said there must not stay on screen).
         super().__init__(title=_('Interpreter'), default_width=900,
-                         default_height=720, transient_for=window)
+                         default_height=720, transient_for=window,
+                         application=window.get_application())
         self.window = window
         self.person = person
         self.them = first_name(person['name']) if person is not None \

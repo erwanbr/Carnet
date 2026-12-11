@@ -38,7 +38,8 @@ from pathlib import Path
 
 from .db import MEDIA_KINDS, Media
 from .media import (Cancelled, TemplateError, checksum, effective_template,
-                    kind_of, project_slug, render, source_key)
+                    is_plain_file, kind_of, project_slug, render,
+                    source_key)
 
 SETTLE_SECONDS = 20         # a file younger than this may still be copied
 DELIVERY_MARK = 'captions.csv'
@@ -101,7 +102,8 @@ def media_files(root: Path, skip: Iterable[Path] = (),
                 if cancelled():
                     raise Cancelled
                 if not name.startswith('.') and \
-                        kind_of(name) is not None:
+                        kind_of(name) is not None and \
+                        is_plain_file(here / name):
                     found.append(here / name)
     return found
 

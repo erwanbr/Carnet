@@ -3433,6 +3433,29 @@ _scache = Path(tempfile.mkdtemp())
 (_scache / 'devices').mkdir(); (_scache / 'devices' / 'zz').symlink_to(_outside)
 _cs2.pull(_sd, None, _scache, 'me')
 ok(not (_scache / 'devices' / 'a b').exists() and not list(_outside.iterdir()), 'sync via a server: a folder that is no computer id, or leads out of the cache, is left alone')
+# media: only plain files are imported, never what a link points to (a
+# key, a document of the computer), nor a pipe or a device that never end
+import os as _os, ast as _ast2
+from carnet import folder_watch as _fw2
+_lf = Path(tempfile.mkdtemp()); _lout = Path(tempfile.mkdtemp()) / 'id_rsa'; _lout.write_bytes(b'PRIVATE KEY')
+shutil.copy(next(p for p in Path(__file__).resolve().parent.parent.rglob('*.png')), _lf / 'real.png')
+(_lf / 'IMG_0001.JPG').symlink_to(_lout); _os.mkfifo(_lf / 'ZOOM0001.WAV'); (_lf / 'zero.MOV').symlink_to('/dev/zero')
+_lscan = [p.path.name for p in med.scan(_lf)]
+ok(_lscan == ['real.png'], f'import: links, pipes and devices are not media ({_lscan})')
+ok([p.name for p in _fw2.media_files(_lf)] == ['real.png'], 'media folder: links, pipes and devices are not adopted')
+try:
+    med.copy_verified(_lf / 'IMG_0001.JPG', Path(tempfile.mkdtemp()) / 'x.jpg'); ok(False, 'a link is never copied')
+except OSError:
+    ok(True, 'copy: a link put in place of a media is never followed')
+# every window of Carnet is one of the application's: hidden when it locks
+_nowin = []
+for _py in sorted((Path(__file__).resolve().parent.parent / 'src').glob('*.py')):
+    for _c in _ast2.walk(_ast2.parse(_py.read_text())):
+        if isinstance(_c, _ast2.ClassDef) and any(getattr(b, 'attr', '') in ('Window', 'ApplicationWindow') for b in _c.bases):
+            _kw = [k.arg for n in _ast2.walk(_c) if isinstance(n, _ast2.Call) and getattr(n.func, 'attr', '') == '__init__' and isinstance(n.func.value, _ast2.Call) and getattr(n.func.value.func, 'id', '') == 'super' for k in n.keywords]
+            if 'application' not in _kw and not any(getattr(b, 'attr', '') == 'ApplicationWindow' for b in _c.bases):
+                _nowin.append(f'{_py.name}:{_c.name}')
+ok(not _nowin, f'lock: every window belongs to the application, so that locking hides it ({_nowin})')
 # calling codes: wherever one is asked, it is chosen in a list, never typed
 _cc_asked = {}   # (file, line): (class, widget) of what asks for a calling code
 for _py in sorted((Path(__file__).resolve().parent.parent / 'src').glob('*.py')):
