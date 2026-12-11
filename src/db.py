@@ -523,6 +523,16 @@ MIGRATIONS = [
     """
     ALTER TABLE deletions ADD COLUMN into_uuid TEXT NOT NULL DEFAULT '';
     """,
+    # 32: what was last written into the file of each photo here (a
+    # digest of its fields, see `metadata_writer`): what is missing or
+    # out of date is written again, even after a crash or a disk away.
+    # Of this computer only: never synchronised nor backed up.
+    """
+    CREATE TABLE metadata_written (
+        uuid TEXT PRIMARY KEY,
+        digest TEXT NOT NULL
+    );
+    """,
 ]
 
 
@@ -1726,6 +1736,18 @@ class Database:
                 return found
             found = uuid = row['into_uuid']
             seen.add(uuid)
+
+    def written_digests(self) -> dict[str, str]:
+        """Media uuid -> the digest of the metadata last written into
+        its file here (see `metadata_writer`)."""
+        return {row['uuid']: row['digest'] for row in self.conn.execute(
+            'SELECT uuid, digest FROM metadata_written')}
+
+    def set_written(self, digests: dict[str, str]) -> None:
+        with self.conn:
+            self.conn.executemany(
+                'INSERT OR REPLACE INTO metadata_written (uuid, digest) '
+                'VALUES (?, ?)', digests.items())
 
     def forget_merge(self, uuid: str) -> None:
         """Forget that a person was merged into another (it comes back

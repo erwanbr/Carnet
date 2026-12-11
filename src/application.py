@@ -47,6 +47,8 @@ from .widgets import remember_size  # noqa: E402
 from .window import CarnetWindow  # noqa: E402
 
 APP_ID = 'io.github.erwanbr.Carnet'
+SWEEP_FIRST = 20        # seconds after starting: the files' metadata
+SWEEP_EVERY = 300       # then every five minutes (see MetadataWriter)
 
 
 # Application actions that would show something while Carnet is locked.
@@ -106,6 +108,13 @@ class CarnetApplication(Adw.Application):
         self.cloud.start()
         from .metadata_writer import MetadataWriter
         self.writer = MetadataWriter(self.db)
+        # Every photo's file says what Carnet knows of it: looked at once
+        # Carnet is up, then every few minutes (a disk back, a person
+        # renamed…), and written alone.
+        self.writer.others = self.cloud.others_files
+        self.writer.on_written.append(self.cloud.soon)
+        self.writer.sweep_soon(SWEEP_FIRST)
+        GLib.timeout_add_seconds(SWEEP_EVERY, self._sweep)
         self.checkin = CheckinService(self)
         self.guard = LockGuard(self)
         # Without the compiled schema (e.g. run from the source tree)
@@ -294,6 +303,11 @@ class CarnetApplication(Adw.Application):
         window.present()
         return window
 
+    def _sweep(self) -> bool:
+        if self.writer is not None and self.db is not None:
+            self.writer.sweep()
+        return GLib.SOURCE_CONTINUE
+
     def write_synced(self, report) -> None:
         """Captions, ratings… given on another computer: into the files
         of this one too (when written automatically)."""
@@ -303,6 +317,8 @@ class CarnetApplication(Adw.Application):
             if self.cloud is not None:  # never into a mirror's files
                 media = self.cloud.own_files(set(media))
             self.writer.request(media)
+        if self.writer is not None:
+            self.writer.sweep_soon()    # a person renamed over there…
 
     def on_synced(self, report) -> None:
         """Other machines changed things: show them."""

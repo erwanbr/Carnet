@@ -704,6 +704,22 @@ class CloudService(GObject.Object):
                 kept.add(uuid)
         return kept
 
+    def others_files(self, uuids: set[str]) -> set[str]:
+        """Those media whose file here is in a mirror: another
+        computer's, which it writes and sends (see `own_files`)."""
+        found = set()
+        for uuid in uuids:
+            media = self.db.media_by_uuid(uuid)
+            project = self.db.get_project(media.project_id) \
+                if media is not None else None
+            if project is None:
+                continue
+            path = self.db.locate(media, self.db.kind_roots(project.uuid),
+                                  self.db.media_paths([media]))
+            if path is not None and self.in_mirror(path):
+                found.add(uuid)
+        return found
+
     def base_mirror(self) -> str:
         """The mirror of this computer when the person gave none, where
         another computer reaching this one over SSH sends its own
@@ -951,6 +967,11 @@ class CloudService(GObject.Object):
                 self._record(project, {}, {}, str(error))
                 return False
         items = self.items(project, settings, backup)
+        writer = getattr(self.app, 'writer', None)
+        if writer is not None and writer.unwritten:
+            # Their metadata go into them first: sent once, as they are.
+            items = [i for i in items
+                     if i.key.split(':')[0] not in writer.unwritten]
         todo = [i for i in items if sent.get(i.key) != i.signature]
         if not todo:
             return False

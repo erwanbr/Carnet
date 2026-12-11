@@ -3179,6 +3179,87 @@ _wb = MetadataWriter(syb); _wb.request(_rep.media_written); _wb.flush()
 ok('Légende du portable' in _xw.sidecar_path(sybroot / 'X.NEF').read_text(), 'sync: and it is, into the XMP of this computer')
 time.sleep(0.01); sym = sya.media_by_uuid(sym.uuid); sym.checksum = 'blake2b:other'; sya.save_media([sym]); sync.synchronize(sya, syshare)
 ok(sync.synchronize(syb, syshare).media_written == set(), 'sync: a checksum only (the other computer\'s file) writes nothing here')
+# the files' metadata caught up alone: an import, a person renamed, a
+# crash, a disk away, a failure; what a file already says is not
+# written again, nor another computer's file
+swdb = Database(tmp / 'sweep' / 'carnet.db')
+swp = swdb.save_project(Project(None, 'Rattrapage'))
+swroot = Path(tempfile.mkdtemp()); swdb.set_media_root(swp.uuid, str(swroot))
+swdb.set_setting('author_name', 'Erwan B.')
+(swroot / 'A.NEF').write_bytes(b'raw a')
+_PbW.Pixbuf.new(_PbW.Colorspace.RGB, False, 8, 64, 48).savev(str(swroot / 'B.JPG'), 'jpeg', [], [])
+_swp1 = swdb.save_person(None, 'Mariama'); swdb.link_person(swp.id, _swp1)
+swa = _Media(None, swp.id, 'photo', 'A.NEF', 'A.NEF', 5, 'swa', '', '2026-12-02T10:00:00')
+swa.people = [_swp1]
+swb = _Media(None, swp.id, 'photo', 'B.JPG', 'B.JPG', (swroot / 'B.JPG').stat().st_size, 'swb', med.checksum(swroot / 'B.JPG'), '2026-12-02T10:00:01')
+swv = _Media(None, swp.id, 'video', 'C.MP4', 'C.MP4', 9, 'swv', '', '2026-12-02T10:00:02')
+swdb.save_media([swa, swb, swv])
+_A, _B = swa.uuid, swb.uuid
+swa, swb = swdb.media_by_uuid(_A), swdb.media_by_uuid(_B)
+_sww = MetadataWriter(swdb); _swtold = []
+_sww.on_written.append(lambda: _swtold.append(1))
+_swfirst = _sww.sweep(); _swheld = set(_sww.unwritten); _sww.flush()
+_swa_txt = _xw.sidecar_path(swroot / 'A.NEF').read_text()
+ok(_swfirst == {_A, _B} and _swheld == {_A, _B} and 'Erwan B.' in _swa_txt and 'Mariama' in _swa_txt and 'Rattrapage' in _swa_txt, f'sweep: imported photos get their metadata, without a button ({_swfirst})')
+ok(not _sww.unwritten and _swtold and set(swdb.written_digests()) == {_A, _B}, 'sweep: once written, they are let go to the servers, and remembered')
+if _xw.gexiv2() is not None:
+    ok(swdb.media_by_uuid(_B).checksum == med.checksum(swroot / 'B.JPG') and _xw.holds(swroot / 'B.JPG', _xw.fields_for(swdb.media_by_uuid(_B), 'Rattrapage', {_swp1: 'Mariama'}, 'Erwan B.', '')), 'sweep: a JPEG written inside says it all, its checksum noted')
+_swm = {p: p.stat().st_mtime_ns for p in swroot.iterdir()}
+ok(_sww.sweep() == set() and {p: p.stat().st_mtime_ns for p in swroot.iterdir()} == _swm, 'sweep: nothing written twice')
+# a person renamed (the media itself unchanged): written again
+swdb.save_person(_swp1, 'Mariama Issa')
+ok(_sww.sweep() == {_A}, 'sweep: a person renamed rewrites her photos')
+_sww.flush()
+ok('Mariama Issa' in _xw.sidecar_path(swroot / 'A.NEF').read_text(), 'sweep: with her new name')
+# the project retitled and the author changed: every photo
+swp = swdb.get_project(swp.id); swp.title = 'Rattrapage 2'; swdb.save_project(swp)
+swdb.set_setting('copyright', '© Erwan')
+ok(_sww.sweep() == {_A, _B}, 'sweep: a project retitled, a copyright given: every photo again')
+_sww.flush()
+ok('Rattrapage 2' in _xw.sidecar_path(swroot / 'A.NEF').read_text() and '© Erwan' in _xw.sidecar_path(swroot / 'A.NEF').read_text(), 'sweep: with the new title and copyright')
+# a crash: changed, never written, Carnet started again
+swa = swdb.media_by_uuid(_A); swa.caption = 'Avant la panne'; swdb.save_media([swa])
+del _sww
+_sww = MetadataWriter(swdb)
+ok(_sww.sweep() == {_A}, 'sweep: what was not written before a crash is found again')
+_sww.flush()
+ok('Avant la panne' in _xw.sidecar_path(swroot / 'A.NEF').read_text(), 'sweep: and written')
+# a disk away: kept for later, written once back
+swa.caption = 'Disque débranché'; swdb.save_media([swa])
+_swaway = Path(tempfile.mkdtemp()); (swroot / 'A.NEF').rename(_swaway / 'A.NEF')
+_swd0 = swdb.written_digests()[_A]
+_sww.sweep(); _sww.flush()
+ok(swdb.written_digests()[_A] == _swd0 and not _sww.unwritten, 'sweep: a file away is not taken as written, nor held')
+(_swaway / 'A.NEF').rename(swroot / 'A.NEF')
+ok(_sww.sweep() == {_A}, 'sweep: the disk back, the file is written')
+_sww.flush()
+ok('Disque débranché' in _xw.sidecar_path(swroot / 'A.NEF').read_text() and swdb.written_digests()[_A] != _swd0, 'sweep: and remembered')
+# a failure: tried again at the next sweep
+swa = swdb.media_by_uuid(_A); swa.caption = 'Échec puis réussite'; swdb.save_media([swa])
+_swxmp = _xw.sidecar_path(swroot / 'A.NEF'); _swxmp.unlink(); _swxmp.mkdir()
+_swout = []
+_sww.request([_A], done=_swout.append); _sww.flush()
+_swd1 = swdb.written_digests()[_A]
+_swxmp.rmdir()
+ok(_swout and _swout[0].errors and _sww.sweep() == {_A}, 'sweep: a file that could not be written is tried again')
+_sww.flush()
+ok('Échec puis réussite' in _swxmp.read_text() and swdb.written_digests()[_A] != _swd1, 'sweep: and written then')
+# already right (written before this was remembered): left as it is
+swdb.conn.execute('DELETE FROM metadata_written'); swdb.conn.commit()
+_swm = {p: p.stat().st_mtime_ns for p in swroot.iterdir()}
+_swagain = _sww.sweep(); _sww.flush()
+ok(_swagain == {_A, _B} and {p: p.stat().st_mtime_ns for p in swroot.iterdir()} == _swm and set(swdb.written_digests()) == {_A, _B}, 'sweep: a file that already says it all is not rewritten, only remembered')
+# another computer's file (a mirror): never written here
+swb = swdb.media_by_uuid(_B); swb.caption = 'Du portable'; swdb.save_media([swb])
+_sww.others = lambda uuids: uuids & {_B}
+_swm = (swroot / 'B.JPG').stat().st_mtime_ns
+ok(_sww.sweep() == set() and not _sww.unwritten, 'sweep: another computer\'s file is left to it')
+_sww.flush()
+ok((swroot / 'B.JPG').stat().st_mtime_ns == _swm and _sww.sweep() == set(), 'sweep: and not looked at again')
+# written by hand only: the sweep stays away
+swa.caption = 'À la main'; swdb.save_media([swa]); swdb.set_setting('write_metadata_auto', '0')
+ok(_sww.sweep() == set(), 'sweep: none when the metadata are written by hand')
+swdb.set_setting('write_metadata_auto', '1')
 # two writers of the same sidecar never share their temporary file
 import concurrent.futures as _cf
 _sc = Path(tempfile.mkdtemp()) / 'X.NEF'; _sc.write_bytes(b'r')

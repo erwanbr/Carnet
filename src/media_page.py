@@ -1347,7 +1347,16 @@ class MediaPage(Gtk.Stack):
         item = MediaItem(media, self.db.locate(media, roots))
         self._items.append(item)
         self.store.append(item)
-        cloud = getattr(self.window.get_application(), 'cloud', None)
+        app = self.window.get_application()
+        writer = getattr(app, 'writer', None)
+        if writer is not None and written_for(media.kind) and \
+                self.db.get_setting('write_metadata_auto', '1') == '1':
+            # Its metadata into it first; then off to the server, once
+            # written (see MetadataWriter.on_written).
+            writer.unwritten.add(media.uuid)
+            writer.request([media.uuid])
+            return
+        cloud = getattr(app, 'cloud', None)
         if cloud is not None:
             cloud.soon()            # off to the server, as it comes
 

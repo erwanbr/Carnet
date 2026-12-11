@@ -463,6 +463,56 @@ def strip_sorting(path: Path) -> None:
         raise OSError(error.message) from error
 
 
+def holds(path: Path, fields: Fields, inside: bool = True,
+          style: str = BOTH) -> bool:
+    """Whether the file (or its sidecars) already says what `write`
+    would write: then it need not be written (False if unsure)."""
+    try:
+        if inside and writes_inside(path) and gexiv2() is not None:
+            return _holds_inside(path, fields)
+        for sidecar in sidecar_paths(path, style):
+            if not sidecar.is_file():
+                return False
+            found = read_values(sidecar)
+            for _name, kind, attribute in PROPERTIES:
+                wanted = _values(fields, attribute)
+                if kind == 'alt':
+                    wanted = wanted[:1]
+                if found.get(attribute, []) != wanted:
+                    return False
+        return True
+    except Exception:  # noqa: BLE001 - unreadable: written again
+        return False
+
+
+def _holds_inside(path: Path, fields: Fields) -> bool:
+    metadata = gexiv2().Metadata()
+    metadata.open_path(str(path))
+    for tag, attribute, kind in XMP_EMBEDDED:
+        wanted = _values(fields, attribute)
+        if kind in ('bag', 'seq'):
+            found = list(metadata.get_tag_multiple(tag) or []) \
+                if metadata.has_tag(tag) else []
+        else:
+            text = metadata.get_tag_string(tag) \
+                if metadata.has_tag(tag) else ''
+            if kind == 'alt' and text.startswith('lang="x-default" '):
+                text = text[len('lang="x-default" '):]
+            found = [text] if text else []
+            wanted = wanted[:1]
+        if found != wanted:
+            return False
+    if fields.latitude is not None and fields.longitude is not None:
+        try:
+            _ok, longitude, latitude, _alt = metadata.get_gps_info()
+        except (TypeError, ValueError):
+            return False
+        if not _ok or abs(latitude - fields.latitude) > 1e-5 or \
+                abs(longitude - fields.longitude) > 1e-5:
+            return False
+    return True
+
+
 def written_for(kind: str) -> bool:
     """Whether Carnet writes the metadata of this kind of media into
     the files: photos only."""
