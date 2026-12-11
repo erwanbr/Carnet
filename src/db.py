@@ -2701,14 +2701,24 @@ class Database:
         folder = self._personal_folder(document.uuid)
         if folder is None:
             raise UnsafePath(f'document {document.uuid[:80]!r}')
-        shutil.rmtree(folder, ignore_errors=True)
-        document.scan = ''
         if source is None:
+            shutil.rmtree(folder, ignore_errors=True)
+            document.scan = ''
             return
         name = safe_filename(Path(source).name)
         folder.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, folder / f'.{name}.part')
-        os.replace(folder / f'.{name}.part', folder / name)
+        # The new one copied first: the scan there is never lost when the
+        # copy fails, nor when it is the one chosen again.
+        partial = folder / f'.{name}.{uuid4().hex[:8]}.part'
+        try:
+            shutil.copyfile(source, partial)
+        except OSError:
+            partial.unlink(missing_ok=True)
+            raise
+        for old in folder.iterdir():
+            if old != partial and old.is_file():
+                old.unlink(missing_ok=True)
+        os.replace(partial, folder / name)
         document.scan = name
 
     # -- faces ------------------------------------------------------------

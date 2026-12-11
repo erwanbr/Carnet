@@ -2468,6 +2468,14 @@ sdb = Database(tmp / 'scan_a' / 'carnet.db'); tdb = Database(tmp / 'scan_b' / 'c
 scan_src = Path(tempfile.mkdtemp()) / 'passeport scan.pdf'; scan_src.write_bytes(b'%PDF ' + os.urandom(3000))
 pd_ = _PDoc(None, 'passport', expires='2030-01-01'); sdb.set_personal_scan(pd_, scan_src); sdb.save_personal_document(pd_)
 ok(sdb.personal_scan(pd_) is not None and sdb.personal_scan(pd_).read_bytes() == scan_src.read_bytes() and pd_.scan == 'passeport scan.pdf', 'scans: one\'s own kept apart')
+_sc_doc = _PDoc(None, 'id'); _sc_a = Path(tempfile.mkdtemp()) / 'a.pdf'; _sc_a.write_bytes(b'%PDF a')
+sdb.set_personal_scan(_sc_doc, _sc_a); _sc_kept = sdb.personal_scan(_sc_doc)
+sdb.set_personal_scan(_sc_doc, _sc_kept)
+try:
+    sdb.set_personal_scan(_sc_doc, Path(tempfile.mkdtemp()) / 'absent.pdf'); _sc_raised = False
+except OSError:
+    _sc_raised = True
+ok(_sc_raised and sdb.personal_scan(_sc_doc) is not None and sdb.personal_scan(_sc_doc).read_bytes() == b'%PDF a' and len(list(sdb.personal_scan(_sc_doc).parent.iterdir())) == 1, 'scans: chosen again, or a copy that fails, the scan there is kept')
 ssh_ = Path(tempfile.mkdtemp())
 sync.synchronize(sdb, ssh_); sync.synchronize(tdb, ssh_)
 got_ = tdb.personal_documents()

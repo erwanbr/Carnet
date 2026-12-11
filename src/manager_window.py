@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 import zipfile
 from datetime import date
 from gettext import gettext as _
@@ -23,7 +24,7 @@ from .border import choose_vault
 from .cloud_restore import restore as restore_cloud
 from .covers import CoverArt, set_avatar_cover
 from .dates import format_period, year_span
-from .db import Project
+from .db import Database, Project
 from .project_dialog import ProjectDialog
 from .search import Searchable, parse_query, term_for
 from .searchfield import SearchField
@@ -547,12 +548,31 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
 
     def _on_delete_response(self, _dialog, response: str,
                             project: Project) -> None:
-        if response == 'delete':
-            trash.keep(self.db, project)    # a month in the trash
+        if response != 'delete':
+            return
+        path = self.db.path
+        self.set_sensitive(False)
+
+        def work() -> None:
+            # A month in the trash first (a large project takes a while:
+            # never in the window's way).
+            if path is not None:
+                db = Database(path)
+                try:
+                    trash.keep(db, db.get_project(project.id))
+                finally:
+                    db.close()
+            GLib.idle_add(deleted)
+
+        def deleted() -> bool:
+            self.set_sensitive(True)
             self.db.delete_project(project.id)
             self.db.remove_cover(project.cover_path)
             self.refresh()
             self.toast(_('Project deleted'))
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()
 
     # -- deleted projects, kept a month -----------------------------------
 
