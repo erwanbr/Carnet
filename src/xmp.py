@@ -307,12 +307,28 @@ def read_sidecar(path: Path) -> Fields:
     return fields
 
 
+def _mtime(path: Path) -> int | None:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _unchanged(path: Path, before: int | None) -> None:
+    """Raise OSError if another program wrote the file meanwhile: what
+    it wrote is never replaced (written again later, see
+    metadata_writer, after taking what it says)."""
+    if _mtime(path) != before:
+        raise OSError(f'{path.name} changed by another program meanwhile')
+
+
 def write_sidecar(path: Path, fields: Fields,
                   style: str = BOTH) -> Path:
     """Create or update the sidecar(s) of a media file; returns the first.
     """
     written = []
     for sidecar in sidecar_paths(path, style):
+        before = _mtime(sidecar)
         existing = sidecar.read_text(encoding='utf-8') \
             if sidecar.is_file() else ''
         text = update_sidecar_text(existing, fields)
@@ -322,6 +338,7 @@ def write_sidecar(path: Path, fields: Fields,
         try:
             with open(partial, 'x', encoding='utf-8') as out:
                 out.write(text)
+            _unchanged(sidecar, before)
             partial.replace(sidecar)
         finally:
             partial.unlink(missing_ok=True)
@@ -395,8 +412,10 @@ def write_inside(path: Path, fields: Fields) -> None:
         raise OSError('GExiv2 is not installed')
     partial = path.with_name(f'.{path.name}.{uuid4().hex[:12]}.part')
     try:
+        before = _mtime(path)
         shutil.copy2(path, partial)
         _write_inside(module, partial, fields)
+        _unchanged(path, before)
         os.replace(partial, path)
     finally:
         partial.unlink(missing_ok=True)

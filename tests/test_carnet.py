@@ -3309,12 +3309,33 @@ _kpold = kpdb.media_by_uuid(kpe.uuid); _kpold.updated_at = '2000-01-01T00:00:00.
 ok(_xwt.look([(_kpold, kproot / 'E.NEF')], {}, True, _kpst) == [] and str(_xw.sidecar_path(kproot / 'E.NEF')) in _kpst, 'xmp watch: a sidecar as Carnet wrote it is not another program\'s')
 _kpold.caption = 'Autre chose'
 ok(_xwt.look([(_kpold, kproot / 'E.NEF')], {}, True, {}) != [], 'xmp watch: without what Carnet wrote, the time still tells')
+# another program writing the file while Carnet does: its writing stays
+_rcp = Path(tempfile.mkdtemp()) / 'R.NEF'; _rcp.write_bytes(b'r')
+_rcs = _xw.sidecar_path(_rcp); _rcs.write_text(_xw.update_sidecar_text('', _xw.Fields(rating=1)))
+_rcorig = _xw.update_sidecar_text
+def _rcracing(existing, fields):
+    _xw.update_sidecar_text = _rcorig
+    _rcs.write_text(_rcorig(existing, _xw.Fields(rating=4)))
+    os.utime(_rcs, ns=(time.time_ns() + 10**9,) * 2)
+    return _rcorig(existing, fields)
+_xw.update_sidecar_text = _rcracing
+try:
+    _xw.write_sidecar(_rcp, _xw.Fields(caption='Carnet'), _xw.ADOBE); _rcraised = False
+except OSError:
+    _rcraised = True
+_xw.update_sidecar_text = _rcorig
+ok(_rcraised and _xwt.sidecar_fields(_rcs).get('rating') == 4 and 'Carnet' not in _rcs.read_text() and not [x for x in _rcp.parent.iterdir() if x.name.endswith('.part')], 'race: a sidecar another program writes meanwhile is not replaced')
 # two writers of the same sidecar never share their temporary file
 import concurrent.futures as _cf
 _sc = Path(tempfile.mkdtemp()) / 'X.NEF'; _sc.write_bytes(b'r')
 with _cf.ThreadPoolExecutor(8) as _ex:
-    _res = list(_ex.map(lambda i: _xw.write_sidecar(_sc, _xw.Fields(caption=f'c{i}')), range(40)))
-ok(_xw.sidecar_path(_sc).read_text().count('xmpmeta') == 2 and not [x for x in _sc.parent.iterdir() if x.name.endswith('.part')], 'XMP: written at the same time, the sidecar stays whole')
+    def _sc_write(i):
+        try:
+            return _xw.write_sidecar(_sc, _xw.Fields(caption=f'c{i}'))
+        except OSError:         # written meanwhile by another: left to it
+            return None
+    _res = list(_ex.map(_sc_write, range(40)))
+ok(_xw.sidecar_path(_sc).read_text().count('xmpmeta') == 2 and not [x for x in _sc.parent.iterdir() if x.name.endswith('.part')], 'XMP: written at the same time, the sidecar stays whole' + (' (one written)' if any(_res) else ''))
 # a vault names where its media come back: never a hidden or system folder
 ok(_gd.restorable_folder(Path.home() / 'Images' / 'Carnet') and _gd.restorable_folder('/media/disk/Reportages') and not _gd.restorable_folder(Path.home() / '.config' / 'autostart') and not _gd.restorable_folder('/etc/cron.d') and not _gd.restorable_folder('relative/dir') and not _gd.restorable_folder(Path.home()) and not _gd.restorable_folder(None) and _gd.restorable_folder('/srv/Photos/2026', ['/srv/Photos']) and not _gd.restorable_folder('/srv/Photos/.x', ['/srv/Photos']), 'guards: media come back only into the person\'s folders or a disk')
 # a media linked again elsewhere (moved, renamed) goes into the vault
