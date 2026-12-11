@@ -154,7 +154,8 @@ class SyncService(GObject.Object):
 
     @property
     def automatic(self) -> bool:
-        return (self.db.get_setting('sync_auto') == '1'
+        # On unless turned off: a server chosen synchronises by itself.
+        return (self.db.get_setting('sync_auto', '1') != '0'
                 and self.destination is not None)
 
     def set_automatic(self, value: bool) -> None:

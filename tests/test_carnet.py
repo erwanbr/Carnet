@@ -1585,6 +1585,19 @@ _pback = Path(tempfile.mkdtemp())
 ok(not cl.fetch_project(_pdest, None, cl.list_projects(_pdest, None)[0], _pback / 'p.zip', _pback / 'm') and (_pback / 'm' / 'P' / 'DSC_1.NEF').read_bytes() == b'q' * 12, 'placing: brought back from there')
 _psvc = CloudService(type('_A', (), {'db': _pdb})())
 ok(_psvc.in_mirror(_pphoto) and _psvc.in_mirror(_pvideo) and not _psvc.in_mirror(_px / 'Kherson' / 'Images' / 'autre.NEF') and _psvc.own_files({_pm1.uuid, _pm2.uuid}) == set(), 'placing: the files of the other computer are never written into here')
+# the computer that sent a photo no longer has it: the one that placed
+# it writes its metadata from then on; back there, it is left again
+ok(_psvc.gone_files(_pp) == set(), 'gone: a computer that has its files has none gone')
+_pvaway = _pvideo.with_name('ailleurs.MP4'); _pvideo.rename(_pvaway)
+ok(_psvc.gone_files(_pp) == {_pm2.uuid}, 'gone: a file no longer here is said gone')
+_pvaway.rename(_pvideo)
+ok(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), [], gone={_pm1.uuid}).sent == [] and _js.loads((_px / 'Carnet' / _pp.uuid / 'manifest').read_text())['files'][_pm1.uuid].get(cl.GONE), 'gone: said in the manifest of the mirror')
+_psvc._placed = None
+ok(not _psvc.in_mirror(_pphoto) and _psvc.in_mirror(_pvideo) and _psvc.own_files({_pm1.uuid, _pm2.uuid}) == {_pm1.uuid}, 'gone: the photo placed here is now this computer\'s to write')
+(_pphoto.parent / 'DSC_1.NEF.xmp').write_bytes(b'<x>written here</x>')
+ok(not cl.check_project(_pdest, None, _pp.uuid).bad, 'gone: written here, the computer that sent it does not take it for damaged')
+cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems(), gone=set()); _psvc._placed = None
+ok(_psvc.in_mirror(_pphoto) and not _js.loads((_px / 'Carnet' / _pp.uuid / 'manifest').read_text())['files'][_pm1.uuid].get(cl.GONE), 'gone: back on the computer that sent it, left to it again')
 # media sent beside Carnet/ by an earlier version are found, then placed
 _ox = Path(tempfile.mkdtemp()); (_ox / 'Carnet' / ('cd' * 16)).mkdir(parents=True); (_ox / 'Vieux').mkdir()
 (_ox / 'Carnet' / ('cd' * 16) / 'manifest').write_text(json.dumps({'media_folder': 'Vieux', 'files': {}}))
@@ -1868,6 +1881,10 @@ sst_.set_setting('sync_destination', 'autre')
 ok(not should_sync_through(sst_, cl.Destination('m', 'Maison', 'sftp://maison/home/e', False)), 'adding a server: a synchronisation already chosen is kept')
 sst_.set_setting('sync_destination', ''); sst_.set_setting('sync_auto', '0')
 ok(not should_sync_through(sst_, cl.Destination('m', 'Maison', 'sftp://maison/home/e', False)), 'adding a server: a synchronisation turned off stays off')
+from types import SimpleNamespace as _SsNs
+from carnet.sync_service import SyncService as _SsS
+_ssa = Database(tmp / 'ssauto' / 'carnet.db')
+ok(_SsS.automatic.fget(_SsNs(db=_ssa, destination=object())) and not _SsS.automatic.fget(_SsNs(db=_ssa, destination=None)) and not _SsS.automatic.fget(_SsNs(db=sst_, destination=object())), 'synchronisation: automatic once a server is chosen, unless turned off')
 # pins sorted by category: kept, synchronised, backed up
 from carnet.db import Pin as _Pin
 pa2 = Database(tmp / 'pins_a' / 'carnet.db'); pb2 = Database(tmp / 'pins_b' / 'carnet.db')
@@ -3256,6 +3273,11 @@ _swm = (swroot / 'B.JPG').stat().st_mtime_ns
 ok(_sww.sweep() == set() and not _sww.unwritten, 'sweep: another computer\'s file is left to it')
 _sww.flush()
 ok((swroot / 'B.JPG').stat().st_mtime_ns == _swm and _sww.sweep() == set(), 'sweep: and not looked at again')
+_sww.others = lambda uuids: set()
+ok(_sww.sweep() == {_B}, 'sweep: once the other computer no longer has it, written here')
+_sww.flush()
+from carnet.xmp_watch import file_values as _swfv
+ok('Du portable' in _swfv(swroot / 'B.JPG').get('caption', '') if _xw.gexiv2() is not None else True, 'sweep: with what Carnet knows')
 # written by hand only: the sweep stays away
 swa.caption = 'À la main'; swdb.save_media([swa]); swdb.set_setting('write_metadata_auto', '0')
 ok(_sww.sweep() == set(), 'sweep: none when the metadata are written by hand')

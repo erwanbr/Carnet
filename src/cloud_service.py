@@ -125,6 +125,20 @@ def _forget_vanished(db, folder: Path, placed: dict[str, str],
     return forgotten
 
 
+def _gone_there(folder: Path) -> set[str]:
+    """The media the computer that sent a mirror's project no longer
+    has (`cloud.GONE`): this one writes into the files it placed."""
+    try:
+        info = json.loads((folder / 'manifest').read_bytes())
+    except (OSError, ValueError):
+        return set()
+    files = info.get('files') if isinstance(info, dict) else None
+    if not isinstance(files, dict):
+        return set()
+    return {str(key).split(':')[0] for key, entry in files.items()
+            if isinstance(entry, dict) and entry.get(cloud.GONE)}
+
+
 def place_received(db, top: Path, project,
                    waiting: dict[str, int] | None = None) -> list[str]:
     """Put the media another computer sent into the mirror `top` (a folder
@@ -704,6 +718,19 @@ class CloudService(GObject.Object):
                 kept.add(uuid)
         return kept
 
+    def gone_files(self, project: Project) -> set[str]:
+        """The media of a project whose file this computer no longer has
+        (removed, or on a disk that is not there)."""
+        media = self.db.media(project.id)
+        roots = self.db.kind_roots(project.uuid)
+        paths = self.db.media_paths(media)
+        gone = set()
+        for item in media:
+            path = self.db.locate(item, roots, paths)
+            if path is None or not path.is_file():
+                gone.add(item.uuid)
+        return gone
+
     def others_files(self, uuids: set[str]) -> set[str]:
         """Those media whose file here is in a mirror: another
         computer's, which it writes and sends (see `own_files`)."""
@@ -801,7 +828,10 @@ class CloudService(GObject.Object):
                 except OSError:
                     continue
                 for folder in folders:
-                    found.update(cloud.read_placed_here(folder).values())
+                    gone = _gone_there(folder)
+                    found.update(path for key, path in
+                                 cloud.read_placed_here(folder).items()
+                                 if key.split(':')[0] not in gone)
             self._placed = found
         return self._placed
 
@@ -973,7 +1003,11 @@ class CloudService(GObject.Object):
             items = [i for i in items
                      if i.key.split(':')[0] not in writer.unwritten]
         todo = [i for i in items if sent.get(i.key) != i.signature]
-        if not todo:
+        # The media whose file is no longer here (a mirror only: there
+        # the other computer writes their metadata from then on).
+        gone = None if destination.encrypt else self.gone_files(project)
+        if not todo and (gone is None or
+                         gone == set(state.get('gone') or ())):
             return False
         passphrase = lookup_passphrase(destination) \
             if destination.encrypt else ''
@@ -1007,7 +1041,8 @@ class CloudService(GObject.Object):
                 keys = cloud.open_keys(destination, passphrase, create=True)
                 started = time.monotonic()
                 report = cloud.send_project(destination, keys, info, items,
-                                            stop, moved, limit, cancellable)
+                                            stop, moved, limit, cancellable,
+                                            gone)
                 elapsed = time.monotonic() - started
                 if done[0] >= SPEED_SAMPLE and elapsed > 0:
                     GLib.idle_add(self._speed, destination,
@@ -1018,7 +1053,7 @@ class CloudService(GObject.Object):
                 error = f'{type(failure).__name__}: {failure}'
                 print(f'carnet: sending failed: {error}', file=sys.stderr)
             GLib.idle_add(self._sent, project, task, items, report, error,
-                          backup, destination.id)
+                          backup, destination.id, gone)
 
         threading.Thread(target=work, daemon=True).start()
         self.emit('changed', project.uuid)
@@ -1165,7 +1200,8 @@ class CloudService(GObject.Object):
 
     def _sent(self, project: Project, task, items: list[Item],
               report: cloud.Report | None, error: str,
-              backup: Path | None, destination: str) -> bool:
+              backup: Path | None, destination: str,
+              gone: set[str] | None = None) -> bool:
         task.finish()
         stopped = self._end()
         signatures = {i.key: i.signature for i in items}
@@ -1181,6 +1217,11 @@ class CloudService(GObject.Object):
                          destination)
         else:
             self._record(project, {}, {}, error, destination=destination)
+        if report is not None and gone is not None:
+            state = self.state(project)     # said there: not said again
+            state['gone'] = sorted(gone)
+            self.db.set_setting(f'cloud_state:{project.uuid}',
+                                json.dumps(state))
         if backup is not None:
             backup.unlink(missing_ok=True)
         again = self._again

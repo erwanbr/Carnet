@@ -47,6 +47,7 @@ from .xmp import (BOTH, Fields, fields_for, gexiv2, holds, sidecar_paths,
 from .xmp_watch import file_values
 
 DELAY_MS = 1000         # what is asked meanwhile is written at once
+OTHER = 'other:'        # a digest noted for another computer's file
 
 
 def digest_of(fields: Fields, inside: bool, style: str) -> str:
@@ -167,6 +168,7 @@ class MetadataWriter:
         written = db.written_digests()
         context = self._context()
         wanted: dict[str, str] = {}
+        theirs: dict[str, str] = {}     # left to another computer
         for project in db.list_projects():
             for media in db.media(project.id):
                 if not written_for(media.kind):
@@ -176,13 +178,19 @@ class MetadataWriter:
                     continue
                 digest = digest_of(fields, context['inside'],
                                    context['style'])
-                if written.get(media.uuid) != digest:
+                if written.get(media.uuid) == OTHER + digest:
+                    theirs[media.uuid] = digest
+                elif written.get(media.uuid) != digest:
                     wanted[media.uuid] = digest
+        if theirs:      # still the other computer's? (it may not have it)
+            mine = set(theirs) - self.others(set(theirs))
+            wanted.update({uuid: theirs[uuid] for uuid in mine})
         if not wanted:
             return set()
         others = self.others(set(wanted))
         if others:      # another computer writes those, and sends them
-            db.set_written({uuid: wanted.pop(uuid) for uuid in others})
+            db.set_written({uuid: OTHER + wanted.pop(uuid)
+                            for uuid in others})
         self.unwritten |= set(wanted)
         self.request(wanted)
         return set(wanted)

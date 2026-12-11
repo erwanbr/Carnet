@@ -756,6 +756,10 @@ class Item:
         return (PRIORITY.get(self.kind, 9), self.size)
 
 
+# In a manifest entry: the computer that sent the file no longer has it.
+GONE = 'gone'
+
+
 def signature_of(path: Path) -> str:
     try:
         stat = path.stat()
@@ -976,12 +980,15 @@ def send_project(destination: Destination, keys: Keys | None,
                  cancel: threading.Event | None = None,
                  progress: Callable[[str, int], None] = lambda _k, _n: None,
                  limit: int = 0,
-                 cancellable: Gio.Cancellable | None = None) -> Report:
+                 cancellable: Gio.Cancellable | None = None,
+                 gone: set[str] | None = None) -> Report:
     """Send what the server lacks of a project, most important first.
 
     `manifest_info` carries the project's title and dates; the server's
     manifest is read (set aside if damaged: all is sent again), completed
-    after each file, and written back.
+    after each file, and written back. `gone`: the media whose file this
+    computer no longer has, said in the manifest (`GONE`): the computer
+    that placed them writes their metadata itself from then on.
     """
     report = Report()
     root = destination.root
@@ -996,6 +1003,12 @@ def send_project(destination: Destination, keys: Keys | None,
     manifest.updated_at = manifest_info.updated_at
     manifest.media_root = manifest_info.media_root or manifest.media_root
     placed = read_placed(folder, cancellable) if keys is None else {}
+    if gone is not None:
+        for key, entry in manifest.files.items():
+            if key.split(':')[0] in gone:
+                entry[GONE] = True
+            else:
+                entry.pop(GONE, None)
     throttle = Throttle(limit)
     pending = []
     for item in sorted(items, key=lambda i: i.priority):
@@ -1033,7 +1046,7 @@ def send_project(destination: Destination, keys: Keys | None,
                 break
             continue
         failures = 0
-        manifest.files[item.key] = {
+        manifest.files[item.key] = {     # here again: not gone
             'path': item.relative, 'remote': name, 'kind': item.kind,
             'size': item.size, 'stored': size,
             'signature': item.signature}
@@ -1120,13 +1133,19 @@ def check_project(destination: Destination, keys: Keys | None,
                              cancellable=cancellable)
     placed = read_placed(folder, cancellable) if keys is None else {}
     by_folder: dict[str, tuple[Gio.File, list]] = {}
+    gone = []
     for key, entry in manifest.files.items():
+        if entry.get(GONE):
+            # No longer on this computer: the one that placed it writes
+            # into it now (its size changes), never sent again from here.
+            gone.append(key)
+            continue
         target = entry_file(folder, manifest, str(entry['remote']), key,
                             placed)
         parent = target.get_parent()
         by_folder.setdefault(parent.get_uri(), (parent, []))[1].append(
             (key, target.get_basename(), entry))
-    report = Check(listed=set(manifest.files))
+    report = Check(listed=set(manifest.files) - set(gone))
     for parent, entries in by_folder.values():
         if cancel is not None and cancel.is_set():
             raise Cancelled('stopped')
