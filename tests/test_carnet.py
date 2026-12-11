@@ -3325,6 +3325,19 @@ kpdb.set_setting('copyright', '© Erwan')        # Carnet writes them all again
 ok(_kpw.sweep() >= {kpd.uuid}, 'darktable: a copyright given, the photos are to be written again')
 _kpw.flush()
 ok(kpdb.media_by_uuid(kpd.uuid).rating == 5 and _xwt.sidecar_fields(_kpdt, True).get('rating') == 5 and _xwt.sidecar_fields(_xw.sidecar_path(kproot / 'D.NEF')).get('rating') == 5 and '© Erwan' in _kpdt.read_text(), 'darktable: its five stars are taken first, then everything is written')
+# Lightroom changes the stars inside a JPEG Carnet wrote: taken too
+if _xw.gexiv2() is not None:
+    kpf = kpdb.media_by_uuid(kpf.uuid)
+    _lrf = _xw.fields_for(kpf, 'Garder', {p: n for p, n in ((r['id'], r['name']) for r in kpdb.project_people(kpp.id))}, 'Erwan B.', '© Erwan')
+    _lrf.rating = 5
+    _xw.write_inside(kproot / 'F.JPG', _lrf); os.utime(kproot / 'F.JPG', ns=(time.time_ns() + 7 * 10**9,) * 2)
+    _lrst = {p: m for f in kpdb.written_files().values() for p, m in f.items()}
+    _lrseen = {}
+    _lrout = _xwt.look([(kpf, kproot / 'F.JPG')], _lrseen, True, _lrst)
+    ok(len(_lrout) == 1 and _lrout[0].values == {'rating': 5} and _xwt.look([(kpf, kproot / 'F.JPG')], _lrseen, True, _lrst) == [], f'Lightroom: the stars it put inside a JPEG are seen ({[o.values for o in _lrout]})')
+    kpdb.set_setting('copyright', '© Erwan Briand')
+    _kpw.sweep(); _kpw.flush()
+    ok(kpdb.media_by_uuid(kpf.uuid).rating == 5 and _xwt.file_values(kproot / 'F.JPG').get('rating') == 5, 'Lightroom: its five stars win over the three of Carnet, then the JPEG is written')
 # the watch of the media page: a sidecar as Carnet wrote it is Carnet's
 _kpst = {p: m for f in kpdb.written_files().values() for p, m in f.items()}
 _kpold = kpdb.media_by_uuid(kpe.uuid); _kpold.updated_at = '2000-01-01T00:00:00.000Z'

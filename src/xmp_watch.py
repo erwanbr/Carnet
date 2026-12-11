@@ -111,6 +111,9 @@ def look(items: list[tuple[Media, Path]], seen: dict[Path, float],
     found = []
     for item, path in items:
         if inside and writes_inside(path):
+            change = _changed_inside(item, path, seen, stamps)
+            if change is not None:
+                found.append(change)
             continue
         newest = None
         for sidecar in (sidecar_path(path), darktable_sidecar_path(path)):
@@ -141,6 +144,31 @@ def look(items: list[tuple[Media, Path]], seen: dict[Path, float],
         if changed:
             found.append(Outside(item.uuid, newest[1], changed))
     return found
+
+
+def _changed_inside(item: Media, path: Path, seen: dict[Path, float],
+                    stamps: dict[str, int]) -> Outside | None:
+    """A JPEG Carnet wrote into that another program (Lightroom…) wrote
+    into since: its rating, label, keywords and caption."""
+    written = stamps.get(str(path))
+    if written is None or gexiv2() is None:
+        return None             # never written here: taken when it is
+    try:
+        status = path.stat()
+    except OSError:
+        return None
+    if seen.get(path) == status.st_mtime:
+        return None
+    seen[path] = status.st_mtime
+    if status.st_mtime_ns == written:
+        return None             # as Carnet wrote it
+    try:
+        values = {key: value for key, value in _inside_values(path).items()
+                  if key in SYNCED}
+    except OSError:
+        return None             # being written: read again next time
+    changed = _differs(item, values)
+    return Outside(item.uuid, path, changed) if changed else None
 
 
 def apply(item: Media, outside: Outside) -> None:

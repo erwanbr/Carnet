@@ -383,8 +383,9 @@ class MetadataWriter:
     def _outside(job: _Job) -> dict[str, object]:
         """What a file holds that Carnet does not know yet, when it was
         not written by Carnet as it is (never written over): what
-        another program changed in a sidecar since Carnet wrote it wins
-        (see `xmp_watch`); else only what Carnet lacks is taken."""
+        another program changed in it (a sidecar, a JPEG) since Carnet
+        wrote it wins (see `xmp_watch`); else only what Carnet lacks is
+        taken."""
         if not job.take:
             return {}
         changed = []
@@ -398,7 +399,8 @@ class MetadataWriter:
         if not changed:
             return {}
         found = file_values(job.path, job.inside, job.style)
-        wins = bool(job.stamps) and changed[0] != job.path
+        # Written here before: another program changed it since.
+        wins = bool(job.stamps)
         return news(found, job.fields, wins)
 
     def _take(self, found: dict[str, dict[str, object]]) -> None:
