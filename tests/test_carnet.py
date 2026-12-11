@@ -944,6 +944,19 @@ se_b.save_note = _se_save
 _se_r2 = sync.synchronize(se_b, se_dir)
 _se_bp = se_b.find_project_by_uuid(se_p.uuid)
 ok(_se_r1.errors and _se_bp is not None and [n.title for n in se_b.notes(_se_bp.id)] == ['Retenue'], f'sync: a record that failed is taken next time ({_se_r1.errors})')
+# a project deleted is kept a month in the trash (here, and on the other
+# computers when the deletion reaches them); brought back, everywhere
+from carnet import trash as _tr
+_tr_p = se_a.find_project_by_uuid(se_p.uuid)
+se_a.delete_project(_tr_p.id) if _tr.keep(se_a, _tr_p) else None
+sync.synchronize(se_a, se_dir); sync.synchronize(se_b, se_dir)
+_tr_a, _tr_b = _tr.kept_projects(se_a), _tr.kept_projects(se_b)
+ok(se_a.find_project_by_uuid(se_p.uuid) is None and se_b.find_project_by_uuid(se_p.uuid) is None and [k.title for k in _tr_a] == ['Erreur'] and [k.uuid for k in _tr_b] == [se_p.uuid], 'trash: a project deleted is kept, here and where the deletion arrives')
+_tr.restore(se_b, _tr_b[0]); sync.synchronize(se_b, se_dir); sync.synchronize(se_a, se_dir)
+_tr_back = se_a.find_project_by_uuid(se_p.uuid)
+ok(_tr_back is not None and [n.title for n in se_a.notes(_tr_back.id)] == ['Retenue'] and not se_b.deleted_at(se_p.uuid) and _tr.kept_projects(se_b) == [], 'trash: brought back, on the other computer too, with what was in it')
+os.utime(_tr_a[0].path, (1, 1)); _tr.prune(se_a)
+ok(_tr.kept_projects(se_a) == [] and _tr.kept_projects(Database(':memory:')) == [], 'trash: forgotten after a month')
 
 # captions written into the media files ----------------------------------
 from carnet import xmp, lock
@@ -1605,6 +1618,65 @@ _pvside = cl.Item(f'{_pm2.uuid}:C0001.xmp', _plap / 'C0001.xmp', 'media/V/C0001.
 ok(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_pvside]).sent == [_pvside.key] and place_received(_pdb, _px, _pp) == [] and (_pvideo.with_suffix('.xmp')).read_bytes() == b'<v/>' and not (_px / 'Carnet' / _pp.uuid / 'media' / 'V' / 'C0001.xmp').exists() and cl.read_placed_here(_px / 'Carnet' / _pp.uuid).get(_pvside.key) == str(_pvideo.with_suffix('.xmp')), 'placing: a sidecar made after its media was placed joins it there')
 (_plap / 'C0001.xmp').write_bytes(b'<v2/>')
 ok(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [cl.Item(_pvside.key, _plap / 'C0001.xmp', 'media/V/C0001.xmp', 'sidecar', 5, cl.signature_of(_plap / 'C0001.xmp'))]).sent == [_pvside.key] and _pvideo.with_suffix('.xmp').read_bytes() == b'<v2/>', 'placing: its next version goes straight there')
+# a sidecar placed at home and changed there (a darktable history): the
+# laptop writes Carnet's fields into that version, never replaces it
+from carnet import xmp as _mx
+_mtheirs = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:darktable="http://darktable.sf.net/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="1"><darktable:history><rdf:Seq><rdf:li darktable:operation="exposure"/></rdf:Seq></darktable:history></rdf:Description></rdf:RDF></x:xmpmeta>'
+_mmerged = _mx.merge_sidecar_text(_mx.update_sidecar_text('', _mx.Fields(rating=4, caption='Pont')), _mtheirs)
+_mmf = Path(tempfile.mkdtemp()) / 'm.xmp'; _mmf.write_text(_mmerged)
+ok('exposure' in _mmerged and _mx.read_sidecar(_mmf).rating == 4 and _mx.read_sidecar(_mmf).caption == 'Pont', 'XMP: merged, the history of the other program and the fields of Carnet both kept')
+_mside = _pvideo.with_suffix('.xmp')
+def _mitem():
+    return cl.Item(_pvside.key, _plap / 'C0001.xmp', 'media/V/C0001.xmp', 'sidecar', (_plap / 'C0001.xmp').stat().st_size, cl.signature_of(_plap / 'C0001.xmp'))
+(_plap / 'C0001.xmp').write_text(_mx.update_sidecar_text('', _mx.Fields(rating=2)))
+cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_mitem()])
+_mside.write_text(_mtheirs)
+ok(not cl.check_project(_pdest, None, _pp.uuid).bad and cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_mitem()]).sent == [], 'merge: a sidecar changed at home is not damaged, nothing sent over it')
+(_plap / 'C0001.xmp').write_text(_mx.update_sidecar_text((_plap / 'C0001.xmp').read_text(), _mx.Fields(rating=4, caption='Pont')))
+_mrep = cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_mitem()])
+_mhome = _mx.read_sidecar(_mside)
+ok(_mrep.sent == [_pvside.key] and 'exposure' in _mside.read_text() and _mhome.rating == 4 and _mhome.caption == 'Pont' and 'exposure' in (_plap / 'C0001.xmp').read_text() and cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_mitem()]).sent == [], f'merge: the laptop\'s fields written into the version of the house, its history kept, here too ({_mrep})')
+(_plap / 'C0001.xmp').write_text(_mx.update_sidecar_text((_plap / 'C0001.xmp').read_text(), _mx.Fields(rating=5, caption='Pont')))
+cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_mitem()])
+ok(_mx.read_sidecar(_mside).rating == 5 and 'exposure' in _mside.read_text(), 'merge: unchanged at home since, the new version simply replaces it')
+_pphoto.with_suffix('.xmp').write_text(_mtheirs)
+(_plap / 'DSC_1.xmp').write_text(_mx.update_sidecar_text('', _mx.Fields(rating=3, caption='Arrivée')))
+_mlate = cl.Item(f'{_pm1.uuid}:DSC_1.xmp', _plap / 'DSC_1.xmp', 'media/P/DSC_1.xmp', 'sidecar', (_plap / 'DSC_1.xmp').stat().st_size, cl.signature_of(_plap / 'DSC_1.xmp'))
+cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_mlate])
+place_received(_pdb, _px, _pp)
+_mlh = _mx.read_sidecar(_pphoto.with_suffix('.xmp'))
+ok('exposure' in _pphoto.with_suffix('.xmp').read_text() and _mlh.rating == 3 and _mlh.caption == 'Arrivée' and not (_px / 'Carnet' / _pp.uuid / 'media' / 'P' / 'DSC_1.xmp').exists(), 'merge: a sidecar arriving where the house made one keeps both')
+(_plap / 'DSC_1.xmp').unlink()
+# the server keeps the backups of a project a new one replaces: one a
+# day at most, the last seven; any of them can be brought back
+from carnet.backup import export_backup as _vexp
+_vdb = Database(tmp / 'versions' / 'carnet.db'); _vp = _vdb.save_project(Project(None, 'Versions'))
+_vx = Path(tempfile.mkdtemp()); _vdest = cl.Destination('v', 'V', _vx.as_uri(), False); _vz = Path(tempfile.mkdtemp())
+def _vsend(title):
+    _vdb.save_project(Project(_vp.id, title, uuid=_vp.uuid)); _z = _vz / f'{title}.zip'; _vexp(_vdb, _z, [_vp.id])
+    return cl.send_project(_vdest, None, cl.Manifest(_vp.uuid, title), [cl.Item('project', _z, 'project.zip', 'project', _z.stat().st_size, title)])
+_vsend('Un'); _vsend('Deux'); _vsend('Trois')
+_vman = cl.read_manifest(_vdest.root.get_child(_vp.uuid), _vp.uuid, None)
+ok(len(_vman.versions) == 1 and (_vx / 'Carnet' / _vp.uuid / _vman.versions[0]['remote']).is_file(), f'versions: the backup replaced is kept on the server, one a day ({_vman.versions})')
+_vev = cl.VERSION_EVERY; cl.VERSION_EVERY = -1
+try:
+    for _vi in range(8):
+        _vsend(f'V{_vi}')
+finally:
+    cl.VERSION_EVERY = _vev
+_vman = cl.read_manifest(_vdest.root.get_child(_vp.uuid), _vp.uuid, None)
+ok(len(_vman.versions) == cl.VERSIONS and len([f for f in (_vx / 'Carnet' / _vp.uuid).iterdir() if f.name.startswith('project.zip.')]) <= cl.VERSIONS + 1, f'versions: the last {cl.VERSIONS} only')
+_vback = Path(tempfile.mkdtemp()) / 'old.zip'
+cl.fetch_project(_vdest, None, _vman, _vback, None, version=_vman.versions[-1]['remote'])
+from carnet.trash import bring_back as _vbring
+_vbring(_vdb, _vback, overwrite=True)
+_vnow = _vdb.find_project_by_uuid(_vp.uuid)
+ok(_vnow.title == 'V0' and _vnow.updated_at > '2026-01-01', f'versions: an older one brought back, newest everywhere ({_vnow.title})')
+try:
+    cl.fetch_project(_vdest, None, _vman, Path(tempfile.mkdtemp()) / 'x.zip', None, version='../../etc/passwd'); _vbad = False
+except cl.CloudError:
+    _vbad = True
+ok(_vbad, 'versions: only one the manifest names is brought back')
 (_plap / 'C0001.xmp').unlink()
 (_plap / 'DSC_1.NEF').write_bytes(b'q' * 12)
 ok(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems()).sent == [_pm1.uuid] and _pphoto.read_bytes() == b'q' * 12 and not (_px / 'Carnet' / _pp.uuid / 'media' / 'P' / 'DSC_1.NEF').exists(), 'placing: a new version goes where the file was placed')

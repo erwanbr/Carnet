@@ -132,6 +132,7 @@ carnet_sources = [
   'transcription.py',
   'transcription_service.py',
   'translation.py',
+  'trash.py',
   'vault.py',
   'voice_memo.py',
   'weather.py',

@@ -33,6 +33,7 @@ in Carnet clears it in the files. This module does not import GTK.
 
 from __future__ import annotations
 
+import copy
 import io
 import os
 import shutil
@@ -203,8 +204,9 @@ def _empty() -> ET.Element:
     return root
 
 
-def update_sidecar_text(existing: str, fields: Fields) -> str:
-    """The XMP text with Carnet's fields set, everything else kept."""
+def _parsed(existing: str) -> tuple[ET.Element, list[ET.Element]]:
+    """The root of an XMP text and its descriptions (made if none), with
+    Carnet's properties taken out. Raises ET.ParseError."""
     text = existing.strip()
     if text:
         _register(text)
@@ -229,6 +231,47 @@ def update_sidecar_text(existing: str, fields: Fields) -> str:
             description.attrib.pop(tag, None)
             for child in description.findall(tag):
                 description.remove(child)
+    return root, descriptions
+
+
+def merge_sidecar_text(ours: str, theirs: str) -> str:
+    """A sidecar changed elsewhere (`theirs`: a darktable history, other
+    programs' fields…) with Carnet's properties as `ours` says them:
+    nothing of either is lost. Raises ET.ParseError."""
+    _register(ours)
+    mine = ET.fromstring(ours.strip())
+    root, descriptions = _parsed(theirs)
+    target = descriptions[0]
+    for name, _kind, _attribute in PROPERTIES:
+        tag = _q(name)
+        for description in mine.iter(_q('rdf:Description')):
+            if tag in description.attrib:
+                target.set(tag, description.attrib[tag])
+            for child in description.findall(tag):
+                target.append(copy.deepcopy(child))
+    ET.indent(root)
+    return PACKET_START + ET.tostring(root, encoding='unicode') + PACKET_END
+
+
+def replace_text(path: Path, text: str, before: int | None) -> None:
+    """Write a sidecar's new text, as `write_sidecar` does: on the disk
+    before its name, never over what another program wrote since
+    `before` (its mtime when read; OSError then)."""
+    partial = path.with_name(f'.{path.name}.{uuid4().hex[:12]}.part')
+    try:
+        with open(partial, 'x', encoding='utf-8') as out:
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+        _unchanged(path, before)
+        partial.replace(path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def update_sidecar_text(existing: str, fields: Fields) -> str:
+    """The XMP text with Carnet's fields set, everything else kept."""
+    root, descriptions = _parsed(existing)
     target = descriptions[0]
     for name, kind, attribute in PROPERTIES:
         values = _values(fields, attribute)

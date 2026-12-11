@@ -51,6 +51,7 @@ from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS, TASK,
                  Transaction, now_iso, observe_time, safe_filename)
 from .guards import clean_records, valid_id, valid_stamp
 from .richtext import MARKDOWN, PLAIN
+from .trash import keep
 
 FORMAT = 'carnet-sync'
 VERSION = 1
@@ -1027,6 +1028,7 @@ class _Merger:
                 if local is None or local.updated_at <= when:
                     if local is not None:
                         self.report.deleted_projects.add(uuid)
+                        keep(self.db, local)    # a month in the trash
                     self.db.delete_project(local.id if local else -1, when)
                     if local is None:
                         self._bury(kind, uuid, uuid, when)

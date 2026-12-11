@@ -97,6 +97,8 @@ class CarnetApplication(Adw.Application):
     def do_startup(self):
         Adw.Application.do_startup(self)
         self.db = Database(default_db_path())
+        from .trash import prune
+        prune(self.db)          # projects deleted a month ago forgotten
         self.sync = SyncService(self)
         self.sync.start()
         self.calendar = CalendarService(self)

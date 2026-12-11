@@ -1504,6 +1504,32 @@ class Database:
                 'UPDATE projects SET updated_at = ?, meta_updated_at = ? '
                 'WHERE id = ?', (updated_at, meta_updated_at, project_id))
 
+    def renew_project(self, project_id: int) -> None:
+        """A project brought back as it was kept (a deleted one, an older
+        version): no longer deleted, and it and everything in it changed
+        now, so that every computer takes it as it is here."""
+        project = self.get_project(project_id)
+        if project is None:
+            return
+        now = now_iso()
+        with self.conn:
+            self.conn.execute(
+                "DELETE FROM deletions WHERE uuid = ? AND kind = 'project'",
+                (project.uuid,))
+            for (table,) in self.conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    ).fetchall():
+                columns = {row[1] for row in self.conn.execute(
+                    f'PRAGMA table_info("{table}")')}
+                if table != 'projects' and \
+                        {'project_id', 'updated_at'} <= columns:
+                    self.conn.execute(
+                        f'UPDATE "{table}" SET updated_at = ? '
+                        'WHERE project_id = ?', (now, project_id))
+            self.conn.execute(
+                'UPDATE projects SET updated_at = ?, meta_updated_at = ? '
+                'WHERE id = ?', (now, now, project_id))
+
     def upsert_person(self, uuid: str, name: str, role: str = '',
                       notes: str = '', updated_at: str = '',
                       anonymous: bool | None = None,

@@ -35,7 +35,7 @@ import gi
 gi.require_version('Secret', '1')
 from gi.repository import Gio, GLib, GObject, Secret  # noqa: E402
 
-from . import cloud  # noqa: E402
+from . import cloud, xmp  # noqa: E402
 from .backup import export_backup  # noqa: E402
 from .cloud import CloudError, Destination, Item, Manifest  # noqa: E402
 from .cloud_sync import SYNC as _SYNC  # noqa: E402
@@ -251,7 +251,18 @@ def _place_sidecars(files: dict, key: str, received: Path, name: str,
         beside = target.with_name(target.name + '.xmp') \
             if other.split(':', 1)[1] == name + '.xmp' \
             else target.with_suffix('.xmp')
-        _move(origin, beside)
+        if beside.is_file():
+            # One made here meanwhile (darktable…): both kept in it.
+            try:
+                before = beside.stat().st_mtime_ns
+                xmp.replace_text(beside, xmp.merge_sidecar_text(
+                    origin.read_text('utf-8'),
+                    beside.read_text('utf-8')), before)
+                origin.unlink()
+            except (OSError, SyntaxError, UnicodeDecodeError):
+                continue            # left waiting, nothing replaced
+        else:
+            _move(origin, beside)
         placed[other] = str(beside)
         moved = True
     return moved

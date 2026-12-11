@@ -24,10 +24,11 @@ from pathlib import Path
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import cloud
-from .backup import BackupError, import_backup
+from .backup import BackupError
 from .cloud import CloudError, Manifest
 from .cloud_service import lookup_passphrase, store_passphrase
 from .db import safe_filename
+from .trash import bring_back
 from .media import (Placement, default_kind_roots, restore_roots,
                     restored_folder, set_restored_roots)
 
@@ -64,6 +65,13 @@ class RestoreDialog(Adw.Dialog):
         self.choice = Adw.ComboRow(title=_('Project'), sensitive=False,
                                    model=Gtk.StringList.new(['—']))
         self.projects.add(self.choice)
+        # The backups of the project kept before (`cloud.VERSIONS`).
+        self.version_row = Adw.ComboRow(
+            title=_('Version'), sensitive=False,
+            model=Gtk.StringList.new([_('The latest')]))
+        self.projects.add(self.version_row)
+        self.choice.connect('notify::selected',
+                            lambda *_a: self._on_project())
         self.media_row = Adw.SwitchRow(title=_('Bring the media back'),
                                        active=True)
         if any(default_kind_roots(self.app.db).values()):
@@ -173,6 +181,23 @@ class RestoreDialog(Adw.Dialog):
                                       len(found)) % len(found))
         return GLib.SOURCE_REMOVE
 
+    def _on_project(self) -> None:
+        """Offer the backups of the chosen project kept on the server."""
+        index = self.choice.get_selected()
+        versions = self.manifests[index].versions \
+            if 0 <= index < len(self.manifests) else []
+        labels = [_('The latest')]
+        for version in versions:
+            try:
+                moment = GLib.DateTime.new_from_iso8601(version['at'], None)
+                when = moment.to_local().format('%x %H:%M')
+            except (TypeError, AttributeError):
+                when = version['at']
+            labels.append(_('Kept on %s') % when)
+        self.version_row.set_model(Gtk.StringList.new(labels))
+        self.version_row.set_selected(0)
+        self.version_row.set_sensitive(bool(versions))
+
     def _choose(self) -> None:
         dialog = Gtk.FileDialog(title=_('Folder for the media'))
 
@@ -194,6 +219,9 @@ class RestoreDialog(Adw.Dialog):
         destination = self.looked_on
         if destination is None:
             return
+        chosen = self.version_row.get_selected()
+        version = manifest.versions[chosen - 1]['remote'] \
+            if 0 < chosen <= len(manifest.versions) else ''
         keys = self.keys
         media_root, roots, place = None, {}, None
         if self.media_row.get_active():
@@ -234,13 +262,13 @@ class RestoreDialog(Adw.Dialog):
             try:
                 failed = cloud.fetch_project(destination, keys, manifest,
                                              backup, place, stop, moved,
-                                             cancellable)
+                                             cancellable, version)
             except CloudError as failure:
                 error = str(failure)
             except Exception as failure:  # noqa: BLE001 - keep Carnet up
                 error = f'{type(failure).__name__}: {failure}'
             GLib.idle_add(self._fetched, task, manifest, backup, media_root,
-                          roots, failed, error, work_dir)
+                          roots, failed, error, work_dir, version)
 
         threading.Thread(target=work, daemon=True).start()
         self.close()
@@ -248,13 +276,15 @@ class RestoreDialog(Adw.Dialog):
     def _fetched(self, task, manifest: Manifest, backup: Path,
                  media_root: Path | None, roots: dict[str, Path],
                  failed: list[str], error: str,
-                 work_dir: Path) -> bool:
+                 work_dir: Path, version: str = '') -> bool:
         task.finish()
         db = self.app.db
         try:
             if not error:
                 db.set_hidden(manifest.project, False)
-                import_backup(db, backup)
+                # An older version, or a project deleted since, comes
+                # back as it was kept, here and on the other computers.
+                bring_back(db, backup, overwrite=bool(version))
                 if media_root is not None:
                     found = db.find_project_by_uuid(manifest.project)
                     set_restored_roots(db, manifest.project, restored_folder(

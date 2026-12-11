@@ -798,6 +798,9 @@ class Manifest:
     # Written by an earlier version: the folder, beside Carnet/, where
     # the media were sent ('' : under Carnet/<project>/media).
     media_folder: str = ''
+    # Earlier backups of the project kept on the server (`VERSIONS`),
+    # the newest first: {'remote': name, 'at': ISO time, 'size': bytes}.
+    versions: list[dict] = field(default_factory=list)
 
     def to_json(self) -> bytes:
         return json.dumps({'format': 'carnet-cloud-project', 'version': 1,
@@ -819,12 +822,72 @@ class Manifest:
                    str(info.get('media_root') or ''),
                    {str(k): v for k, v in (files or {}).items()
                     if isinstance(v, dict) and v.get('remote')},
-                   _usable_name(info.get('media_folder')))
+                   _usable_name(info.get('media_folder')),
+                   _versions(info.get('versions')))
 
     def has(self, item: Item) -> bool:
         entry = self.files.get(item.key)
         return entry is not None and same_signature(
             entry.get('signature'), item.signature)
+
+
+# Backups of a project kept on its server before a new one replaces
+# them: one a day at most, the last ones.
+VERSIONS = 7
+VERSION_EVERY = 24 * 3600       # seconds
+
+
+def _versions(value) -> list[dict]:
+    found = []
+    for item in value if isinstance(value, list) else []:
+        if isinstance(item, dict) and isinstance(item.get('remote'), str) \
+                and isinstance(item.get('at'), str):
+            found.append({'remote': item['remote'], 'at': item['at'],
+                          'size': item.get('size') if isinstance(
+                              item.get('size'), int) else 0})
+    return found[:VERSIONS]
+
+
+def _keep_version(folder: Gio.File, manifest: Manifest, cancellable=None
+                  ) -> None:
+    """Before a new backup of the project replaces the one on the
+    server, keep that one (renamed there, nothing sent), if the newest
+    kept is a day old; the oldest beyond `VERSIONS` go."""
+    entry = manifest.files.get('project')
+    if entry is None:
+        return
+    import calendar
+    now = time.time()
+    if manifest.versions:
+        try:
+            newest = calendar.timegm(time.strptime(
+                manifest.versions[0]['at'], '%Y-%m-%dT%H:%M:%SZ'))
+        except (ValueError, OverflowError):
+            newest = 0
+        if now - newest < VERSION_EVERY:
+            return
+    remote = str(entry['remote'])
+    if '/' not in remote and len(remote) == 40:
+        remote = 'data/' + remote       # older manifests
+    kept = f'{remote}.{time.strftime("%Y%m%dT%H%M%S", time.gmtime(now))}' \
+        f'{int(now * 1000) % 1000:03d}'
+    try:
+        _child(folder, remote).move(_child(folder, kept),
+                                    Gio.FileCopyFlags.NONE, cancellable,
+                                    None)
+    except GLib.Error:
+        return                      # not there (checked away…): sent anew
+    manifest.versions.insert(0, {
+        'remote': kept,
+        'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now)),
+        'size': entry.get('size') if isinstance(entry.get('size'), int)
+        else 0})
+    for old in manifest.versions[VERSIONS:]:
+        try:
+            remote_file(folder, old['remote']).delete(cancellable)
+        except (GLib.Error, CloudError):
+            pass
+    del manifest.versions[VERSIONS:]
 
 
 def remote_name(item_relative: str, keys: Keys | None) -> str:
@@ -1051,12 +1114,24 @@ def send_project(destination: Destination, keys: Keys | None,
             report.failed[item.key] = 'unavailable'
             continue
         try:
+            if item.kind == 'project':
+                _keep_version(folder, manifest, cancellable)
+            if keys is None and item.kind == 'sidecar' and \
+                    item.key in placed:
+                _merge_there(item, target, manifest.files.get(item.key),
+                             cancellable)
+            digest = _digest(item.path.read_bytes()) \
+                if item.kind == 'sidecar' else ''
             _make_dirs(target.get_parent(), cancellable)
             size = send_file(item.path, target, keys, cancel,
                              lambda n, k=item.key: progress(k, n), throttle,
                              cancellable)
         except (Cancelled, NeedsLogin):
             break
+        except (SyntaxError, UnicodeDecodeError) as error:
+            # Our sidecar cannot be read: theirs is never replaced by it.
+            report.failed[item.key] = f'not merged: {error}'
+            continue
         except (CloudError, OSError) as error:
             report.failed[item.key] = str(error)
             failures += 1
@@ -1068,6 +1143,8 @@ def send_project(destination: Destination, keys: Keys | None,
             'path': item.relative, 'remote': name, 'kind': item.kind,
             'size': item.size, 'stored': size,
             'signature': item.signature}
+        if digest:
+            manifest.files[item.key]['digest'] = digest
         report.sent.append(item.key)
         report.bytes += size
         written_since += size
@@ -1080,6 +1157,43 @@ def send_project(destination: Destination, keys: Keys | None,
     # most: Stop must stop).
     write_manifest(folder, manifest, keys, _deadline(MANIFEST_GRACE))
     return report
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.blake2b(data, digest_size=16).hexdigest()
+
+
+def _changed_there(entry: dict | None, data: bytes) -> bool:
+    """Whether a sidecar placed on the computer there is no longer what
+    was sent (unknown: taken as changed)."""
+    if entry is None:
+        return True
+    if entry.get('digest'):
+        return _digest(data) != entry['digest']
+    return len(data) != entry.get('stored')
+
+
+def _merge_there(item: Item, target: Gio.File, entry: dict | None,
+                 cancellable=None) -> None:
+    """A sidecar that the computer there placed and changed since (a
+    darktable history…): what Carnet writes, as this one says it, goes
+    into that version, here too, before it is sent: nothing of either
+    is lost. Theirs damaged: ours replaces it."""
+    import xml.etree.ElementTree as ET
+    from . import xmp
+    there = _read_all(target, cancellable)
+    if there is None or not _changed_there(entry, there):
+        return
+    try:
+        theirs = there.decode('utf-8')
+        ET.fromstring(theirs.strip())
+    except (ET.ParseError, UnicodeDecodeError):
+        return
+    before = item.path.stat().st_mtime_ns
+    merged = xmp.merge_sidecar_text(item.path.read_text('utf-8'), theirs)
+    xmp.replace_text(item.path, merged, before)
+    item.size = item.path.stat().st_size
+    item.signature = signature_of(item.path)
 
 
 # Left free on the disk of a server, always.
@@ -1179,7 +1293,10 @@ def check_project(destination: Destination, keys: Keys | None,
             stored = entry.get('stored')
             if name not in sizes:
                 report.missing.append(key)
-            elif isinstance(stored, int) and sizes[name] != stored:
+            elif isinstance(stored, int) and sizes[name] != stored and \
+                    not (key in placed and entry.get('kind') == 'sidecar'):
+                # (A sidecar placed there and changed there: merged at
+                # its next sending, never replaced.)
                 report.wrong.append(key)
     if report.bad:
         for key in report.bad:
@@ -1248,12 +1365,13 @@ def fetch_project(destination: Destination, keys: Keys | None,
                   media_root: Path | Callable[[str], Path] | None,
                   cancel: threading.Event | None = None,
                   progress: Callable[[int], None] = lambda _n: None,
-                  cancellable: Gio.Cancellable | None = None
-                  ) -> list[str]:
-    """Bring back a project's backup (to `backup_target`) and its media
-    (under `media_root`, if given, or where that function of their path
-    puts each; existing files are kept). Returns what
-    could not be brought back."""
+                  cancellable: Gio.Cancellable | None = None,
+                  version: str = '') -> list[str]:
+    """Bring back a project's backup (to `backup_target`; `version`: one
+    kept before, its name on the server) and its media (under
+    `media_root`, if given, or where that function of their path puts
+    each; existing files are kept). Returns what could not be brought
+    back."""
     mount(destination.root, cancellable)
     folder = destination.root.get_child(manifest.project)
     placed = read_placed(folder, cancellable) if keys is None else {}
@@ -1278,9 +1396,14 @@ def fetch_project(destination: Destination, keys: Keys | None,
             if target.exists():
                 continue
         try:
-            fetch_file(entry_file(folder, manifest, entry['remote'], key,
-                                  placed),
-                       target, keys,
+            if key == 'project' and version:
+                if version not in [v['remote'] for v in manifest.versions]:
+                    raise CloudError('no such version of the project')
+                source = remote_file(folder, version)
+            else:
+                source = entry_file(folder, manifest, entry['remote'], key,
+                                    placed)
+            fetch_file(source, target, keys,
                        cancel, progress, cancellable)
         except Cancelled:
             raise
