@@ -636,6 +636,19 @@ def author_name(db) -> str:
     return db.get_setting('author_name').strip()
 
 
+def first_author(db, session_name: str | None = None) -> str:
+    """The Author, filled the first time the Preferences open with the
+    name of the session (never before: the person may then change it or
+    empty it, and that stays, the session name is not taken again)."""
+    if db.get_setting('author_name', None) is None:
+        if session_name is None:
+            from gi.repository import GLib
+            session_name = GLib.get_real_name()
+        name = session_name.strip()
+        db.set_setting('author_name', '' if name == 'Unknown' else name)
+    return author_name(db)
+
+
 def base_directory(db) -> str:
     """Where new projects get their media folder: the Preferences' Base
     Directory, else Carnet in the computer's Pictures folder."""

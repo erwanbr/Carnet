@@ -3381,6 +3381,9 @@ ok(_xwt._coordinate('13,30.72N') == 13.512 and _xwt._coordinate('13,30,43.2S') =
 from carnet.media import author_name as _aun
 _audb = Database(tmp / 'author' / 'carnet.db')
 ok(_aun(_audb) == '' and (_audb.set_setting('author_name', ' Erwan B. ') or _aun(_audb) == 'Erwan B.'), 'author: only the one of the Preferences, nothing taken from the session')
+from carnet.media import first_author as _fau
+_audb2 = Database(tmp / 'author2' / 'carnet.db')
+ok(_aun(_audb2) == '' and _fau(_audb2, ' Erwan Briand ') == 'Erwan Briand' and _aun(_audb2) == 'Erwan Briand' and (_audb2.set_setting('author_name', '') or _fau(_audb2, 'Erwan Briand') == '') and _aun(_audb2) == '' and (_audb2.set_setting('author_name', 'E. B.') or _fau(_audb2, 'X') == 'E. B.'), 'author: the session name only fills the first opening of the Preferences, emptied it stays empty')
 # two writers of the same sidecar never share their temporary file
 import concurrent.futures as _cf
 _sc = Path(tempfile.mkdtemp()) / 'X.NEF'; _sc.write_bytes(b'r')

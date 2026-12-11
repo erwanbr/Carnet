@@ -28,6 +28,7 @@ from .db import AUDIO, PHOTO, VIDEO
 from .checkin_ui import CheckinGroup, GuardGroup
 from .documents_ui import PersonalDocumentsGroup
 from .media import (TemplateError, author_name, base_directory,
+                    first_author,
                     caption_codes, set_caption_codes,
                     check_template, default_kind_root, project_slug,
                     template_default)
@@ -170,7 +171,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         author = Adw.PreferencesGroup(title=_('Author'))
         self.author_row = Adw.EntryRow(title=_('Author'),
                                        show_apply_button=True)
-        self.author_row.set_text(author_name(self.db))
+        self.author_row.set_text(first_author(self.db))
         self.author_row.connect('apply', lambda r: self.db.set_setting(
             'author_name', r.get_text().strip()))
         author.add(self.author_row)
