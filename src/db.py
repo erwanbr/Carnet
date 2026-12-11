@@ -2400,6 +2400,13 @@ class Database:
                     (new.rstrip('/'), len(old.rstrip('/')) + 1,
                      old.rstrip('/'), len(prefix), prefix))
 
+    def forget_media_path(self, media_uuid: str, path: str) -> None:
+        """Forget where a media was on this machine, if it was `path`."""
+        with self.conn:
+            self.conn.execute(
+                'DELETE FROM media_paths WHERE media_uuid = ? AND path = ?',
+                (media_uuid, path))
+
     def set_media_paths(self, paths: dict[str, str]) -> None:
         """Remember where media are on this machine (see `media_paths`)."""
         with self.conn:

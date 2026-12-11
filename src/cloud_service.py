@@ -101,6 +101,30 @@ NOT_KNOWN = 'not-known'         # their project or record not here yet
 NO_FOLDER = 'no-folder'         # the folder of their kind is not there
 
 
+def _forget_vanished(db, folder: Path, placed: dict[str, str],
+                     by_uuid: dict, roots: dict[str, str]) -> bool:
+    """A media placed here whose file is gone while the folder of its kind
+    is there (its disk is here): removed by hand, it is forgotten from
+    `placed` with its sidecars, so that the computer sending finds it
+    missing and sends it again (placed anew). The folder of its kind not
+    there: a disk unplugged, nothing changes. Whether any was forgotten."""
+    forgotten = False
+    for key, path in list(placed.items()):
+        if ':' in key or key not in placed or Path(path).is_file():
+            continue
+        item = by_uuid.get(key)
+        root = roots.get(item.kind) if item is not None else ''
+        if not root or not Path(root).is_dir() or \
+                Path(root) not in Path(path).parents:
+            continue                # unplugged, or not this one's to say
+        for other in [k for k in placed if k == key or
+                      k.startswith(key + ':')]:
+            placed.pop(other)
+        db.forget_media_path(key, path)
+        forgotten = True
+    return forgotten
+
+
 def place_received(db, top: Path, project,
                    waiting: dict[str, int] | None = None) -> list[str]:
     """Put the media another computer sent into the mirror `top` (a folder
@@ -143,6 +167,8 @@ def place_received(db, top: Path, project,
     for item in media:
         counters[item.kind] = counters.get(item.kind, 0) + 1
         numbers[item.uuid] = counters[item.kind]
+    if _forget_vanished(db, folder, placed, by_uuid, roots):
+        cloud.write_placed_here(folder, placed)
     taken: set[str] = set()
     done, paths = [], {}
     for key, entry in files.items():

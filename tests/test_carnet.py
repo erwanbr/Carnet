@@ -1832,6 +1832,28 @@ _erep = cl.send_project(_eld, None, cl.Manifest(_elp.uuid, 'Kherson'), _eitems()
 ok(_echeck.unavailable == [_elm.uuid] and not _echeck.bad and _erep.failed == {_elm.uuid: 'unavailable'} and not _ephoto.parent.exists(), f'mirror end to end: placed on a disk unplugged, unavailable, never made again from here ({_echeck}, {_erep})')
 _eaway.rename(_ephoto.parent.parent)
 ok(cl.send_project(_eld, None, cl.Manifest(_elp.uuid, 'Kherson'), _eitems()).sent == [_elm.uuid] and _ephoto.read_bytes() == b'm' * 6, 'mirror end to end: the disk back, the new version goes there')
+# a file placed at home and removed there by hand, its disk there: the
+# house forgets where it was, the laptop's check finds it missing, sends it
+# again, the house places it anew; its disk unplugged: nothing changes
+_emir = _ebase / '.carnet-mirror'
+_ekroot = Path(_emdb.kind_roots(_emp.uuid)['photo'])
+_ekaway = _ekroot.with_name('away'); _ekroot.rename(_ekaway)
+place_received(_emdb, _emir, _emp)
+ok(_elm.uuid in cl.read_placed_here(_emir / _elp.uuid) and not _ekroot.exists(), 'mirror end to end: a file placed on a disk unplugged stays where it was placed')
+_ekaway.rename(_ekroot)
+_ephoto.unlink()
+place_received(_emdb, _emir, _emp)
+ok(_elm.uuid not in cl.read_placed_here(_emir / _elp.uuid) and _elm.uuid not in _emdb.media_paths(_emdb.media(_emp.id)), 'mirror end to end: removed by hand, its disk there: forgotten where it was')
+_echeck2 = cl.check_project(_eld, None, _elp.uuid)
+_erep2 = cl.send_project(_eld, None, cl.Manifest(_elp.uuid, 'Kherson'), _eitems())
+ok(_echeck2.missing == [_elm.uuid] and _erep2.sent == [_elm.uuid] and (_emir / _elp.uuid / 'media' / 'P' / 'DSC_9.NEF').is_file(), f'mirror end to end: the laptop finds it missing and sends it again ({_echeck2}, {_erep2})')
+ok(place_received(_emdb, _emir, _emp) == [str(_ephoto)] and _ephoto.read_bytes() == b'm' * 6 and not cl.check_project(_eld, None, _elp.uuid).bad, 'mirror end to end: placed anew, checked there')
+# a media removed in Carnet at home is never sent again
+_elsvc = CloudService(type('_A', (), {'db': _eldb})())
+_emdb.forget_media([m.id for m in _emdb.media(_emp.id)])
+cloud_sync.synchronize_via(_emdb, sync_destination(_emdb), None); cloud_sync.synchronize_via(_eldb, _eld, None)
+_ephoto.unlink(); place_received(_emdb, _emir, _emp)
+ok(_eldb.media(_elp.id) == [] and not [i for i in _elsvc.items(_elp, _elsvc.settings(_elp), None) if i.key.startswith(_elm.uuid)] and cl.send_project(_eld, None, cl.Manifest(_elp.uuid, 'Kherson'), []).sent == [], 'mirror end to end: a media removed in Carnet is never sent again')
 _eld.uri = (_eh / 'absent' / '.carnet-mirror').as_uri()
 try:
     cloud_sync.synchronize_via(_eldb, _eld, None); _esync = True
