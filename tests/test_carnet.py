@@ -3378,6 +3378,9 @@ _gpw = MetadataWriter(_gpdb); _gpw.sweep(); _gpw.flush()
 _gpm = _gpdb.media_by_uuid(_gpm.uuid)
 ok(abs((_gpm.latitude or 0) - 13.512) < 1e-5 and abs((_gpm.longitude or 0) - 2.1125) < 1e-5 and 'GPSLatitude' in _gpt.read_text() and _gpm.place == 'Niamey, Niger', f'keep: a position and a town in a sidecar is taken, never removed ({_gpm.latitude}, {_gpm.longitude}, {_gpm.place!r})')
 ok(_xwt._coordinate('13,30.72N') == 13.512 and _xwt._coordinate('13,30,43.2S') == -13.512 and _xwt._coordinate('2.5E') == 2.5 and _xwt._coordinate('x') is None, 'keep: XMP coordinates read in their three forms')
+from carnet.media import author_name as _aun
+_audb = Database(tmp / 'author' / 'carnet.db')
+ok(_aun(_audb) == '' and (_audb.set_setting('author_name', ' Erwan B. ') or _aun(_audb) == 'Erwan B.'), 'author: only the one of the Preferences, nothing taken from the session')
 # two writers of the same sidecar never share their temporary file
 import concurrent.futures as _cf
 _sc = Path(tempfile.mkdtemp()) / 'X.NEF'; _sc.write_bytes(b'r')

@@ -631,14 +631,9 @@ def effective_template(db, project, kind: str) -> str:
 
 
 def author_name(db) -> str:
-    """Who signs the photos: the Preferences' Author, else the full name
-    of this computer's user (if it was given)."""
-    name = db.get_setting('author_name').strip()
-    if name:
-        return name
-    from gi.repository import GLib
-    real = GLib.get_real_name() or ''
-    return '' if real in ('', 'Unknown') else real
+    """Who signs the photos: the Preferences' Author, and only it (left
+    empty, nothing is taken from elsewhere: no author is written)."""
+    return db.get_setting('author_name').strip()
 
 
 def base_directory(db) -> str:
