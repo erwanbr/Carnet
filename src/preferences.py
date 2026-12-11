@@ -85,11 +85,20 @@ class PreferencesDialog(Adw.PreferencesDialog):
             (app.transcriber, app.transcriber.connect(
                 'download', lambda *_a: self._show_models())),
         ]
+        self.cloud_prefs.follow()
         self.connect('closed', self._on_closed)
+        self.connect('destroy', lambda _d: self._let_go())
 
-    def _on_closed(self, _dialog) -> None:
+    def _let_go(self) -> None:
+        """No handler of a service left pointing at this dialog (once:
+        closed, then destroyed)."""
         for service, handler in self._handlers:
             service.disconnect(handler)
+        self._handlers = []
+        self.cloud_prefs.unfollow()
+
+    def _on_closed(self, _dialog) -> None:
+        self._let_go()
         self.cloud_prefs.save_name()
         for row, key in ((self.author_row, 'author_name'),
                          (self.rights_row, 'copyright'),

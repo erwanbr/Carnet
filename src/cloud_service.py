@@ -456,11 +456,14 @@ def forget_passphrase(destination: Destination) -> None:
 
 
 class CloudService(GObject.Object):
-    """Signal `changed` (a project's state moved: its uuid)."""
+    """Signals `changed` (a project's state moved: its uuid) and
+    `placing-changed` (the media received waiting to be placed, `waiting`,
+    are no longer the same, or the mirror moved)."""
 
     __gtype_name__ = 'CarnetCloudService'
     __gsignals__ = {
         'changed': (GObject.SignalFlags.RUN_LAST, None, (str,)),
+        'placing-changed': (GObject.SignalFlags.RUN_LAST, None, ()),
     }
 
     def __init__(self, app):
@@ -825,9 +828,14 @@ class CloudService(GObject.Object):
                      waiting: dict[str, int] | None = None) -> bool:
         self._placing = False
         self._placed = None
-        self.waiting = dict(waiting or {})
+        waiting = {k: v for k, v in (waiting or {}).items() if v}
+        changed = waiting != self.waiting
+        self.waiting = waiting
         if moved:
             self.tell_where()       # the others follow it there
+        # Only when something moved: a pass runs every minute.
+        if changed or moved:
+            self.emit('placing-changed')
         return GLib.SOURCE_REMOVE
 
     def _tick_once(self) -> bool:

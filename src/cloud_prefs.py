@@ -345,6 +345,8 @@ class CloudPrefs:
         self.db = dialog.db
         self._server_rows: list[Gtk.Widget] = []
         self._device_rows: list[Gtk.Widget] = []
+        self._waiting_row: Gtk.Widget | None = None
+        self._placing_handler = 0
         self._loading = False
 
     # -- the page ---------------------------------------------------------
@@ -503,11 +505,17 @@ class CloudPrefs:
             row.add_suffix(remove)
             self.servers.add(row)
             self._server_rows.append(row)
-        self._show_waiting()
+        self._waiting_row = None        # removed with the others
+        self.show_waiting()
 
-    def _show_waiting(self) -> None:
+    def show_waiting(self) -> None:
         """Media another computer sent that wait in the mirror here, not
-        placed in this computer's folders, and why."""
+        placed in this computer's folders, and why: shown, updated, or
+        taken away when nothing waits any more."""
+        if self._waiting_row is not None:
+            self.servers.remove(self._waiting_row)
+            self._server_rows.remove(self._waiting_row)
+            self._waiting_row = None
         waiting = getattr(self.app.cloud, 'waiting', None) or {}
         count = sum(waiting.values())
         if not count:
@@ -526,6 +534,26 @@ class CloudPrefs:
         row.add_prefix(Gtk.Image(icon_name='dialog-warning-symbolic'))
         self.servers.add(row)
         self._server_rows.append(row)
+        self._waiting_row = row
+
+    def follow(self) -> None:
+        """Follow the placing of the media received while the page is
+        shown (`unfollow` when it goes)."""
+        if not self._placing_handler:
+            self._placing_handler = self.app.cloud.connect(
+                'placing-changed', self._on_placing)
+
+    def unfollow(self) -> None:
+        if self._placing_handler:
+            self.app.cloud.disconnect(self._placing_handler)
+            self._placing_handler = 0
+
+    def _on_placing(self, _service) -> None:
+        # Gone with its window without being closed: let go, untouched.
+        if self.servers.get_root() is None:
+            self.unfollow()
+            return
+        self.show_waiting()
 
     def _show_sync(self) -> None:
         destinations = self.app.cloud.destinations()

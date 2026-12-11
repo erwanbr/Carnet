@@ -1914,6 +1914,45 @@ home2.set_kind_root(hp_.uuid, 'photo', str(lib2_))
 sent_ = [i for i in shome.items(hp_, st_, None) if i.relative == 'media/P/a.jpg']
 ok(len(sent_) == 1 and sent_[0].path == lib2_ / 'P' / 'a.jpg', 'cloud: a photo of the library is sent from there')
 home2.set_kind_root(hp_.uuid, 'photo', '')
+# the alert of the media received waiting to be placed follows the
+# placing live: a signal only when what waits changes, or the mirror moved
+from carnet.cloud_service import NO_FOLDER as _NOF, NOT_KNOWN as _NOK
+_wsvc = _CS(ho_); _wsig = []
+_wsvc.connect('placing-changed', lambda _s: _wsig.append(dict(_s.waiting)))
+_wsvc._placed_done([], False, {_NOF: 2}); _wsvc._placed_done([], False, {_NOF: 2})
+ok(_wsig == [{_NOF: 2}], f'placing: a signal when the media waiting change, none when they stay the same ({_wsig})')
+_wsvc._placed_done([], False, {_NOF: 2, _NOK: 0}); _wsvc._placed_done([], False, {_NOF: 1, _NOK: 1})
+ok(_wsig == [{_NOF: 2}, {_NOF: 1, _NOK: 1}], f'placing: a reason that changes is a change, a reason at zero is none ({_wsig})')
+_wsvc.tell_where = lambda: None
+_wsvc._placed_done([], True, {_NOF: 1, _NOK: 1}); _wsvc._placed_done([], False, {}); _wsvc._placed_done([], False, None)
+ok(_wsig[2:] == [{_NOF: 1, _NOK: 1}, {}], f'placing: a signal when the mirror moved, and when nothing waits any more ({_wsig})')
+gi.require_version('Adw', '1')
+from gi.repository import Adw as _WAdw, Gtk as _WGtk
+if _WGtk.init_check():
+    _WAdw.init()
+    from carnet.cloud_prefs import CloudPrefs as _WCP
+    _wapp = type('_WApp', (), {'cloud': _wsvc, 'db': home2})()
+    _wcp = _WCP(type('_WD', (), {'app': _wapp, 'db': home2})())
+    _wcp.servers = _WAdw.PreferencesGroup(); _wwin = _WGtk.Window(child=_wcp.servers)
+    _wcp._show_servers(); _wcp.follow(); _wcp.follow()
+    def _wtitles():
+        return [r.get_title() for r in _wcp._server_rows if isinstance(r, _WAdw.ActionRow)]
+    _wn = len(_wcp._server_rows)
+    _wsvc._placed_done([], False, {_NOF: 3})
+    ok(len(_wcp._server_rows) == _wn + 1 and _wcp._waiting_row is not None and '3' in _wcp._waiting_row.get_title() and 'disk' in _wcp._waiting_row.get_subtitle(), f'placing: the alert appears on the open page ({_wtitles()})')
+    _wsvc._placed_done([], False, {_NOK: 1})
+    ok(len(_wcp._server_rows) == _wn + 1 and '1' in _wcp._waiting_row.get_title() and 'disk' not in _wcp._waiting_row.get_subtitle(), f'placing: the alert is updated, one line only ({_wtitles()})')
+    _wsvc._placed_done([], False, {})
+    ok(len(_wcp._server_rows) == _wn and _wcp._waiting_row is None, 'placing: the alert goes when nothing waits any more')
+    _wh = _wcp._placing_handler
+    _wcp.unfollow(); _wcp.unfollow()
+    ok(_wh and not _wsvc.handler_is_connected(_wh) and not _wcp._placing_handler, 'placing: the page closed lets the service go')
+    _wcp.follow(); _wh = _wcp._placing_handler
+    _wwin.set_child(None); _wwin.destroy()
+    _wsvc._placed_done([], False, {_NOF: 5})
+    ok(not _wsvc.handler_is_connected(_wh) and _wcp._waiting_row is None, 'placing: a page gone with its window lets go at the next signal, untouched')
+else:
+    print('SKIP placing alert on the page (no display)')
 # RAW files, videos and sounds are never modified: their metadata go
 # into an XMP file beside them; only JPEG (and alike) are written inside
 from carnet import xmp as _x
