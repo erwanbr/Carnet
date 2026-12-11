@@ -618,6 +618,7 @@ class MediaPage(Gtk.Stack):
             GLib.idle_add(done, total, stat)
 
         def done(total: str, stat) -> bool:
+            self.renew([item])      # only its checksum changes
             item.media.checksum, item.media.size = total, stat.st_size
             self.db.save_media([item.media], touch=False)
             self.db.set_media_checks([(item.media.uuid, stat.st_size,
@@ -1260,6 +1261,7 @@ class MediaPage(Gtk.Stack):
             GLib.idle_add(done, total, stat)
 
         def done(total: str, stat) -> bool:
+            self.renew([item])      # only its checksum changes
             item.media.checksum, item.media.size = total, stat.st_size
             self.db.save_media([item.media], touch=False)
             self.db.set_media_checks([(item.media.uuid, stat.st_size,
@@ -2204,6 +2206,7 @@ class MediaPanel(Gtk.ScrolledWindow):
                 db.add_to_project(project.id, person_row['id'])
                 page.window.people_changed(from_media=True)
             self.flush()
+            page.renew([item])
             item.media.people = [*item.media.people, person_row['id']]
             page.save([item])
             self._loading = True

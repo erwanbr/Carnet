@@ -592,6 +592,7 @@ class MapPage(Gtk.Box):
     def apply_locations(self, found: dict[str, tuple[float, float]]) -> None:
         items = [item for item in self.window.media._items
                  if item.media.uuid in found]
+        self.window.media.renew(items)
         for item in items:
             item.media.latitude, item.media.longitude = found[
                 item.media.uuid]

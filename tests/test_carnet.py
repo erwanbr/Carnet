@@ -3354,6 +3354,17 @@ _rnm = kpdb.media_by_uuid(kpe.uuid); _rnitem = _RnNs(media=kpdb.media_by_uuid(kp
 _rnm.caption = 'Venue de l\'autre ordinateur'; kpdb.save_media([_rnm])
 _RnPage.renew(_RnNs(db=kpdb), [_rnitem])
 ok(_rnitem.media.caption == 'Venue de l\'autre ordinateur', 'media page: a media is read again before one of its fields is changed')
+# a position and a town given in another program's sidecar are taken
+_gpdb = Database(tmp / 'keepgps' / 'carnet.db'); _gpp = _gpdb.save_project(Project(None, 'Lieux'))
+_gproot = Path(tempfile.mkdtemp()); _gpdb.set_media_root(_gpp.uuid, str(_gproot))
+(_gproot / 'G.NEF').write_bytes(b'raw g')
+_xw.write_sidecar(_gproot / 'G.NEF', _xw.Fields(latitude=13.512, longitude=2.1125, city='Niamey', country='Niger'), _xw.DARKTABLE)
+_gpt = _xw.darktable_sidecar_path(_gproot / 'G.NEF')
+_gpm = _Media(None, _gpp.id, 'photo', 'G.NEF', 'G.NEF', 5, 'gp', '', '2026-12-02T10:00:00'); _gpdb.save_media([_gpm])
+_gpw = MetadataWriter(_gpdb); _gpw.sweep(); _gpw.flush()
+_gpm = _gpdb.media_by_uuid(_gpm.uuid)
+ok(abs((_gpm.latitude or 0) - 13.512) < 1e-5 and abs((_gpm.longitude or 0) - 2.1125) < 1e-5 and 'GPSLatitude' in _gpt.read_text() and _gpm.place == 'Niamey, Niger', f'keep: a position and a town in a sidecar is taken, never removed ({_gpm.latitude}, {_gpm.longitude}, {_gpm.place!r})')
+ok(_xwt._coordinate('13,30.72N') == 13.512 and _xwt._coordinate('13,30,43.2S') == -13.512 and _xwt._coordinate('2.5E') == 2.5 and _xwt._coordinate('x') is None, 'keep: XMP coordinates read in their three forms')
 # two writers of the same sidecar never share their temporary file
 import concurrent.futures as _cf
 _sc = Path(tempfile.mkdtemp()) / 'X.NEF'; _sc.write_bytes(b'r')

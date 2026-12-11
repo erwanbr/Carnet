@@ -177,8 +177,36 @@ def file_values(path: Path, inside: bool = True, style: str = BOTH
             if items:
                 values[attribute] = items if attribute == 'people' \
                     else items[0]
+        if 'place' not in values:      # a town and a country only
+            town = ', '.join(v for v in (
+                next(iter(raw.get('city', [])), '').strip(),
+                next(iter(raw.get('country', [])), '').strip()) if v)
+            if town:
+                values['place'] = town
+        latitude = _coordinate(next(iter(raw.get('gps_latitude', [])), ''))
+        longitude = _coordinate(next(iter(raw.get('gps_longitude', [])),
+                                     ''))
+        if latitude is not None and longitude is not None:
+            values['latitude'], values['longitude'] = latitude, longitude
         found.update(values)
     return found
+
+
+def _coordinate(text: str) -> float | None:
+    """A coordinate of XMP ('13,30.72N', '13,30,43.2N' or '13.512N')."""
+    text = text.strip()
+    if len(text) < 2 or text[-1].upper() not in 'NSEW':
+        return None
+    try:
+        parts = [float(p) for p in text[:-1].split(',')]
+    except ValueError:
+        return None
+    if not 1 <= len(parts) <= 3:
+        return None
+    value = sum(p / 60 ** i for i, p in enumerate(parts))
+    if text[-1].upper() in 'SW':
+        value = -value
+    return round(value, 6) if abs(value) <= 180 else None
 
 
 def _inside_values(path: Path) -> dict[str, object]:

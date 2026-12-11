@@ -421,7 +421,8 @@ class MetadataWriter:
             project = db.get_project(media.project_id)
             if project is None:
                 continue
-            for key in ('caption', 'tags', 'place', 'rating', 'label'):
+            for key in ('caption', 'tags', 'place', 'rating', 'label',
+                        'latitude', 'longitude'):
                 if key in values:
                     setattr(media, key, values[key])
             for name in values.get('people', []):
@@ -485,6 +486,10 @@ def news(found: dict[str, object], fields: Fields, wins: bool = False
     place = str(found.get('place') or '')
     if place and not fields.place:
         taken['place'] = place
+    if fields.latitude is None and found.get('latitude') is not None \
+            and found.get('longitude') is not None:
+        taken['latitude'] = found['latitude']
+        taken['longitude'] = found['longitude']
     known = {name.casefold() for name in fields.people}
     people = [str(n) for n in found.get('people', [])
               if str(n).strip() and str(n).casefold() not in known]
