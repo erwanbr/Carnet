@@ -678,6 +678,7 @@ class MediaPage(Gtk.Stack):
         for change in outside:
             item = by_uuid.get(change.uuid)
             if item is not None:
+                self.renew([item])
                 xmp_watch.apply(item.media, change)
                 taken.append(item)
         if not taken:
@@ -1205,6 +1206,7 @@ class MediaPage(Gtk.Stack):
     def _sort(self, items: list[MediaItem], rating: int | None = None,
               label: str | None = None) -> None:
         """A rating or a colour label for several media at once."""
+        self.renew(items)
         for item in items:
             if rating is not None:
                 item.media.rating = rating
@@ -1224,6 +1226,7 @@ class MediaPage(Gtk.Stack):
                     lon: float) -> None:
         """Their new position, written into the files at once; their
         town and country too where none was given."""
+        self.renew(items)
         for item in items:
             item.media.latitude, item.media.longitude = lat, lon
         uuids = [item.media.uuid for item in items]
@@ -1474,12 +1477,23 @@ class MediaPage(Gtk.Stack):
         """Name the places of the located media that have none."""
         if self.window.get_application() is None:
             return GLib.SOURCE_REMOVE   # the window closed since
+        self.renew(self._items)
         filled = {m.uuid for m in self.fill_places(
             [item.media for item in self._items])}
         if filled:
             self.save([item for item in self._items
                        if item.media.uuid in filled])
         return GLib.SOURCE_REMOVE
+
+    def renew(self, items: list[MediaItem]) -> None:
+        """Their media as the database has them now, before one of their
+        fields is changed: what another computer, another program or the
+        file itself brought meanwhile is never saved back as it was."""
+        for item in items:
+            fresh = self.db.media_by_uuid(item.media.uuid)
+            if fresh is not None:
+                for one in dataclass_fields(fresh):
+                    setattr(item.media, one.name, getattr(fresh, one.name))
 
     def save(self, items: list[MediaItem], write: bool = False) -> None:
         """Save media; `write` also writes their files' metadata (as the
@@ -2408,6 +2422,7 @@ class MediaPanel(Gtk.ScrolledWindow):
         caption = self.caption.get_text().strip()
         place = self._place_text()
         category = self._category()
+        self.page.renew(self._items)
         for item in self._items:
             media = item.media
             media.tags = unique_names([*media.tags, *tags])

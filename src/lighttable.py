@@ -602,6 +602,7 @@ class LightTable(Adw.Window):
         items = self._targets()
         if not items:
             return
+        self.page.renew(items)
         if label is not None and all(i.media.label == label for i in items):
             label = ''              # the same key again takes it off
         if rating == REJECTED and all(i.media.rating == REJECTED

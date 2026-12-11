@@ -3325,6 +3325,13 @@ except OSError:
     _rcraised = True
 _xw.update_sidecar_text = _rcorig
 ok(_rcraised and _xwt.sidecar_fields(_rcs).get('rating') == 4 and 'Carnet' not in _rcs.read_text() and not [x for x in _rcp.parent.iterdir() if x.name.endswith('.part')], 'race: a sidecar another program writes meanwhile is not replaced')
+# a rating given in the light table never brings back an old caption
+from types import SimpleNamespace as _RnNs
+from carnet.media_page import MediaPage as _RnPage
+_rnm = kpdb.media_by_uuid(kpe.uuid); _rnitem = _RnNs(media=kpdb.media_by_uuid(kpe.uuid))
+_rnm.caption = 'Venue de l\'autre ordinateur'; kpdb.save_media([_rnm])
+_RnPage.renew(_RnNs(db=kpdb), [_rnitem])
+ok(_rnitem.media.caption == 'Venue de l\'autre ordinateur', 'media page: a media is read again before one of its fields is changed')
 # two writers of the same sidecar never share their temporary file
 import concurrent.futures as _cf
 _sc = Path(tempfile.mkdtemp()) / 'X.NEF'; _sc.write_bytes(b'r')
