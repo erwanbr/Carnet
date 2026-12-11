@@ -43,7 +43,7 @@ from .db import (AUDIO, LABELS, PHOTO, VIDEO, Database,  # noqa: E402
                  Project, now_iso)
 from .delivery import Selection  # noqa: E402
 from .media import (TemplateError, apply_default_kind_roots,  # noqa: E402
-                    base_directory, effective_template, project_slug,
+                    base_directory, checksum, effective_template, project_slug,
                     render, unique_path)
 from .dates import day_number  # noqa: E402
 from .guards import UnsafePath, inside  # noqa: E402
@@ -183,6 +183,14 @@ def place_received(db, top: Path, project,
         numbers[item.uuid] = counters[item.kind]
     if _forget_vanished(db, folder, placed, by_uuid, roots):
         cloud.write_placed_here(folder, placed)
+    # Placed before a stop (or a failure) that kept this computer from
+    # noting where: noted now.
+    known = db.media_paths(media)
+    lost = {key: path for key, path in placed.items()
+            if key in by_uuid and known.get(key) != path
+            and Path(path).is_file()}
+    if lost:
+        db.set_media_paths(lost)
     taken: set[str] = set()
     done, paths = [], {}
     for key, entry in files.items():
@@ -204,6 +212,7 @@ def place_received(db, top: Path, project,
             if _place_sidecars(files, key, received, source.name,
                                Path(placed[key]), placed):
                 cloud.write_placed_here(folder, placed)
+            _drop_leftover(source, Path(placed[key]))
             continue
         if not source.is_file():
             continue
@@ -219,16 +228,30 @@ def place_received(db, top: Path, project,
             wanted = item.rel_path
         target = Path(root) / unique_path(Path(root), wanted, taken)
         taken.add(str(target.relative_to(root)))
-        _move(source, target)
+        # Where it goes is written first: a stop half way never leaves
+        # a file placed that nobody knows of (placed again, else).
         placed[key] = str(target)
+        cloud.write_placed_here(folder, placed)
+        _move(source, target)
         paths[key] = str(target)
         done.append(str(target))
         _place_sidecars(files, key, received, source.name, target, placed)
-        # Written after each file: a stop never loses where one went.
         cloud.write_placed_here(folder, placed)
-    if paths:
-        db.set_media_paths(paths)
+        db.set_media_paths({key: str(target)})
     return done
+
+
+def _drop_leftover(source: Path, placed: Path) -> None:
+    """A file still in the mirror though placed (a stop between the copy
+    to another disk and the removal): removed once it is the same."""
+    try:
+        if not source.is_file() or \
+                source.stat().st_size != placed.stat().st_size or \
+                checksum(source) != checksum(placed):
+            return
+        source.unlink()
+    except OSError:
+        pass
 
 
 def _place_sidecars(files: dict, key: str, received: Path, name: str,

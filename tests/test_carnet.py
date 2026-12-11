@@ -1612,6 +1612,40 @@ _sgf = Path(tempfile.mkdtemp()) / 'x.xmp'; _sgf.write_bytes(b'abcd'); _sg1 = cl.
 os.utime(_sgf, ns=(_sgf.stat().st_atime_ns, _sgf.stat().st_mtime_ns + 1000)); _sg2 = cl.signature_of(_sgf)
 _sgold = f'4:{_sgf.stat().st_mtime_ns // 1_000_000_000}'
 ok(_sg1 != _sg2 and not cl.same_signature(_sg1, _sg2) and cl.same_signature(_sgold, _sg2) and not cl.same_signature(f'5:{_sgold[2:]}', _sg2) and not cl.same_signature(None, _sg2) and not cl.same_signature('2026-12-01T10:00:00.000Z', _sg2), 'cloud: a file known to the nanosecond, the notes of earlier versions still hold')
+# placing stopped half way (a disk full, Carnet quitting): what was
+# placed is known to this computer, nothing placed twice, no copy left
+import carnet.cloud_service as _ics
+_ix = Path(tempfile.mkdtemp()); _ilap = Path(tempfile.mkdtemp())
+_idb = Database(tmp / 'interrupted' / 'carnet.db'); _idb.set_setting('default_media_base', str(_ix))
+_ip = _idb.save_project(Project(None, 'Coupure'))
+_ims = [_Media(None, _ip.id, 'photo', f'P/I{n}.NEF', f'I{n}.NEF', 3, f'i{n}', '', f'2026-12-01T10:00:0{n}') for n in range(3)]
+_idb.save_media(_ims)
+for n in range(3):
+    (_ilap / f'I{n}.NEF').write_bytes(bytes([65 + n]) * 3)
+_idest = cl.Destination('ix', 'M', _ix.as_uri(), False)
+cl.send_project(_idest, None, cl.Manifest(_ip.uuid, 'Coupure'), [cl.Item(m.uuid, _ilap / f'I{n}.NEF', f'media/P/I{n}.NEF', 'photo', 3, cl.signature_of(_ilap / f'I{n}.NEF')) for n, m in enumerate(_ims)])
+_imove, _icalls = _ics._move, []
+def _ifull(source, target):
+    _icalls.append(target)
+    if len(_icalls) == 2:
+        raise OSError('disk full')
+    _imove(source, target)
+_ics._move = _ifull
+try:
+    place_received(_idb, _ix, _ip); _iraised = False
+except OSError:
+    _iraised = True
+finally:
+    _ics._move = _imove
+_iroots = _idb.kind_roots(_ip.uuid)
+ok(_iraised and _idb.locate(_ims[0], _iroots, _idb.media_paths([_ims[0]])) == _icalls[0] and _icalls[0].is_file(), 'placing stopped: the file placed before is known here at once')
+_iagain = place_received(_idb, _ix, _ip)
+_iwhere = [_idb.locate(m, _iroots, _idb.media_paths([m])) for m in _ims]
+_iall = [f for f in Path(_iroots['photo']).rglob('*.NEF')]
+ok(len(_iagain) == 2 and all(w is not None and w.is_file() for w in _iwhere) and len(_iall) == 3 and not list((_ix / 'Carnet' / _ip.uuid / 'media').rglob('*.NEF')), f'placing stopped: the rest placed next time, each once ({_iall})')
+(_ix / 'Carnet' / _ip.uuid / 'media' / 'P' / 'I0.NEF').write_bytes(_iwhere[0].read_bytes())
+place_received(_idb, _ix, _ip)
+ok(not (_ix / 'Carnet' / _ip.uuid / 'media' / 'P' / 'I0.NEF').exists() and _iwhere[0].is_file(), 'placing stopped: a copy left in the mirror once placed is removed')
 # a sidecar made after its media was placed joins it there
 (_plap / 'C0001.xmp').write_bytes(b'<v/>')
 _pvside = cl.Item(f'{_pm2.uuid}:C0001.xmp', _plap / 'C0001.xmp', 'media/V/C0001.xmp', 'sidecar', 4, cl.signature_of(_plap / 'C0001.xmp'))

@@ -33,6 +33,7 @@ from .sync import DEVICES, SyncError, SyncReport, device_id
 
 INTERVAL_SECONDS = 60
 FIRST_DELAY_SECONDS = 3
+QUIT_WAIT_SECONDS = 60          # for one under way, when quitting
 
 
 def sync_destination(db: Database) -> Destination | None:
@@ -136,6 +137,7 @@ class SyncService(GObject.Object):
         self.last_report: SyncReport | None = None
         self.last_error = ''
         self._timer = 0
+        self._worker: threading.Thread | None = None
         adopt_shared_folder(app.db)
         adopt_base_mirror(app.db)
 
@@ -223,7 +225,8 @@ class SyncService(GObject.Object):
                       file=sys.stderr)
             GLib.idle_add(self._done, report, error)
 
-        threading.Thread(target=work, daemon=True).start()
+        self._worker = threading.Thread(target=work, daemon=True)
+        self._worker.start()
 
     def _done(self, report: SyncReport | None, error: str) -> bool:
         self.running = False
@@ -247,6 +250,14 @@ class SyncService(GObject.Object):
         passphrase = self._passphrase(destination)
         if passphrase is None:
             return None
+        worker = self._worker
+        if worker is not None and worker.is_alive():
+            # One under way: never two at once (they share their files).
+            worker.join(QUIT_WAIT_SECONDS)
+            if worker.is_alive():
+                print('carnet: last synchronisation skipped: one is still '
+                      'running', file=sys.stderr)
+                return None
         try:
             return synchronise(self.db, destination, passphrase)
         except (SyncError, CloudError, OSError) as error:
