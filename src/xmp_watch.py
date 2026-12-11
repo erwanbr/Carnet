@@ -24,9 +24,9 @@ from datetime import datetime
 from pathlib import Path
 
 from .db import Media
-from .xmp import (DARKTABLE_LABELS, LABEL_NAMES, darktable_sidecar_path,
-                  read_values, sidecar_path, written_by_darktable,
-                  writes_inside)
+from .xmp import (BOTH, DARKTABLE_LABELS, LABEL_NAMES,
+                  darktable_sidecar_path, gexiv2, read_values, sidecar_path,
+                  sidecar_paths, written_by_darktable, writes_inside)
 
 MARGIN = 2.0            # seconds: Carnet's own writing just after a change
 SYNCED = ('rating', 'label', 'tags', 'caption')
@@ -100,11 +100,14 @@ def _differs(item: Media, values: dict[str, object]) -> dict[str, object]:
 
 
 def look(items: list[tuple[Media, Path]], seen: dict[Path, float],
-         inside: bool = True) -> list[Outside]:
+         inside: bool = True,
+         stamps: dict[str, int] | None = None) -> list[Outside]:
     """The media whose sidecars another program changed since Carnet
     last changed them. `seen` (sidecar -> mtime) spares reading files
     already read, and is updated. With `inside`, JPEGs have their fields
-    inside them, not in a sidecar."""
+    inside them, not in a sidecar. `stamps` (file -> mtime_ns when
+    Carnet wrote it) tells Carnet's own writing for sure."""
+    stamps = stamps or {}
     found = []
     for item, path in items:
         if inside and writes_inside(path):
@@ -112,13 +115,18 @@ def look(items: list[tuple[Media, Path]], seen: dict[Path, float],
         newest = None
         for sidecar in (sidecar_path(path), darktable_sidecar_path(path)):
             try:
-                mtime = sidecar.stat().st_mtime
+                status = sidecar.stat()
             except OSError:
                 continue
+            mtime = status.st_mtime
             if seen.get(sidecar) == mtime:
                 continue
             seen[sidecar] = mtime
-            if mtime <= _stamp(item.updated_at) + MARGIN:
+            written = stamps.get(str(sidecar))
+            if written is not None:
+                if status.st_mtime_ns == written:
+                    continue            # as Carnet wrote it
+            elif mtime <= _stamp(item.updated_at) + MARGIN:
                 continue                # Carnet's, or older than it
             if newest is None or mtime > newest[0]:
                 newest = (mtime, sidecar)
@@ -139,3 +147,107 @@ def apply(item: Media, outside: Outside) -> None:
     """Give a media what the other program set."""
     for key, value in outside.values.items():
         setattr(item, key, value)
+
+
+# -- what a file holds before Carnet writes into it ------------------------
+
+def file_values(path: Path, inside: bool = True, style: str = BOTH
+                ) -> dict[str, object]:
+    """What the file of a media (or its sidecars) already says, where
+    Carnet would write: caption, tags, place, people, rating, label,
+    author, rights (only those it has). Raises OSError if unreadable."""
+    if inside and writes_inside(path) and gexiv2() is not None:
+        return _inside_values(path)
+    found: dict[str, object] = {}
+    sidecars = []
+    for sidecar in sidecar_paths(path, style):
+        try:
+            sidecars.append((sidecar.stat().st_mtime_ns, sidecar))
+        except OSError:
+            continue
+    for _mtime, sidecar in sorted(sidecars):    # the newest wins
+        try:
+            values = sidecar_fields(
+                sidecar, sidecar == darktable_sidecar_path(path))
+            raw = read_values(sidecar)
+        except (UnicodeDecodeError, ValueError, SyntaxError) as error:
+            raise OSError(f'{sidecar.name}: {error}') from error
+        for attribute in ('place', 'people', 'author', 'rights'):
+            items = [v for v in raw.get(attribute, []) if v]
+            if items:
+                values[attribute] = items if attribute == 'people' \
+                    else items[0]
+        found.update(values)
+    return found
+
+
+def _inside_values(path: Path) -> dict[str, object]:
+    from gi.repository import GLib
+    metadata = gexiv2().Metadata()
+    try:
+        metadata.open_path(str(path))
+    except GLib.Error as error:
+        raise OSError(error.message) from error
+
+    def text(*tags: str) -> str:
+        for tag in tags:
+            try:
+                value = metadata.get_tag_string(tag) \
+                    if metadata.has_tag(tag) else ''
+            except GLib.Error:
+                value = ''
+            value = (value or '').strip()
+            if value.startswith('lang="'):
+                value = value.split('" ', 1)[1] if '" ' in value else ''
+            if value:
+                return value
+        return ''
+
+    def many(*tags: str) -> list[str]:
+        values = []
+        for tag in tags:
+            try:
+                found = metadata.get_tag_multiple(tag) \
+                    if metadata.has_tag(tag) else []
+            except GLib.Error:
+                found = []
+            values += [v.strip() for v in found or [] if v.strip()]
+        return list(dict.fromkeys(values))
+
+    found: dict[str, object] = {}
+    caption = text('Xmp.dc.description', 'Iptc.Application2.Caption',
+                   'Exif.Image.ImageDescription')
+    if caption:
+        found['caption'] = caption
+    tags = [t for t in many('Xmp.dc.subject', 'Iptc.Application2.Keywords')
+            if not t.startswith('darktable|')]
+    if tags:
+        found['tags'] = tags
+    place = text('Xmp.iptc.Location', 'Iptc.Application2.SubLocation')
+    if place:
+        found['place'] = place
+    people = many('Xmp.iptcExt.PersonInImage')
+    if people:
+        found['people'] = people
+    rating = text('Xmp.xmp.Rating')
+    if rating:
+        try:
+            number = int(float(rating))
+        except ValueError:
+            number = 0
+        if number:
+            found['rating'] = -1 if number in (-1, 6) else \
+                max(0, min(5, number))
+    label = text('Xmp.xmp.Label').casefold()
+    names = {v.casefold(): k for k, v in LABEL_NAMES.items()}
+    if label in names:
+        found['label'] = names[label]
+    author = next(iter(many('Xmp.dc.creator')), '') or text(
+        'Iptc.Application2.Byline', 'Exif.Image.Artist')
+    if author:
+        found['author'] = author
+    rights = text('Xmp.dc.rights', 'Iptc.Application2.Copyright',
+                  'Exif.Image.Copyright')
+    if rights:
+        found['rights'] = rights
+    return found

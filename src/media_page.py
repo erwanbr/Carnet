@@ -464,6 +464,9 @@ class MediaPage(Gtk.Stack):
                     if item.path is not None]
         inside = self.db.get_setting('write_inside', '1') == '1'
         seen = self._xmp_seen
+        # As Carnet wrote them: never taken for another program's.
+        stamps = {path: mtime for files in self.db.written_files().values()
+                  for path, mtime in files.items()}
         thumbs = self.window.thumbnails_dir
 
         def work() -> None:
@@ -486,7 +489,7 @@ class MediaPage(Gtk.Stack):
                       file=sys.stderr)
             outside = []
             try:
-                outside = xmp_watch.look(sidecars, seen, inside)
+                outside = xmp_watch.look(sidecars, seen, inside, stamps)
             except OSError as error:
                 print(f'carnet: reading the XMP files: {error}',
                       file=sys.stderr)

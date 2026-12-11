@@ -533,6 +533,13 @@ MIGRATIONS = [
         digest TEXT NOT NULL
     );
     """,
+    # 33: the time of each file Carnet wrote (its mtime, in ns, as
+    # JSON): a file changed since was changed by another program, whose
+    # values are taken before writing, never written over.
+    """
+    ALTER TABLE metadata_written ADD COLUMN files TEXT NOT NULL
+        DEFAULT '{}';
+    """,
 ]
 
 
@@ -1743,11 +1750,32 @@ class Database:
         return {row['uuid']: row['digest'] for row in self.conn.execute(
             'SELECT uuid, digest FROM metadata_written')}
 
-    def set_written(self, digests: dict[str, str]) -> None:
+    def written_files(self) -> dict[str, dict[str, int]]:
+        """Media uuid -> {file Carnet wrote: its mtime_ns then}."""
+        found = {}
+        for row in self.conn.execute(
+                'SELECT uuid, files FROM metadata_written'):
+            try:
+                files = json.loads(row['files'])
+            except ValueError:
+                files = {}
+            if isinstance(files, dict):
+                found[row['uuid']] = {str(k): v for k, v in files.items()
+                                      if isinstance(v, int)}
+        return found
+
+    def set_written(self, digests: dict[str, str],
+                    files: dict[str, dict[str, int]] | None = None
+                    ) -> None:
+        """Note what was written into the files of these media (and
+        when each file was written, if known)."""
+        files = files or {}
         with self.conn:
             self.conn.executemany(
-                'INSERT OR REPLACE INTO metadata_written (uuid, digest) '
-                'VALUES (?, ?)', digests.items())
+                'INSERT OR REPLACE INTO metadata_written '
+                '(uuid, digest, files) VALUES (?, ?, ?)',
+                [(uuid, digest, json.dumps(files.get(uuid, {})))
+                 for uuid, digest in digests.items()])
 
     def forget_merge(self, uuid: str) -> None:
         """Forget that a person was merged into another (it comes back

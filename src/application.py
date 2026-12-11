@@ -113,6 +113,7 @@ class CarnetApplication(Adw.Application):
         # renamed…), and written alone.
         self.writer.others = self.cloud.others_files
         self.writer.on_written.append(self.cloud.soon)
+        self.writer.on_taken.append(self._taken_from_files)
         self.writer.sweep_soon(SWEEP_FIRST)
         GLib.timeout_add_seconds(SWEEP_EVERY, self._sweep)
         self.checkin = CheckinService(self)
@@ -307,6 +308,18 @@ class CarnetApplication(Adw.Application):
         if self.writer is not None and self.db is not None:
             self.writer.sweep()
         return GLib.SOURCE_CONTINUE
+
+    def _taken_from_files(self, projects: set[str], people: bool) -> None:
+        """Media took what their files already said (written by another
+        program): shown again, as after a synchronisation."""
+        from .sync import SyncReport
+        report = SyncReport()
+        report.changed = {(uuid, 'media') for uuid in projects}
+        if people:
+            report.changed.add(('', 'people'))
+        for window in list(self.get_windows()):
+            if isinstance(window, CarnetWindow):
+                window.synced(report)
 
     def write_synced(self, report) -> None:
         """Captions, ratings… given on another computer: into the files

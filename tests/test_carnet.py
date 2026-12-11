@@ -3260,6 +3260,55 @@ ok((swroot / 'B.JPG').stat().st_mtime_ns == _swm and _sww.sweep() == set(), 'swe
 swa.caption = 'À la main'; swdb.save_media([swa]); swdb.set_setting('write_metadata_auto', '0')
 ok(_sww.sweep() == set(), 'sweep: none when the metadata are written by hand')
 swdb.set_setting('write_metadata_auto', '1')
+# what a file already says is never written over: taken into Carnet
+# first (a colleague's JPEG, darktable's stars), then written
+from carnet import xmp_watch as _xwt
+kpdb = Database(tmp / 'keep' / 'carnet.db')
+kpp = kpdb.save_project(Project(None, 'Garder'))
+kproot = Path(tempfile.mkdtemp()); kpdb.set_media_root(kpp.uuid, str(kproot))
+kpdb.set_setting('author_name', 'Erwan B.')
+(kproot / 'D.NEF').write_bytes(b'raw d')
+_xw.write_sidecar(kproot / 'D.NEF', _xw.Fields(caption='Déjà là', tags=['Agadez'], rating=2))
+kpe = _Media(None, kpp.id, 'photo', 'E.NEF', 'E.NEF', 5, 'kpe', '', '2026-12-02T10:00:01', caption='La mienne', tags=['Moi'])
+(kproot / 'E.NEF').write_bytes(b'raw e')
+_xw.write_sidecar(kproot / 'E.NEF', _xw.Fields(caption='La leur', tags=['Eux'], place='Zinder'))
+kpd = _Media(None, kpp.id, 'photo', 'D.NEF', 'D.NEF', 5, 'kpd', '', '2026-12-02T10:00:00')
+kpmedia = [kpd, kpe]
+if _xw.gexiv2() is not None:
+    _PbW.Pixbuf.new(_PbW.Colorspace.RGB, False, 8, 64, 48).savev(str(kproot / 'F.JPG'), 'jpeg', [], [])
+    _xw.write_inside(kproot / 'F.JPG', _xw.Fields(caption='Légende du confrère', tags=['Niamey'], rating=3, people=['Aïcha'], author='Un confrère', rights='© Confrère'))
+    kpf = _Media(None, kpp.id, 'photo', 'F.JPG', 'F.JPG', (kproot / 'F.JPG').stat().st_size, 'kpf', med.checksum(kproot / 'F.JPG'), '2026-12-02T10:00:02')
+    kpmedia.append(kpf)
+kpdb.save_media(kpmedia)
+_kpw = MetadataWriter(kpdb); _kptold = []
+_kpw.on_taken.append(lambda projects, people: _kptold.append((projects, people)))
+_kpw.sweep(); _kpw.flush()
+kpd, kpe = kpdb.media_by_uuid(kpd.uuid), kpdb.media_by_uuid(kpe.uuid)
+ok((kpd.caption, kpd.tags, kpd.rating) == ('Déjà là', ['Agadez'], 2) and 'Déjà là' in _xw.sidecar_path(kproot / 'D.NEF').read_text() and 'Erwan B.' in _xw.sidecar_path(kproot / 'D.NEF').read_text(), f'keep: a sidecar already there is taken into Carnet, not written over ({kpd.caption!r}, {kpd.tags})')
+ok((kpe.caption, sorted(kpe.tags), kpe.place) == ('La mienne', ['Eux', 'Moi'], 'Zinder') and 'La mienne' in _xw.sidecar_path(kproot / 'E.NEF').read_text(), f'keep: what Carnet has stays, what it lacks is added ({kpe.caption!r}, {kpe.tags}, {kpe.place!r})')
+ok(_kptold and kpp.uuid in _kptold[0][0], 'keep: the media page is told, and shows them again')
+if _xw.gexiv2() is not None:
+    kpf = kpdb.media_by_uuid(kpf.uuid)
+    _kpnames = {r['id']: r['name'] for r in kpdb.project_people(kpp.id)}
+    _kpfv = _xwt.file_values(kproot / 'F.JPG')
+    ok((kpf.caption, kpf.tags, kpf.rating) == ('Légende du confrère', ['Niamey'], 3) and [_kpnames.get(p) for p in kpf.people] == ['Aïcha'], f'keep: a JPEG\'s caption, keywords, stars and people are taken ({kpf.caption!r}, {kpf.tags}, {kpf.rating}, {kpf.people})')
+    ok(_kpfv.get('caption') == 'Légende du confrère' and _kpfv.get('people') == ['Aïcha'] and _kpfv.get('author') == 'Erwan B.' and kpf.checksum == med.checksum(kproot / 'F.JPG'), f'keep: and written back, signed with the name of the photographer here ({_kpfv})')
+_kpm = {p: p.stat().st_mtime_ns for p in kproot.iterdir()}
+ok(_kpw.sweep() == set() and {p: p.stat().st_mtime_ns for p in kproot.iterdir()} == _kpm, 'keep: then nothing more to write')
+# darktable changes the stars after Carnet wrote: taken, never lost
+_kpdt = _xw.darktable_sidecar_path(kproot / 'D.NEF')
+_kpdt.write_text(_xw.update_sidecar_text(_kpdt.read_text(), _xw.Fields(caption='Déjà là', tags=['Agadez'], rating=5)))
+os.utime(_kpdt, ns=(time.time_ns() + 5 * 10**9,) * 2)
+kpdb.set_setting('copyright', '© Erwan')        # Carnet writes them all again
+ok(_kpw.sweep() >= {kpd.uuid}, 'darktable: a copyright given, the photos are to be written again')
+_kpw.flush()
+ok(kpdb.media_by_uuid(kpd.uuid).rating == 5 and _xwt.sidecar_fields(_kpdt, True).get('rating') == 5 and _xwt.sidecar_fields(_xw.sidecar_path(kproot / 'D.NEF')).get('rating') == 5 and '© Erwan' in _kpdt.read_text(), 'darktable: its five stars are taken first, then everything is written')
+# the watch of the media page: a sidecar as Carnet wrote it is Carnet's
+_kpst = {p: m for f in kpdb.written_files().values() for p, m in f.items()}
+_kpold = kpdb.media_by_uuid(kpe.uuid); _kpold.updated_at = '2000-01-01T00:00:00.000Z'
+ok(_xwt.look([(_kpold, kproot / 'E.NEF')], {}, True, _kpst) == [] and str(_xw.sidecar_path(kproot / 'E.NEF')) in _kpst, 'xmp watch: a sidecar as Carnet wrote it is not another program\'s')
+_kpold.caption = 'Autre chose'
+ok(_xwt.look([(_kpold, kproot / 'E.NEF')], {}, True, {}) != [], 'xmp watch: without what Carnet wrote, the time still tells')
 # two writers of the same sidecar never share their temporary file
 import concurrent.futures as _cf
 _sc = Path(tempfile.mkdtemp()) / 'X.NEF'; _sc.write_bytes(b'r')

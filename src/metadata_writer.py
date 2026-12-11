@@ -42,8 +42,9 @@ from gi.repository import GLib
 
 from .db import Database
 from .media import author_name, checksum
-from .xmp import (BOTH, Fields, fields_for, holds, write as write_xmp,
-                  written_for)
+from .xmp import (BOTH, Fields, fields_for, gexiv2, holds, sidecar_paths,
+                  write as write_xmp, writes_inside, written_for)
+from .xmp_watch import file_values
 
 DELAY_MS = 1000         # what is asked meanwhile is written at once
 
@@ -74,6 +75,15 @@ class _Job:
     stamp: str = ''                 # the media's updated_at then
     digest: str = ''                # of what is written
     known: bool = True              # something was written here before
+    stamps: dict[str, int] = field(default_factory=dict)  # Carnet's files
+    take: bool = True               # what the file says may be taken
+
+    def targets(self) -> list[Path]:
+        """The files written: the photo itself, or its sidecars."""
+        if self.inside and writes_inside(self.path) and \
+                gexiv2() is not None:
+            return [self.path]
+        return sidecar_paths(self.path, self.style)
 
 
 @dataclass
@@ -85,6 +95,9 @@ class _Batch:
     written: dict[str, tuple[str, int]] = field(default_factory=dict)
     failed: dict[str, str] = field(default_factory=dict)
     digests: dict[str, str] = field(default_factory=dict)  # now in files
+    files: dict[str, dict[str, int]] = field(default_factory=dict)
+    # What another program left in a file, to be taken first.
+    found: dict[str, dict[str, object]] = field(default_factory=dict)
 
 
 class MetadataWriter:
@@ -109,6 +122,11 @@ class MetadataWriter:
         # Of a set of media uuids, those whose file is another
         # computer's (a mirror): never written here.
         self.others: Callable[[set[str]], set[str]] = lambda _u: set()
+        # Told of the projects (uuids) whose media took what their files
+        # said, and whether people were added: shown again.
+        self.on_taken: list[Callable[[set[str], bool], None]] = []
+        self._taken: dict[str, dict[str, object]] = {}   # last taken
+        self._no_take: set[str] = set()     # taken, still found: written
         self._sweep_timer = 0
 
     # -- asking ----------------------------------------------------------
@@ -243,6 +261,7 @@ class MetadataWriter:
         db = self.db
         context = self._context()
         written = db.written_digests()
+        stamps = db.written_files()
         jobs = []
         for uuid in sorted(uuids):
             media = db.media_by_uuid(uuid)
@@ -259,7 +278,9 @@ class MetadataWriter:
                 uuid, path, fields, context['inside'], context['style'],
                 media.updated_at,
                 digest_of(fields, context['inside'], context['style']),
-                uuid in written))
+                uuid in written, stamps.get(uuid, {}),
+                uuid not in self._no_take))
+            self._no_take.discard(uuid)
         return jobs
 
     def _deliver(self) -> bool:
@@ -290,12 +311,14 @@ class MetadataWriter:
                     else:
                         method(dict(batch.written))
             if batch.digests:
-                self.db.set_written(batch.digests)
+                self.db.set_written(batch.digests, batch.files)
+            if batch.found:
+                self._take(batch.found)
             jobs = {job.uuid for job in batch.jobs}
             # Written, failed or away: no longer held from the servers
             # (a file that cannot be written is still sent as it is).
             held = len(self.unwritten)
-            self.unwritten -= jobs | batch.absent
+            self.unwritten -= (jobs - set(batch.found)) | batch.absent
             if batch.digests or len(self.unwritten) != held:
                 for told in list(self.on_written):
                     told()
@@ -321,10 +344,16 @@ class MetadataWriter:
                     batch.absent.add(job.uuid)
                     continue
                 try:
+                    found = self._outside(job)
+                    if found:
+                        # Taken into Carnet first, then written.
+                        batch.found[job.uuid] = found
+                        continue
                     if not job.known and holds(job.path, job.fields,
                                                job.inside, job.style):
                         # Written before this was remembered: as it is.
                         batch.digests[job.uuid] = job.digest
+                        batch.files[job.uuid] = _stamps(job)
                         continue
                     written = write_xmp(job.path, job.fields, job.inside,
                                         job.style)
@@ -332,6 +361,7 @@ class MetadataWriter:
                         batch.written[job.uuid] = (
                             checksum(job.path), job.path.stat().st_size)
                     batch.digests[job.uuid] = job.digest
+                    batch.files[job.uuid] = _stamps(job)
                 except Exception as error:  # noqa: BLE001 - go on
                     batch.failed[job.uuid] = f'{job.path.name}: {error}'
                     print(f'carnet: metadata not written: '
@@ -340,3 +370,116 @@ class MetadataWriter:
                 self._finished.append(batch)
             batch.done.set()
             GLib.idle_add(self._deliver)
+
+    @staticmethod
+    def _outside(job: _Job) -> dict[str, object]:
+        """What a file holds that Carnet does not know yet, when it was
+        not written by Carnet as it is (never written over): what
+        another program changed in a sidecar since Carnet wrote it wins
+        (see `xmp_watch`); else only what Carnet lacks is taken."""
+        if not job.take:
+            return {}
+        changed = []
+        for target in job.targets():
+            try:
+                mtime = target.stat().st_mtime_ns
+            except OSError:
+                continue
+            if job.stamps.get(str(target)) != mtime:
+                changed.append(target)
+        if not changed:
+            return {}
+        found = file_values(job.path, job.inside, job.style)
+        wins = bool(job.stamps) and changed[0] != job.path
+        return news(found, job.fields, wins)
+
+    def _take(self, found: dict[str, dict[str, object]]) -> None:
+        """Give the media what their files said (main thread); they
+        are written then."""
+        db = self.db
+        names = None
+        projects, people_added, again = set(), False, set()
+        for uuid, values in found.items():
+            if self._taken.get(uuid) == values:
+                # Found again as it was taken: Carnet cannot say it as
+                # the file does; written as Carnet says it.
+                self._no_take.add(uuid)
+                again.add(uuid)
+                continue
+            self._taken[uuid] = values
+            media = db.media_by_uuid(uuid)
+            if media is None:
+                continue
+            project = db.get_project(media.project_id)
+            if project is None:
+                continue
+            for key in ('caption', 'tags', 'place', 'rating', 'label'):
+                if key in values:
+                    setattr(media, key, values[key])
+            for name in values.get('people', []):
+                if names is None:
+                    names = {row['name'].casefold(): row['id']
+                             for row in db.list_people()}
+                person = names.get(name.casefold())
+                if person is None:
+                    person = db.save_person(None, name)
+                    names[name.casefold()] = person
+                    people_added = True
+                db.link_person(project.id, person)
+                if person not in media.people:
+                    media.people.append(person)
+            db.save_media([media])
+            projects.add(project.uuid)
+            again.add(uuid)
+        if again:
+            self.request(again)
+        for told in list(self.on_taken):
+            told(projects, people_added)
+
+
+def _stamps(job: _Job) -> dict[str, int]:
+    """When each file of a media was written (as it is now)."""
+    found = {}
+    for target in job.targets():
+        try:
+            found[str(target)] = target.stat().st_mtime_ns
+        except OSError:
+            continue
+    return found
+
+
+def news(found: dict[str, object], fields: Fields, wins: bool = False
+         ) -> dict[str, object]:
+    """Of what a file says (`xmp_watch.file_values`), what Carnet does
+    not have: what it lacks, and with `wins` (another program changed
+    it since) what differs of the rating, label, keywords and caption.
+    Without `wins`, nothing Carnet has is changed."""
+    taken: dict[str, object] = {}
+    caption = str(found.get('caption') or '')
+    if caption and caption != fields.caption and \
+            (wins or not fields.caption):
+        taken['caption'] = caption
+    if 'tags' in found:
+        tags = [str(t) for t in found['tags'] if t]
+        if wins:
+            if sorted(set(tags)) != sorted(set(fields.tags)):
+                taken['tags'] = list(dict.fromkeys(tags))
+        else:
+            missing = [t for t in tags if t not in fields.tags]
+            if missing:
+                taken['tags'] = list(dict.fromkeys(fields.tags + missing))
+    if 'rating' in found and found['rating'] != fields.rating and \
+            (wins or (not fields.rating and found['rating'])):
+        taken['rating'] = found['rating']
+    if 'label' in found and found['label'] != fields.label and \
+            (wins or (not fields.label and found['label'])):
+        taken['label'] = found['label']
+    place = str(found.get('place') or '')
+    if place and not fields.place:
+        taken['place'] = place
+    known = {name.casefold() for name in fields.people}
+    people = [str(n) for n in found.get('people', [])
+              if str(n).strip() and str(n).casefold() not in known]
+    if people:
+        taken['people'] = list(dict.fromkeys(people))
+    return taken
