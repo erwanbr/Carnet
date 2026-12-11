@@ -108,6 +108,13 @@ class MapPage(Gtk.Box):
         self.photo_layer = Shumate.MarkerLayer.new(self.viewport)
         self.pin_layer = Shumate.MarkerLayer.new(self.viewport)
         self._path_layers: list = []
+        # What the photos' thumbnails listen to, let go at each filling
+        # (else every refresh adds to the media's handlers, for good).
+        self._texture_handlers: list = []
+        # Tracks read once: path -> (size and time of the file, track),
+        # (path, its size and time, day) -> the part of that day.
+        self._gpx: dict[str, tuple] = {}
+        self._gpx_days: dict[tuple, geo.Track] = {}
         self.map.add_overlay_layer(self.photo_layer)
         self.map.add_overlay_layer(self.pin_layer)
         click = Gtk.GestureClick()
@@ -230,6 +237,7 @@ class MapPage(Gtk.Box):
     def _fill_photos(self) -> None:
         """Every located media (photos, videos, sounds), as a thumbnail."""
         self.photo_layer.remove_all()
+        self._release_textures()
         self._photo_items = [
             item for item in self.window.media._items
             if item.media.latitude is not None
@@ -240,8 +248,9 @@ class MapPage(Gtk.Box):
             frame = Gtk.Box(css_classes=['map-photo'],
                             tooltip_text=Path(item.media.rel_path).name)
             frame.append(picture)
-            item.connect('notify::texture', lambda i, _p, pic=picture:
-                         pic.set_paintable(i.texture))
+            self._texture_handlers.append((item, item.connect(
+                'notify::texture', lambda i, _p, pic=picture:
+                pic.set_paintable(i.texture))))
             self.window.media.loader.request(item)
             marker = Shumate.Marker(child=frame)
             marker.set_location(item.media.latitude, item.media.longitude)
@@ -251,6 +260,42 @@ class MapPage(Gtk.Box):
                               self._show_photo(uuid))
                 frame.add_controller(click)
             self.photo_layer.add_marker(marker)
+
+    def _release_textures(self) -> None:
+        for item, handler in self._texture_handlers:
+            if item.handler_is_connected(handler):
+                item.disconnect(handler)
+        self._texture_handlers = []
+
+    def _track(self, path: Path, day: str | None) -> geo.Track | None:
+        """A GPX file's track (the part of `day`, if given), read again
+        only once the file changed. None if it is no track."""
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        key = str(path)
+        signature = (stat.st_size, stat.st_mtime_ns)
+        known = self._gpx.get(key)
+        if known is None or known[0] != signature:
+            try:
+                track = geo.read_gpx(path)
+            except ValueError:
+                track = None
+            known = self._gpx[key] = (signature, track)
+            self._gpx_days = {k: v for k, v in self._gpx_days.items()
+                              if k[0] != key}
+        track = known[1]
+        if track is None or day is None:
+            return track
+        part = self._gpx_days.get((key, signature, day))
+        if part is None:            # the part of that day, there
+            zones: dict = {}
+            part = self._gpx_days[(key, signature, day)] = geo.Track(
+                track.name, [point for point in track.points
+                             if geo.local_day(*point, zones) == day],
+                track.waypoints)
+        return part
 
     def _fill_pins(self) -> None:
         self.pin_layer.remove_all()
@@ -287,17 +332,8 @@ class MapPage(Gtk.Box):
             path = self.db.stored_path(stored)
             if path is None or not path.is_file():
                 continue
-            try:
-                track = geo.read_gpx(path)
-            except ValueError:
-                continue
-            if self.day is not None:     # the part of that day, there
-                zones: dict = {}
-                track = geo.Track(track.name, [
-                    point for point in track.points
-                    if geo.local_day(*point, zones) == self.day],
-                    track.waypoints)
-            if not track.points:
+            track = self._track(path, self.day)
+            if track is None or not track.points:
                 continue
             colour = Gdk.RGBA()
             colour.parse(TRACK_COLOURS[len(self._tracks)

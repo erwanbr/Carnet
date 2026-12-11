@@ -82,7 +82,9 @@ class EndOfDayDialog(Adw.Dialog):
 
     def _redraw(self) -> bool:
         self._pending = 0
-        self.show()
+        # Only the Cloud moved: the disks are not looked at again (a stat
+        # of every media on each disk, every second of a sending).
+        self.show(scan=False)
         return GLib.SOURCE_REMOVE
 
     def refresh(self) -> None:
@@ -119,7 +121,9 @@ class EndOfDayDialog(Adw.Dialog):
         row.add_suffix(button)
         return button
 
-    def show(self) -> None:
+    def show(self, scan: bool = True) -> None:
+        """Fill the list; `scan`: look again at the disks plugged in
+        (else what was seen of them last)."""
         for group in self._groups:
             self.page.remove(group)
         self._groups = []
@@ -129,7 +133,7 @@ class EndOfDayDialog(Adw.Dialog):
         items = getattr(window.media, '_items', [])
         media = [i.media for i in items]
         today = [i for i in items if i.media.day == self.day]
-        found = count_of(window, scan=True)
+        found = count_of(window, scan=scan)
         group = self._group(_('Today'))
         alone = [i for i in today
                  if found.places.get(i.media.uuid, 0) < 2]

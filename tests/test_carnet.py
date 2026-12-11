@@ -3456,6 +3456,22 @@ for _py in sorted((Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
             if 'application' not in _kw and not any(getattr(b, 'attr', '') == 'ApplicationWindow' for b in _c.bases):
                 _nowin.append(f'{_py.name}:{_c.name}')
 ok(not _nowin, f'lock: every window belongs to the application, so that locking hides it ({_nowin})')
+# the map reads each GPS track once, until its file changes
+if Gtk.init_check():
+    from types import SimpleNamespace as _SN
+    from carnet import map_page as _mp3, geo as _geo3
+    _g3 = Path(tempfile.mkdtemp()) / 'route.gpx'; shutil.copy(gpx, _g3)
+    _reads = []; _orig_read = _geo3.read_gpx
+    _geo3.read_gpx = lambda p: (_reads.append(p), _orig_read(p))[1]
+    try:
+        _fake = _SN(_gpx={}, _gpx_days={})
+        _t1 = _mp3.MapPage._track(_fake, _g3, None); _t2 = _mp3.MapPage._track(_fake, _g3, '2026-12-02'); _t3 = _mp3.MapPage._track(_fake, _g3, '2026-12-02')
+        _n_once = len(_reads)
+        _g3.write_text(_g3.read_text().replace('Niamey-Agadez', 'Niamey-Zinder')); _os.utime(_g3, ns=(1, 1))
+        _t4 = _mp3.MapPage._track(_fake, _g3, None)
+    finally:
+        _geo3.read_gpx = _orig_read
+    ok(_n_once == 1 and len(_t1.points) == 3 and _t2 is _t3 and _t4.name == 'Niamey-Zinder' and len(_reads) == 2, f'map: a GPS track is read once, again only when its file changes ({len(_reads)} reads)')
 # calling codes: wherever one is asked, it is chosen in a list, never typed
 _cc_asked = {}   # (file, line): (class, widget) of what asks for a calling code
 for _py in sorted((Path(__file__).resolve().parent.parent / 'src').glob('*.py')):
