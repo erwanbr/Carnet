@@ -1693,11 +1693,18 @@ class Database:
     def set_distinct(self, uuids: Iterable[str]) -> None:
         """These people are not one: never offered as such again."""
         uuids = sorted(set(uuids))
-        pairs = self.distinct_people()
-        pairs.update(frozenset((a, b)) for i, a in enumerate(uuids)
-                     for b in uuids[i + 1:])
-        self.set_setting('distinct_people', json.dumps(
-            sorted(sorted(p) for p in pairs)))
+        self.add_distinct(frozenset((a, b)) for i, a in enumerate(uuids)
+                          for b in uuids[i + 1:])
+
+    def add_distinct(self, pairs: Iterable[frozenset]) -> bool:
+        """Add pairs of people said to be different (from here or from
+        another computer); whether any was new."""
+        known = self.distinct_people()
+        new = {p for p in pairs if len(p) == 2} - known
+        if new:
+            self.set_setting('distinct_people', json.dumps(
+                sorted(sorted(p) for p in known | new)))
+        return bool(new)
 
     def person_projects(self, person_id: int) -> list[str]:
         """The titles of the projects a person is in."""

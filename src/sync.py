@@ -254,6 +254,10 @@ def build_state(db: Database) -> tuple[dict, list, list]:
         'format': FORMAT,
         'version': VERSION,
         'people': [_person_data(row) for row in db.list_people()],
+        # Twins said to be different people: never offered again, here
+        # or over there.
+        'distinct_people': sorted(sorted(p)
+                                  for p in db.distinct_people()),
         'projects': [],
         'records': {kind: [] for kind in RECORDS},
         'personal_documents': [_personal_data(d)
@@ -509,6 +513,7 @@ class _Merger:
         for stamp in (self.state.get('written_at'),):
             observe_time(_text(stamp))
         self._people()
+        self._distinct()
         self._projects()
         records = self.state.get('records')
         records = records if isinstance(records, dict) else {}
@@ -547,6 +552,18 @@ class _Merger:
                     break
 
     # people and projects
+
+    def _distinct(self) -> None:
+        """The pairs of twins said over there to be different people."""
+        pairs = self.state.get('distinct_people')
+        if not isinstance(pairs, list):
+            return
+        if self.db.add_distinct(
+                frozenset(pair) for pair in pairs[:10000]
+                if isinstance(pair, list) and len(pair) == 2
+                and all(valid_id(uuid) for uuid in pair)
+                and pair[0] != pair[1]):
+            self.report.changed.add(('', 'people'))
 
     def _crossed_merges(self) -> None:
         """Two people merged each into the other, here and over there

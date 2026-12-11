@@ -444,6 +444,8 @@ class Opener:
         out = bytearray()
         if self._prefix is None:
             if len(self._pending) < len(MAGIC) + 8:
+                if last:            # empty, or not even its header
+                    raise CloudError('the file is cut short')
                 return b''
             if not self._pending.startswith(MAGIC):
                 raise CloudError('not a file sent by Carnet')

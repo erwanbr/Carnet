@@ -3472,6 +3472,28 @@ if Gtk.init_check():
     finally:
         _geo3.read_gpx = _orig_read
     ok(_n_once == 1 and len(_t1.points) == 3 and _t2 is _t3 and _t4.name == 'Niamey-Zinder' and len(_reads) == 2, f'map: a GPS track is read once, again only when its file changes ({len(_reads)} reads)')
+# a sealed file that is empty, or not even its header, is cut short
+for _cut in (b'', _cl2.MAGIC[:5]):
+    try:
+        _cl2.Opener(_cl2.Keys(b'k' * 32)).feed(_cut, last=True); ok(False, 'an empty sealed file is refused')
+    except _cl2.CloudError:
+        ok(True, f'cloud: a sealed file of {len(_cut)} bytes is cut short, never taken for an empty one')
+# a file gone from the server is left for next time; the rest comes down
+_ms = Path(tempfile.mkdtemp()); _md = _cl2.Destination('gone', 'G', _ms.as_uri(), False)
+_mdev = _ms / 'Carnet' / 'sync' / 'devices' / 'other'; _mdev.mkdir(parents=True)
+(_mdev / 'state.json').write_text('{}')
+(_mdev / 'index').write_text(json.dumps({'files': {'covers/gone.jpg': {'remote': 'covers/gone.jpg', 'size': 3}, 'state.json': {'remote': 'state.json', 'size': 2}}}))
+_mcache = Path(tempfile.mkdtemp())
+_mfail = _cs2.pull(_md, None, _mcache, 'me')
+ok(len(_mfail) == 1 and 'gone.jpg' in _mfail[0] and (_mcache / 'devices' / 'other' / 'state.json').read_text() == '{}', f'sync via a server: a file gone from it does not stop the others ({_mfail})')
+# twins said to be different people on one computer are not offered on the other
+_da = Database(tmp / 'dist_a' / 'carnet.db'); _db2 = Database(tmp / 'dist_b' / 'carnet.db'); _dsh = Path(tempfile.mkdtemp())
+_da1 = _da.save_person(None, 'Hamza', phone='+227 90 00 11 22'); _da2 = _da.save_person(None, 'Hamza', phone='90 00 11 22')
+_sync_c.synchronize(_da, _dsh); _sync_c.synchronize(_db2, _dsh)
+_offered = len(_db2.duplicate_people())
+_da.set_distinct(r['uuid'] for r in _da.list_people())
+_sync_c.synchronize(_da, _dsh); _sync_c.synchronize(_db2, _dsh)
+ok(_offered == 1 and not _db2.duplicate_people(), 'twins: « Different people » said on one computer holds on the other')
 # calling codes: wherever one is asked, it is chosen in a list, never typed
 _cc_asked = {}   # (file, line): (class, widget) of what asks for a calling code
 for _py in sorted((Path(__file__).resolve().parent.parent / 'src').glob('*.py')):
