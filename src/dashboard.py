@@ -385,30 +385,25 @@ class DashboardPage(Gtk.ScrolledWindow):
     def locate_computer(self) -> None:
         """Ask GNOME (GeoClue) where the computer is, at the precision of
         a town, once; GNOME's Location Services and its permission
-        decide. The day's line follows."""
+        decide. The day's line follows. Spoken to over D-Bus, in a
+        thread: libgeoclue crashed Carnet at its start (GLib 2.90)."""
         if getattr(self, '_locating', False):
             return
-        try:
-            import gi
-            gi.require_version('Geoclue', '2.0')
-            from gi.repository import Geoclue
-        except (ImportError, ValueError):
-            return
         self._locating = True
+        app_id = self.window.get_application().get_application_id() \
+            or 'io.github.erwanbr.Carnet'
 
-        def found(_source, result) -> None:
-            try:
-                simple = Geoclue.Simple.new_finish(result)
-                location = simple.get_location()
-                self._here = (location.get_property('latitude'),
-                              location.get_property('longitude'))
-            except GLib.Error:
-                return
-            self._show_day()
+        def work() -> None:
+            here = locate(app_id)
+            if here is not None:
+                GLib.idle_add(self._located, here)
 
-        Geoclue.Simple.new(self.window.get_application().get_application_id()
-                           or 'io.github.erwanbr.Carnet',
-                           Geoclue.AccuracyLevel.CITY, None, found)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _located(self, here: tuple[float, float]) -> bool:
+        self._here = here
+        self._show_day()
+        return GLib.SOURCE_REMOVE
 
     def _gazetteer(self):
         app = self.window.get_application()
@@ -780,3 +775,60 @@ class AgendaDialog(RecordDialog):
         if kind == EVENT:
             item.done = False
         return item
+
+
+# -- where the computer is (GeoClue, over D-Bus) -------------------------
+
+GEOCLUE = 'org.freedesktop.GeoClue2'
+GEOCLUE_CITY = 4                # GClueAccuracyLevel: a town
+
+
+def locate(app_id: str, wait: float = 30) -> tuple[float, float] | None:
+    """(latitude, longitude) of the computer from GeoClue, at the
+    precision of a town; None if it cannot or may not tell. Blocking
+    (a thread): the service is asked directly, without libgeoclue."""
+    from gi.repository import Gio
+    props = 'org.freedesktop.DBus.Properties'
+    client_if = f'{GEOCLUE}.Client'
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+
+        def call(path: str, interface: str, method: str,
+                 args: GLib.Variant | None = None, reply: str | None = None):
+            return bus.call_sync(
+                GEOCLUE, path, interface, method, args,
+                GLib.VariantType(reply) if reply else None,
+                Gio.DBusCallFlags.NONE, 10000, None)
+
+        def get(path: str, interface: str, name: str):
+            return call(path, props, 'Get',
+                        GLib.Variant('(ss)', (interface, name)),
+                        '(v)').unpack()[0]
+
+        client = call('/org/freedesktop/GeoClue2/Manager',
+                      f'{GEOCLUE}.Manager', 'GetClient', None,
+                      '(o)').unpack()[0]
+        for name, value in (('DesktopId', GLib.Variant('s', app_id)),
+                            ('RequestedAccuracyLevel',
+                             GLib.Variant('u', GEOCLUE_CITY))):
+            call(client, props, 'Set',
+                 GLib.Variant('(ssv)', (client_if, name, value)))
+        call(client, client_if, 'Start')
+        try:
+            pause = threading.Event()
+            for _turn in range(int(wait * 2)):
+                where = get(client, client_if, 'Location')
+                if where and where != '/':
+                    break
+                pause.wait(0.5)
+            else:
+                return None
+            return (get(where, f'{GEOCLUE}.Location', 'Latitude'),
+                    get(where, f'{GEOCLUE}.Location', 'Longitude'))
+        finally:
+            try:
+                call(client, client_if, 'Stop')
+            except GLib.Error:
+                pass
+    except GLib.Error:
+        return None

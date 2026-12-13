@@ -35,7 +35,6 @@ AppDir:
       - gir1.2-adw-1
       - gir1.2-ecal-2.0
       - gir1.2-edataserver-1.2
-      - gir1.2-geoclue-2.0
       - gir1.2-gexiv2-0.10
       - gir1.2-gst-plugins-base-1.0
       - gir1.2-gtk-4.0
