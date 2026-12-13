@@ -249,8 +249,11 @@ class CloudPage(Adw.Bin):
                                    or _('Never'))
         checked = _when(state.get('verified_at') or '')
         found = state.get('verified') or {}
-        bad = (found.get('missing') or 0) + (found.get('wrong') or 0) \
-            if isinstance(found, dict) else 0
+        if not isinstance(found, dict):
+            found = {}
+        bad = (found.get('missing') or 0) + (found.get('wrong') or 0)
+        # Only what was sent is checked: what is left to send is not.
+        sound = found.get('checked') or 0
         self.verified_row.set_visible(bool(checked))
         self.verified_row.set_subtitle(
             ngettext('%(when)s: %(count)d file was missing or damaged on '
@@ -258,7 +261,11 @@ class CloudPage(Adw.Bin):
                      '%(when)s: %(count)d files were missing or damaged '
                      'on the server, sent again', bad)
             % {'when': checked, 'count': bad} if bad else
-            _('%s: every file is on the server') % checked)
+            ngettext('%(when)s: the %(count)d file sent is intact on the '
+                     'server',
+                     '%(when)s: the %(count)d files sent are intact on the '
+                     'server', sound)
+            % {'when': checked, 'count': sound})
         error = state.get('error') or ''
         self.error_row.set_visible(bool(error))
         self.error_row.set_subtitle(error)

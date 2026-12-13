@@ -1261,12 +1261,17 @@ msgid ""
 msgid_plural ""
 "%(when)s: %(count)d files were missing or damaged on the server, sent again"
 msgstr[0] ""
+"%(when)s : %(count)d fichier manquait ou était abîmé sur le serveur, renvoyé"
 msgstr[1] ""
+"%(when)s : %(count)d fichiers manquaient ou étaient abîmés sur le serveur, "
+"renvoyés"
 
 #: src/cloud_page.py:261
 #, python-format
-msgid "%s: every file is on the server"
-msgstr ""
+msgid "%(when)s: the %(count)d file sent is intact on the server"
+msgid_plural "%(when)s: the %(count)d files sent are intact on the server"
+msgstr[0] "%(when)s : le fichier envoyé (%(count)d) est intact sur le serveur"
+msgstr[1] "%(when)s : les %(count)d fichiers envoyés sont intacts sur le serveur"
 
 #: src/cloud_page.py:270
 #, python-format
