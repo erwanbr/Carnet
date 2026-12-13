@@ -253,7 +253,9 @@ class CloudPage(Adw.Bin):
             found = {}
         bad = (found.get('missing') or 0) + (found.get('wrong') or 0)
         # Only what was sent is checked: what is left to send is not.
-        sound = found.get('checked') or 0
+        # What was sent since was checked as it went (its size, there):
+        # the count is the sent one now, not the one of that check.
+        sound = summary.sent_files
         self.verified_row.set_visible(bool(checked))
         self.verified_row.set_subtitle(
             ngettext('%(when)s: %(count)d file was missing or damaged on '
