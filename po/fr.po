@@ -5984,3 +5984,42 @@ msgstr ""
 #: src/geonames.py:124
 msgid "Connection error"
 msgstr ""
+
+#: src/cloud.py
+msgid "not a server reached over SSH"
+msgstr "pas un serveur joint en SSH"
+
+#: src/cloud.py
+#, python-format
+msgid "ssh cannot be run: %s"
+msgstr "impossible de lancer ssh : %s"
+
+#: src/cloud.py
+#, python-format
+msgid "SSH connection with a key needed (%s)"
+msgstr "connexion SSH par clé nécessaire (%s)"
+
+#: src/cloud.py
+msgid "SSH connection with a key needed"
+msgstr "connexion SSH par clé nécessaire"
+
+#: src/cloud.py
+msgid "sha256sum missing on the server"
+msgstr "sha256sum absent du serveur"
+
+#: src/cloud.py
+msgid "sha256sum failed on the server"
+msgstr "sha256sum a échoué sur le serveur"
+
+#: src/cloud_page.py
+msgid "Content checked when sent"
+msgstr "Contenu vérifié à l’envoi"
+
+#: src/cloud_page.py
+msgid "Yes: each file is compared with what the server holds"
+msgstr "Oui : chaque fichier est comparé à ce que le serveur a reçu"
+
+#: src/cloud_page.py
+#, python-format
+msgid "No, its size only: %s"
+msgstr "Non, seulement sa taille : %s"

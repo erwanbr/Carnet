@@ -49,13 +49,15 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+import shlex
 import struct
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 
 try:
     from cryptography.exceptions import InvalidTag
@@ -80,6 +82,7 @@ MAGIC = b'CARNETC1'
 CHUNK = 1024 * 1024
 MOUNT_TIMEOUT = 60              # seconds
 MANIFEST_GRACE = 5              # seconds, after Stop
+SSH_TIMEOUT = 10                # seconds, to reach a server over SSH
 N, R, P = 2 ** 15, 8, 1
 MINIMUM_PASSPHRASE = 10
 CHECK = b'carnet-cloud-check'
@@ -611,25 +614,109 @@ class Throttle:
             cancel.wait(min(ahead, 5))
 
 
+# -- the content checked over SSH ---------------------------------------
+
+class SumUnavailable(Exception):
+    """The server cannot tell the sum of a file: the size alone."""
+
+
+@dataclass
+class SumCheck:
+    """Over SSH, each file sent is checked by its content before it
+    gets its name: the server computes the SHA-256 of what it holds
+    (`sha256sum`), compared with that of the bytes as they left. Only
+    the sum comes back: nothing is downloaded. Other servers: the size
+    alone (a disk here, WebDAV over HTTPS)."""
+
+    reason: str = ''        # why the content cannot be checked ('': it is)
+    checked: int = 0        # files whose content was compared, this round
+    digest: str = ''        # of the file last sent, if it was compared
+
+
+def sum_check(destination: Destination) -> SumCheck | None:
+    """How what is sent to `destination` is checked, None if by its
+    size alone."""
+    if urlsplit(destination.uri).scheme != 'sftp':
+        return None
+    return SumCheck()
+
+
+def ssh_sum_command(file: Gio.File) -> list[str]:
+    """The command asking the SSH server of `file` (sftp://…) for its
+    SHA-256. Never asks for a password: a key or an agent."""
+    parts = urlsplit(file.get_uri())
+    if parts.scheme != 'sftp' or not parts.hostname:
+        raise SumUnavailable(_('not a server reached over SSH'))
+    command = ['ssh', '-o', 'BatchMode=yes',
+               '-o', f'ConnectTimeout={SSH_TIMEOUT}']
+    if parts.port:
+        command += ['-p', str(parts.port)]
+    if parts.username:
+        command += ['-l', unquote(parts.username)]
+    return command + ['--', parts.hostname,
+                      f'sha256sum -- {shlex.quote(remote_path(file))}']
+
+
+def remote_sha256(file: Gio.File,
+                  cancellable: Gio.Cancellable | None = None) -> str:
+    """The SHA-256 (hex) of a file, computed by its SSH server.
+    Raises SumUnavailable when it cannot tell (no key, no sha256sum…),
+    Cancelled on Stop."""
+    command = ssh_sum_command(file)
+    try:
+        process = Gio.Subprocess.new(
+            command, Gio.SubprocessFlags.STDOUT_PIPE
+            | Gio.SubprocessFlags.STDERR_PIPE)
+    except GLib.Error as error:
+        raise SumUnavailable(_('ssh cannot be run: %s')
+                             % error.message) from error
+    try:
+        _ok, out, err = process.communicate_utf8(None, cancellable)
+    except GLib.Error as error:
+        process.force_exit()
+        if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
+            raise Cancelled('stopped') from error
+        raise SumUnavailable(error.message) from error
+    status = process.get_exit_status() if process.get_if_exited() else -1
+    found = re.match(r'([0-9a-f]{64})\b', out or '')
+    if status == 0 and found:
+        return found.group(1)
+    said = (err or '').strip().splitlines()
+    said = said[-1][:200] if said else ''
+    if status == 255:
+        raise SumUnavailable(_('SSH connection with a key needed (%s)')
+                             % said if said else
+                             _('SSH connection with a key needed'))
+    if status == 127:
+        raise SumUnavailable(_('sha256sum missing on the server'))
+    raise SumUnavailable(said or _('sha256sum failed on the server'))
+
+
 def send_file(source: Path, target: Gio.File, keys: Keys | None,
               cancel: threading.Event | None = None,
               progress: Callable[[int], None] = lambda _n: None,
               throttle: Throttle | None = None,
-              cancellable: Gio.Cancellable | None = None) -> int:
+              cancellable: Gio.Cancellable | None = None,
+              sums: SumCheck | None = None) -> int:
     """Send a local file (sealed if `keys`) under a temporary name, then
-    give it its name once its size is checked. Returns its size there.
+    give it its name once its size is checked, and its content with
+    `sums` (over SSH, see `SumCheck`). Returns its size there.
     `cancellable` (cancelled by Stop) interrupts even a blocked write.
     """
     partial = target.get_parent().get_child(f'.{target.get_basename()}.part')
     out = _gio(partial.replace, None, False,
                Gio.FileCreateFlags.REPLACE_DESTINATION, cancellable)
     written = 0
+    digest = hashlib.sha256()       # of the bytes as they leave
+    if sums is not None:
+        sums.digest = ''
 
     def write(data: bytes) -> None:
         nonlocal written
         if cancel is not None and cancel.is_set():
             raise Cancelled('stopped')
         _gio(out.write_all, data, cancellable)
+        digest.update(data)
         written += len(data)
         if throttle is not None:
             throttle.spent(len(data), cancel)
@@ -650,6 +737,16 @@ def send_file(source: Path, target: Gio.File, keys: Keys | None,
                     Gio.FileQueryInfoFlags.NONE, cancellable).get_size()
         if size != written:
             raise CloudError(f'{source.name} arrived incomplete')
+        if sums is not None and not sums.reason:
+            try:
+                there = remote_sha256(partial, cancellable)
+            except SumUnavailable as why:
+                sums.reason = str(why)  # the size alone, this round
+            else:
+                sums.checked += 1
+                if there != digest.hexdigest():
+                    raise CloudError(f'{source.name} arrived damaged')
+                sums.digest = there
         _gio(partial.move, target, Gio.FileCopyFlags.OVERWRITE,
              cancellable, None)
     except BaseException:
@@ -1054,6 +1151,7 @@ class Report:
     failed: dict[str, str] = field(default_factory=dict)
     bytes: int = 0
     full: bool = False          # stopped: the disk there is nearly full
+    sums: SumCheck | None = None    # the content checked (over SSH)
 
 
 def send_project(destination: Destination, keys: Keys | None,
@@ -1091,6 +1189,7 @@ def send_project(destination: Destination, keys: Keys | None,
             else:
                 entry.pop(GONE, None)
     throttle = Throttle(limit)
+    report.sums = sum_check(destination)
     pending = []
     for item in sorted(items, key=lambda i: i.priority):
         if manifest.has(item):
@@ -1125,7 +1224,7 @@ def send_project(destination: Destination, keys: Keys | None,
             _make_dirs(target.get_parent(), cancellable)
             size = send_file(item.path, target, keys, cancel,
                              lambda n, k=item.key: progress(k, n), throttle,
-                             cancellable)
+                             cancellable, report.sums)
         except (Cancelled, NeedsLogin):
             break
         except (SyntaxError, UnicodeDecodeError) as error:
@@ -1145,6 +1244,8 @@ def send_project(destination: Destination, keys: Keys | None,
             'signature': item.signature}
         if digest:
             manifest.files[item.key]['digest'] = digest
+        if report.sums is not None and report.sums.digest:
+            manifest.files[item.key]['sha256'] = report.sums.digest
         report.sent.append(item.key)
         report.bytes += size
         written_since += size

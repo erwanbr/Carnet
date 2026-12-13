@@ -1452,6 +1452,59 @@ _pk = cl.check_project(plain_, None, 'ef' * 16)
 (Path(plain_.root.get_path()) / ('ef' * 16) / 'media' / 'Sons' / 'son.wav').unlink()
 ok(_pk.checked == 3 and cl.check_project(plain_, None, 'ef' * 16).missing == ['a'] and cl.send_project(plain_, None, cl.Manifest('ef' * 16, 'P'), items_()).sent == ['a'], 'cloud check: a mirror too, by its paths; the missing file sent again')
 ok(cl.check_project(plain_, None, 'nothing' * 4).checked == 0, 'cloud check: a project the server does not hold')
+# over SSH, the content of each file sent is checked by the server's
+# sha256sum before the file gets its name (only the sum comes back)
+import hashlib
+from gi.repository import Gio as _Gio
+ok(cl.ssh_sum_command(_Gio.File.new_for_uri("sftp://moi@example.org:2222/home/moi/l'été/.a b.part")) == ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-p', '2222', '-l', 'moi', '--', 'example.org', "sha256sum -- '/home/moi/l'\"'\"'été/.a b.part'"], 'cloud sums: the ssh command, user, port and quoted path')
+try:
+    cl.ssh_sum_command(_Gio.File.new_for_uri('file:///tmp/x')); ok(False, 'ssh on a local file')
+except cl.SumUnavailable:
+    ok(cl.sum_check(plain_) is None and isinstance(cl.sum_check(cl.Destination('s', 's', 'sftp://h/x', False)), cl.SumCheck), 'cloud sums: over SSH only')
+_orig = (cl.sum_check, cl.remote_sha256)
+_calls = []
+def _true_sum(f, c=None):
+    _calls.append(f.get_basename()); return hashlib.sha256(Path(f.get_path()).read_bytes()).hexdigest()
+cl.sum_check = lambda d: cl.SumCheck()
+try:
+    cl.remote_sha256 = _true_sum
+    for _d, _k, _pr in ((plain_, None, '78' * 16), (dest_, keys_, '79' * 16)):
+        _calls.clear()
+        _rs = cl.send_project(_d, _k, cl.Manifest(_pr, 'S'), items_())
+        _fd = _d.root.get_child(_pr)
+        _mf = cl.read_manifest(_fd, _pr, _k)
+        ok(sorted(_rs.sent) == ['a', 'project', 'v'] and _rs.sums.checked == 3 and not _rs.sums.reason and all(c.endswith('.part') for c in _calls) and all(e['sha256'] == hashlib.sha256(Path(cl.entry_file(_fd, _mf, str(e['remote']), k, {}).get_path()).read_bytes()).hexdigest() for k, e in _mf.files.items()), f'cloud sums: each file compared before its name, its sum in the manifest ({"sealed" if _k else "plain"})')
+    cl.remote_sha256 = lambda f, c=None: '0' * 64
+    _rs = cl.send_project(plain_, None, cl.Manifest('7a' * 16, 'S'), items_())
+    _fd = Path(plain_.root.get_path()) / ('7a' * 16)
+    ok(_rs.sent == [] and 'arrived damaged' in _rs.failed.get('project', '') and not [p for p in _fd.rglob('*') if p.name.endswith('.part')] and not cl.read_manifest(plain_.root.get_child('7a' * 16), '7a' * 16, None).files, f'cloud sums: a damaged file never gets its name, left out of the manifest ({_rs.failed})')
+    cl.remote_sha256 = _true_sum
+    ok(sorted(cl.send_project(plain_, None, cl.Manifest('7a' * 16, 'S'), items_()).sent) == ['a', 'project', 'v'], 'cloud sums: the damaged files sent again at the next round')
+    _calls.clear()
+    def _no_key(f, c=None):
+        _calls.append(f); raise cl.SumUnavailable('no key')
+    cl.remote_sha256 = _no_key
+    _rs = cl.send_project(plain_, None, cl.Manifest('7b' * 16, 'S'), items_())
+    ok(sorted(_rs.sent) == ['a', 'project', 'v'] and len(_calls) == 1 and _rs.sums.reason == 'no key' and not any('sha256' in e for e in cl.read_manifest(plain_.root.get_child('7b' * 16), '7b' * 16, None).files.values()), 'cloud sums: no sum from the server, the size alone, ssh tried once a round')
+finally:
+    cl.sum_check, cl.remote_sha256 = _orig
+# the ssh run for real, with a stand-in that runs the command here
+_bin = Path(tempfile.mkdtemp()); _ssh = _bin / 'ssh'
+_path0 = os.environ.get('PATH', '')
+os.environ['PATH'] = f'{_bin}:{_path0}'
+try:
+    _ssh.write_text('#!/bin/sh\nfor a; do last="$a"; done\nexec sh -c "$last"\n'); _ssh.chmod(0o755)
+    _sf = med_ / "l'été.bin"; _sf.write_bytes(os.urandom(5000))
+    _uri = _Gio.File.new_for_uri('sftp://h' + _Gio.File.new_for_path(str(_sf)).get_uri()[len('file://'):])
+    ok(cl.remote_sha256(_uri) == hashlib.sha256(_sf.read_bytes()).hexdigest(), 'cloud sums: the sum computed by the server comes back')
+    for _code, _said, _want in ((255, 'Permission denied (publickey).', 'Permission denied (publickey).'), (127, 'sha256sum: not found', 'sha256sum')):
+        _ssh.write_text(f'#!/bin/sh\necho "{_said}" >&2\nexit {_code}\n')
+        try:
+            cl.remote_sha256(_uri); ok(False, f'ssh {_code}')
+        except cl.SumUnavailable as _why:
+            ok(_want in str(_why), f'cloud sums: told why the server cannot ({_why})')
+finally:
+    os.environ['PATH'] = _path0
 # a damaged manifest on the server: never read as empty in silence, set
 # aside by the sending (all is sent again), skipped by the list
 for _d, _k, _pr, _junk in ((dest_, keys_, '12' * 16, b'[]'), (plain_, None, '34' * 16, b'{"files": {')):
