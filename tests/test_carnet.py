@@ -1900,7 +1900,21 @@ ok(_tries == ['Mirrored', 'Own'] and not svc_.running, f'cloud: after a failure 
 svc_.run(); svc_.stop()
 ok(svc_._end() is True and svc_._cancellable is None, 'cloud: Stop is seen, and the service is free again')
 ok(_tries[-1] == 'Mirrored', 'cloud: a new round tries again the one that failed')
-del svc_._send, svc_._verify_due, svc_.why_waiting
+# a metered connection: the daily check still runs, the sending waits
+_checks = []
+def _fake_verify(project, settings):
+    _checks.append(project.title); svc_._begin(project); return True
+_tries.clear()
+svc_._verify = _fake_verify; svc_._verify_due = lambda p: p.title not in _checks
+svc_.why_waiting = lambda: 'Paused: the connection is metered'; svc_.can_check = lambda: True
+svc_.run(); svc_._end(); svc_._next(set()); svc_._end(); svc_._next(set())
+ok(_checks == ['Mirrored', 'Own'] and _tries == [] and not svc_.running, f'cloud: on a metered connection the servers are checked, nothing is sent ({_checks}, {_tries})')
+svc_.can_check = lambda: False; _checks.clear()
+svc_.run()
+ok(_checks == [] and _tries == [] and not svc_.running, 'cloud: without network nothing is checked either')
+svc_.run(force=True); svc_._end()
+ok(_checks == ['Mirrored'] and not svc_.running, 'cloud: "Send now" goes on even so')
+del svc_._send, svc_._verify_due, svc_.why_waiting, svc_._verify, svc_.can_check
 if svc_._delay:
     GLib.source_remove(svc_._delay); svc_._delay = 0     # no sending later in the tests
 # what is typed when a sending starts is saved first: the backup sent

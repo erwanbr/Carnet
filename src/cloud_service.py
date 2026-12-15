@@ -10,7 +10,9 @@ Each project may have a server (a setting of this computer:
 `cloud:<project uuid>`). Carnet sends what is missing shortly after
 starting, after an import, every ten minutes and when the network comes
 back; never on a metered connection (a phone's hotspot, a satellite
-link) unless allowed, and within the chosen speed. Passphrases of the
+link) unless allowed, and within the chosen speed. The daily check of
+what the server holds sends nothing: it runs on a metered connection
+too. Passphrases of the
 encrypted servers are kept in GNOME's keyring. The database is only read
 in the main thread; the worker thread gets files and paths.
 """
@@ -966,6 +968,12 @@ class CloudService(GObject.Object):
             return _('Paused: the connection is metered')
         return ''
 
+    @staticmethod
+    def can_check() -> bool:
+        """Can the server be looked at now (the network is there, metered
+        or not)?"""
+        return Gio.NetworkMonitor.get_default().get_network_available()
+
     def run(self, only: Project | None = None, force: bool = False) -> None:
         """Send every project set to be sent automatically (or `only`)."""
         if self.db is None:
@@ -982,7 +990,10 @@ class CloudService(GObject.Object):
         """Send the next project of this round that needs it."""
         if self.db is None or self.running:
             return
-        if self.why_waiting() and not force:
+        # On a metered connection only the sending waits: the daily
+        # check lists the server's folders, it sends nothing.
+        sending = force or not self.why_waiting()
+        if not sending and not self.can_check():
             return
         projects = [only] if only else self.db.list_projects()
         for project in projects:
@@ -997,7 +1008,7 @@ class CloudService(GObject.Object):
             if self._verify_due(project) and self._verify(project,
                                                           settings):
                 return
-            if self._send(project, settings):
+            if sending and self._send(project, settings):
                 return              # one at a time; the next after it
 
     def stop(self) -> None:
