@@ -1764,6 +1764,20 @@ try:
 except cl.CloudError:
     _vbad = True
 ok(_vbad, 'versions: only one the manifest names is brought back')
+# a Carnet of before the versions sends and writes a manifest without
+# them: they are found again from the files on the server
+_vfolder = _vdest.root.get_child(_vp.uuid); _vjson = json.loads((_vx / 'Carnet' / _vp.uuid / 'manifest').read_bytes()); _vlisted = _vjson.pop('versions')
+(_vx / 'Carnet' / _vp.uuid / 'manifest').write_bytes(json.dumps(_vjson).encode())
+_vfound = cl.read_manifest(_vfolder, _vp.uuid, None).versions
+ok([v['remote'] for v in _vfound][:len(_vlisted)] == [v['remote'] for v in _vlisted] and len(_vfound) >= len(_vlisted) and _vfound[0]['at'] == _vlisted[0]['at'] and all(v['size'] > 0 for v in _vfound), f'versions: found again after an older Carnet forgot them ({len(_vfound)})')
+_vsend('Apres'); ok(len(cl.read_manifest(_vfolder, _vp.uuid, None).versions) >= cl.VERSIONS and 'versions' in json.loads((_vx / 'Carnet' / _vp.uuid / 'manifest').read_bytes()), 'versions: written back in the manifest')
+_vek = cl.Keys.derive('une longue phrase', b'0' * 16, n=2 ** 10); _vex = Path(tempfile.mkdtemp()); _vedest = cl.Destination('ve', 'VE', _vex.as_uri(), True)
+_vez = _vz / 'e.zip'; _vexp(_vdb, _vez, [_vp.id])
+cl.send_project(_vedest, _vek, cl.Manifest(_vp.uuid, 'E'), [cl.Item('project', _vez, 'project.zip', 'project', _vez.stat().st_size, 'E')])
+_vedata = _vex / 'Carnet' / _vp.uuid / 'data'; _veproj = [f for f in _vedata.iterdir()][0]
+(_vedata / (_veproj.name + '.20261201T080000042')).write_bytes(b'old'); (_vedata / (_veproj.name + '.2026x')).write_bytes(b'not one')
+_vef = cl.read_manifest(_vedest.root.get_child(_vp.uuid), _vp.uuid, _vek).versions
+ok([v['remote'] for v in _vef] == [f'data/{_veproj.name}.20261201T080000042'] and _vef[0]['at'] == '2026-12-01T08:00:00Z', f'versions: found again when encrypted, only names of the kind ({_vef})')
 (_plap / 'C0001.xmp').unlink()
 (_plap / 'DSC_1.NEF').write_bytes(b'q' * 12)
 ok(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems()).sent == [_pm1.uuid] and _pphoto.read_bytes() == b'q' * 12 and not (_px / 'Carnet' / _pp.uuid / 'media' / 'P' / 'DSC_1.NEF').exists(), 'placing: a new version goes where the file was placed')

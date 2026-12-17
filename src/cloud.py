@@ -1125,16 +1125,70 @@ def read_manifest(folder: Gio.File, project: str, keys: Keys | None,
     if data is None:
         return Manifest(project)
     try:
-        return Manifest.from_json(keys.open(data) if keys else data,
-                                  project)
+        manifest = Manifest.from_json(keys.open(data) if keys else data,
+                                      project)
     except (CloudError, ValueError) as error:
         if not repair:
             raise ManifestDamaged(f'the manifest is damaged: {error}') \
                 from error
-    aside = folder.get_child(
-        'manifest.bad-' + time.strftime('%Y%m%dT%H%M%S'))
-    _gio(file.move, aside, Gio.FileCopyFlags.OVERWRITE, cancellable, None)
-    return Manifest(project)
+        aside = folder.get_child(
+            'manifest.bad-' + time.strftime('%Y%m%dT%H%M%S'))
+        _gio(file.move, aside, Gio.FileCopyFlags.OVERWRITE, cancellable,
+             None)
+        manifest = Manifest(project)
+    _find_versions(folder, manifest, keys, cancellable)
+    return manifest
+
+
+# How a kept backup is named after the project's own file: .<UTC time>
+# and its milliseconds.
+_STAMP = re.compile(r'\.(\d{8}T\d{6})(\d{3})')
+
+
+def _find_versions(folder: Gio.File, manifest: Manifest, keys: Keys | None,
+                   cancellable=None) -> None:
+    """Kept backups the manifest does not name (written meanwhile by a
+    Carnet of before them, or set aside damaged) are found again on the
+    server: their files are the project's own name and a time."""
+    entry = manifest.files.get('project')
+    remote = str(entry['remote']) if entry else \
+        remote_name('project.zip', keys)
+    if '/' not in remote and len(remote) == 40:
+        remote = 'data/' + remote       # older manifests
+    parent, _slash, base = remote.rpartition('/')
+    try:
+        where = _child(folder, parent) if parent else folder
+        listing = where.enumerate_children(
+            'standard::name,standard::size',
+            Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, cancellable)
+    except (GLib.Error, CloudError):
+        return
+    known = {v['remote'] for v in manifest.versions}
+    found = []
+    try:
+        for info in listing:
+            name = info.get_name()
+            if not name.startswith(base):
+                continue
+            stamp = _STAMP.fullmatch(name[len(base):])
+            kept = f'{parent}/{name}' if parent else name
+            if stamp is None or kept in known:
+                continue
+            try:
+                at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.strptime(
+                    stamp.group(1), '%Y%m%dT%H%M%S'))
+            except ValueError:
+                continue
+            found.append({'remote': kept, 'at': at,
+                          'size': info.get_size()})
+    except GLib.Error:
+        return
+    if found:
+        # newest first, by the name's own time (milliseconds included);
+        # beyond `VERSIONS`, the next one kept removes them
+        manifest.versions = sorted(
+            manifest.versions + found, reverse=True,
+            key=lambda v: v['remote'].rpartition('.')[2])
 
 
 def write_manifest(folder: Gio.File, manifest: Manifest,
