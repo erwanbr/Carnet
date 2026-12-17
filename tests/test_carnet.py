@@ -2856,8 +2856,12 @@ _cms = [_cm('a', '2026-12-03T07:52:00'), _cm('b', '2026-12-03T07:52:00', 3), _cm
 _runs = [[m.uuid for m in r] for r in _cu.bursts(_cms)]
 ok(_runs == [['a', 'b', 'c'], ['e'], ['d', 'g'], ['f']], f'culling: bursts of one camera, less than a second apart ({_runs})')
 ok(_cu.top_of(_cu.bursts(_cms)[0]).uuid == 'b' and _cu.top_of([_cms[0], _cms[2]]).uuid == 'a' and _cu.top_of([_cms[6], _cms[3]]).uuid == 'd', 'culling: a closed burst shows its best, else its first, never a reject first')
-# culling: soft photos found
-if _cu.available():
+# culling: soft photos found (the test photos are drawn with Pillow,
+# which Carnet itself does not need: without it, skipped)
+import importlib.util as _ilu
+if not _ilu.find_spec('PIL'):
+    print('SKIP culling: soft photos found (Pillow, python3-pil, missing)')
+elif _cu.available():
     from PIL import Image as _PI, ImageDraw as _PD, ImageFilter as _PF
     import random as _rnd
     _rnd.seed(4)
