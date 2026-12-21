@@ -691,3 +691,8 @@ row.action-waiting .subtitle {
   color: @warning_color;
   opacity: 1;
 }
+
+/* The tools of the Dashboard's map: an icon, its name under it. */
+button.map-tool {
+  padding: 4px 8px;
+}

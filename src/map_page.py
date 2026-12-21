@@ -125,25 +125,29 @@ class MapPage(Gtk.Box):
 
         # The side: what is on the map, and what can be added.
         def button(icon: str, label: str, tip: str = '',
-                   toggle: bool = False) -> Gtk.Button:
+                   toggle: bool = False, short: str = '') -> Gtk.Button:
             kind = Gtk.ToggleButton if toggle else Gtk.Button
             if compact:
-                return kind(icon_name=icon, tooltip_text=tip or label,
-                            css_classes=['flat'])
+                return kind(child=_tool(icon, short or label),
+                            tooltip_text=tip or label,
+                            css_classes=['flat', 'map-tool'])
             return kind(child=Adw.ButtonContent(icon_name=icon, label=label),
                         tooltip_text=tip or None)
 
         self.add_pin = button('mark-location-symbolic', _('Add a pin'),
-                              _('Add a pin, then click on the map'), True)
+                              _('Add a pin, then click on the map'), True,
+                              _('Pin'))
         self.add_pin.connect('toggled', self._on_add_toggled)
         import_track = button('document-open-symbolic',
-                              _('Import a GPS track…'))
+                              _('Import a GPS track…'),
+                              short=_('Import track'))
         import_track.connect('clicked', lambda _b: self._choose_gpx())
         self.locate = button(
             'find-location-symbolic', _('Locate the media…'),
-            _('Place the photos, videos and sounds recorded without GPS, '
-              'with the tracks of the phone, and write their position into '
-              'the files'))
+            short=_('Locate'), tip=_(
+                'Place the photos, videos and sounds recorded without GPS, '
+                'with the tracks of the phone, and write their position '
+                'into the files'))
         self.locate.connect('clicked', lambda _b: self._locate_dialog())
         self.summary = Gtk.Label(xalign=0, wrap=True,
                                  css_classes=['dim-label', 'caption'])
@@ -159,9 +163,10 @@ class MapPage(Gtk.Box):
             self.refresh()
             return
         if compact:
-            expand = Gtk.Button(icon_name='view-fullscreen-symbolic',
+            expand = Gtk.Button(child=_tool('view-fullscreen-symbolic',
+                                            _('Enlarge')),
                                 tooltip_text=_('The whole map'),
-                                css_classes=['flat'])
+                                css_classes=['flat', 'map-tool'])
             expand.connect('clicked', lambda _b: self._expand())
             bar = Gtk.Box(spacing=2, margin_start=12, margin_end=6,
                           margin_top=6, margin_bottom=6)
@@ -797,9 +802,12 @@ class LocateDialog(RecordDialog):
         self.error.set_value(0)     # else it starts at its minimum
         self.error.set_title(_('Camera clock ahead by (minutes)'))
         self.error.set_subtitle(_('Negative if it was late'))
+        # Off: a position of their own (a GPS in the camera or the phone,
+        # one placed by hand) is better than one read on the track.
         self.replace = Adw.SwitchRow(
-            title=_('Also media already located'),
-            subtitle=_('By their own GPS, or before'))
+            title=_('Replace positions already set'),
+            subtitle=_('Media placed by their own GPS or earlier get the '
+                       'track’s position instead'))
         group = Adw.PreferencesGroup(description=_(
             'Each photo, video and sound is placed where the phone was when '
             'it was recorded (within ten minutes), and its position is '
@@ -837,6 +845,14 @@ class LocateDialog(RecordDialog):
 
     def collect(self) -> dict[str, tuple[float, float]]:
         return self._found()
+
+
+def _tool(icon: str, label: str) -> Gtk.Widget:
+    """A tool of the Dashboard's map: its icon, its name under it."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    box.append(Gtk.Image(icon_name=icon, pixel_size=16))
+    box.append(Gtk.Label(label=label, css_classes=['caption']))
+    return box
 
 
 def _utc(minutes: int) -> str:
