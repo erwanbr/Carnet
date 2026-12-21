@@ -1965,6 +1965,20 @@ _zitems.clear(); zsvc._end()
 ok(zsvc._send(zdb.get_project(zgone.id), _PC('z', True)) is False and not zsvc.running and not _zitems, 'cloud: a project removed meanwhile is not sent')
 if zsvc._delay:
     GLib.source_remove(zsvc._delay); zsvc._delay = 0
+# a window opened before a change keeps the project's former time: its
+# Cloud tab and "Send now" go by the one in the database (else one file
+# stays "to send" for ever and "Send now" does nothing)
+_ZApp.flush_windows = staticmethod(lambda: None)
+zstale = zdb.save_project(Project(None, 'Stale')); time.sleep(0.01)
+zdb.save_note(Note(None, zstale.id, '2026-12-02', 'Later', 'typed after the window opened'))
+ok(zdb.get_project(zstale.id).updated_at != zstale.updated_at, 'cloud: (a change moves the time of the project)')
+zdb.set_setting(f'cloud:{zstale.uuid}', _js.dumps({'destination': 'z'}))
+zdb.set_setting(f'cloud_state:{zstale.uuid}', _js.dumps({'destination': 'z', 'sent': {'project': zdb.get_project(zstale.id).updated_at}}))
+ok(zsvc.summary(zstale).todo_files == 0, 'cloud: what was sent is not still to send for a window opened before')
+_zitems.clear(); zsvc._end()
+ok(zsvc._send(zstale, _PC('z', True)) is False and not zsvc.running and not (zdb.path.parent / f'.cloud-{zstale.uuid}.zip').exists(), 'cloud: nothing to send, no backup made and left for nothing')
+if zsvc._delay:
+    GLib.source_remove(zsvc._delay); zsvc._delay = 0
 # the PDF's title and text belong to the project: kept, synchronised, backed up
 pa_ = Database(tmp / 'pitch_a' / 'carnet.db'); pb_ = Database(tmp / 'pitch_b' / 'carnet.db')
 pp_ = pa_.save_project(Project(None, 'Sahel'))

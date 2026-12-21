@@ -696,6 +696,9 @@ class CloudService(GObject.Object):
 
     def summary(self, project: Project) -> Summary:
         """What a project has here, and how much of it the server has."""
+        # The project of a window is the one it was opened with: what
+        # was changed in it since moved its time in the database only.
+        project = self.db.get_project(project.id) or project
         settings = self.settings(project)
         state = self.state(project)
         sent = state.get('sent') or {}
@@ -1037,6 +1040,11 @@ class CloudService(GObject.Object):
         destination = self.destination(settings.destination)
         if destination is None:
             return False
+        # The time of the project now, not the one of the window that
+        # asked ("Send now"): it may have been opened before a change.
+        project = self.db.get_project(project.id)
+        if project is None:
+            return False
         state = self.state(project)
         sent = state.get('sent') or {}
         backup = None
@@ -1070,10 +1078,14 @@ class CloudService(GObject.Object):
         gone = None if destination.encrypt else self.gone_files(project)
         if not todo and (gone is None or
                          gone == set(state.get('gone') or ())):
+            if backup is not None:
+                backup.unlink(missing_ok=True)  # made for nothing
             return False
         passphrase = lookup_passphrase(destination) \
             if destination.encrypt else ''
         if destination.encrypt and not passphrase:
+            if backup is not None:
+                backup.unlink(missing_ok=True)
             self._record(project, {}, {}, _(
                 'The passphrase of this server is not in the keyring: '
                 'set it again in the preferences.'))
