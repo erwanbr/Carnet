@@ -84,6 +84,7 @@ class Checked:
     sending: str = ''           # '' (no server), RUNNING, LEFT or SENT
     written: int = 0            # notes of the day
     unwritten: bool = False     # no note that day, chosen by the reporter
+    untracked: bool = False     # no track that day, chosen likewise
     server: str = ''            # the server's name
     summary: object = None      # what it has (see cloud_service.summary)
 
@@ -98,8 +99,9 @@ def sorting_left(found: Checked) -> bool:
 
 def track_left(found: Checked) -> bool:
     """No point of a GPS track that day: always a thing to do (photos
-    without a position or not)."""
-    return found.tracks and not found.points
+    without a position or not), unless the reporter chose to close the
+    day without one."""
+    return found.tracks and not found.points and not found.untracked
 
 
 def sending_left(found: Checked) -> bool:
@@ -178,6 +180,20 @@ def no_note(db, project_uuid: str, day: str) -> bool:
     """Was `day` closed without a note? (Only the latest day is kept: a
     choice for one evening.)"""
     return bool(day) and db.get_setting(_no_note_key(project_uuid)) == day
+
+
+def _no_track_key(project_uuid: str) -> str:
+    return f'end_of_day_no_track:{project_uuid}'
+
+
+def set_no_track(db, project_uuid: str, day: str) -> None:
+    """The reporter closes `day` without a GPS track."""
+    db.set_setting(_no_track_key(project_uuid), day)
+
+
+def no_track(db, project_uuid: str, day: str) -> bool:
+    """Was `day` closed without a GPS track? (The latest day only.)"""
+    return bool(day) and db.get_setting(_no_track_key(project_uuid)) == day
 
 
 def speed_key(destination_id: str) -> str:

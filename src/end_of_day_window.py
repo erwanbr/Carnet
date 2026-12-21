@@ -209,6 +209,11 @@ class EndOfDayDialog(Adw.Dialog):
         if not found.tracks:
             return
         points, unplaced = found.points, found.unplaced
+        if found.untracked and not points:
+            # Closed without a track: one can still be imported.
+            row = self._row(group, DONE, _('No GPS track today'))
+            self._button(row, _('Import…'), self._import_track, False)
+            return
         if not end_of_day.track_left(found):
             details = ngettext('%d point recorded today',
                                '%d points recorded today', points) % points
@@ -237,6 +242,7 @@ class EndOfDayDialog(Adw.Dialog):
                         'the day went.')
         row = self._row(group, TODO, _('No GPS track for today'), details)
         self._button(row, _('Import…'), self._import_track)
+        self._button(row, _('No track today'), self._no_track, False)
 
     def _sending_rows(self, group: Adw.PreferencesGroup,
                       found: end_of_day.Checked) -> None:
@@ -323,6 +329,11 @@ class EndOfDayDialog(Adw.Dialog):
         window.notes.search.set_text('')
         window.notes.refresh(note.id)
 
+    def _no_track(self) -> None:
+        end_of_day.set_no_track(self.window.db, self.window.project.uuid,
+                                self.day)
+        self.show(scan=False)
+
     def _no_note(self) -> None:
         end_of_day.set_no_note(self.window.db, self.window.project.uuid,
                                self.day)
@@ -347,7 +358,8 @@ def check(window, day: str, scan: bool = False) -> end_of_day.Checked:
         today=len(today), sorting=end_of_day.sorting(media, day),
         unplaced=end_of_day.unplaced(media, day),
         written=end_of_day.written(db.notes(project.id), day),
-        unwritten=end_of_day.no_note(db, project.uuid, day))
+        unwritten=end_of_day.no_note(db, project.uuid, day),
+        untracked=end_of_day.no_track(db, project.uuid, day))
     if today:
         places = count_of(window, scan=scan).places
         found.alone = sum(1 for i in today

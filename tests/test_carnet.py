@@ -3035,6 +3035,9 @@ ok(_eod.recall(eodb_, 'P', '2026-12-04').todo == ['sort', 'note'] and _eod.recal
 _eod.set_no_note(eodb_, 'P', '2026-12-04')
 ok(_eod.no_note(eodb_, 'P', '2026-12-04') and not _eod.no_note(eodb_, 'P', '2026-12-05') and not _eod.no_note(eodb_, 'Q', '2026-12-04'), 'end of day: a day closed without a note, that day and that project only')
 ok(_eod.left(_eod.Checked(points=1, unwritten=True)) == [] and _eod.left(_eod.Checked(points=1)) == ['note'], 'end of day: no note chosen, nothing left to write')
+_eod.set_no_track(eodb_, 'P', '2026-12-04')
+ok(_eod.no_track(eodb_, 'P', '2026-12-04') and not _eod.no_track(eodb_, 'P', '2026-12-05') and not _eod.no_track(eodb_, 'Q', '2026-12-04'), 'end of day: a day closed without a GPS track, that day and that project only')
+ok(_eod.left(_eod.Checked(written=1, untracked=True)) == [] and _eod.left(_eod.Checked(written=1)) == ['track'], 'end of day: no track chosen, no track left to import')
 eodb_.set_setting(_eod.speed_key('srv'), '250000')
 ok(_eod.measured_speed(eodb_, 'srv') == 250000 and _eod.measured_speed(eodb_, 'other') == 0, 'end of day: the speed measured towards a server')
 from carnet import weather as _wx
