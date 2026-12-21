@@ -3015,14 +3015,16 @@ md_ = [_EM(None, 1, 'photo', 'a', 'a', 10, 'k1', captured_at='2026-12-04T10:00:0
        _EM(None, 1, 'video', 'e', 'e', 10, 'k5', captured_at='2026-12-04T10:04:00'),
        _EM(None, 1, 'photo', 'f', 'f', 10, 'k6', captured_at='2026-12-03T10:00:00')]
 so_ = _eod.sorting(md_, '2026-12-04')
-ok((so_.photos, so_.kept, so_.rejected, so_.unsorted, so_.done) == (4, 2, 1, 1, True), 'end of day: photos kept, rejected and still to sort')
+ok((so_.photos, so_.kept, so_.rejected, so_.chosen, so_.unrated, so_.done) == (4, 1, 1, 2, 1, True), 'end of day: photos kept (3 stars or more), rejected, chosen, without stars')
+so2_ = _eod.sorting(md_, '2026-12-04', kept_from=1)
+ok((so2_.kept, so2_.unrated, so2_.kept_from) == (1, 1, 1) and _eod.sorting(md_, '2026-12-04', kept_from=4).kept == 0, 'end of day: kept follows the stars of the deliveries')
 ok(not _eod.sorting(md_[3:], '2026-12-04').done and _eod.sorting([], '2026-12-04').done, 'end of day: no selection yet; nothing to sort is done')
 md_[0].latitude, md_[0].longitude = 13.5, 2.1
 ok(_eod.unplaced(md_, '2026-12-04') == 3 and _eod.unplaced(md_, '2026-12-05') == 0, 'end of day: the photos of the day without a position (videos and other days left out)')
 ok(_eod.written([_EN(None, 1, '2026-12-04', 'Voice memos', 'x'), _EN(None, 1, '2026-12-04', '', ''), _EN(None, 1, '2026-12-03', 'x', 'y')], '2026-12-04') == 1, 'end of day: the notes of the day, empty ones left out')
 now_ = datetime(2026, 12, 4, 20, 0, tzinfo=timezone.utc)
 ok(_eod.sending_time(1000, 100) == 10 and _eod.sending_time(1000, 0) is None, 'end of day: the time to send at the speed measured')
-ck_ = _eod.Checked(today=3, alone=0, sorting=_eod.Sorting(4, 1, 0), points=0, unplaced=0, sending=_eod.SENT, written=0)
+ck_ = _eod.Checked(today=3, alone=0, sorting=_eod.Sorting(4, 1, 0, chosen=1), points=0, unplaced=0, sending=_eod.SENT, written=0)
 ok(_eod.left(ck_) == ['track', 'note'], 'end of day: no track today (no photo left without a position) and nothing written: two things left')
 ck_.points, ck_.written, ck_.alone, ck_.sending = 120, 1, 2, _eod.LEFT
 ok(_eod.left(ck_) == ['copies', 'send'], 'end of day: a track and a note done; copies and sending left')
@@ -3039,6 +3041,11 @@ _eod.set_no_track(eodb_, 'P', '2026-12-04')
 ok(_eod.no_track(eodb_, 'P', '2026-12-04') and not _eod.no_track(eodb_, 'P', '2026-12-05') and not _eod.no_track(eodb_, 'Q', '2026-12-04'), 'end of day: a day closed without a GPS track, that day and that project only')
 ok(_eod.left(_eod.Checked(written=1, untracked=True)) == [] and _eod.left(_eod.Checked(written=1)) == ['track'], 'end of day: no track chosen, no track left to import')
 eodb_.set_setting(_eod.speed_key('srv'), '250000')
+ok(_eod.kept_from(eodb_, 'P') == 3, 'end of day: kept from 3 stars unless changed')
+eodb_.set_setting('deliver_stars:P', '4')
+ok(_eod.kept_from(eodb_, 'P') == 4 and _eod.kept_from(eodb_, 'Q') == 3, 'end of day: kept from the stars of Delivery settings, per project')
+eodb_.set_setting('deliver_stars:P', 'x')
+ok(_eod.kept_from(eodb_, 'P') == 3, 'end of day: a setting unreadable, 3 stars')
 ok(_eod.measured_speed(eodb_, 'srv') == 250000 and _eod.measured_speed(eodb_, 'other') == 0, 'end of day: the speed measured towards a server')
 from carnet import weather as _wx
 at_wx, _days_wx = _wx.from_json('{"at": "2026-12-03T10:00:00", "days": {}}')

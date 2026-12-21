@@ -266,9 +266,8 @@ class DayReportCard(Gtk.Box):
         self._show_fold()
 
     def kept_from(self) -> int:
-        stars = self.window.db.get_setting(
-            f'deliver_stars:{self.window.project.uuid}', '3')
-        return int(stars) if stars.isdigit() and int(stars) > 0 else 3
+        from .end_of_day import kept_from
+        return kept_from(self.window.db, self.window.project.uuid)
 
     def _show_fold(self) -> None:
         """Folded or unfolded; the journal made when first unfolded."""
@@ -772,11 +771,16 @@ class DayReportCard(Gtk.Box):
             rows.append(('checkbox-symbolic', task.title or _('Untitled'),
                          lambda t=task: self.dashboard._open_dialog(
                              t, t.kind)))
-        unsorted = end_of_day.sorting(media, self.day).unsorted
-        if unsorted:
-            rows.append(('view-grid-symbolic', ngettext(
-                '%d photo not sorted', '%d photos not sorted', unsorted)
-                % unsorted, self._light_table))
+        # Photos without stars: a reminder until a choice was made; once
+        # sorted, only said (greyed), not something left.
+        sorted_ = end_of_day.sorting(media, self.day, self.kept_from())
+        quiet = []
+        if sorted_.unrated:
+            line = ('view-grid-symbolic', ngettext(
+                '%d photo left without stars',
+                '%d photos left without stars', sorted_.unrated)
+                % sorted_.unrated, self._light_table)
+            (quiet if sorted_.done else rows).append(line)
         done = {c.uuid for c in window.db.fact_checks(window.project.id)
                 if c.state}
         todo = sum(1 for claim in facts.gather(window.db, window.project)
@@ -793,11 +797,13 @@ class DayReportCard(Gtk.Box):
                                   css_classes=['success']))
             line.append(Gtk.Label(label=_('Nothing'), xalign=0))
             box.append(line)
-        for icon, text, action in rows:
+        for (icon, text, action), style in [(r, 'warning') for r in rows] \
+                + [(r, 'dim-label') for r in quiet]:
             line = Gtk.Box(spacing=8)
-            line.append(Gtk.Image(icon_name=icon, css_classes=['warning']))
+            line.append(Gtk.Image(icon_name=icon, css_classes=[style]))
             line.append(Gtk.Label(label=text, xalign=0, wrap=True,
-                                  hexpand=True))
+                                  hexpand=True, css_classes=[]
+                                  if style == 'warning' else ['dim-label']))
             line.append(Gtk.Image(icon_name='go-next-symbolic',
                                   css_classes=['dim-label']))
             button = Gtk.Button(child=line, css_classes=['flat',

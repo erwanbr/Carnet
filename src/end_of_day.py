@@ -23,30 +23,41 @@ class Sorting:
     """The photos of a day, as sorted on the light table."""
 
     photos: int = 0
-    kept: int = 0           # rated or with a colour label
+    kept: int = 0           # with the stars of a delivery (`kept_from`)
     rejected: int = 0
-
-    @property
-    def unsorted(self) -> int:
-        return self.photos - self.kept - self.rejected
+    chosen: int = 0         # rated or with a colour label
+    unrated: int = 0        # no star, no label, not rejected
+    kept_from: int = 3
 
     @property
     def done(self) -> bool:
         """A selection was made (or there is nothing to sort)."""
-        return self.photos == 0 or self.kept > 0
+        return self.photos == 0 or self.chosen > 0
 
 
-def sorting(media, day: str) -> Sorting:
+def kept_from(db, project_uuid: str) -> int:
+    """The stars from which a photo is kept: those of the deliveries
+    (Delivery settings), 3 unless changed."""
+    stars = db.get_setting(f'deliver_stars:{project_uuid}', '3')
+    return int(stars) if stars.isdigit() and int(stars) > 0 else 3
+
+
+def sorting(media, day: str, kept_from: int = 3) -> Sorting:
     from .media import PHOTO
-    found = Sorting()
+    found = Sorting(kept_from=kept_from)
     for item in media:
         if item.kind != PHOTO or item.day != day:
             continue
         found.photos += 1
         if item.rating < 0:
             found.rejected += 1
-        elif item.rating > 0 or item.label:
+            continue
+        if item.rating >= kept_from:
             found.kept += 1
+        if item.rating > 0 or item.label:
+            found.chosen += 1
+        else:
+            found.unrated += 1
     return found
 
 

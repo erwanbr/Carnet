@@ -148,11 +148,15 @@ class EndOfDayDialog(Adw.Dialog):
         sorted_ = found.sorting
         if sorted_.photos:
             if not end_of_day.sorting_left(found):
+                stars = sorted_.kept_from
+                kept = ngettext('%(kept)d kept (%(stars)d star or more)',
+                                '%(kept)d kept (%(stars)d stars or more)',
+                                stars) % {'kept': sorted_.kept,
+                                          'stars': stars}
                 row = self._row(group, DONE, _('Photos sorted'), _(
-                    '%(kept)d kept, %(rejected)d rejected, %(left)d not '
-                    'looked at') % {'kept': sorted_.kept,
-                                    'rejected': sorted_.rejected,
-                                    'left': sorted_.unsorted})
+                    '%(kept)s, %(rejected)d rejected, %(left)d without '
+                    'stars') % {'kept': kept, 'rejected': sorted_.rejected,
+                                'left': sorted_.unrated})
                 self._button(row, _('Light table'), self._light_table,
                              False)
             else:
@@ -355,7 +359,8 @@ def check(window, day: str, scan: bool = False) -> end_of_day.Checked:
     media = [i.media for i in items]
     today = [i for i in items if i.media.day == day]
     found = end_of_day.Checked(
-        today=len(today), sorting=end_of_day.sorting(media, day),
+        today=len(today), sorting=end_of_day.sorting(
+            media, day, end_of_day.kept_from(db, project.uuid)),
         unplaced=end_of_day.unplaced(media, day),
         written=end_of_day.written(db.notes(project.id), day),
         unwritten=end_of_day.no_note(db, project.uuid, day),
