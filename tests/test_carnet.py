@@ -2424,6 +2424,11 @@ dt_ = (xw / 'DSC_9.NEF.xmp')
 dt_.write_text(dt_.read_text().replace('<x:xmpmeta ', '<x:xmpmeta xmlns:darktable="http://darktable.sf.net/" ').replace('<xmp:Rating>2</xmp:Rating>', '<xmp:Rating>5</xmp:Rating>').replace('<rdf:li>or</rdf:li>', '<rdf:li>or</rdf:li><rdf:li>Niger</rdf:li><rdf:li>darktable|format|nef</rdf:li>').replace('</rdf:Description>', '<darktable:xmp_version>5</darktable:xmp_version><darktable:colorlabels><rdf:Seq><rdf:li>2</rdf:li></rdf:Seq></darktable:colorlabels></rdf:Description>'))
 got_ = xmp_watch.look([(xm, xw / 'DSC_9.NEF')], xseen)
 ok(len(got_) == 1 and got_[0].values == {'rating': 5, 'label': 'green', 'tags': ['or', 'Niger']}, f'xmp watch: darktable\'s rating, colour label and tags taken ({got_ and got_[0].values})')
+ok(got_[0].program == 'darktable', f'xmp watch: darktable named ({got_[0].program!r})')
+from carnet.media_page import taken_message as _tm
+ok(_tm(got_) == 'darktable changed the rating, the colour label and the keywords of 1 media', f'xmp watch: what was taken said plainly ({_tm(got_)})')
+ok(_tm([xmp_watch.Outside('a', xw, {'rating': 1}, 'Lightroom'), xmp_watch.Outside('b', xw, {'tags': ['x']}, 'Lightroom')]) == 'Lightroom changed the rating and the keywords of 2 media', 'xmp watch: two media, one program')
+ok(_tm([xmp_watch.Outside('a', xw, {'caption': 'c'}, '')]) == 'Another program changed the caption of 1 media', 'xmp watch: a program that does not say its name')
 ok(xmp_watch.look([(xm, xw / 'DSC_9.NEF')], xseen) == [], 'xmp watch: a file already read is not read again')
 xmp_watch.apply(xm, got_[0]); xm.updated_at = '2026-12-02T10:00:00.000Z'
 ad_ = xw / 'DSC_9.xmp'
@@ -2431,6 +2436,9 @@ ad_.write_text(ad_.read_text().replace('<xmp:Rating>2</xmp:Rating>', '<xmp:Ratin
 later_ = datetime(2026, 12, 2, 11, 0, tzinfo=timezone.utc).timestamp(); os.utime(ad_, (later_, later_))
 got_ = xmp_watch.look([(xm, xw / 'DSC_9.NEF')], xseen)
 ok(len(got_) == 1 and got_[0].values.get('rating') == -1 and got_[0].values.get('label') == 'blue' and 'caption' not in got_[0].values, f'xmp watch: Lightroom or RapidRAW: a rejection and a label ({got_ and got_[0].values})')
+ok(got_[0].program == '', 'xmp watch: a sidecar with no mark of its program names none')
+lr_ = xw / 'L.xmp'; lr_.write_text('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Version="15.0"/></rdf:RDF></x:xmpmeta>')
+ok(xmp_watch.program_of(lr_) == 'Lightroom' and xmp_watch.program_of(xw / 'nothing.xmp') == '', 'xmp watch: Lightroom known by its settings')
 bare_ = xw / 'B.NEF'; bare_.write_bytes(b'r'); (xw / 'B.xmp').write_text('<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmp="http://ns.adobe.com/xap/1.0/"><rdf:RDF><rdf:Description rdf:about="" xmp:Rating="3"/></rdf:RDF></x:xmpmeta>')
 bm_ = _Media(None, 1, 'photo', 'B.NEF', 'B.NEF', 1, 'b', uuid='xw2', tags=['gardé'], caption='Gardée')
 got_ = xmp_watch.look([(bm_, bare_)], {})
@@ -2786,6 +2794,7 @@ items_ig = [(mg_, good_), (mb_, bad_), (me_, edit_)]
 ok(len(_ig.due(items_ig, {})) == 3, 'integrity: files never checked are read')
 res_ = {c.uuid: c.state for c in _ig.verify(items_ig)}
 ok(res_ == {'g': 'ok', 'b': 'damaged', 'e': 'rewritten'}, f'integrity: damaged told from rewritten ({res_})')
+ok([c.checksum for c in _ig.verify(items_ig) if c.uuid == 'e'] == [_cs(edit_)], 'integrity: a rewritten file comes with its new checksum (taken as the reference)')
 idb_ = Database(tmp / 'integ' / 'carnet.db')
 now_ = datetime.now(timezone.utc)
 idb_.set_media_checks([(c.uuid, c.size, c.mtime_ns, now_.isoformat(), c.state) for c in _ig.verify(items_ig)])
@@ -3436,6 +3445,11 @@ _wb = MetadataWriter(syb); _wb.request(_rep.media_written); _wb.flush()
 ok('Légende du portable' in _xw.sidecar_path(sybroot / 'X.NEF').read_text(), 'sync: and it is, into the XMP of this computer')
 time.sleep(0.01); sym = sya.media_by_uuid(sym.uuid); sym.checksum = 'blake2b:other'; sya.save_media([sym]); sync.synchronize(sya, syshare)
 ok(sync.synchronize(syb, syshare).media_written == set(), 'sync: a checksum only (the other computer\'s file) writes nothing here')
+ok(syb.media_by_uuid(sym.uuid).checksum == '' and syb.media_by_uuid(sym.uuid).caption == 'Légende du portable', 'sync: the checksum of the other computer\'s copy is never taken: each its own (no false damaged or rewritten)')
+syb_m = syb.media_by_uuid(sym.uuid); syb_m.checksum = 'blake2b:mine'; syb.save_media([syb_m], touch=False); sync.synchronize(syb, syshare); sync.synchronize(sya, syshare)
+ok(sya.media_by_uuid(sym.uuid).checksum == 'blake2b:other' and syb.media_by_uuid(sym.uuid).checksum == 'blake2b:mine', 'sync: the same media with two checksums is the same version on both computers')
+time.sleep(0.01); sym = sya.media_by_uuid(sym.uuid); sym.rating = 3; sya.save_media([sym]); sync.synchronize(sya, syshare); sync.synchronize(syb, syshare)
+ok(syb.media_by_uuid(sym.uuid).rating == 3 and syb.media_by_uuid(sym.uuid).checksum == 'blake2b:mine', 'sync: a rating from the other computer, this computer\'s checksum kept')
 # the files' metadata caught up alone: an import, a person renamed, a
 # crash, a disk away, a failure; what a file already says is not
 # written again, nor another computer's file

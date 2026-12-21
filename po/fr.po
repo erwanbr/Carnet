@@ -3633,7 +3633,7 @@ msgstr ""
 
 #: src/media_page.py:173
 msgid "Details…"
-msgstr ""
+msgstr "Détails…"
 
 #: src/media_page.py:190
 msgid ""
@@ -3710,51 +3710,43 @@ msgstr ""
 #, python-format
 msgid "%d file is damaged"
 msgid_plural "%d files are damaged"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/media_page.py:511
-#, python-format
-msgid "%d file was rewritten by another program"
-msgid_plural "%d files were rewritten by another program"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%d fichier est abîmé"
+msgstr[1] "%d fichiers sont abîmés"
 
 #: src/media_page.py:518
 #, python-format
 msgid "%s since the import (Media)"
-msgstr ""
+msgstr "%s depuis l’import (Médias)"
 
-#: src/media_page.py:522
-msgid "Files changed since the import"
-msgstr ""
+#: src/media_page.py:609
+msgid "Damaged files"
+msgstr "Fichiers abîmés"
 
-#: src/media_page.py:525
+#: src/media_page.py:612
 msgid ""
-"Damaged: the content changed though the file was not written since (a disk, "
-"a card or a copy that failed): find a copy. Rewritten: a program wrote into "
-"it after the import; accept it if it was you."
+"Their content changed though nothing wrote into them since the import: a "
+"disk, a card or a copy failed. Replace them with a good copy (a backup, the "
+"card, the other computer), or accept them as they are."
 msgstr ""
+"Leur contenu a changé alors que rien n’y a écrit depuis l’import : un "
+"disque, une carte ou une copie a échoué. Remplacez-les par une bonne copie "
+"(une sauvegarde, la carte, l’autre ordinateur), ou acceptez-les tels quels."
 
-#: src/media_page.py:532
+#: src/media_page.py:619
 msgid "Damaged"
-msgstr ""
-
-#: src/media_page.py:533
-msgid "Rewritten by another program"
-msgstr ""
+msgstr "Abîmé"
 
 #: src/media_page.py:537 src/media_page.py:1038 src/media_page.py:1628
 msgid "Show in folder"
-msgstr ""
+msgstr "Afficher dans le dossier"
 
 #: src/media_page.py:540
 msgid "Accept as it is"
-msgstr ""
+msgstr "Accepter tel quel"
 
 #: src/media_page.py:574
 msgid "Accepted"
-msgstr ""
+msgstr "Accepté"
 
 #: src/media_page.py:612
 #, python-format
@@ -3770,12 +3762,42 @@ msgid_plural "%d moved files followed"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/media_page.py:643
+#: src/media_page.py:139
+msgid "the rating"
+msgstr "la note"
+
+#: src/media_page.py:139
+msgid "the colour label"
+msgstr "le libellé de couleur"
+
+#: src/media_page.py:140
+msgid "the keywords"
+msgstr "les mots-clés"
+
+#: src/media_page.py:140
+msgid "the caption"
+msgstr "la légende"
+
+#: src/media_page.py:144 src/media_page.py:153
 #, python-format
-msgid "%d media changed in another program"
-msgid_plural "%d media changed in another program"
-msgstr[0] ""
-msgstr[1] ""
+msgid "%(some)s and %(last)s"
+msgstr "%(some)s et %(last)s"
+
+#: src/media_page.py:148
+msgid "Another program"
+msgstr "Un autre logiciel"
+
+#: src/media_page.py:149
+#, python-format
+msgid "%(some)s and another program"
+msgstr "%(some)s et un autre logiciel"
+
+#: src/media_page.py:156
+#, python-format
+msgid "%(program)s changed %(fields)s of %(count)d media"
+msgid_plural "%(program)s changed %(fields)s of %(count)d media"
+msgstr[0] "%(program)s a changé %(fields)s de %(count)d média"
+msgstr[1] "%(program)s a changé %(fields)s de %(count)d médias"
 
 #: src/media_page.py:672
 #, python-format
@@ -3825,7 +3847,7 @@ msgstr ""
 
 #: src/media_page.py:1065
 msgid "Accept the file as it is"
-msgstr ""
+msgstr "Accepter le fichier tel quel"
 
 #: src/media_page.py:1098 src/media_page.py:1893
 msgid "Remove from the project…"

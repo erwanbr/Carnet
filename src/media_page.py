@@ -133,6 +133,32 @@ class ThumbnailLoader:
         return GLib.SOURCE_REMOVE
 
 
+def taken_message(outside: list[xmp_watch.Outside]) -> str:
+    """What was taken from another program, said plainly: "darktable
+    changed the rating and the keywords of 3 media"."""
+    names = {'rating': _('the rating'), 'label': _('the colour label'),
+             'tags': _('the keywords'), 'caption': _('the caption')}
+    keys = [key for key in names
+            if any(key in change.values for change in outside)]
+    what = [names[key] for key in keys]
+    fields = what[0] if len(what) == 1 else _('%(some)s and %(last)s') % {
+        'some': ', '.join(what[:-1]), 'last': what[-1]}
+    programs = list(dict.fromkeys(c.program for c in outside if c.program))
+    if not programs or any(not c.program for c in outside):
+        program = _('Another program') if not programs else \
+            _('%(some)s and another program') % {
+                'some': ', '.join(programs)}
+    else:
+        program = programs[0] if len(programs) == 1 else \
+            _('%(some)s and %(last)s') % {
+                'some': ', '.join(programs[:-1]), 'last': programs[-1]}
+    count = len({change.uuid for change in outside})
+    return ngettext('%(program)s changed %(fields)s of %(count)d media',
+                    '%(program)s changed %(fields)s of %(count)d media',
+                    count) % {'program': program, 'fields': fields,
+                              'count': count}
+
+
 class MediaPage(Gtk.Stack):
     """Days on the left, the grid of media, the selected media on the right.
     """
@@ -537,6 +563,7 @@ class MediaPage(Gtk.Stack):
         def done(found: list) -> bool:
             task.finish()
             stamp = now_iso()
+            self._accept_rewritten(found)
             self.db.set_media_checks([(c.uuid, c.size, c.mtime_ns, stamp,
                                        c.state) for c in found])
             self._show_integrity(self.db.media_checks())
@@ -545,44 +572,51 @@ class MediaPage(Gtk.Stack):
         threading.Thread(target=work, daemon=True).start()
         return GLib.SOURCE_REMOVE
 
+    def _accept_rewritten(self, found: list) -> None:
+        """Files a program wrote into since the import (Carnet, a photo
+        editor, you): as they are now, they become the reference, without
+        a word. Only damaged files are shown."""
+        here = {item.media.uuid: item for item in self._items}
+        changed = []
+        for check in found:
+            item = here.get(check.uuid)
+            if check.state != integrity.REWRITTEN or item is None:
+                continue
+            self.renew([item])          # only its checksum changes
+            item.media.checksum = check.checksum
+            item.media.size = check.size
+            changed.append(item.media)
+            check.state = integrity.OK
+        if changed:
+            self.db.save_media(changed, touch=False)
+
     def _show_integrity(self, checks: dict) -> None:
         here = {item.media.uuid: item for item in self._items}
         self._problems = [(here[uuid], row['state'])
                           for uuid, row in checks.items()
-                          if uuid in here and row['state'] != integrity.OK]
-        damaged = sum(1 for _i, s in self._problems
-                      if s == integrity.DAMAGED)
-        rewritten = len(self._problems) - damaged
-        parts = []
-        if damaged:
-            parts.append(ngettext('%d file is damaged',
-                                  '%d files are damaged', damaged)
-                         % damaged)
-        if rewritten:
-            parts.append(ngettext(
-                '%d file was rewritten by another program',
-                '%d files were rewritten by another program', rewritten)
-                % rewritten)
-        text = ' · '.join(parts)
+                          if uuid in here
+                          and row['state'] == integrity.DAMAGED]
+        damaged = len(self._problems)
+        text = ngettext('%d file is damaged', '%d files are damaged',
+                        damaged) % damaged if damaged else ''
         self.integrity_banner.set_title(text)
-        self.integrity_banner.set_revealed(bool(parts))
+        self.integrity_banner.set_revealed(bool(damaged))
         self.window.dashboard.show_integrity(
-            _('%s since the import (Media)') % text if parts else '',
-            serious=bool(damaged))
+            _('%s since the import (Media)') % text if damaged else '',
+            serious=True)
 
     def _integrity_details(self) -> None:
-        dialog = Adw.Dialog(title=_('Files changed since the import'),
+        dialog = Adw.Dialog(title=_('Damaged files'),
                             content_width=520, content_height=480)
         group = Adw.PreferencesGroup(description=_(
-            'Damaged: the content changed though the file was not written '
-            'since (a disk, a card or a copy that failed): find a copy. '
-            'Rewritten: a program wrote into it after the import; accept '
-            'it if it was you.'))
-        for item, state in self._problems:
+            'Their content changed though nothing wrote into them since '
+            'the import: a disk, a card or a copy failed. Replace them '
+            'with a good copy (a backup, the card, the other computer), '
+            'or accept them as they are.'))
+        for item, _state in self._problems:
             row = Adw.ActionRow(
                 title=Path(item.media.rel_path).name, use_markup=False,
-                subtitle=_('Damaged') if state == integrity.DAMAGED
-                else _('Rewritten by another program'))
+                subtitle=_('Damaged'))
             folder = Gtk.Button(icon_name='folder-open-symbolic',
                                 valign=Gtk.Align.CENTER,
                                 css_classes=['flat'],
@@ -686,10 +720,8 @@ class MediaPage(Gtk.Stack):
             return
         self.save(taken)
         self._fill_filters()
-        self.window.toast(ngettext(
-            '%d media changed in another program',
-            '%d media changed in another program',
-            len(taken)) % len(taken))
+        self.window.toast(taken_message(
+            [c for c in outside if c.uuid in by_uuid]))
 
     def _look_later(self) -> bool:
         if self.window.get_visible():

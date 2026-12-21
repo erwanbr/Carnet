@@ -39,6 +39,35 @@ class Outside:
     uuid: str
     sidecar: Path
     values: dict[str, object] = field(default_factory=dict)
+    program: str = ''           # its name when it says it ('' unknown)
+
+
+# Marks a program leaves in what it writes (a namespace of its own),
+# and its name as people know it.
+PROGRAMS = ((b'darktable:xmp_version', 'darktable'),
+            (b'ns.adobe.com/camera-raw-settings', 'Lightroom'),
+            (b'ns.adobe.com/lightroom', 'Lightroom'),
+            (b'digikam.org', 'digiKam'),
+            (b'ns.photomechanic.com', 'Photo Mechanic'),
+            (b'ns.phaseone.com', 'Capture One'),
+            (b'ns.camerabits.com', 'Photo Mechanic'),
+            (b'rapidraw', 'RapidRAW'))
+READ = 512 * 1024       # the XMP of a JPEG is at its start
+
+
+def program_of(path: Path) -> str:
+    """Which program wrote that sidecar or that JPEG, when it says it
+    ('' when it does not, or cannot be read)."""
+    try:
+        with open(path, 'rb') as stream:
+            head = stream.read(READ)
+    except OSError:
+        return ''
+    lowered = head.lower()
+    for mark, name in PROGRAMS:
+        if mark.lower() in lowered:
+            return name
+    return ''
 
 
 def _stamp(text: str) -> float:
@@ -142,7 +171,8 @@ def look(items: list[tuple[Media, Path]], seen: dict[Path, float],
             continue                    # being written, or not XMP
         changed = _differs(item, values)
         if changed:
-            found.append(Outside(item.uuid, newest[1], changed))
+            found.append(Outside(item.uuid, newest[1], changed,
+                                 program_of(newest[1])))
     return found
 
 
@@ -168,7 +198,8 @@ def _changed_inside(item: Media, path: Path, seen: dict[Path, float],
     except OSError:
         return None             # being written: read again next time
     changed = _differs(item, values)
-    return Outside(item.uuid, path, changed) if changed else None
+    return Outside(item.uuid, path, changed, program_of(path)) \
+        if changed else None
 
 
 def apply(item: Media, outside: Outside) -> None:

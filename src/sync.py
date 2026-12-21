@@ -98,6 +98,11 @@ class Device:
 # one of them from another computer is written into the files here.
 WRITTEN_FIELDS = ('caption', 'tags', 'place', 'people', 'rating', 'label',
                   'latitude', 'longitude', 'captured_at')
+# Of a media, what belongs to this computer's copy of its file: each
+# Carnet writes the metadata into its own copy, so the checksum and size
+# of another computer's copy are never taken (they would make this one
+# look damaged or rewritten, see integrity). A new media takes them.
+OWN_FIELDS = ('checksum', 'size')
 
 
 @dataclass
@@ -484,6 +489,14 @@ def _rates(value) -> dict:
 _PERSON_KEYS = ('uuid', 'name', 'role', 'notes', 'updated_at', 'anonymous')
 
 
+def _shared(kind: str, data: dict) -> dict:
+    """A record as every computer has it (see OWN_FIELDS)."""
+    if kind != 'media':
+        return data
+    return {key: value for key, value in data.items()
+            if key not in OWN_FIELDS}
+
+
 def _newer(theirs: dict, ours: dict, stamp: str = 'updated_at') -> bool:
     """Whether their version wins: later, or the same time and the larger
     content (so that every machine makes the same choice)."""
@@ -784,13 +797,18 @@ class _Merger:
         if local is not None:
             ours = _record_data(local, project.uuid, self._folder_uuids(
                 project), self._person_uuids())
-            if local.project_id != project.id or not _newer(data, ours):
+            if local.project_id != project.id or not _newer(
+                    _shared(kind, data), _shared(kind, ours)):
                 if kind == 'note':
                     self._agree(data, ours)
                 return
         record = self._build(kind, data, project, local)
         if record is None:
             return
+        if kind == 'media' and local is not None:
+            # This computer's copy of the file, as its Carnet wrote it.
+            for name in OWN_FIELDS:
+                setattr(record, name, getattr(local, name))
         if kind == 'note' and ours is not None:
             self._keep_conflict(local, data, ours)
         save = {'agenda': self.db.save_agenda_item,
