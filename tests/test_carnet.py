@@ -2693,10 +2693,10 @@ z2_ = Path(tempfile.mkdtemp()) / 's.zip'; backup.export_backup(sdb2, z2_)
 udb2 = Database(tmp / 'spk_c' / 'carnet.db'); backup.import_backup(udb2, z2_)
 ok(udb2.transcript('vox1').speaker_labels() == [0, 1, 0, -1] and udb2.transcript('vox1').speaker_of(0) == 'Fatima', 'speakers: in backups')
 ok(_pe.add([_Clip('m', 0, 1000, 'a', 'Fatima')], _Clip('m', 1100, 2000, 'b', 'Amadou'))[1].who == 'Amadou' and '* COMMENT: Fatima: a' in _pe.edl('t', [_Clip('m', 0, 1000, 'a', 'Fatima')], {'m': _pe.Source(None, 'm.wav', False)}, _Fr(25)), 'paper edit: a change of speaker starts a new clip, named in the EDL')
-# unretouched: the camera's own files keep their extension
+# delivery names: a file keeps its own extension
 from carnet import delivery as _dl3
 nm_ = [d.name for d in _dl3.delivery_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o1', captured_at='2026-12-01T10:00:00'), Path('/x/DSC_1.NEF')), (_Media(None, 1, 'photo', 'b.JPG', 'b.JPG', 1, 'b', uuid='o2', captured_at='2026-12-01T11:00:00'), Path('/x/DSC_2.JPG'))])]
-ok(nm_ == ['01_DSC_1.nef', '02_DSC_2.jpg'] and _ag.agency_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o3'), Path('/x/DSC_1.NEF'))], 'Sahel')[0].name == 'sahel_DSC_1.nef', 'unretouched: a RAW delivered keeps its extension')
+ok(nm_ == ['01_DSC_1.nef', '02_DSC_2.jpg'] and _ag.agency_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o3'), Path('/x/DSC_1.NEF'))], 'Sahel')[0].name == 'sahel_DSC_1.nef', 'delivery names: a RAW keeps its extension')
 # integrity: the files read again, damaged told from rewritten
 from datetime import timedelta as _td
 from carnet import integrity as _ig

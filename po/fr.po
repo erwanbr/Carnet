@@ -211,10 +211,6 @@ msgstr ""
 msgid "Send"
 msgstr ""
 
-#: src/agency_send.py:81
-msgid "Unretouched: sent as the camera made them (Delivery settings)"
-msgstr ""
-
 #: src/agency_send.py:113
 #, python-format
 msgid "%d photo to send"
@@ -1988,10 +1984,6 @@ msgstr ""
 
 #: src/export_page.py:202
 msgid "Leave out the people who asked for anonymity"
-msgstr ""
-
-#: src/export_page.py:223
-msgid "Unretouched"
 msgstr ""
 
 #: src/export_page.py:324

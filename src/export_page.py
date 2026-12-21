@@ -223,16 +223,6 @@ class ExportCard(Gtk.Box):
         self.anonymous_row.connect('notify::active',
                                    lambda *_a: self._on_choice())
         group.add(self.anonymous_row)
-        # Unretouched: the camera's own files; nothing written nor
-        # resized.
-        self.originals_row = Adw.SwitchRow(
-            title=_('Unretouched'),
-            subtitle=_('The JPEG the camera made beside each RAW (else '
-                       'the RAW), untouched; captions in the table '
-                       'only'))
-        self.originals_row.connect('notify::active',
-                                   lambda *_a: self._on_choice())
-        group.add(self.originals_row)
         group.add(self.chosen_row)
         return group
 
@@ -253,32 +243,7 @@ class ExportCard(Gtk.Box):
                             str(self.label_row.get_selected()))
         self.db.set_setting(self._key('deliver_anonymous'),
                             '0' if self.anonymous_row.get_active() else '1')
-        self.db.set_setting(self._key('deliver_originals'),
-                            '1' if self.originals_row.get_active() else '0')
-        self._camera = None
         self._show()
-
-    def originals(self) -> bool:
-        """The camera's own files are delivered, untouched."""
-        return self.db.get_setting(self._key('deliver_originals')) == '1'
-
-    def _camera_jpegs(self) -> dict[tuple[str, str], Path]:
-        """The JPEGs the camera made, by name and time taken."""
-        if getattr(self, '_camera', None) is None:
-            media = self.db.media(self.project.id)
-            roots = self.db.kind_roots(self.project.uuid)
-            paths = self.db.media_paths(media)
-            found = {}
-            for item in media:
-                if item.kind != PHOTO or \
-                        Path(item.rel_path).suffix.lower() not in JPEG:
-                    continue
-                path = self.db.locate(item, roots, paths)
-                if path is not None and path.is_file():
-                    found[(Path(item.rel_path).stem.casefold(),
-                           item.captured_at[:19])] = path
-            self._camera = found
-        return self._camera
 
     def chosen(self) -> list[tuple[Media, Path | None]]:
         """The chosen photos and where their file is on this computer."""
@@ -353,8 +318,6 @@ class ExportCard(Gtk.Box):
         self.label_row.set_selected(int(label) if label.isdigit() else 0)
         self.anonymous_row.set_active(
             self.db.get_setting(self._key('deliver_anonymous'), '0') != '1')
-        self.originals_row.set_active(self.originals())
-        self._camera = None
         self._loading = False
         self._find()
 
@@ -399,15 +362,7 @@ class ExportCard(Gtk.Box):
     def _developed_jpegs(self, media: Media,
                          path: Path | None) -> list[Path]:
         """What is delivered for a photo: its developed JPEGs, or the
-        photo itself when the camera made a JPEG; unretouched, the
-        camera's JPEG beside the RAW, else the RAW."""
-        if self.originals():
-            twin = self._camera_jpegs().get(
-                (Path(media.rel_path).stem.casefold(),
-                 media.captured_at[:19]))
-            original = twin or path
-            return [original] if original is not None and \
-                original.is_file() else []
+        photo itself when the camera made a JPEG."""
         developed = self._developed.get(media.uuid)
         if developed:
             return developed
@@ -491,15 +446,12 @@ class ExportCard(Gtk.Box):
         items, text, fields = self.prepare(
             delivery.delivery_names(self.deliverable()))
         title = self.project.title
-        untouched = self.originals()
         stop = threading.Event()
         task = self.app.activity.add(_('Delivering %s') % title, stop.set)
 
         def write(item, copy: Path) -> None:
             if stop.is_set():
                 raise InterruptedError
-            if untouched:
-                return              # as the camera made it
             try:
                 write_xmp(copy, fields[item.name])
                 strip_sorting(copy)
