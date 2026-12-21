@@ -37,7 +37,6 @@ from .manager_window import ProjectManagerWindow  # noqa: E402
 from .preferences import PreferencesDialog  # noqa: E402
 from .activity import ActivityCenter  # noqa: E402
 from .calendar_service import CalendarService  # noqa: E402
-from .checkin_service import CheckinService  # noqa: E402
 from .cloud_service import CloudService  # noqa: E402
 from .lock_window import LockGuard, LockWindow  # noqa: E402
 from .search_dialog import SearchDialog  # noqa: E402
@@ -118,7 +117,6 @@ class CarnetApplication(Adw.Application):
         self.writer.on_taken.append(self._taken_from_files)
         self.writer.sweep_soon(SWEEP_FIRST)
         GLib.timeout_add_seconds(SWEEP_EVERY, self._sweep)
-        self.checkin = CheckinService(self)
         self.guard = LockGuard(self)
         # Without the compiled schema (e.g. run from the source tree)
         # Gio.Settings would abort, so settings are simply left unset.

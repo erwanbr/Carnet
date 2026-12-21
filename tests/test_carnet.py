@@ -873,6 +873,18 @@ code, out, err = run('sync', '--db', str(tmp / 'nofolder' / 'carnet.db'))
 ok(code == 1 and 'no server' in err, 'carnet sync without a server: exit 1')
 from carnet import cli as _cli
 ok({'sync', 'password'} <= set(_cli.COMMANDS), 'every command reaches the command line, not the window')
+# the check-ins were taken out: the timer left on the computer that
+# watched over them removes itself the next time it runs `carnet guard`
+_gx = Path(tempfile.mkdtemp()); _gu = _gx / 'systemd' / 'user'; _gu.mkdir(parents=True)
+(_gu / 'carnet-guard.timer').write_text('[Timer]\n'); (_gu / 'carnet-guard.service').write_text('[Service]\n')
+_gold = os.environ.get('XDG_CONFIG_HOME'); os.environ['XDG_CONFIG_HOME'] = str(_gx)
+try:
+    ok('guard' in _cli.COMMANDS and _cli.main(['guard']) == 0 and not list(_gu.iterdir()) and _cli.main(['guard']) == 0, 'check-ins gone: their timer removed, quietly')
+finally:
+    if _gold is None:
+        del os.environ['XDG_CONFIG_HOME']
+    else:
+        os.environ['XDG_CONFIG_HOME'] = _gold
 
 # currencies, conversion, defaults, automatic backups (phase 4, part 2) --
 names = dict(budget.currency_names())
@@ -2581,38 +2593,6 @@ udb = Database(tmp / 'scan_c' / 'carnet.db'); backup.import_backup(udb, sz_)
 ok(udb.personal_scan(udb.personal_documents()[0]).read_bytes() == scan_src.read_bytes(), 'scans: in a backup of everything')
 sdb.delete_personal_document(pd_.id)
 ok(not (sdb.files_dir / 'personal' / pd_.uuid).exists(), 'scans: removed with their document')
-# check-ins: "I'm safe", and an alert once when it does not come
-from carnet import checkin as _ck
-from datetime import timedelta as _td
-ck_dir = Path(tempfile.mkdtemp())
-for enc_ in (False, True):
-    ckd_ = cl.Destination('ck' + str(enc_), 'srv', (ck_dir / str(enc_)).as_uri(), enc_)
-    ckk_ = cl.open_keys(ckd_, 'une longue phrase', create=True) if enc_ else None
-    said_ = _ck.safe(ckd_, ckk_, 'laptop', 'Portable', 12)
-    back_ = _ck.read(ckd_, ckk_, 'laptop')
-    ok(back_ is not None and back_.until == said_.until and _ck.parse(said_.until) - _ck.parse(said_.at) == _td(hours=12), f'check-in: "I\'m safe" promises the next within the hours chosen (encrypted: {enc_})')
-    if enc_:
-        raw_ = next((ck_dir / 'True').rglob('laptop')).read_bytes()
-        ok(b'Portable' not in raw_ and b'until' not in raw_, 'check-in: sealed on an encrypted server')
-ckd_ = cl.Destination('ckFalse', 'srv', (ck_dir / 'False').as_uri(), False)
-gdb_ = Database(tmp / 'guard' / 'carnet.db'); gdb_.set_setting('guard_address', 'https://ntfy.example/x')
-sent_ = []
-fake_ = lambda address, title, message: sent_.append((address, title, message))
-ok(_ck.guard(gdb_, ckd_, None, 'home', fake_) == [] and not sent_, 'check-in: nothing said while it is not due')
-said_ = _ck.read(ckd_, None, 'laptop')         # this server's own
-late_ = _ck.parse(said_.until) + _td(hours=1)
-_ck.seen(ckd_, None, 'laptop', 'Portable')
-before_ = _ck.read(ckd_, None, 'laptop')
-ok(before_.until == said_.until and before_.seen, 'check-in: "last seen" never moves the deadline')
-ok([c.device for c in _ck.guard(gdb_, ckd_, None, 'home', fake_, late_)] == ['laptop'] and len(sent_) == 1 and 'Portable' in sent_[0][1], 'check-in: an alert when it did not come')
-ok(_ck.guard(gdb_, ckd_, None, 'home', fake_, late_ + _td(hours=1)) == [] and len(sent_) == 1, 'check-in: only one alert for one missed check-in')
-ok(_ck.guard(gdb_, ckd_, None, 'laptop', fake_, late_) == [], 'check-in: a computer does not watch over itself')
-_ck.safe(ckd_, None, 'laptop', 'Portable', 24)
-_ck.guard(gdb_, ckd_, None, 'home', fake_)
-ok(gdb_.get_setting('guard_alerted:laptop') == '', 'check-in: back on time, the next miss alerts again')
-_ck.stop(ckd_, None, 'laptop', 'Portable')
-ok(_ck.guard(gdb_, ckd_, None, 'home', fake_, late_ + _td(days=5)) == [] and len(sent_) == 1, 'check-in: back home, no alert')
-ok(_ck.new_topic().startswith('https://ntfy.sh/carnet-') and len(_ck.new_topic()) > 40, 'check-in: a secret ntfy topic')
 # border vaults: a decoy for a passphrase given under pressure
 dv_ = Path(tempfile.mkdtemp())
 (dv_ / 'real.zip').write_bytes(b'PK the real reportage'); (dv_ / 'decoy.zip').write_bytes(b'PK holidays at the sea')
@@ -2718,6 +2698,7 @@ from carnet import delivery as _dl3
 nm_ = [d.name for d in _dl3.delivery_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o1', captured_at='2026-12-01T10:00:00'), Path('/x/DSC_1.NEF')), (_Media(None, 1, 'photo', 'b.JPG', 'b.JPG', 1, 'b', uuid='o2', captured_at='2026-12-01T11:00:00'), Path('/x/DSC_2.JPG'))])]
 ok(nm_ == ['01_DSC_1.nef', '02_DSC_2.jpg'] and _ag.agency_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o3'), Path('/x/DSC_1.NEF'))], 'Sahel')[0].name == 'sahel_DSC_1.nef', 'unretouched: a RAW delivered keeps its extension')
 # integrity: the files read again, damaged told from rewritten
+from datetime import timedelta as _td
 from carnet import integrity as _ig
 from carnet.media import checksum as _cs
 igd_ = Path(tempfile.mkdtemp())
@@ -3024,7 +3005,7 @@ finally:
 cli_out = "Loading model... |-\\|/\n\n available commands:\n  /exit or Ctrl+C     stop\n\nLoaded media from 'x.jpg'\n\n> Write the caption of a news photograph… Place: Agadez\nHere’s a caption:\n\nAmadou Issa, orpailleur, pose à Agadez.\n\n[ Prompt: 12,3 t/s | Generation: 9,9 t/s ]\n\nExiting...\n"
 ok(_cap.clean(_cap.answer_of_cli(cli_out)) == 'Amadou Issa, orpailleur, pose à Agadez.', 'captions: the answer alone, from llama-cli\'s chat')
 ok(_cap.clean('**Agadez, Niger – 16 novembre 2026** Une vue **aérienne** de la ville.') == 'Une vue aérienne de la ville.', 'captions: no title, no markdown')
-# the end of the day: sorting, notes, check-in, sending
+# the end of the day: sorting, notes, sending
 from carnet import end_of_day as _eod
 from carnet.db import Media as _EM, Note as _EN
 md_ = [_EM(None, 1, 'photo', 'a', 'a', 10, 'k1', captured_at='2026-12-04T10:00:00', rating=3),
@@ -3038,7 +3019,6 @@ ok((so_.photos, so_.kept, so_.rejected, so_.unsorted, so_.done) == (4, 2, 1, 1, 
 ok(not _eod.sorting(md_[3:], '2026-12-04').done and _eod.sorting([], '2026-12-04').done, 'end of day: no selection yet; nothing to sort is done')
 ok(_eod.written([_EN(None, 1, '2026-12-04', 'Voice memos', 'x'), _EN(None, 1, '2026-12-04', '', ''), _EN(None, 1, '2026-12-03', 'x', 'y')], '2026-12-04') == 1, 'end of day: the notes of the day, empty ones left out')
 now_ = datetime(2026, 12, 4, 20, 0, tzinfo=timezone.utc)
-ok(_eod.checked_in('2026-12-05T18:00:00Z', 24, now_) and not _eod.checked_in('2026-12-05T08:00:00Z', 24, now_) and not _eod.checked_in('', 24, now_) and not _eod.checked_in('soon', 24, now_), 'end of day: a check-in of the last hours counts')
 ok(_eod.sending_time(1000, 100) == 10 and _eod.sending_time(1000, 0) is None, 'end of day: the time to send at the speed measured')
 eodb_ = Database(tmp / 'eod' / 'carnet.db')
 _eod.remember(eodb_, 'P', _eod.Evening('2026-12-04', ['sort', 'note']))

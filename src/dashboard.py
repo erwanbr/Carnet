@@ -29,7 +29,6 @@ from .datepicker import DateRow
 from .dates import (day_number, default_day, format_date, format_day,
                     format_period, parse_time, upper_first)
 from .db import EVENT, TASK, AgendaItem
-from .checkin_ui import CheckinCard
 from .documents_ui import DocumentsCard
 from .widgets import (RecordDialog, SplitColumns, clear_box, heading,
                       mark_invalid, plain_row, status_badge)
@@ -103,7 +102,6 @@ class DashboardPage(Gtk.ScrolledWindow):
                                     margin_bottom=24, margin_start=24,
                                     margin_end=24)
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        page.append(CheckinCard(window))    # "I'm safe"
         page.append(self.alerts)        # documents that would fail
         # Files no longer what was imported (Media checks them).
         self.integrity = Gtk.Box(spacing=10, margin_top=6, margin_start=24,
@@ -420,8 +418,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         button = Gtk.Button(child=content, halign=Gtk.Align.END,
                             css_classes=['evening-pill'],
                             tooltip_text=_('Copies, sorting, sending, the '
-                                           'day written down, the '
-                                           'check-in'))
+                                           'day written down'))
         button.connect('clicked', lambda _b: self.open_evening())
         self._evening = (button, content)
         self.evening_changed()

@@ -25,7 +25,6 @@ from . import (caption_suggest, faces, geonames, locator_map, meaning,
                speakers, transcription, translation)
 from .transcript_window import language_name
 from .db import AUDIO, PHOTO, VIDEO
-from .checkin_ui import CheckinGroup, GuardGroup
 from .documents_ui import PersonalDocumentsGroup
 from .media import (TemplateError, base_directory,
                     first_author,
@@ -67,8 +66,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
         safety = Adw.PreferencesPage(title=_('Safety'),
                                      icon_name='security-high-symbolic')
         safety.add(PersonalDocumentsGroup(self))
-        safety.add(CheckinGroup(self))
-        safety.add(GuardGroup(self))
         self.add(safety)
         # Copies on a server, mirror of the media, and synchronisation
         # between computers: one page.

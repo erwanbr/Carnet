@@ -8,18 +8,13 @@
 
 Every evening a reporter does the same things, tired, in a hotel room:
 everything copied twice, the photos sorted, the selection sent, the day
-written down, a word to say all is well. This module tells what is done
-and what is not, from what Carnet knows. It does not import GTK.
+written down. This module tells what is done and what is not, from what
+Carnet knows. It does not import GTK.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-
-# A check-in this recent counts for the evening.
-CHECKIN_FRESH_HOURS = 4
-
 
 # -- the day --------------------------------------------------------------
 
@@ -59,23 +54,6 @@ def written(notes, day: str) -> int:
     """How many notes (voice memos included) the day has."""
     return sum(1 for n in notes if n.day == day and (
         n.body.strip() or n.title.strip()))
-
-
-def checked_in(until: str, hours: int,
-               now: datetime | None = None) -> bool:
-    """A check-in was sent in the last hours (`until` minus `hours` is
-    when)."""
-    if not until:
-        return False
-    try:
-        due = datetime.fromisoformat(until.replace('Z', '+00:00'))
-    except ValueError:
-        return False
-    if due.tzinfo is None:
-        due = due.replace(tzinfo=timezone.utc)
-    now = now or datetime.now(timezone.utc)
-    sent = due - timedelta(hours=hours)
-    return now - sent <= timedelta(hours=CHECKIN_FRESH_HOURS)
 
 
 # -- sending -------------------------------------------------------------

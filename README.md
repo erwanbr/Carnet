@@ -42,9 +42,7 @@ images.
 - **Projects** with dates, places, tags and a cover; tiles or a list,
   searchable, sorted by status (upcoming, in progress, finished).
 - **Safety**: travel documents and expiry dates (passport, visa,
-  accreditation, insurance), with warnings before you leave; "I'm safe"
-  check-ins, monitored by the computer at home, which sends an alert
-  when one is missed.
+  accreditation, insurance), with warnings before you leave.
 
 ## In the field
 
@@ -162,8 +160,6 @@ window and work without a display.
     carnet export [-o FILE] [-p PROJECT]...
     carnet import FILE [--overwrite]
     carnet sync [--folder DIR]
-    carnet checkin [--hours N | --stop]
-    carnet guard
     carnet password [--remove]
 
 `PROJECT` is a numeric id or a (prefix of a) uuid. All commands accept
@@ -180,10 +176,8 @@ Exit status: 0 on success, 1 on an error (reported on stderr), 2 on a usage
 error.
 
 `sync` synchronises with the other computers through the server chosen
-in Preferences › Cloud. `checkin` says "I'm safe" until the next
-check-in; `guard`, run by a systemd timer on the computer at home,
-sends an alert when a check-in did not come. `password --remove` stops
-asking for a forgotten password.
+in Preferences › Cloud. `password --remove` stops asking for a
+forgotten password.
 
 Example, nightly backup:
 

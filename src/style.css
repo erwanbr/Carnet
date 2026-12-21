@@ -546,16 +546,6 @@ popover listview > header > separator {
   margin: 4px 0;
 }
 
-/* "I'm safe": orange when the check-in is near, red when late. */
-.checkin-card.soon {
-  color: var(--warning-fg-color);
-  background-color: var(--warning-bg-color);
-}
-.checkin-card.late {
-  color: var(--destructive-fg-color);
-  background-color: var(--destructive-bg-color);
-}
-
 /* Who speaks, in a transcript: a colour per speaker. */
 .speaker-chip { font-weight: bold; padding: 0 6px; min-height: 0; }
 .speaker-chip.speaker-0 { color: var(--accent-blue, #3584e4); }

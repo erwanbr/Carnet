@@ -186,17 +186,6 @@ class EndOfDayDialog(Adw.Dialog):
         memo.connect('clicked', lambda _b: self._memo())
         row.add_suffix(memo)
 
-        app = window.get_application()
-        checkin = getattr(app, 'checkin', None)
-        if checkin is not None and checkin.enabled:
-            if end_of_day.checked_in(checkin.until, checkin.hours):
-                self._row(group, DONE, _('Check-in sent'))
-            else:
-                row = self._row(group, TODO, _('No check-in tonight'), _(
-                    'Tell the ones watching over you that all is well.'),
-                    'checkin')
-                self._button(row, _('I’m safe'), self._safe)
-
         left = len(self._todo)
         self.header.set_subtitle(
             ngettext('%d thing left to do', '%d things left to do', left)
@@ -299,16 +288,6 @@ class EndOfDayDialog(Adw.Dialog):
         dialog = MemoDialog(self.window)
         self._again_after(dialog)
         dialog.present(self.window)
-
-    def _safe(self) -> None:
-        checkin = self.window.get_application().checkin
-
-        def done(error: str) -> None:
-            if error:
-                self.window.toast(error)
-            self.refresh()
-
-        checkin.safe(done)
 
 
 def evening_label(db, project, day: str) -> str:
