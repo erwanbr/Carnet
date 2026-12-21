@@ -83,6 +83,7 @@ class Checked:
     unplaced: int = 0           # photos of the day without a position
     sending: str = ''           # '' (no server), RUNNING, LEFT or SENT
     written: int = 0            # notes of the day
+    unwritten: bool = False     # no note that day, chosen by the reporter
     server: str = ''            # the server's name
     summary: object = None      # what it has (see cloud_service.summary)
 
@@ -106,7 +107,9 @@ def sending_left(found: Checked) -> bool:
 
 
 def note_left(found: Checked) -> bool:
-    return not found.written
+    """Nothing written, unless the reporter chose to close the day
+    without a note."""
+    return not found.written and not found.unwritten
 
 
 def left(found: Checked) -> list[str]:
@@ -160,6 +163,21 @@ def recall(db, project_uuid: str, day: str) -> Evening | None:
     todo = data.get('todo')
     return Evening(day, [str(t) for t in todo]
                    if isinstance(todo, list) else [])
+
+
+def _no_note_key(project_uuid: str) -> str:
+    return f'end_of_day_no_note:{project_uuid}'
+
+
+def set_no_note(db, project_uuid: str, day: str, chosen: bool) -> None:
+    """The reporter closes `day` without a note (or takes it back)."""
+    db.set_setting(_no_note_key(project_uuid), day if chosen else '')
+
+
+def no_note(db, project_uuid: str, day: str) -> bool:
+    """Was `day` closed without a note? (Only the latest day is kept: a
+    choice for one evening.)"""
+    return bool(day) and db.get_setting(_no_note_key(project_uuid)) == day
 
 
 def speed_key(destination_id: str) -> str:

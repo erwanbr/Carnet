@@ -165,8 +165,15 @@ class EndOfDayDialog(Adw.Dialog):
         self._track_row(group, found)
         self._sending_rows(group, found)
 
-        if not end_of_day.note_left(found):
+        if found.written:
             row = self._row(group, DONE, _('The day is written down'))
+        elif found.unwritten:
+            # Closed without a note: still a word to write one.
+            row = self._row(group, DONE, _('No note today'), _(
+                'A few lines while you remember are still welcome.'))
+            self._button(row, _('Write'), self._write, False)
+            self._button(row, _('Undo'), lambda: self._no_note(False),
+                         False)
         else:
             row = self._row(group, TODO, _('Nothing written today'), _(
                 'A few lines while you remember: who, where, what was '
@@ -177,6 +184,9 @@ class EndOfDayDialog(Adw.Dialog):
                           valign=Gtk.Align.CENTER, css_classes=['flat'])
         memo.connect('clicked', lambda _b: self._memo())
         row.add_suffix(memo)
+        if end_of_day.note_left(found):
+            self._button(row, _('Not today'),
+                         lambda: self._no_note(True), False)
 
         left = len(self._todo)
         self.header.set_subtitle(
@@ -315,6 +325,11 @@ class EndOfDayDialog(Adw.Dialog):
         window.notes.search.set_text('')
         window.notes.refresh(note.id)
 
+    def _no_note(self, chosen: bool) -> None:
+        end_of_day.set_no_note(self.window.db, self.window.project.uuid,
+                               self.day, chosen)
+        self.show(scan=False)
+
     def _memo(self) -> None:
         from .memo_dialog import MemoDialog
         dialog = MemoDialog(self.window)
@@ -333,7 +348,8 @@ def check(window, day: str, scan: bool = False) -> end_of_day.Checked:
     found = end_of_day.Checked(
         today=len(today), sorting=end_of_day.sorting(media, day),
         unplaced=end_of_day.unplaced(media, day),
-        written=end_of_day.written(db.notes(project.id), day))
+        written=end_of_day.written(db.notes(project.id), day),
+        unwritten=end_of_day.no_note(db, project.uuid, day))
     if today:
         places = count_of(window, scan=scan).places
         found.alone = sum(1 for i in today

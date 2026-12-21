@@ -426,14 +426,24 @@ class DashboardPage(Gtk.ScrolledWindow):
     def _evening_button(self) -> Gtk.Button:
         """The end of the day: what is left tonight, checked now. Apart
         from the buttons above and larger: clicked every evening."""
-        content = Adw.ButtonContent(icon_name='weather-clear-night-symbolic',
-                                    label=_('End of the day'))
+        # Two lines beside a large icon: the day's last thing to click.
+        content = Gtk.Box(spacing=12)
+        content.append(Gtk.Image(icon_name='weather-clear-night-symbolic',
+                                 pixel_size=32))
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                        valign=Gtk.Align.CENTER)
+        words.append(Gtk.Label(label=_('End of the day'), xalign=0,
+                               css_classes=['evening-title']))
+        state = Gtk.Label(label=_('Close the day'), xalign=0,
+                          css_classes=['evening-state'])
+        words.append(state)
+        content.append(words)
         button = Gtk.Button(child=content, halign=Gtk.Align.END,
                             margin_top=12, css_classes=['evening-pill'],
                             tooltip_text=_('Copies, sorting, sending, the '
                                            'day written down'))
         button.connect('clicked', lambda _b: self.open_evening())
-        self._evening = (button, content)
+        self._evening = (button, state)
         self.evening_changed()
         return button
 
@@ -447,7 +457,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         of the day just found it; else checked again here (the disks as
         last seen), only while the Dashboard is shown: hidden, it is
         checked again once it is shown (see `shown`)."""
-        button, content = getattr(self, '_evening', (None, None))
+        button, state = getattr(self, '_evening', (None, None))
         if button is None:
             return
         today = date.today().isoformat()
@@ -459,7 +469,7 @@ class DashboardPage(Gtk.ScrolledWindow):
             todo = left_to_do(self.window, today)
             remember(self.db, self.project.uuid, Evening(today, todo))
         from .end_of_day_window import evening_label
-        content.set_label(_('End of the day') + ' · ' + evening_label(todo))
+        state.set_label(evening_label(todo))
         late = datetime.now().hour >= EVENING_HOUR
         if late and todo:
             button.add_css_class('suggested-action')
