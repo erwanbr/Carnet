@@ -169,9 +169,9 @@ def _no_note_key(project_uuid: str) -> str:
     return f'end_of_day_no_note:{project_uuid}'
 
 
-def set_no_note(db, project_uuid: str, day: str, chosen: bool) -> None:
-    """The reporter closes `day` without a note (or takes it back)."""
-    db.set_setting(_no_note_key(project_uuid), day if chosen else '')
+def set_no_note(db, project_uuid: str, day: str) -> None:
+    """The reporter closes `day` without a note."""
+    db.set_setting(_no_note_key(project_uuid), day)
 
 
 def no_note(db, project_uuid: str, day: str) -> bool:

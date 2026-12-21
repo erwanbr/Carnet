@@ -172,8 +172,6 @@ class EndOfDayDialog(Adw.Dialog):
             row = self._row(group, DONE, _('No note today'), _(
                 'A few lines while you remember are still welcome.'))
             self._button(row, _('Write'), self._write, False)
-            self._button(row, _('Undo'), lambda: self._no_note(False),
-                         False)
         else:
             row = self._row(group, TODO, _('Nothing written today'), _(
                 'A few lines while you remember: who, where, what was '
@@ -186,7 +184,7 @@ class EndOfDayDialog(Adw.Dialog):
         row.add_suffix(memo)
         if end_of_day.note_left(found):
             self._button(row, _('Not today'),
-                         lambda: self._no_note(True), False)
+                         self._no_note, False)
 
         left = len(self._todo)
         self.header.set_subtitle(
@@ -325,9 +323,9 @@ class EndOfDayDialog(Adw.Dialog):
         window.notes.search.set_text('')
         window.notes.refresh(note.id)
 
-    def _no_note(self, chosen: bool) -> None:
+    def _no_note(self) -> None:
         end_of_day.set_no_note(self.window.db, self.window.project.uuid,
-                               self.day, chosen)
+                               self.day)
         self.show(scan=False)
 
     def _memo(self) -> None:

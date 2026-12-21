@@ -3032,11 +3032,9 @@ ok(_eod.left(ck_) == ['sort'] and _eod.left(_eod.Checked(tracks=False, written=1
 eodb_ = Database(tmp / 'eod' / 'carnet.db')
 _eod.remember(eodb_, 'P', _eod.Evening('2026-12-04', ['sort', 'note']))
 ok(_eod.recall(eodb_, 'P', '2026-12-04').todo == ['sort', 'note'] and _eod.recall(eodb_, 'P', '2026-12-05') is None and _eod.recall(eodb_, 'Q', '2026-12-04') is None, 'end of day: the evening remembered for its day only')
-_eod.set_no_note(eodb_, 'P', '2026-12-04', True)
+_eod.set_no_note(eodb_, 'P', '2026-12-04')
 ok(_eod.no_note(eodb_, 'P', '2026-12-04') and not _eod.no_note(eodb_, 'P', '2026-12-05') and not _eod.no_note(eodb_, 'Q', '2026-12-04'), 'end of day: a day closed without a note, that day and that project only')
 ok(_eod.left(_eod.Checked(points=1, unwritten=True)) == [] and _eod.left(_eod.Checked(points=1)) == ['note'], 'end of day: no note chosen, nothing left to write')
-_eod.set_no_note(eodb_, 'P', '2026-12-04', False)
-ok(not _eod.no_note(eodb_, 'P', '2026-12-04'), 'end of day: the choice of no note undone')
 eodb_.set_setting(_eod.speed_key('srv'), '250000')
 ok(_eod.measured_speed(eodb_, 'srv') == 250000 and _eod.measured_speed(eodb_, 'other') == 0, 'end of day: the speed measured towards a server')
 from carnet import weather as _wx
