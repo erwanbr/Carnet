@@ -153,6 +153,13 @@ def taken_message(outside: list[xmp_watch.Outside]) -> str:
             _('%(some)s and %(last)s') % {
                 'some': ', '.join(programs[:-1]), 'last': programs[-1]}
     count = len({change.uuid for change in outside})
+    if len(programs) > 1 or (programs and program != programs[0]):
+        # Several programs: a verb in the plural where languages have one.
+        return ngettext(
+            '%(programs)s changed %(fields)s of %(count)d media',
+            '%(programs)s changed %(fields)s of %(count)d media',
+            count) % {'programs': program, 'fields': fields,
+                      'count': count}
     return ngettext('%(program)s changed %(fields)s of %(count)d media',
                     '%(program)s changed %(fields)s of %(count)d media',
                     count) % {'program': program, 'fields': fields,

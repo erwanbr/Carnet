@@ -2429,6 +2429,11 @@ from carnet.media_page import taken_message as _tm
 ok(_tm(got_) == 'darktable changed the rating, the colour label and the keywords of 1 media', f'xmp watch: what was taken said plainly ({_tm(got_)})')
 ok(_tm([xmp_watch.Outside('a', xw, {'rating': 1}, 'Lightroom'), xmp_watch.Outside('b', xw, {'tags': ['x']}, 'Lightroom')]) == 'Lightroom changed the rating and the keywords of 2 media', 'xmp watch: two media, one program')
 ok(_tm([xmp_watch.Outside('a', xw, {'caption': 'c'}, '')]) == 'Another program changed the caption of 1 media', 'xmp watch: a program that does not say its name')
+ok(_tm([xmp_watch.Outside('a', xw, {'rating': 1}, 'darktable'), xmp_watch.Outside('b', xw, {'rating': 2}, 'Lightroom')]) == 'darktable and Lightroom changed the rating of 2 media' and _tm([xmp_watch.Outside('a', xw, {'rating': 1}, 'darktable'), xmp_watch.Outside('b', xw, {'rating': 2}, '')]) == 'darktable and another program changed the rating of 2 media', 'xmp watch: several programs named together')
+import gettext as _gt_fr
+_fr_tr = _gt_fr.translation('carnet', str(Path(__file__).resolve().parent.parent / '.run' / 'locale'), ['fr'], fallback=True)
+if isinstance(_fr_tr, _gt_fr.GNUTranslations):
+    ok(_fr_tr.ngettext('%(programs)s changed %(fields)s of %(count)d media', '%(programs)s changed %(fields)s of %(count)d media', 2) == '%(programs)s ont changé %(fields)s de %(count)d médias' and _fr_tr.ngettext('%(program)s changed %(fields)s of %(count)d media', '%(program)s changed %(fields)s of %(count)d media', 1) == '%(program)s a changé %(fields)s de %(count)d média', 'xmp watch: in French, the verb agrees with one program or several')
 ok(xmp_watch.look([(xm, xw / 'DSC_9.NEF')], xseen) == [], 'xmp watch: a file already read is not read again')
 xmp_watch.apply(xm, got_[0]); xm.updated_at = '2026-12-02T10:00:00.000Z'
 ad_ = xw / 'DSC_9.xmp'

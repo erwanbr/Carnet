@@ -3799,6 +3799,13 @@ msgid_plural "%(program)s changed %(fields)s of %(count)d media"
 msgstr[0] "%(program)s a changé %(fields)s de %(count)d média"
 msgstr[1] "%(program)s a changé %(fields)s de %(count)d médias"
 
+#: src/media_page.py:157
+#, python-format
+msgid "%(programs)s changed %(fields)s of %(count)d media"
+msgid_plural "%(programs)s changed %(fields)s of %(count)d media"
+msgstr[0] "%(programs)s ont changé %(fields)s de %(count)d média"
+msgstr[1] "%(programs)s ont changé %(fields)s de %(count)d médias"
+
 #: src/media_page.py:672
 #, python-format
 msgid ""
