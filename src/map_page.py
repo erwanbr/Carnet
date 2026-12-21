@@ -542,6 +542,51 @@ class MapPage(Gtk.Box):
         return dashboard.country_at(latitude, longitude) \
             if dashboard is not None else ''
 
+    def proposed_offset(self, tracks: list[geo.Track]) -> int:
+        """The camera time zone proposed: where the tracks were (the
+        camera set to the local time), not this computer's: located back
+        home, they are wrong."""
+        offset = geo.track_offset_minutes(tracks, self._country_at)
+        if offset is None:
+            offset = geo.local_offset_minutes(
+                self.project.start_date or date.today().isoformat())
+        return offset
+
+    def offer_locating(self, uuids: set[str] | None = None,
+                       message: str = '') -> None:
+        """After an import: if the tracks would place media without a
+        position (`uuids`: only those), offer it, in a toast whose button
+        opens « Locate the media » (where the time zone and the clock are
+        checked). Nothing is written without that. `message`: the toast
+        to show anyway."""
+        tracks = [t for _s, t in self._stored_tracks()]
+        captured = [(i.media.uuid, i.media.captured_at)
+                    for i in getattr(self.window.media, '_items', [])
+                    if i.media.captured_at and i.media.latitude is None
+                    and (uuids is None or i.media.uuid in uuids)]
+        count = geo.placeable(captured, tracks,
+                              self.proposed_offset(tracks)) \
+            if tracks and captured else 0
+        if not count:
+            if message:
+                self._toast(message)
+            return
+        found = ngettext('%d media without a position can be placed on '
+                         'the GPS track',
+                         '%d media without a position can be placed on '
+                         'the GPS track', count) % count
+        toast = Adw.Toast(title=f'{message} · {found}' if message
+                          else found,
+                          button_label=ngettext('Locate %d media',
+                                                'Locate %d media', count)
+                          % count, timeout=10)
+        toast.connect('button-clicked', lambda _t: self.locate_dialog()
+                      .present(self.get_root() or self.window))
+        # In the window the map is in (the big map's, or the project's).
+        root = self.get_root()
+        overlay = getattr(root, 'toasts', None) or self.window.toast_overlay
+        overlay.add_toast(toast)
+
     def locate_dialog(self) -> 'LocateDialog':
         """The dialog placing the media with all the project's tracks
         (not only the day shown on the map)."""
@@ -588,10 +633,12 @@ class MapPage(Gtk.Box):
         result = geo.import_track([t for _s, t in stored], track,
                                   days[0], days[1], pins)
         if not result.added and not result.waypoints:
-            self._toast(_('No point of this track is within the dates of '
-                          'the reportage') if result.outside
-                        and not result.known
-                        else _('Nothing new: this track is already there'))
+            if result.outside and not result.known:
+                self._toast(_('No point of this track is within the dates '
+                              'of the reportage'))
+            else:   # already there: its media may still wait for it
+                self.offer_locating(message=_(
+                    'Nothing new: this track is already there'))
             return
         result.track.name = project.title
         try:
@@ -622,7 +669,7 @@ class MapPage(Gtk.Box):
             message += ' · ' + ngettext('%d already there',
                                         '%d already there',
                                         result.known) % result.known
-        self._toast(message)
+        self.offer_locating(message=message)
 
     def _locate_dialog(self) -> None:
         LocateDialog(self, [t for _s, t in self._tracks]).present(
@@ -736,13 +783,9 @@ class LocateDialog(RecordDialog):
         self.save_button.set_label(_('Locate'))
         self._page = page
         self._tracks = tracks
-        project = page.project
         # Where the tracks were (the camera set to the local time), not
         # this computer's time zone: located back home, they are wrong.
-        offset = geo.track_offset_minutes(tracks, page._country_at)
-        if offset is None:
-            offset = geo.local_offset_minutes(project.start_date
-                                              or date.today().isoformat())
+        offset = page.proposed_offset(tracks)
         self._offsets = list(range(-12 * 60, 14 * 60 + 1, 30))
         self.zone = Adw.ComboRow(
             title=_('Camera time zone'),
@@ -751,6 +794,7 @@ class LocateDialog(RecordDialog):
         self.zone.set_selected(min(range(len(self._offsets)), key=lambda i:
                                    abs(self._offsets[i] - offset)))
         self.error = Adw.SpinRow.new_with_range(-180, 180, 1)
+        self.error.set_value(0)     # else it starts at its minimum
         self.error.set_title(_('Camera clock ahead by (minutes)'))
         self.error.set_subtitle(_('Negative if it was late'))
         self.replace = Adw.SwitchRow(

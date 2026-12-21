@@ -692,6 +692,7 @@ class MediaPage(Gtk.Stack):
         for media in new:
             if media.uuid not in known:
                 self._on_imported(media)
+        self._offer_locating({m.uuid for m in new if m.uuid not in known})
         self._show_missing(missing, checked)
         if new or moved:
             parts = []
@@ -1378,6 +1379,7 @@ class MediaPage(Gtk.Stack):
         self.card_banner.set_revealed(False)
         self.empty_banner.set_revealed(False)
         self._importing = True      # its files are not new ones
+        self._imported_now: set[str] = set()
         ProgressDialog(self.window, files, root, templates, counters, mount,
                        self._on_imported,
                        self._import_finished).present(self.window)
@@ -1385,10 +1387,21 @@ class MediaPage(Gtk.Stack):
     def _import_finished(self) -> None:
         self._importing = False
         self.refresh()
+        self._offer_locating(getattr(self, '_imported_now', set()))
+        self._imported_now = set()
+
+    def _offer_locating(self, uuids: set[str]) -> None:
+        """New media without a position the GPS tracks would place: the
+        map offers it (see `MapPage.offer_locating`)."""
+        map_page = getattr(self.window, 'map', None)
+        if uuids and map_page is not None:
+            map_page.offer_locating(uuids)
 
     def _on_imported(self, media: Media) -> None:
         self.fill_places([media])
         self.db.save_media(media)
+        if self._importing:
+            getattr(self, '_imported_now', set()).add(media.uuid)
         if self.get_visible_child_name() == 'empty':
             self.set_visible_child_name('media')
         roots = self.db.kind_roots(self.project.uuid)

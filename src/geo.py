@@ -316,6 +316,14 @@ def locate(captured: list[tuple[str, str]], tracks: list[Track],
     return found
 
 
+def placeable(captured: list[tuple[str, str]], tracks: list[Track],
+              utc_offset_minutes: int, clock_error_minutes: int = 0) -> int:
+    """How many of `captured` ((uuid, captured_at) pairs) the tracks
+    would place: a dry run of `locate`, to offer it."""
+    return len(locate(captured, tracks, utc_offset_minutes,
+                      clock_error_minutes))
+
+
 def local_offset_minutes(day: str | None = None) -> int:
     """This computer's offset from UTC (on `day`, for summer time)."""
     try:
