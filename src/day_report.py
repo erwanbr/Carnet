@@ -151,7 +151,8 @@ def report(day: str, media: Iterable, transactions: Iterable,
            track: Iterable[tuple[datetime, float, float]] = (),
            transcribed: Iterable[str] = (), kept_from: int = 3,
            best: int = 4,
-           scores: dict[str, float] | None = None) -> DayReport:
+           scores: dict[str, float] | None = None,
+           country_at=None) -> DayReport:
     """The report of `day` (ISO), from the project's records."""
     found = DayReport()
     done = set(transcribed)
@@ -195,6 +196,6 @@ def report(day: str, media: Iterable, transactions: Iterable,
             found.note_uuids.append(note.uuid)
     zones: dict = {}
     points = sorted((t, lat, lon) for t, lat, lon in track
-                    if geo.local_day(t, lat, lon, zones) == day)
+                    if geo.local_day(t, lat, lon, zones, country_at) == day)
     found.km = _km([(lat, lon) for _t, lat, lon in points])
     return found

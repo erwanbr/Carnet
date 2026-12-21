@@ -293,7 +293,8 @@ class MapPage(Gtk.Box):
             zones: dict = {}
             part = self._gpx_days[(key, signature, day)] = geo.Track(
                 track.name, [point for point in track.points
-                             if geo.local_day(*point, zones) == day],
+                             if geo.local_day(*point, zones,
+                                              self._country_at) == day],
                 track.waypoints)
         return part
 
@@ -536,6 +537,11 @@ class MapPage(Gtk.Box):
                 count += len(track.points)
         return count
 
+    def _country_at(self, latitude: float, longitude: float) -> str:
+        dashboard = getattr(self.window, 'dashboard', None)
+        return dashboard.country_at(latitude, longitude) \
+            if dashboard is not None else ''
+
     def locate_dialog(self) -> 'LocateDialog':
         """The dialog placing the media with all the project's tracks
         (not only the day shown on the map)."""
@@ -733,7 +739,7 @@ class LocateDialog(RecordDialog):
         project = page.project
         # Where the tracks were (the camera set to the local time), not
         # this computer's time zone: located back home, they are wrong.
-        offset = geo.track_offset_minutes(tracks)
+        offset = geo.track_offset_minutes(tracks, page._country_at)
         if offset is None:
             offset = geo.local_offset_minutes(project.start_date
                                               or date.today().isoformat())

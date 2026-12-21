@@ -19,7 +19,7 @@ import math
 import xml.etree.ElementTree as ET
 from bisect import bisect_left
 from dataclasses import dataclass, field
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -326,15 +326,42 @@ def local_offset_minutes(day: str | None = None) -> int:
     return int(offset.total_seconds() // 60) if offset else 0
 
 
-def track_offset_minutes(tracks: list[Track]) -> int | None:
+CountryAt = Callable[[float, float], str]
+
+
+def _country(country_at: CountryAt | None, latitude: float,
+             longitude: float) -> str:
+    return country_at(latitude, longitude) if country_at else ''
+
+
+def country_near(latitude: float, longitude: float,
+                 known: Iterable[tuple[float, float, str]],
+                 within_km: float = 1000.0) -> str:
+    """The country of the nearest of `known` places ((latitude,
+    longitude, country)) within `within_km` ('' if none): where the
+    reportage said it goes, or where this computer is."""
+    best, distance = '', within_km
+    for lat, lon, country in known:
+        dx = (lon - longitude) * math.cos(math.radians(latitude))
+        km = math.hypot(lat - latitude, dx) * 111.2
+        if country and km <= distance:
+            best, distance = country, km
+    return best
+
+
+def track_offset_minutes(tracks: list[Track],
+                         country_at: CountryAt | None = None) -> int | None:
     """The offset from UTC where the tracks were recorded (the place's
     time zone, summer time included, at their first point): the time a
-    camera is usually set to. None without points or zone table."""
+    camera is usually set to. None without points or zone table.
+    `country_at` tells the country of a point: without it the nearest
+    zone's city decides, and Jersey is nearer Vannes than Paris."""
     points = [p for t in tracks for p in t.points]
     if not points:
         return None
     when, latitude, longitude = min(points, key=lambda point: point[0])
-    zone = sun.time_zone(latitude, longitude)
+    zone = sun.time_zone(latitude, longitude,
+                         _country(country_at, latitude, longitude))
     if zone is None:
         return None
     if when.tzinfo is None:
@@ -373,14 +400,17 @@ def xmp_coordinate(value: float, positive: str, negative: str) -> str:
 
 
 def local_day(when: datetime, latitude: float, longitude: float,
-              zones: dict | None = None) -> str:
+              zones: dict | None = None,
+              country_at: CountryAt | None = None) -> str:
     """The day of a track point where it was taken (the place's time
     zone, not the computer's: back home, a day in Niger keeps its
-    evening). `zones` caches them by rounded position."""
+    evening). `zones` caches them by rounded position; `country_at`
+    as for `track_offset_minutes`."""
     zones = {} if zones is None else zones
     key = (round(latitude, 1), round(longitude, 1))
     if key not in zones:
-        zones[key] = sun.time_zone(latitude, longitude)
+        zones[key] = sun.time_zone(latitude, longitude, _country(
+            country_at, latitude, longitude))
     zone = zones[key]
     if zone is None or when.tzinfo is None:
         return when.astimezone().date().isoformat()

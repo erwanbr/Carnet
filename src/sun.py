@@ -17,6 +17,7 @@ import GTK.
 from __future__ import annotations
 
 import math
+import os
 import re
 import zoneinfo
 from dataclasses import dataclass
@@ -102,6 +103,19 @@ def _coordinate(text: str, degrees: int) -> float:
     minutes = int(digits[degrees:degrees + 2])
     seconds = int(digits[degrees + 2:degrees + 4] or 0)
     return sign * (whole + minutes / 60 + seconds / 3600)
+
+
+def home_places() -> list[tuple[float, float, str]]:
+    """(latitude, longitude, country) of this computer's time zone in
+    the system's zone table (none if unknown)."""
+    name = os.environ.get('TZ', '').lstrip(':')
+    if not name:
+        try:
+            name = os.path.realpath('/etc/localtime').split('zoneinfo/')[-1]
+        except OSError:
+            name = ''
+    return [(lat, lon, country) for country, lat, lon, zone in _zones()
+            if zone == name]
 
 
 @lru_cache(maxsize=1)

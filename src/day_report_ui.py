@@ -157,7 +157,7 @@ class DayReportCard(Gtk.Box):
             db.transactions(project.id), db.notes(project.id),
             media_page.people_names(), track,
             db.transcribed(project.id), self.kept_from(), best=BEST,
-            scores=scores)
+            scores=scores, country_at=self.dashboard.country_at)
         if said.empty:
             self.set_visible(False)
             self.day = ''

@@ -2968,6 +2968,11 @@ from carnet import geo as _carnet_geo
 _gt = _carnet_geo.Track('t', [(_dtt(2026, 7, 2, 12, tzinfo=timezone.utc), 40.7, -74.0), (_dtt(2026, 7, 1, 23, tzinfo=timezone.utc), 40.7, -74.0)])
 if _sun.time_zone(40.7, -74.0) is not None:
     ok(_carnet_geo.track_offset_minutes([_gt]) == -240 and _carnet_geo.track_offset_minutes([]) is None, 'locating media: the camera time zone proposed is that of the track, summer time included')
+_vn = _carnet_geo.Track('v', [(_dtt(2026, 12, 21, 23, 30, tzinfo=timezone.utc), 47.665, -2.752)])
+if _sun.time_zone(47.665, -2.752, 'FR') is not None:
+    ok(str(_sun.time_zone(47.665, -2.752, 'FR')) == 'Europe/Paris' and _carnet_geo.track_offset_minutes([_vn], lambda la, lo: 'FR') == 60, 'locating media: near Vannes, with its country, the camera is at UTC+1 in winter (not Jersey)')
+    ok(_carnet_geo.local_day(_vn.points[0][0], 47.665, -2.752, {}, lambda la, lo: 'FR') == '2026-12-22', 'track days: half past midnight in Vannes is the next day')
+ok(_carnet_geo.country_near(47.66, -2.75, [(48.86, 2.35, 'FR'), (13.51, 2.11, 'NE')]) == 'FR' and _carnet_geo.country_near(13.5, 2.1, [(48.86, 2.35, 'FR')]) == '', 'time zones: the country of a known place nearby, none too far')
 if _sun.time_zone(40.7, -74.0) is not None:
     ny_ = [(_dtt(2026, 12, 3, 3, tzinfo=timezone.utc), 40.70, -74.0), (_dtt(2026, 12, 3, 3, 30, tzinfo=timezone.utc), 40.75, -74.0)]
     ok(_drp.report('2026-12-02', [], [], [], {}, ny_).km > 5 and _drp.report('2026-12-03', [], [], [], {}, ny_).km == 0, 'day report: a walk at 10 pm in New York is on that day, wherever the computer is')
@@ -3836,7 +3841,7 @@ if Gtk.init_check():
     _reads = []; _orig_read = _geo3.read_gpx
     _geo3.read_gpx = lambda p: (_reads.append(p), _orig_read(p))[1]
     try:
-        _fake = _SN(_gpx={}, _gpx_days={})
+        _fake = _SN(_gpx={}, _gpx_days={}, _country_at=lambda la, lo: '')
         _t1 = _mp3.MapPage._track(_fake, _g3, None); _t2 = _mp3.MapPage._track(_fake, _g3, '2026-12-02'); _t3 = _mp3.MapPage._track(_fake, _g3, '2026-12-02')
         _n_once = len(_reads)
         _g3.write_text(_g3.read_text().replace('Niamey-Agadez', 'Niamey-Zinder')); _os.utime(_g3, ns=(1, 1))

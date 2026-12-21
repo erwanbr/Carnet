@@ -16,7 +16,7 @@ from gettext import ngettext
 
 from gi.repository import Adw, GLib, Gtk
 
-from . import geonames, sun, weather
+from . import geo, geonames, sun, weather
 from .geonames import Gazetteer
 from .places import place_text
 
@@ -410,6 +410,22 @@ class DashboardPage(Gtk.ScrolledWindow):
         self._here = here
         self._show_day()
         return GLib.SOURCE_REMOVE
+
+    def country_at(self, latitude: float, longitude: float) -> str:
+        """The country of a point ('' unknown), for its time zone: the
+        nearest town of GeoNames, else the nearest of the reportage's
+        places, else this computer's country if it is not far."""
+        gazetteer = self._gazetteer()
+        found = gazetteer.nearest(latitude, longitude) if gazetteer else None
+        if found is not None:
+            return found[1]
+        known = []
+        for place in self.project.places if gazetteer else []:
+            where = gazetteer.find(place)
+            if where is not None:
+                known.append(where)
+        return geo.country_near(latitude, longitude, known) or \
+            geo.country_near(latitude, longitude, sun.home_places())
 
     def _gazetteer(self):
         app = self.window.get_application()
