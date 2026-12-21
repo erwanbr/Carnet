@@ -3017,6 +3017,8 @@ md_ = [_EM(None, 1, 'photo', 'a', 'a', 10, 'k1', captured_at='2026-12-04T10:00:0
 so_ = _eod.sorting(md_, '2026-12-04')
 ok((so_.photos, so_.kept, so_.rejected, so_.unsorted, so_.done) == (4, 2, 1, 1, True), 'end of day: photos kept, rejected and still to sort')
 ok(not _eod.sorting(md_[3:], '2026-12-04').done and _eod.sorting([], '2026-12-04').done, 'end of day: no selection yet; nothing to sort is done')
+md_[0].latitude, md_[0].longitude = 13.5, 2.1
+ok(_eod.unplaced(md_, '2026-12-04') == 3 and _eod.unplaced(md_, '2026-12-05') == 0, 'end of day: the photos of the day without a position (videos and other days left out)')
 ok(_eod.written([_EN(None, 1, '2026-12-04', 'Voice memos', 'x'), _EN(None, 1, '2026-12-04', '', ''), _EN(None, 1, '2026-12-03', 'x', 'y')], '2026-12-04') == 1, 'end of day: the notes of the day, empty ones left out')
 now_ = datetime(2026, 12, 4, 20, 0, tzinfo=timezone.utc)
 ok(_eod.sending_time(1000, 100) == 10 and _eod.sending_time(1000, 0) is None, 'end of day: the time to send at the speed measured')

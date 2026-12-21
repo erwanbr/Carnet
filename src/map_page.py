@@ -497,19 +497,49 @@ class MapPage(Gtk.Box):
     # -- tracks ---------------------------------------------------------
 
     def _choose_gpx(self) -> None:
+        self.choose_gpx()
+
+    def choose_gpx(self, then: Callable[[], None] | None = None) -> None:
+        """Ask for a GPX file and import it; `then` once it is in."""
         tracks = Gtk.FileFilter(name=_('GPS tracks (GPX)'))
         tracks.add_pattern('*.gpx')
         tracks.add_pattern('*.GPX')
         dialog = Gtk.FileDialog(title=_('Import a GPS track'),
                                 default_filter=tracks)
-        dialog.open(self.get_root(), None, self._on_gpx_chosen)
+        dialog.open(self.get_root() or self.window, None,
+                    self._on_gpx_chosen, then)
 
-    def _on_gpx_chosen(self, dialog, result) -> None:
+    def _on_gpx_chosen(self, dialog, result, then=None) -> None:
         try:
             path = Path(dialog.open_finish(result).get_path())
         except GLib.Error:
             return
         self.import_gpx(path)
+        if then is not None:
+            then()
+
+    def day_points(self, day: str) -> int:
+        """How many points of the project's GPS tracks were recorded on
+        `day` (where they were); the files are read once, until they
+        change."""
+        tracks = roles.folder_ids(self.db, self.project.id, roles.GPS)
+        count = 0
+        for stored in self.db.files(self.project.id):
+            if stored.folder_id not in tracks and \
+                    not stored.name.lower().endswith('.gpx'):
+                continue
+            path = self.db.stored_path(stored)
+            if path is None or not path.is_file():
+                continue
+            track = self._track(path, day)
+            if track is not None:
+                count += len(track.points)
+        return count
+
+    def locate_dialog(self) -> 'LocateDialog':
+        """The dialog placing the media with all the project's tracks
+        (not only the day shown on the map)."""
+        return LocateDialog(self, [t for _s, t in self._stored_tracks()])
 
     def _stored_tracks(self) -> list[tuple[object, geo.Track]]:
         """The project's GPS tracks (files) and what they hold."""

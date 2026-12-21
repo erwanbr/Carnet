@@ -170,6 +170,7 @@ class EndOfDayDialog(Adw.Dialog):
                     _('Rate or label the ones to keep.'), 'sort')
                 self._button(row, _('Light table'), self._light_table)
 
+        self._track_row(group, media)
         self._sending_rows(group)
 
         notes = db.notes(project.id)
@@ -201,6 +202,45 @@ class EndOfDayDialog(Adw.Dialog):
         self.page.append(group)
         self._groups.append(group)
         return group
+
+    def _track_row(self, group: Adw.PreferencesGroup, media) -> None:
+        """Today's GPS track: in the project, or a button to import it.
+        Only a todo when photos of today are left without a position."""
+        map_page = getattr(self.window, 'map', None)
+        if map_page is None:
+            return
+        points = map_page.day_points(self.day)
+        unplaced = end_of_day.unplaced(media, self.day)
+        if points:
+            details = ngettext('%d point recorded today',
+                               '%d points recorded today', points) % points
+            if unplaced:
+                details += '\n' + ngettext(
+                    '%d photo of today without a position',
+                    '%d photos of today without a position',
+                    unplaced) % unplaced
+            row = self._row(group, DONE, _('Today’s GPS track is in'),
+                            details)
+            if unplaced:
+                self._button(row, _('Locate…'), self._locate)
+            more = Gtk.Button(icon_name='document-open-symbolic',
+                              tooltip_text=_('Import a GPS track'),
+                              valign=Gtk.Align.CENTER, css_classes=['flat'])
+            more.connect('clicked', lambda _b: self._import_track())
+            row.add_suffix(more)
+        elif unplaced:
+            row = self._row(group, TODO, _('No GPS track for today'),
+                            ngettext('%d photo of today without a position',
+                                     '%d photos of today without a position',
+                                     unplaced) % unplaced + '\n'
+                            + _('The track recorded by your phone places '
+                                'them.'), 'track')
+            self._button(row, _('Import…'), self._import_track)
+        else:
+            row = self._row(group, INFO, _('No GPS track for today'), _(
+                'Recorded by your phone? Import it to keep where the day '
+                'went.'))
+            self._button(row, _('Import…'), self._import_track, False)
 
     def _sending_rows(self, group: Adw.PreferencesGroup) -> None:
         window = self.window
@@ -261,6 +301,14 @@ class EndOfDayDialog(Adw.Dialog):
         if table is not None:
             table.connect('close-request',
                           lambda _w: GLib.idle_add(self.refresh) and False)
+
+    def _import_track(self) -> None:
+        self.window.map.choose_gpx(self.refresh)
+
+    def _locate(self) -> None:
+        dialog = self.window.map.locate_dialog()
+        self._again_after(dialog)
+        dialog.present(self.window)
 
     def _send(self) -> None:
         service = getattr(self.window.get_application(), 'cloud', None)

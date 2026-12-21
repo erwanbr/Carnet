@@ -50,6 +50,14 @@ def sorting(media, day: str) -> Sorting:
     return found
 
 
+def unplaced(media, day: str) -> int:
+    """How many photos of the day have no position (none from the camera,
+    none from a track yet)."""
+    from .media import PHOTO
+    return sum(1 for item in media if item.kind == PHOTO
+               and item.day == day and item.latitude is None)
+
+
 def written(notes, day: str) -> int:
     """How many notes (voice memos included) the day has."""
     return sum(1 for n in notes if n.day == day and (
