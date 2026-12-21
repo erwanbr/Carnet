@@ -3022,6 +3022,13 @@ ok(_eod.unplaced(md_, '2026-12-04') == 3 and _eod.unplaced(md_, '2026-12-05') ==
 ok(_eod.written([_EN(None, 1, '2026-12-04', 'Voice memos', 'x'), _EN(None, 1, '2026-12-04', '', ''), _EN(None, 1, '2026-12-03', 'x', 'y')], '2026-12-04') == 1, 'end of day: the notes of the day, empty ones left out')
 now_ = datetime(2026, 12, 4, 20, 0, tzinfo=timezone.utc)
 ok(_eod.sending_time(1000, 100) == 10 and _eod.sending_time(1000, 0) is None, 'end of day: the time to send at the speed measured')
+ck_ = _eod.Checked(today=3, alone=0, sorting=_eod.Sorting(4, 1, 0), points=0, unplaced=0, sending=_eod.SENT, written=0)
+ok(_eod.left(ck_) == ['track', 'note'], 'end of day: no track today (no photo left without a position) and nothing written: two things left')
+ck_.points, ck_.written, ck_.alone, ck_.sending = 120, 1, 2, _eod.LEFT
+ok(_eod.left(ck_) == ['copies', 'send'], 'end of day: a track and a note done; copies and sending left')
+ck_.sending, ck_.alone, ck_.today = _eod.RUNNING, 0, 0
+ck_.sorting = _eod.Sorting(2, 0, 1)
+ok(_eod.left(ck_) == ['sort'] and _eod.left(_eod.Checked(tracks=False, written=1)) == [], 'end of day: a sending under way is not left to do; no map, no track row')
 eodb_ = Database(tmp / 'eod' / 'carnet.db')
 _eod.remember(eodb_, 'P', _eod.Evening('2026-12-04', ['sort', 'note']))
 ok(_eod.recall(eodb_, 'P', '2026-12-04').todo == ['sort', 'note'] and _eod.recall(eodb_, 'P', '2026-12-05') is None and _eod.recall(eodb_, 'Q', '2026-12-04') is None, 'end of day: the evening remembered for its day only')

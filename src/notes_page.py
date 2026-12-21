@@ -175,6 +175,10 @@ class NotesPage(Gtk.Stack):
         if selected is None:
             self._note = None
         self.list.select_row(selected)
+        # A voice memo, a conversation: the day is written down.
+        dashboard = getattr(self.window, 'dashboard', None)
+        if dashboard is not None:
+            dashboard.evening_changed()
 
     def _make_row(self, note: Note) -> Gtk.ListBoxRow:
         title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END,

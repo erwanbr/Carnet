@@ -64,6 +64,59 @@ def written(notes, day: str) -> int:
         n.body.strip() or n.title.strip()))
 
 
+# -- what is left --------------------------------------------------------
+
+RUNNING, LEFT, SENT = 'running', 'left', 'sent'
+
+
+@dataclass
+class Checked:
+    """What Carnet found of a day: the facts the list of the end of the
+    day shows and the Dashboard's button counts, so that both always
+    say the same."""
+
+    today: int = 0              # media shot that day
+    alone: int = 0              # of them, in one place only
+    sorting: Sorting = field(default_factory=Sorting)
+    tracks: bool = True         # can a track be imported (a map)?
+    points: int = 0             # of the GPS tracks, recorded that day
+    unplaced: int = 0           # photos of the day without a position
+    sending: str = ''           # '' (no server), RUNNING, LEFT or SENT
+    written: int = 0            # notes of the day
+    server: str = ''            # the server's name
+    summary: object = None      # what it has (see cloud_service.summary)
+
+
+def copies_left(found: Checked) -> bool:
+    return found.today > 0 and found.alone > 0
+
+
+def sorting_left(found: Checked) -> bool:
+    return found.sorting.photos > 0 and not found.sorting.done
+
+
+def track_left(found: Checked) -> bool:
+    """No point of a GPS track that day: always a thing to do (photos
+    without a position or not)."""
+    return found.tracks and not found.points
+
+
+def sending_left(found: Checked) -> bool:
+    return found.sending == LEFT
+
+
+def note_left(found: Checked) -> bool:
+    return not found.written
+
+
+def left(found: Checked) -> list[str]:
+    """The things left to do, in the order of the list."""
+    return [key for key, todo in (
+        ('copies', copies_left), ('sort', sorting_left),
+        ('track', track_left), ('send', sending_left),
+        ('note', note_left)) if todo(found)]
+
+
 # -- sending -------------------------------------------------------------
 
 def sending_time(todo_bytes: int, speed: float) -> float | None:

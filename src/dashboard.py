@@ -58,6 +58,16 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.calendar = MonthCalendar(margin_top=12, margin_bottom=12,
                                       margin_start=12, margin_end=12)
         self.calendar.connect('day-selected', lambda _cal: self._show_day())
+        self._evening = (None, None)
+        # Tonight's count: again when the Dashboard is shown, and after
+        # a sending (see `evening_changed`).
+        window.stack.connect('notify::visible-child',
+                             lambda *_a: self.shown())
+        cloud = getattr(window.get_application(), 'cloud', None)
+        if cloud is not None:
+            handler = cloud.connect('changed',
+                                    lambda *_a: self.evening_soon())
+            window.connect('destroy', lambda _w: cloud.disconnect(handler))
         calendar_card = Gtk.Box(css_classes=['card'])
         calendar_card.append(self.calendar)
 
@@ -328,6 +338,8 @@ class DashboardPage(Gtk.ScrolledWindow):
         right.append(buttons)
         if is_today:
             right.append(self._evening_button())
+        else:
+            self._evening = (None, None)
 
         top = Gtk.Box(spacing=12)
         top.append(titles)
@@ -412,11 +424,12 @@ class DashboardPage(Gtk.ScrolledWindow):
         return self._gazetteer_cache
 
     def _evening_button(self) -> Gtk.Button:
-        """The end of the day: what is left tonight, as last checked."""
+        """The end of the day: what is left tonight, checked now. Apart
+        from the buttons above and larger: clicked every evening."""
         content = Adw.ButtonContent(icon_name='weather-clear-night-symbolic',
                                     label=_('End of the day'))
         button = Gtk.Button(child=content, halign=Gtk.Align.END,
-                            css_classes=['evening-pill'],
+                            margin_top=12, css_classes=['evening-pill'],
                             tooltip_text=_('Copies, sorting, sending, the '
                                            'day written down'))
         button.connect('clicked', lambda _b: self.open_evening())
@@ -424,25 +437,52 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.evening_changed()
         return button
 
-    def evening_changed(self) -> None:
+    def _showing(self) -> bool:
+        stack = getattr(self.window, 'stack', None)
+        return stack is not None and stack.get_visible_child() is self
+
+    def evening_changed(self, todo: list[str] | None = None) -> None:
         """Tonight's state shown on the button (and highlighted in the
-        evening while something is left)."""
-        from .end_of_day_window import evening_label
+        evening while something is left). `todo`: as the list of the end
+        of the day just found it; else checked again here (the disks as
+        last seen), only while the Dashboard is shown: hidden, it is
+        checked again once it is shown (see `shown`)."""
         button, content = getattr(self, '_evening', (None, None))
         if button is None:
             return
         today = date.today().isoformat()
-        words = evening_label(self.db, self.project, today)
-        content.set_label(_('End of the day') + (f' · {words}'
-                                                 if words else ''))
-        from .end_of_day import recall
-        evening = recall(self.db, self.project.uuid, today)
+        if todo is None:
+            if not self._showing():
+                return
+            from .end_of_day import Evening, remember
+            from .end_of_day_window import left_to_do
+            todo = left_to_do(self.window, today)
+            remember(self.db, self.project.uuid, Evening(today, todo))
+        from .end_of_day_window import evening_label
+        content.set_label(_('End of the day') + ' · ' + evening_label(todo))
         late = datetime.now().hour >= EVENING_HOUR
-        wanted = late and (evening is None or not evening.closed)
-        if wanted:
+        if late and todo:
             button.add_css_class('suggested-action')
         else:
             button.remove_css_class('suggested-action')
+
+    def shown(self) -> None:
+        """The Dashboard is shown again: tonight's count, checked again
+        (a note written, photos sorted, a sending while it was hidden)."""
+        if self._showing():
+            self.evening_changed()
+
+    def evening_soon(self) -> None:
+        """Many changes at once (a sending): counted again once, a few
+        seconds after."""
+        if not getattr(self, '_evening_pending', 0):
+            self._evening_pending = GLib.timeout_add_seconds(
+                3, self._evening_later)
+
+    def _evening_later(self) -> bool:
+        self._evening_pending = 0
+        self.evening_changed()
+        return GLib.SOURCE_REMOVE
 
     def open_evening(self) -> None:
         from .end_of_day_window import EndOfDayDialog

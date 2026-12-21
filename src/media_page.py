@@ -432,6 +432,9 @@ class MediaPage(Gtk.Stack):
         self._check_available()
         self._show_copies()
         self._faces_soon()
+        dashboard = getattr(self.window, 'dashboard', None)
+        if dashboard is not None:
+            dashboard.evening_changed()     # today's media
 
     # -- faces ------------------------------------------------------------
 

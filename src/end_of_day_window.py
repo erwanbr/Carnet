@@ -97,7 +97,7 @@ class EndOfDayDialog(Adw.Dialog):
     # -- the list ---------------------------------------------------------
 
     def _row(self, group: Adw.PreferencesGroup, state: str, title: str,
-             subtitle: str = '', key: str = '') -> Adw.ActionRow:
+             subtitle: str = '') -> Adw.ActionRow:
         row = Adw.ActionRow(title=title, subtitle=subtitle,
                             use_markup=False, subtitle_lines=3)
         icon, style = {
@@ -106,8 +106,6 @@ class EndOfDayDialog(Adw.Dialog):
             INFO: ('dialog-information-symbolic', 'dim-label'),
         }[state]
         row.add_prefix(Gtk.Image(icon_name=icon, css_classes=[style]))
-        if state == TODO and key:
-            self._todo.append(key)
         group.add(row)
         return row
 
@@ -127,35 +125,29 @@ class EndOfDayDialog(Adw.Dialog):
         for group in self._groups:
             self.page.remove(group)
         self._groups = []
-        self._todo = []
         window = self.window
         db, project = window.db, window.project
-        items = getattr(window.media, '_items', [])
-        media = [i.media for i in items]
-        today = [i for i in items if i.media.day == self.day]
-        found = count_of(window, scan=scan)
+        found = check(window, self.day, scan=scan)
+        self._todo = end_of_day.left(found)
         group = self._group(_('Today'))
-        alone = [i for i in today
-                 if found.places.get(i.media.uuid, 0) < 2]
-        if not today:
+        if not found.today:
             self._row(group, INFO, _('No media shot today'))
-        elif alone:
+        elif end_of_day.copies_left(found):
             row = self._row(group, TODO, ngettext(
                 '%d media of today exists in one place only',
                 '%d media of today exist in one place only',
-                len(alone)) % len(alone),
-                _('A second copy, on a backup disk or the server.'),
-                'copies')
+                found.alone) % found.alone,
+                _('A second copy, on a backup disk or the server.'))
             self._button(row, _('Back up…'), self._back_up)
         else:
             self._row(group, DONE, ngettext(
                 'Today’s media exists in two places at least',
                 'Today’s %d media exist in two places at least',
-                len(today)) % len(today))
+                found.today) % found.today)
 
-        sorted_ = end_of_day.sorting(media, self.day)
+        sorted_ = found.sorting
         if sorted_.photos:
-            if sorted_.done:
+            if not end_of_day.sorting_left(found):
                 row = self._row(group, DONE, _('Photos sorted'), _(
                     '%(kept)d kept, %(rejected)d rejected, %(left)d not '
                     'looked at') % {'kept': sorted_.kept,
@@ -167,19 +159,18 @@ class EndOfDayDialog(Adw.Dialog):
                 row = self._row(group, TODO, ngettext(
                     '%d photo not sorted yet', '%d photos not sorted yet',
                     sorted_.photos) % sorted_.photos,
-                    _('Rate or label the ones to keep.'), 'sort')
+                    _('Rate or label the ones to keep.'))
                 self._button(row, _('Light table'), self._light_table)
 
-        self._track_row(group, media)
-        self._sending_rows(group)
+        self._track_row(group, found)
+        self._sending_rows(group, found)
 
-        notes = db.notes(project.id)
-        if end_of_day.written(notes, self.day):
+        if not end_of_day.note_left(found):
             row = self._row(group, DONE, _('The day is written down'))
         else:
             row = self._row(group, TODO, _('Nothing written today'), _(
                 'A few lines while you remember: who, where, what was '
-                'said.'), 'note')
+                'said.'))
             self._button(row, _('Write'), self._write)
         memo = Gtk.Button(icon_name='audio-input-microphone-symbolic',
                           tooltip_text=_('Voice memo'),
@@ -195,7 +186,7 @@ class EndOfDayDialog(Adw.Dialog):
                             end_of_day.Evening(self.day, self._todo))
         dashboard = getattr(window, 'dashboard', None)
         if dashboard is not None:
-            dashboard.evening_changed()
+            dashboard.evening_changed(self._todo)
 
     def _group(self, title: str) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(title=title)
@@ -203,15 +194,14 @@ class EndOfDayDialog(Adw.Dialog):
         self._groups.append(group)
         return group
 
-    def _track_row(self, group: Adw.PreferencesGroup, media) -> None:
-        """Today's GPS track: in the project, or a button to import it.
-        Only a todo when photos of today are left without a position."""
-        map_page = getattr(self.window, 'map', None)
-        if map_page is None:
+    def _track_row(self, group: Adw.PreferencesGroup,
+                   found: end_of_day.Checked) -> None:
+        """Today's GPS track: in the project, or a button to import it
+        (a thing to do as long as it is not)."""
+        if not found.tracks:
             return
-        points = map_page.day_points(self.day)
-        unplaced = end_of_day.unplaced(media, self.day)
-        if points:
+        points, unplaced = found.points, found.unplaced
+        if not end_of_day.track_left(found):
             details = ngettext('%d point recorded today',
                                '%d points recorded today', points) % points
             if unplaced:
@@ -228,57 +218,51 @@ class EndOfDayDialog(Adw.Dialog):
                               valign=Gtk.Align.CENTER, css_classes=['flat'])
             more.connect('clicked', lambda _b: self._import_track())
             row.add_suffix(more)
-        elif unplaced:
-            row = self._row(group, TODO, _('No GPS track for today'),
-                            ngettext('%d photo of today without a position',
-                                     '%d photos of today without a position',
-                                     unplaced) % unplaced + '\n'
-                            + _('The track recorded by your phone places '
-                                'them.'), 'track')
-            self._button(row, _('Import…'), self._import_track)
+            return
+        if unplaced:
+            details = ngettext('%d photo of today without a position',
+                               '%d photos of today without a position',
+                               unplaced) % unplaced + '\n' + _(
+                'The track recorded by your phone places them.')
         else:
-            row = self._row(group, INFO, _('No GPS track for today'), _(
-                'Recorded by your phone? Import it to keep where the day '
-                'went.'))
-            self._button(row, _('Import…'), self._import_track, False)
+            details = _('Recorded by your phone: import it to keep where '
+                        'the day went.')
+        row = self._row(group, TODO, _('No GPS track for today'), details)
+        self._button(row, _('Import…'), self._import_track)
 
-    def _sending_rows(self, group: Adw.PreferencesGroup) -> None:
+    def _sending_rows(self, group: Adw.PreferencesGroup,
+                      found: end_of_day.Checked) -> None:
         window = self.window
-        app = window.get_application()
-        service = getattr(app, 'cloud', None)
-        project = window.project
-        servers = servers_of(window)
-        if service is not None and servers:
-            settings = service.settings(project)
+        service = getattr(window.get_application(), 'cloud', None)
+        name, summary = found.server, found.summary
+        if found.sending == end_of_day.RUNNING:
+            done, total = service.progress
+            self._row(group, INFO, _('Sending to %s…') % name, _(
+                '%(done)s of %(total)s') % {
+                    'done': GLib.format_size(done),
+                    'total': GLib.format_size(total)})
+        elif end_of_day.sending_left(found):
+            settings = service.settings(window.project)
             destination = service.destination(settings.destination)
-            summary = service.summary(project)
-            name = next(iter(servers))
-            if service.running == project.uuid:
-                done, total = service.progress
-                self._row(group, INFO, _('Sending to %s…') % name, _(
-                    '%(done)s of %(total)s') % {
-                        'done': GLib.format_size(done),
-                        'total': GLib.format_size(total)})
-            elif summary.todo_files:
-                speed = end_of_day.measured_speed(window.db, destination.id)
-                eta = end_of_day.sending_time(summary.todo_bytes, speed)
-                details = ngettext(
-                    '%(files)d file left to send (%(size)s)',
-                    '%(files)d files left to send (%(size)s)',
-                    summary.todo_files) % {
-                        'files': summary.todo_files,
-                        'size': GLib.format_size(summary.todo_bytes)}
-                if eta is not None:
-                    details += ' · ' + _('%s at the last speed seen') \
-                        % _duration(eta)
-                why = service.why_waiting()
-                if why:
-                    details += '\n' + why
-                row = self._row(group, TODO, _('Not all sent to %s')
-                                % name, details, 'send')
-                self._button(row, _('Send now'), self._send)
-            else:
-                self._row(group, DONE, _('Everything is on %s') % name)
+            speed = end_of_day.measured_speed(window.db, destination.id)
+            eta = end_of_day.sending_time(summary.todo_bytes, speed)
+            details = ngettext(
+                '%(files)d file left to send (%(size)s)',
+                '%(files)d files left to send (%(size)s)',
+                summary.todo_files) % {
+                    'files': summary.todo_files,
+                    'size': GLib.format_size(summary.todo_bytes)}
+            if eta is not None:
+                details += ' · ' + _('%s at the last speed seen') \
+                    % _duration(eta)
+            why = service.why_waiting()
+            if why:
+                details += '\n' + why
+            row = self._row(group, TODO, _('Not all sent to %s') % name,
+                            details)
+            self._button(row, _('Send now'), self._send)
+        elif found.sending == end_of_day.SENT:
+            self._row(group, DONE, _('Everything is on %s') % name)
         from .agency import load_agencies
         if load_agencies(window.db):
             row = self._row(group, INFO, _('Agency'), _(
@@ -338,12 +322,48 @@ class EndOfDayDialog(Adw.Dialog):
         dialog.present(self.window)
 
 
-def evening_label(db, project, day: str) -> str:
-    """The Dashboard's words for tonight ('' to say nothing)."""
-    evening = end_of_day.recall(db, project.uuid, day)
-    if evening is None:
-        return ''
-    if evening.closed:
+def check(window, day: str, scan: bool = False) -> end_of_day.Checked:
+    """What Carnet knows of `day` in a window's project; `scan`: look
+    again at the disks plugged in (else what was seen of them last, as
+    cheap as reading a setting a disk)."""
+    db, project = window.db, window.project
+    items = getattr(getattr(window, 'media', None), '_items', [])
+    media = [i.media for i in items]
+    today = [i for i in items if i.media.day == day]
+    found = end_of_day.Checked(
+        today=len(today), sorting=end_of_day.sorting(media, day),
+        unplaced=end_of_day.unplaced(media, day),
+        written=end_of_day.written(db.notes(project.id), day))
+    if today:
+        places = count_of(window, scan=scan).places
+        found.alone = sum(1 for i in today
+                          if places.get(i.media.uuid, 0) < 2)
+    map_page = getattr(window, 'map', None)
+    found.tracks = map_page is not None
+    if map_page is not None:
+        found.points = map_page.day_points(day)
+    service = getattr(window.get_application(), 'cloud', None)
+    servers = servers_of(window)
+    if service is not None and servers:
+        found.server = next(iter(servers))
+        if service.running == project.uuid:
+            found.sending = end_of_day.RUNNING
+        else:
+            found.summary = service.summary(project)
+            found.sending = end_of_day.LEFT \
+                if found.summary.todo_files else end_of_day.SENT
+    return found
+
+
+def left_to_do(window, day: str, scan: bool = False) -> list[str]:
+    """The things left to do on `day` (the keys of `end_of_day.left`),
+    checked now: the same checks as the list."""
+    return end_of_day.left(check(window, day, scan=scan))
+
+
+def evening_label(todo: list[str]) -> str:
+    """The Dashboard's words for tonight."""
+    if not todo:
         return _('Day closed')
-    left = len(evening.todo)
+    left = len(todo)
     return ngettext('%d to do', '%d to do', left) % left

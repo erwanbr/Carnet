@@ -637,9 +637,13 @@ button.menu-destructive:hover {
 /* The end of the day, under the date of today. */
 /* The end of the day, under the date of today: easy to find. */
 button.evening-pill {
-  padding: 8px 18px;
-  font-size: 1.1em;
+  padding: 10px 20px;
+  font-size: 1.2em;
   font-weight: bold;
+}
+
+button.evening-pill image {
+  -gtk-icon-size: 20px;
 }
 
 /* The interpreter: the translation large, for the other person. */

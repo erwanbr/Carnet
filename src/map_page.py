@@ -607,6 +607,9 @@ class MapPage(Gtk.Box):
         self.window.files.refresh()
         self.refresh()
         self._fit(self._coordinates())
+        dashboard = getattr(self.window, 'dashboard', None)
+        if dashboard is not None:
+            dashboard.evening_changed()     # today's track
         message = ngettext('%d new point added', '%d new points added',
                            result.added) % result.added
         if result.known:

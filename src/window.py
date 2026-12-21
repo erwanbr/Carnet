@@ -235,3 +235,4 @@ class CarnetWindow(Adw.ApplicationWindow):
             self.map.refresh()
         if people or 'project' in kinds or 'media' in kinds:
             self.people.refresh()
+        self.dashboard.evening_changed()    # notes, media, a track
