@@ -118,8 +118,6 @@ carnet_sources = [
   'search_dialog.py',
   'search_index.py',
   'searchfield.py',
-  'shotlist.py',
-  'shotlist_ui.py',
   'speakers.py',
   'subtitles.py',
   'sun.py',

@@ -2122,18 +2122,6 @@ psh = Path(tempfile.mkdtemp()); sync.synchronize(pa2, psh); sync.synchronize(pb2
 ok([p.category for p in pb2.pins(pb2.find_project_by_uuid(pp2.uuid).id)] == ['danger'], 'pins: their category synchronised')
 pz2 = tmp / 'pins.zip'; backup.export_backup(pa2, pz2); pc2 = Database(tmp / 'pins_c' / 'carnet.db'); backup.import_backup(pc2, pz2)
 ok([p.category for p in pc2.pins(pc2.find_project_by_uuid(pp2.uuid).id)] == ['danger'], 'pins: their category in backups')
-# the shot list travels between the computers, and its deletions too
-from carnet.db import Shot as _Shot2
-pa2.save_shot(_Shot2(None, pp2.id, 'Checkpoint at night', 'street', '', 'nord', 'night', '', False, 0))
-sync.synchronize(pa2, psh); sync.synchronize(pb2, psh)
-_pbp = pb2.find_project_by_uuid(pp2.uuid)
-ok([(x.title, x.moment, x.place) for x in pb2.shots(_pbp.id)] == [('Checkpoint at night', 'night', 'nord')], 'shot list: synchronised')
-_shb = pb2.shots(_pbp.id)[0]; _shb.done = True; pb2.save_shot(_shb)
-sync.synchronize(pb2, psh); sync.synchronize(pa2, psh)
-ok(pa2.shots(pp2.id)[0].done, 'shot list: ticked on the other computer')
-pa2.delete_shot(pa2.shots(pp2.id)[0].id)
-sync.synchronize(pa2, psh); sync.synchronize(pb2, psh)
-ok(pb2.shots(_pbp.id) == [], 'shot list: deleted on both')
 # the mirror with nothing to do: the laptop sends there by default, the
 # computer that has the mirror never copies it onto itself
 from carnet.cloud_service import CloudService as _CS
@@ -2972,40 +2960,6 @@ _cnt = _cp.count(_cpm, {'Server': {'u1', 'gone'}}, {'SSD': _cp.seen(_cpdb, _disk
 ok(_cnt.places == {'u0': 2, 'u1': 3, 'u2': 1, 'gone': 1} and sorted(_cnt.alone()) == ['gone', 'u2'] and _cnt.by_place == {'Here': 3, 'SSD': 2, 'Server': 2}, f'copies: how many places hold each media ({_cnt})')
 _have2, _ = _cp.copy_missing(_disk, _cpproj, _cpm, _have)
 ok(set(_have2) == {'u0', 'u1', 'u2'}, 'copies: only the missing ones copied, never one not on this computer')
-# the shot list: what the story needs, compared with what was taken
-from carnet import shotlist as _sl
-from carnet.db import Shot as _Shot
-_sdb = Database(tmp / 'sl' / 'carnet.db')
-_spr = _sdb.save_project(Project(None, 'Agadez', '2026-11-28', '2026-12-08'))
-_spid = _sdb.save_person(None, 'Ibrahim Moussa', 'driver')
-_spu = [r['uuid'] for r in _sdb.list_people()][0]
-_sm = [_Media(None, _spr.id, 'photo', f'S{i}.JPG', f'S{i}.JPG', 1, f's{i}', captured_at=t, category=c, rating=r, uuid=f'sl{i}', latitude=16.97, longitude=7.99, people=pp, place='Agadez, Niger', tags=tg)
-       for i, (t, c, r, pp, tg) in enumerate((('2026-12-03T07:52:00', 'portrait', 4, [_spid], ['market']),
-                                             ('2026-12-03T17:45:00', 'cityscape', 2, [], []),
-                                             ('2026-12-03T21:10:00', 'street', -1, [], []),
-                                             ('2026-12-03T21:30:00', 'street', 1, [], ['night'])))]
-ok([_sl.moment_of(m) for m in _sm] == ['', 'golden', 'night', 'night'], f'shot list: the moment from the sun of the place ({[_sl.moment_of(m) for m in _sm]})')
-for _i, (_t, _c, _p, _pl, _mo, _tg) in enumerate((('Portrait of Ibrahim', 'portrait', _spu, '', '', ''),
-        ('The city at golden hour', 'cityscape', '', 'agadez', 'golden', ''),
-        ('A street at night', 'street', '', '', 'night', ''),
-        ('Aerial view', 'drone', '', '', '', ''),
-        ('The market', '', '', '', '', 'market'))):
-    _sdb.save_shot(_Shot(None, _spr.id, _t, _c, _p, _pl, _mo, _tg, position=_i))
-_shots = _sdb.shots(_spr.id)
-ok([x.title for x in _shots][0] == 'Portrait of Ibrahim' and _shots[1].moment == 'golden', 'shot list: kept in the project, in order')
-_cov = _sl.coverage(_shots, _sdb.media(_spr.id) or _sm, {r['uuid']: r['id'] for r in _sdb.list_people()})
-ok([(c.state, len(c.found)) for c in _cov] == [('kept', 1), ('taken', 1), ('taken', 1), ('missing', 0), ('kept', 1)], f'shot list: found, kept or missing; a rejected photo is not the shot ({[(c.state, len(c.found)) for c in _cov]})')
-_smiss = [c.shot.title for c in _sl.missing(_cov)]
-_shots[3].done = True
-ok(_smiss == ['Aerial view'] and _sl.coverage([_shots[3]], _sm, {})[0].state == 'done', 'shot list: what is missing; ticked by hand, done')
-_sdb.save_shot(_shots[3])
-from carnet import backup as _sbk
-_sbz = tmp / 'shots.zip'
-_sbk.export_backup(_sdb, _sbz, [_spr.id])
-_sdb2 = Database(tmp / 'sl2' / 'carnet.db')
-_sbk.import_backup(_sdb2, _sbz)
-_sh2 = _sdb2.shots(_sdb2.list_projects()[0].id)
-ok([(x.title, x.moment, x.done) for x in _sh2] == [(x.title, x.moment, x.done) for x in _sdb.shots(_spr.id)] and _sh2[0].person == _spu, 'shot list: backed up and brought back')
 # the facts to check, in what was said and written
 from carnet import facts as _fc
 from carnet.db import FactCheck as _FCk, Transcript as _FTr, Note as _FNo

@@ -46,7 +46,7 @@ from .contacts import contact_entry, read_contact
 from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS, TASK,
                  AgendaItem, Database, Document, FactCheck, Folder, Media,
                  MediaFaces, Note,
-                 PersonalDocument, Pin, Project, Sequence, Shot, StoredFile,
+                 PersonalDocument, Pin, Project, Sequence, StoredFile,
                  Transcript, transcript_uuid, faces_uuid,
                  Transaction, now_iso, observe_time, safe_filename)
 from .guards import clean_records, valid_id, valid_stamp
@@ -73,7 +73,6 @@ RECORDS = {
     'transcript': (Transcript, 'transcripts'),
     'document': (Document, 'documents'),
     'sequence': (Sequence, 'sequences'),
-    'shot': (Shot, 'shots'),
     'fact_check': (FactCheck, 'fact_checks'),
     'faces': (MediaFaces, 'media_faces'),
 }
@@ -223,19 +222,6 @@ def _document_fields(data: dict) -> dict:
             'scan': _text(data.get('scan'))}
 
 
-def _shot_fields(data: dict) -> dict:
-    """What a shot of the list of another machine says, cleaned."""
-    moment = _text(data.get('moment'))
-    return {'title': _text(data.get('title'))[:300],
-            'category': _text(data.get('category'))[:40],
-            'person': _text(data.get('person'))[:64],
-            'place': _text(data.get('place'))[:200],
-            'moment': moment if moment in ('golden', 'night') else '',
-            'tag': _text(data.get('tag'))[:100],
-            'done': bool(data.get('done')),
-            'position': _number(data.get('position'), int, 0)}
-
-
 def _personal_data(document) -> dict:
     return {f.name: getattr(document, f.name) for f in fields(document)
             if f.name != 'id'}
@@ -313,7 +299,6 @@ def build_state(db: Database) -> tuple[dict, list, list]:
             'transcript': db.transcripts(project.id),
             'document': db.documents(project.id),
             'sequence': db.sequences(project.id),
-            'shot': db.shots(project.id),
             'fact_check': db.fact_checks(project.id),
             'faces': db.all_faces(project.id),
         }
@@ -534,7 +519,7 @@ class _Merger:
         self._folders(_dicts(records.get('folder')))
         self._personal_documents()
         for kind in ('agenda', 'transaction', 'note', 'file', 'media',
-                     'pin', 'transcript', 'document', 'sequence', 'shot',
+                     'pin', 'transcript', 'document', 'sequence',
                      'fact_check', 'faces'):
             for data in _dicts(records.get(kind)):
                 try:
@@ -818,7 +803,6 @@ class _Merger:
                 'transcript': self.db.save_transcript,
                 'document': self.db.save_document,
                 'sequence': self.db.save_sequence,
-                'shot': self.db.save_shot,
                 'fact_check': self.db.save_fact_check,
                 'faces': self.db.save_faces}.get(kind)
         if kind == 'media':
@@ -899,9 +883,6 @@ class _Merger:
         if kind == 'document':
             return Document(record_id, pid, **_document_fields(data),
                             uuid=uuid, updated_at=updated)
-        if kind == 'shot':
-            return Shot(record_id, pid, **_shot_fields(data), uuid=uuid,
-                        updated_at=updated)
         if kind == 'fact_check':
             state = _text(data.get('state'))
             return FactCheck(record_id, pid,
@@ -1093,7 +1074,6 @@ class _Merger:
                       'transcript': self.db.delete_transcript,
                       'document': self.db.delete_document,
                       'sequence': self.db.delete_sequence,
-                      'shot': self.db.delete_shot,
                       'fact_check': self.db.delete_fact_check,
                       'faces': self.db.delete_faces}.get(kind)
             if kind == 'media':

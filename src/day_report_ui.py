@@ -11,9 +11,8 @@ Folded, it is one sentence and a strip of the best photos, with a way
 to unfold it; unfolded, the whole day as a page of a journal: the best
 photo large with its caption, the numbers, the people, the spending,
 the copies and the Cloud (what of that day is sent, what is left, at
-what speed, what exists in one place only), the shots of the list
-taken that day and what is still left from it (tasks not done, photos
-to sort, facts to check).
+what speed, what exists in one place only) and what is still left from
+it (tasks not done, photos to sort, facts to check).
 """
 
 from __future__ import annotations
@@ -26,7 +25,7 @@ from gettext import ngettext
 
 from gi.repository import Adw, Gdk, GLib, Graphene, Gtk, Pango
 
-from . import culling, day_report, exif, images, shotlist
+from . import culling, day_report, exif, images
 from .budget import category_label, format_amount
 from .cloud import same_signature
 from .db import AUDIO, EXPENSE, PHOTO, VIDEO
@@ -385,7 +384,7 @@ class DayReportCard(Gtk.Box):
                      self._places_and_notes(said), self._spending(said)):
             if part is not None:
                 left.append(part)
-        for part in (self._cloud(), self._shots(), self._left()):
+        for part in (self._cloud(), self._left()):
             if part is not None:
                 right.append(part)
         columns = Gtk.Box(spacing=32, homogeneous=not self.narrow,
@@ -673,45 +672,6 @@ class DayReportCard(Gtk.Box):
             for category, cents in parts)
         box.append(Gtk.Label(label=words, xalign=0, wrap=True,
                              css_classes=['report-under']))
-        return box
-
-    def _shots(self) -> Gtk.Widget | None:
-        """The shots of the list taken that day; how many still missing."""
-        db, project = self.window.db, self.window.project
-        shots = db.shots(project.id)
-        if not shots:
-            return None
-        people = {r['uuid']: r['id'] for r in db.list_people()}
-        media = [item.media for item in self.items.values()]
-        that_day = [m for m in media if m.day == self.day]
-        taken = [c for c in shotlist.coverage(shots, that_day, people,
-                                              self.kept_from())
-                 if c.found]
-        missing = shotlist.missing(shotlist.coverage(
-            shots, media, people, self.kept_from()))
-        if not taken and not missing:
-            return None
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        box.append(self._title(_('Shot list')))
-        for found in taken:
-            line = Gtk.Box(spacing=8)
-            line.append(Gtk.Image(icon_name='object-select-symbolic',
-                                  css_classes=['success']))
-            line.append(Gtk.Label(label=found.shot.title, xalign=0,
-                                  wrap=True, hexpand=True))
-            button = Gtk.Button(child=line, css_classes=['flat',
-                                                         'report-line'])
-            button.connect('clicked', lambda _b, u=found.found[0].uuid:
-                           self._select(u))
-            box.append(button)
-        if missing:
-            line = Gtk.Box(spacing=8, css_classes=['dim-label'],
-                           margin_start=8)
-            line.append(Gtk.Image(icon_name='content-loading-symbolic'))
-            line.append(Gtk.Label(
-                label=ngettext('%d still missing', '%d still missing',
-                               len(missing)) % len(missing), xalign=0))
-            box.append(line)
         return box
 
     def _undone_tasks(self) -> list:

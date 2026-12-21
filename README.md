@@ -41,8 +41,6 @@ images.
 
 - **Projects** with dates, places, tags and a cover; tiles or a list,
   searchable, sorted by status (upcoming, in progress, finished).
-- **Shot list**: the pictures the story needs; Carnet shows which are still
-  missing.
 - **Safety**: travel documents and expiry dates (passport, visa,
   accreditation, insurance), with warnings before you leave; "I'm safe"
   check-ins, monitored by the computer at home, which sends an alert

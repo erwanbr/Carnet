@@ -59,7 +59,7 @@ KINDS = {'agenda': 'agenda', 'transactions': 'transaction', 'notes': 'note',
          'folders': 'folder', 'files': 'file', 'media': 'media',
          'pins': 'pin', 'transcripts': 'transcript',
          'documents': 'document', 'sequences': 'sequence',
-         'shots': 'shot', 'fact_checks': 'fact_check',
+         'fact_checks': 'fact_check',
          'media_faces': 'faces'}
 
 # One entry per schema version. Never edit an entry once released:
@@ -445,8 +445,9 @@ MIGRATIONS = [
     """
     CREATE TABLE media_places_named (media_uuid TEXT PRIMARY KEY);
     """,
-    # The pictures a story needs (a shot list), compared with what was
-    # taken: see `shotlist`.
+    # The pictures a story needs (a shot list). The feature was taken out
+    # (branch pause/shot-list): the table stays, unread, so that existing
+    # databases still open and nothing is lost if it comes back.
     """
     CREATE TABLE shots (
         id INTEGER PRIMARY KEY,
@@ -813,25 +814,6 @@ class PersonalDocument:
     uuid: str = ''
     updated_at: str = ''
     scan: str = ''              # name of its scan (`personal_scan`)
-
-
-@dataclass
-class Shot:
-    """A picture the story needs: what, and how to recognise it among
-    the media (any criterion left empty is not asked)."""
-
-    id: int | None
-    project_id: int
-    title: str = ''
-    category: str = ''          # media.CATEGORIES key
-    person: str = ''            # uuid of a person
-    place: str = ''             # words of the Place, or caption
-    moment: str = ''            # '', 'golden' or 'night'
-    tag: str = ''
-    done: bool = False          # ticked by hand
-    position: int = 0
-    uuid: str = ''
-    updated_at: str = ''
 
 
 @dataclass
@@ -2250,7 +2232,7 @@ class Database:
         with self.conn:
             tables = ['agenda', 'transactions', 'notes', 'files', 'folders',
                       'pins', 'transcripts', 'documents', 'sequences',
-                      'shots', 'fact_checks', 'media_faces']
+                      'fact_checks', 'media_faces']
             if with_media:
                 tables.append('media')
             for table in tables:
@@ -2525,22 +2507,6 @@ class Database:
 
     def pins(self, project_id: int) -> list[Pin]:
         return self._records(Pin, 'pins', project_id, 'title, id')
-
-    # -- the shot list -----------------------------------------------------
-
-    def save_shot(self, shot: Shot, touch: bool = True) -> Shot:
-        shot.title = shot.title.strip()
-        shot.done = bool(shot.done)
-        with self.conn:
-            self._save_record('shots', shot, touch)
-        return shot
-
-    def delete_shot(self, shot_id: int,
-                    deleted_at: str | None = None) -> None:
-        self._delete_record('shots', shot_id, deleted_at)
-
-    def shots(self, project_id: int) -> list[Shot]:
-        return self._records(Shot, 'shots', project_id, 'position, id')
 
     # -- facts checked -------------------------------------------------------
 

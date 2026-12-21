@@ -34,7 +34,7 @@ from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
                  MEDIA_KINDS, TASK, AgendaItem, Database, Document,
                  FactCheck, Folder,
                  Media, MediaFaces, Note, PersonalDocument, Pin, Project,
-                 Sequence, Shot,
+                 Sequence,
                  StoredFile,
                  Transaction,
                  Transcript, faces_uuid, now_iso, transcript_uuid,
@@ -56,7 +56,7 @@ COVERS_DIR = 'covers'
 FILES_DIR = 'files'
 CONTENT_KEYS = ('agenda', 'transactions', 'notes', 'folders', 'files',
                 'media', 'pins', 'transcripts', 'documents', 'sequences',
-                'shots', 'fact_checks', 'faces')
+                'fact_checks', 'faces')
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp')
 MAX_COVER_BYTES = 20 * 1024 * 1024
 
@@ -200,11 +200,6 @@ def _project_content(db: Database, project: Project,
                   'updated_at': pin.updated_at}
                  for pin in db.pins(project.id)],
         'documents': [_document_entry(d) for d in db.documents(project.id)],
-        'shots': [{'uuid': x.uuid, 'title': x.title, 'category': x.category,
-                   'person': x.person, 'place': x.place,
-                   'moment': x.moment, 'tag': x.tag, 'done': x.done,
-                   'position': x.position, 'updated_at': x.updated_at}
-                  for x in db.shots(project.id)],
         'fact_checks': [{'uuid': x.uuid, 'state': x.state, 'note': x.note,
                          'updated_at': x.updated_at}
                         for x in db.fact_checks(project.id)],
@@ -670,17 +665,6 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
                                   uuid=uuid(item, 'documents'),
                                   updated_at=when(item)),
                          touch=False)
-
-    for item in _entries(entry, 'shots'):
-        moment = _text(item.get('moment'))
-        db.save_shot(Shot(
-            None, pid, _text(item.get('title')),
-            _text(item.get('category'))[:40], _text(item.get('person')),
-            _text(item.get('place')),
-            moment if moment in ('golden', 'night') else '',
-            _text(item.get('tag')), bool(item.get('done')),
-            _number(item.get('position'), int, 0), uuid(item, 'shots'),
-            when(item)), touch=False)
 
     for item in _entries(entry, 'fact_checks'):
         # Its uuid is the sentence's key: without it, it means nothing.

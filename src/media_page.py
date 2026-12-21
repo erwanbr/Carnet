@@ -457,11 +457,10 @@ class MediaPage(Gtk.Stack):
             self.panel.refresh_faces()
 
     def _show_copies(self) -> None:
-        """The dashboard follows the media: their copies, the shot list."""
+        """The dashboard follows the media: their copies."""
         dashboard = getattr(self.window, 'dashboard', None)
         if dashboard is not None:
             dashboard.show_copies()
-            dashboard.shots.refresh()
 
     def _check_available(self) -> None:
         """Look at the files in a thread (a NAS can be slow): those

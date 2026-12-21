@@ -61,7 +61,6 @@ src/search.py
 src/search_dialog.py
 src/searchfield.py
 src/shortcuts-dialog.ui
-src/shotlist_ui.py
 src/sun.py
 src/sync.py
 src/sync_service.py

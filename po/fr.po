@@ -1757,7 +1757,7 @@ msgid_plural "%d photos"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/dashboard.py:553 src/shotlist_ui.py:105
+#: src/dashboard.py:553
 #, python-format
 msgid "%d kept"
 msgid_plural "%d kept"
@@ -1841,7 +1841,7 @@ msgstr[1] ""
 msgid "Coming up"
 msgstr ""
 
-#: src/dashboard.py:705 src/shotlist_ui.py:100 src/shotlist_ui.py:190
+#: src/dashboard.py:705
 msgid "Done"
 msgstr ""
 
@@ -1890,7 +1890,6 @@ msgid "End time"
 msgstr ""
 
 #: src/dashboard.py:798 src/export_page.py:592 src/media_page.py:1920
-#: src/shotlist_ui.py:173
 msgid "Place"
 msgstr ""
 
@@ -2185,7 +2184,7 @@ msgstr ""
 msgid "Rating"
 msgstr ""
 
-#: src/export_page.py:185 src/shotlist_ui.py:161
+#: src/export_page.py:185
 msgid "Any"
 msgstr ""
 
@@ -5184,7 +5183,7 @@ msgstr ""
 msgid "Finished"
 msgstr ""
 
-#: src/search_dialog.py:28 src/facts_window.py:150 src/meaning_window.py:186
+#: src/search_dialog.py:28 src/facts_window.py:150
 msgid "Note"
 msgstr ""
 
@@ -5192,7 +5191,7 @@ msgstr ""
 msgid "Agenda"
 msgstr ""
 
-#: src/search_dialog.py:31 src/shotlist_ui.py:168
+#: src/search_dialog.py:31
 msgid "Person"
 msgstr ""
 
@@ -5792,96 +5791,6 @@ msgstr[1] ""
 msgid "The media are on %s"
 msgstr ""
 
-#: src/shotlist_ui.py:32
-msgid "At the golden hour"
-msgstr ""
-
-#: src/shotlist_ui.py:33
-msgid "At night"
-msgstr ""
-
-#: src/shotlist_ui.py:59
-msgid "Shot list"
-msgstr ""
-
-#: src/shotlist_ui.py:65
-#, python-format
-msgid "%(ready)d of %(all)d"
-msgstr ""
-
-#: src/shotlist_ui.py:69
-msgid "A picture the story needs"
-msgstr ""
-
-#: src/shotlist_ui.py:76
-msgid ""
-"The pictures the story needs: a portrait, a detail, the street at night… "
-"Carnet tells which are still missing."
-msgstr ""
-
-#: src/shotlist_ui.py:103
-#, python-format
-msgid "%d picture"
-msgid_plural "%d pictures"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/shotlist_ui.py:108
-msgid "Missing"
-msgstr ""
-
-#: src/shotlist_ui.py:148
-msgid "Picture to take"
-msgstr ""
-
-#: src/shotlist_ui.py:149
-msgid "New picture to take"
-msgstr ""
-
-#: src/shotlist_ui.py:152
-msgid "What"
-msgstr ""
-
-#: src/shotlist_ui.py:160
-msgid "Kind of picture"
-msgstr ""
-
-#: src/shotlist_ui.py:166
-msgid "Anyone"
-msgstr ""
-
-#: src/shotlist_ui.py:176
-msgid "Moment"
-msgstr ""
-
-#: src/shotlist_ui.py:177
-msgid "Any time"
-msgstr ""
-
-#: src/shotlist_ui.py:177
-msgid "Golden hour"
-msgstr ""
-
-#: src/shotlist_ui.py:177
-msgid "Night"
-msgstr ""
-
-#: src/shotlist_ui.py:180
-msgid "Keyword"
-msgstr ""
-
-#: src/shotlist_ui.py:182
-msgid "How to recognise it"
-msgstr ""
-
-#: src/shotlist_ui.py:183
-msgid "Among the photos and videos: what is left at Any is not asked."
-msgstr ""
-
-#: src/shotlist_ui.py:190
-msgid "Ticked by hand, whatever the pictures say"
-msgstr ""
-
 #: src/facts_window.py:43 src/facts_window.py:47
 msgid "Facts to check"
 msgstr ""
@@ -5927,82 +5836,65 @@ msgstr ""
 msgid "Comment"
 msgstr ""
 
-#: src/meaning_window.py:33 src/meaning_window.py:48
 msgid "What was said"
 msgstr ""
 
-#: src/meaning_window.py:51
 msgid "Who spoke of the price of millet?"
 msgstr ""
 
-#: src/meaning_window.py:80
 msgid "Reading the interviews and notes…"
 msgstr ""
 
-#: src/meaning_window.py:86
 msgid "The model is not downloaded"
 msgstr ""
 
-#: src/meaning_window.py:87
 #, python-format
 msgid "Download %s in Preferences › AI models."
 msgstr ""
 
-#: src/meaning_window.py:90
 msgid "llama.cpp is not installed"
 msgstr ""
 
-#: src/meaning_window.py:91
 msgid "Install the package llama.cpp-tools."
 msgstr ""
 
-#: src/meaning_window.py:93
 msgid "Nothing said or written yet"
 msgstr ""
 
-#: src/meaning_window.py:94
 msgid ""
 "Transcribe the interviews, write notes: they can then be searched by their "
 "meaning."
 msgstr ""
 
-#: src/meaning_window.py:137
 #, python-format
 msgid "%d sentence read"
 msgid_plural "%d sentences read"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/meaning_window.py:147
 #, python-format
 msgid "%d sentence"
 msgid_plural "%d sentences"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/meaning_window.py:148
 msgid "Ask what was said"
 msgstr ""
 
-#: src/meaning_window.py:149
 msgid ""
 "In your words, in any language: the nearest passages of the interviews and "
 "notes come first."
 msgstr ""
 
-#: src/meaning_window.py:155
 msgid "The search could not start"
 msgstr ""
 
-#: src/meaning_window.py:168
 msgid "Nothing near it"
 msgstr ""
 
-#: src/meaning_window.py:168
 msgid "Try other words."
 msgstr ""
 
-#: src/meaning_window.py:195
 msgid "How near the question"
 msgstr ""
 
