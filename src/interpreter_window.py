@@ -173,6 +173,7 @@ class InterpreterWindow(Adw.Window):
         self.window.db.set_setting(
             f'interpreter_language:{self.window.project.uuid}', self.theirs)
         self._labels()
+        self._prepare()
 
     def _learn(self) -> None:
         """Once they have spoken through it, the person's language is
@@ -208,6 +209,7 @@ class InterpreterWindow(Adw.Window):
         self.keep.set_sensitive(False)
         self._labels()
         self._show_last()
+        self._prepare()
 
     def _labels(self) -> None:
         for who, code in ((ME, self.mine), (THEM, self.theirs)):
@@ -286,6 +288,7 @@ class InterpreterWindow(Adw.Window):
             self.server = server
             self._busy = False
             self._done_waiting()
+            self._prepare()
             problem = self.service.ready()
             if problem:
                 self._problem(_('Only typing: %s') % problem)
@@ -297,6 +300,19 @@ class InterpreterWindow(Adw.Window):
             self._problem(error)
             self._sensitive(False)
             return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _prepare(self) -> None:
+        """The instructions of both directions read in the background,
+        while the first sentence is said."""
+        server, mine, theirs = self.server, self.mine, self.theirs
+        if server is None:
+            return
+
+        def work() -> None:
+            server.prepare(mine, theirs, ME)
+            server.prepare(theirs, mine, THEM)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -380,7 +396,8 @@ class InterpreterWindow(Adw.Window):
                 text, failure = '', ''
                 try:
                     _found, parts = transcribe(target, model, language,
-                                               work_dir=work_dir)
+                                               work_dir=work_dir,
+                                               short=True)
                     text = interpreter.heard(parts)
                 except TranscriptionError as problem:
                     failure = str(problem)
@@ -418,9 +435,17 @@ class InterpreterWindow(Adw.Window):
         self.said.set_label(text)
         server = self.server
 
+        def written(so_far: str) -> bool:
+            if not self._closing:
+                self.spinner.set_visible(False)
+                self.big.set_label(so_far)
+            return GLib.SOURCE_REMOVE
+
         def work() -> None:
             try:
-                answer = server.translate(text, source, target)
+                answer = server.translate(
+                    text, source, target, who,
+                    lambda so_far: GLib.idle_add(written, so_far))
                 GLib.idle_add(self._finish, Turn(
                     who, text, source, answer or '…', target,
                     datetime.now()), '')

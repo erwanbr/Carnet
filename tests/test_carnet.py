@@ -1316,6 +1316,17 @@ os.environ['CARNET_WHISPER'] = str(fake)
 seen = []
 got = tr.transcribe(sound, tr.model_path(model_dir / 'models'), 'fr', seen.append, work_dir=wdir)
 ok(got == ('fr', [(0, 1000, 'Hello.')]) and seen[-1] == 1.0 and any(0.5 < f < 0.6 for f in seen), 'transcription: sound converted to 16 kHz mono, progress, result')
+def _silence(seconds):
+    with wave.open(str(wdir / 'short.wav'), 'wb') as w_:
+        w_.setnchannels(1); w_.setsampwidth(2); w_.setframerate(16000); w_.writeframes(b'\0\0' * int(16000 * seconds))
+    return wdir / 'short.wav'
+ok([tr.window(_silence(s)) for s in (2, 14, 40)] == [512, 832, 0] and tr.window(wdir / 'missing.wav') == 0, 'transcription: a short sentence is listened to in a window of its length')
+ok(tr.said_twice([(0, 1, 'We live here now.'), (1, 2, 'We live here now.')]) and not tr.said_twice([(0, 1, 'No. No. We live here.')]), 'transcription: a sentence written twice is seen')
+twice = wdir / 'twice-whisper'
+twice.write_text('#!/usr/bin/env python3\nimport json, sys\nargs = sys.argv\ntext = "We live here now." + (" We live here now." if "-ac" in args else "")\njson.dump({"transcription": [{"offsets": {"from": 0, "to": 1000}, "text": text}]}, open(args[args.index("-of") + 1] + ".json", "w"))\n')
+twice.chmod(0o755); os.environ['CARNET_WHISPER'] = str(twice)
+ok(tr.transcribe(_silence(2), tr.model_path(model_dir / 'models'), 'en', work_dir=wdir, short=True)[1] == [(0, 1000, 'We live here now.')], 'transcription: written twice, listened to again in full')
+os.environ['CARNET_WHISPER'] = str(fake)
 ok(not list(wdir.glob('.transcribe-*')), 'transcription: the converted sound is removed')
 import threading as _th
 stop_ = _th.Event(); stop_.set()
@@ -2575,6 +2586,17 @@ ok(_dl2.caption_text('{CITY}, {country} — {date}: {caption} ({credit})', cap_m
 got_cap = _dl2.caption_text('{CITY}, {country} — {date}: {caption} ({credit})', cap_m, {'caption': cap_m.caption, 'city': 'Kalsaka'})
 ok('()' not in got_cap and ', —' not in got_cap and got_cap == 'KALSAKA: Un orpailleur remonte du puits.', f'captions: empty fields leave no stray punctuation ({got_cap})')
 ok(_dl2.caption_text('', cap_m, vals_) == cap_m.caption, 'captions: no template, the caption')
+_ct = lambda t, **v: _dl2.caption_text(t, cap_m, v)
+ok(_dl2.caption_text(_dl2.SCENE_FIRST, cap_m, vals_) == 'Un orpailleur remonte du puits. — Kalsaka, Burkina Faso, 3 Dec 2026 (Erwan Briand / Collectif)' and _ct(_dl2.SCENE_FIRST, caption='A', country='Niger') == 'A, Niger', 'captions: place and date after the scene')
+ok(_ct(_dl2.DATELINE, city='Agadez', country='Niger', date='3 Dec 2026', credit='E') == 'AGADEZ, Niger — 3 Dec 2026 (E)', 'captions: a photo not captioned yet, its place and date')
+ok(_ct(_dl2.DATELINE) == '' and _ct(_dl2.DATELINE, caption='A') == 'A' and _ct('({author} / {agency})', author='E') == '(E)' and _ct('({author} / {agency})', agency='C') == '(C)', 'captions: nothing left of the empty fields')
+_own = 'He said :  «go» -- then, - left ( )\nTwo lines, {city} -'
+ok(_ct(_dl2.DATELINE, caption=_own, city='Agadez', credit='E') == f'AGADEZ: {_own} (E)', 'captions: the words of the reporter are never tidied')
+ok(_ct('{caption}. {city}.', caption='A.', city='B') == 'A. B.', 'captions: one full stop')
+ok(_dl2.unknown_fields('{CITY} {lieu}') == ['lieu'] and not any(_dl2.unknown_fields(t) for t in (_dl2.DATELINE, _dl2.SCENE_FIRST)), 'captions: unknown fields told')
+_tdb = Database(tmp / 'captpl' / 'carnet.db')
+ok(_dl2.caption_template(_tdb) == _dl2.SCENE_FIRST, 'captions: a press caption until another is chosen')
+_tdb.set_setting('caption_template', ''); ok(_dl2.caption_template(_tdb) == '', 'captions: an emptied template stays empty'); _tdb.close()
 cdb_ = Database(tmp / 'codes' / 'carnet.db'); set_caption_codes(cdb_, {'PM': 'Prime Minister', 'x': ''})
 ok(caption_codes(cdb_) == {'pm': 'Prime Minister'} and expand_codes('The =pm= and =Pm= said =unknown=', caption_codes(cdb_)) == 'The Prime Minister and Prime Minister said =unknown=', 'captions: shortcuts typed between = signs')
 import gi as _gi; _gi.require_version('GdkPixbuf', '2.0'); from gi.repository import GdkPixbuf as _Pb
@@ -3337,7 +3359,12 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self): self._send({'status': 'ok'})
     def do_POST(self):
         asked = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        self._send({'content': 'Translation: « Et le riz ? »' if 'into French' in asked['prompt'] else '?'})
+        assert asked['id_slot'] == 1
+        if not asked.get('stream'): return self._send({'content': ''})
+        self.send_response(200); self.end_headers()
+        for piece in ('Translation: ', '« Et le', ' riz ? »'):
+            self.wfile.write(b'data: ' + json.dumps({'content': piece, 'stop': False}).encode() + b'\\n\\n')
+        if 'cut' not in asked['prompt']: self.wfile.write(b'data: {"content": "", "stop": true}\\n\\n')
 class S(socketserver.UnixStreamServer):
     def get_request(self):
         request, _ = super().get_request(); return request, ('local', 0)
@@ -3349,7 +3376,13 @@ try:
     sv_ = _ip.Server(Path('/m.gguf'))
     try:
         sv_.wait()
-        ok(sv_.translate('And the rice?', 'en', 'fr') == 'Et le riz ?', "interpreter: translated by llama.cpp's server on a socket")
+        sv_.prepare('en', 'fr', _ip.THEM); shown_ = []
+        ok(sv_.translate('And the rice?', 'en', 'fr', _ip.THEM, shown_.append) == 'Et le riz ?', "interpreter: translated by llama.cpp's server on a socket")
+        ok(shown_ == ['Et le', 'Et le riz ?'], 'interpreter: the translation shown as it is written')
+        try:
+            sv_.translate('cut', 'en', 'fr', _ip.THEM); ok(False, 'interpreter: cut')
+        except _ip.InterpreterError:
+            ok(True, 'interpreter: a translation cut half-way is an error, not a translation')
     finally:
         folder_ = sv_.folder; sv_.stop()
     ok(not os.path.exists(folder_), 'interpreter: the server stopped, its socket removed')
@@ -3592,6 +3625,13 @@ if _xw.gexiv2() is not None:
     wdb.forget_media([wj.id])
     told_.clear(); writer_.request([wj.uuid], now=True, done=told_.append); writer_.flush()
     ok(told_ and told_[0].count == 0 and not told_[0].errors, 'metadata writer: a media removed meanwhile is not written')
+    # a position written in a JPEG is read again, whatever GExiv2 returns
+    shutil.copy(wroot / 'DSC_0002.JPG', wroot / 'located.jpg')
+    _where = _xw.Fields(caption='A well.', latitude=16.97, longitude=7.99)
+    _xw.write_inside(wroot / 'located.jpg', _where)
+    ok(_xw.holds(wroot / 'located.jpg', _where) and not _xw.holds(wroot / 'located.jpg', _xw.Fields(caption='A well.', latitude=1.0, longitude=2.0)), 'xmp: a photo with a position is known to hold what was written')
+    _gps = lambda *said: _xw.position(types.SimpleNamespace(get_gps_info=lambda: said))
+    ok(_gps(7.99, 16.97, 0.0) == (16.97, 7.99) and _gps(True, 7.99, 16.97, 0.0) == (16.97, 7.99) and _gps(False, 7.99, 16.97, 0.0) is None and _gps(float('nan'), float('nan'), 0.0) is None and _gps(0.0, 0.0, 0.0) is None, 'xmp: the position given by GExiv2 0.16 and by the older ones')
     # signed by the camera (C2PA): the file stays as it is, a sidecar says it
     def _c2pa_jpeg(path):
         """A JPEG with an (empty) C2PA box where a camera puts it."""

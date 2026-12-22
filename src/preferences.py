@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import shutil
 import threading
+from datetime import date
 from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
@@ -24,7 +25,10 @@ from .gnome_calendar import EVENTS, TASKS, CalendarError
 from . import (caption_suggest, credentials, faces, geonames, locator_map,
                meaning, provenance, speakers, transcription, translation)
 from .transcript_window import language_name
-from .db import AUDIO, PHOTO, VIDEO
+from .dates import format_date
+from .db import AUDIO, PHOTO, VIDEO, Media
+from .delivery import (CAPTION_ALONE, DATELINE, SCENE_FIRST, caption_template,
+                       caption_text, credit_line, unknown_fields)
 from .documents_ui import PersonalDocumentsGroup
 from .media import (TemplateError, author_name, base_directory,
                     first_author,
@@ -34,7 +38,7 @@ from .media import (TemplateError, author_name, base_directory,
 from .lock_window import DELAYS, PasswordDialog
 from .opening import (ASK, KINDS, applications, default_application,
                       other_applications)
-from .xmp import ADOBE, BOTH, DARKTABLE
+from .xmp import ADOBE, BOTH, DARKTABLE, split_place
 from .opening import kind_title as open_kind_title
 from .widgets import (FolderRow, kind_folder_title, mark_invalid,
                       section_separators, sectioned_model, template_preview)
@@ -102,6 +106,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
                          (self.rights_row, 'copyright'),
                          (self.agency_row, 'agency_name')):
             self.db.set_setting(key, row.get_text().strip())
+        self._keep_template()
 
     # -- general ----------------------------------------------------------
 
@@ -591,18 +596,35 @@ class PreferencesDialog(Adw.PreferencesDialog):
         """How delivered photos are captioned, and caption shortcuts."""
         group = Adw.PreferencesGroup(
             title=_('Captions'),
-            description=_('Fields: {caption} {place} {city} {country} '
+            description=_('Written into the copies delivered or sent to an '
+                          'agency; your own captions stay as you wrote '
+                          'them. Fields: {caption} {place} {city} {country} '
                           '{date} {people} {author} {agency} {credit} '
                           '{title}; in capitals ({CITY}) for capitals. '
                           'Shortcuts are typed between = signs: =pm=.'))
-        template = Adw.EntryRow(title=_('Caption of the delivered photos'),
-                                show_apply_button=True)
-        template.set_text(self.db.get_setting('caption_template'))
-        template.set_tooltip_text(_('For example: {CITY}, {country} — '
-                                    '{date}: {caption} ({credit})'))
-        template.connect('apply', lambda r: self.db.set_setting(
-            'caption_template', r.get_text().strip()))
-        group.add(template)
+        # Usual forms to start from; the last is one's own.
+        self._following = False
+        self._forms = (SCENE_FIRST, DATELINE, CAPTION_ALONE)
+        self.form_row = Adw.ComboRow(
+            title=_('Caption of the delivered photos'),
+            model=Gtk.StringList.new([
+                _('Place and date last'), _('Place and date first'),
+                _('Caption alone'), _('Custom')]))
+        self.template_row = Adw.EntryRow(title=_('Template'),
+                                         show_apply_button=True)
+        self.example_row = Adw.ActionRow(
+            title=_('Example'), use_markup=False, subtitle_lines=0,
+            css_classes=['property'])
+        self.template_row.set_text(caption_template(self.db))
+        self._show_example()
+        self.form_row.connect('notify::selected', self._on_form)
+        self.template_row.connect('changed',
+                                  lambda _r: self._show_example())
+        self.template_row.connect('apply', lambda _r: self._keep_template())
+        for row in (self.author_row, self.agency_row, self.rights_row):
+            row.connect('changed', lambda _r: self._show_example())
+        for row in (self.form_row, self.template_row, self.example_row):
+            group.add(row)
         self.codes_row = Adw.ExpanderRow(title=_('Shortcuts'))
         add = Gtk.Button(icon_name='list-add-symbolic',
                          tooltip_text=_('Add a shortcut'),
@@ -613,6 +635,50 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._code_rows: list[Gtk.Widget] = []
         self._show_codes()
         return group
+
+    def _on_form(self, row: Adw.ComboRow, _param) -> None:
+        """A usual form chosen: its template, then free to change."""
+        index = row.get_selected()
+        if not self._following and index < len(self._forms) and \
+                self.template_row.get_text().strip() != self._forms[index]:
+            self.template_row.set_text(self._forms[index])
+            self._keep_template()
+
+    def _keep_template(self) -> None:
+        """Remember the template, unless it has a field unknown."""
+        text = self.template_row.get_text().strip()
+        if text != caption_template(self.db) and not unknown_fields(text):
+            self.db.set_setting('caption_template', text)
+
+    def _show_example(self) -> None:
+        """What the template makes of a photo, as it is typed."""
+        text = self.template_row.get_text().strip()
+        self._following = True          # not chosen by the reporter
+        self.form_row.set_selected(
+            self._forms.index(text or CAPTION_ALONE)
+            if (text or CAPTION_ALONE) in self._forms
+            else len(self._forms))
+        self._following = False
+        unknown = unknown_fields(text)
+        mark_invalid(self.template_row, bool(unknown))
+        if unknown:
+            self.example_row.set_subtitle(
+                _('Unknown field: %s') % f'{{{unknown[0]}}}')
+            return
+        author = self.author_row.get_text().strip()
+        agency = self.agency_row.get_text().strip()
+        caption = _('A fisherman mends his nets on the harbour.')
+        place = _('Brest, France')
+        city, country = split_place(place)
+        self.example_row.set_subtitle(caption_text(
+            text, Media(None, 0, PHOTO, '', '', 0, '', caption=caption), {
+                'caption': caption, 'place': place,
+                'city': city, 'country': country,
+                'date': format_date(date.today()),
+                'people': _('Jean Martin'), 'title': _('Reportage'),
+                'author': author, 'agency': agency,
+                'credit': credit_line(author, agency,
+                                      self.rights_row.get_text().strip())}))
 
     def _show_codes(self) -> None:
         for row in self._code_rows:
