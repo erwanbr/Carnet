@@ -3955,8 +3955,38 @@ if Gtk.init_check():
     ok(isinstance(_pd.currency_row, _CR) and _pd.currency_row.code == 'CHF', 'new project: its currency chosen in the list, the one of Preferences first')
     _pd2 = _PD(_pdb, lambda p: None, project=_pdb.save_project(Project(None, 'Kyiv', currency='UAH')))
     ok(_pd2.currency_row.code == 'UAH', 'edit project: its currency selected in the list')
+    # Preferences › General: the folder and names of each kind, folded
+    from carnet.preferences import PreferencesDialog as _PrefD
+    class _Prefs(_PrefD):       # its General page alone, no service
+        def __init__(self, db):
+            Adw.PreferencesDialog.__init__(self); self.db, self.app = db, None
+            self.add(self._general_page())
+        def _calendar_group(self):
+            return Adw.PreferencesGroup(title='Calendar')
+    def _under(w, kind):
+        c = w.get_first_child()
+        while c is not None:
+            if isinstance(c, kind):
+                yield c
+            yield from _under(c, kind)
+            c = c.get_next_sibling()
+    _gdb = Database(tmp / 'prefs_general' / 'carnet.db'); _gd = _Prefs(_gdb)
+    _gk = _gd.kinds_row
+    ok(not _gk.get_expanded() and all(r.is_ancestor(_gk) for r in _gd.default_templates.values()) and not _gd.base_row.is_ancestor(_gk) and not _gd.developed_row.is_ancestor(_gk), 'preferences: folders and names of each kind folded, the base directory and the exported JPEGs always seen')
+    ok([g.get_title() for g in _under(_gd.get_visible_page(), Adw.PreferencesGroup)][-1] == 'Budget', 'preferences: Budget at the bottom of General')
+    ok(not _gd.kinds_warning.get_visible() and 'usual' in _gk.get_subtitle(), 'preferences: nothing of its own, the folded row says so')
+    _glib = tmp / 'R&D <lib>'; _glib.mkdir()
+    next(r for r in _under(_gk, Adw.ActionRow) if r.get_title() == 'Photos folder').set_path(str(_glib))
+    ok(_gdb.get_setting('default_folder_photo') == str(_glib) and _gk.get_subtitle() == f'Photos: {_glib}' and not _gd.kinds_warning.get_visible(), 'preferences: a folder of its own shows on the folded row')
+    _gd.default_templates['video'].set_text('rush/{name}{ext}'); _gd._on_template(_gd.default_templates['video'], 'video')
+    ok(_gk.get_subtitle().endswith('Videos: file names changed'), 'preferences: file names of its own show on the folded row')
+    _glib.rmdir(); _gd._show_kinds()
+    ok(_gd.kinds_warning.get_visible() and _gk.get_subtitle().startswith('The folder of the media is not there') and str(_glib) in _gk.get_subtitle(), 'preferences: a folder that is not there is told on the folded row')
+    _gd2 = _Prefs(_gdb)
+    ok(not _gd2.kinds_row.get_expanded() and _gd2.kinds_warning.get_visible(), 'preferences: opened again, folded, and still told')
+    _gdb.close()
 else:
-    print('SKIP currency lists (no display)')
+    print('SKIP currency lists and preferences (no display)')
 # contacts: a machine with an older version (one free contact) and one with the three fields
 from carnet import sync as _sync_c
 _cn = Database(tmp / 'contacts_new' / 'carnet.db'); _csh = Path(tempfile.mkdtemp())

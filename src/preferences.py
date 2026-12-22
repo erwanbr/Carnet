@@ -29,12 +29,13 @@ from .dates import format_date
 from .db import AUDIO, PHOTO, VIDEO, Media
 from .delivery import (CAPTION_ALONE, DATELINE, SCENE_FIRST, caption_template,
                        caption_text, credit_line, unknown_fields)
+from .disks import storage_problem, storage_text
 from .documents_ui import PersonalDocumentsGroup
 from .media import (TemplateError, base_directory,
                     first_author,
                     caption_codes, set_caption_codes,
-                    check_template, default_kind_root, project_slug,
-                    template_default)
+                    check_template, default_kind_root, default_template,
+                    project_slug, template_default)
 from .lock_window import DELAYS, PasswordDialog
 from .opening import (ASK, KINDS, applications, default_application,
                       other_applications)
@@ -87,6 +88,12 @@ class PreferencesDialog(Adw.PreferencesDialog):
             (app.transcriber, app.transcriber.connect(
                 'download', lambda *_a: self._show_models())),
         ]
+        # A disk plugged in or removed: whether the folders are there.
+        monitor = Gio.VolumeMonitor.get()
+        self._handlers += [
+            (monitor, monitor.connect(signal, lambda *_a: self._show_kinds()))
+            for signal in ('mount-added', 'mount-removed',
+                           'volume-added', 'volume-removed')]
         self.cloud_prefs.follow()
         self.connect('closed', self._on_closed)
         self.connect('destroy', lambda _d: self._let_go())
@@ -125,9 +132,15 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.base_row.connect('activated', lambda _row: self._choose_base())
         defaults.add(self.base_row)
         self._show_base()
+        # Where each kind goes, folded: seldom changed once chosen. What
+        # is not the usual shows on the folded row (`_show_kinds`).
+        self.kinds_row = Adw.ExpanderRow(
+            title=_('Folder and file names of each kind'), use_markup=False)
+        self.kinds_warning = Gtk.Image(icon_name='dialog-warning-symbolic',
+                                       css_classes=['warning'])
+        self.kinds_row.add_suffix(self.kinds_warning)
+        defaults.add(self.kinds_row)
         page.add(defaults)
-        # Apart from the Base Directory: where each kind goes.
-        defaults = Adw.PreferencesGroup()
         self.default_templates = {}
         for kind, title in ((PHOTO, _('Photos go to')),
                             (VIDEO, _('Videos go to')),
@@ -138,22 +151,26 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 kind_folder_title(kind), default_kind_root(self.db, kind),
                 _("In the project's folder"),
                 lambda path, k=kind, r=row: (self.db.set_setting(
-                    f'default_folder_{k}', path), r.emit('changed')))
-            defaults.add(folder)
+                    f'default_folder_{k}', path), r.emit('changed'),
+                    self._show_kinds()))
+            self.kinds_row.add_row(folder)
             row.set_text(template_default(self.db, kind))
             row.connect('apply', self._on_template, kind)
-            defaults.add(row)
+            self.kinds_row.add_row(row)
             self.default_templates[kind] = row
             template_preview(row, kind, lambda: (_('Reportage'), None),
                              lambda f=folder: f.path or str(
                                  Path(base_directory(self.db))
                                  / project_slug(_('Reportage'))))
-        page.add(defaults)
+        self._show_kinds()
         # Where the RAW editors export: next to where the media go, apart.
         developed = Adw.PreferencesGroup()
         developed.add(self._developed_row())
         page.add(developed)
         page.add(self._watch_group())
+
+        page.add(self._open_with_group())
+        page.add(self._calendar_group())
 
         budget = Adw.PreferencesGroup(title=_('Budget'))
         self.default_currency = CurrencyRow(
@@ -162,9 +179,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.default_currency.connect('notify::selected', self._on_currency)
         budget.add(self.default_currency)
         page.add(budget)
-
-        page.add(self._open_with_group())
-        page.add(self._calendar_group())
         return page
 
     def _author_page(self) -> Adw.PreferencesPage:
@@ -1216,6 +1230,27 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.base_row.set_subtitle(shown)
         self.base_row.set_tooltip_text(shown)
 
+    def _show_kinds(self) -> None:
+        """On the folded row: each kind with a folder or file names of its
+        own, and why such a folder cannot be used now."""
+        lines, problems = [], []
+        for kind, name in ((PHOTO, _('Photos')), (VIDEO, _('Videos')),
+                           (AUDIO, _('Sounds'))):
+            folder = default_kind_root(self.db, kind)
+            own = [folder] if folder else []
+            if template_default(self.db, kind) != default_template(kind):
+                own.append(_('file names changed'))
+            if own:
+                lines.append(_('%(kind)s: %(what)s') % {
+                    'kind': name, 'what': ', '.join(own)})
+            problem = storage_problem(self.db, (kind,)) if folder else None
+            if problem is not None:
+                problems.append(storage_text(problem))
+        self.kinds_warning.set_visible(bool(problems))
+        self.kinds_row.set_subtitle(
+            '\n'.join([*dict.fromkeys(problems), *lines])
+            or _("In the project's folder, with the usual file names"))
+
     def _set_base(self, folder: str) -> None:
         self.db.set_setting('default_media_base', folder)
         self._show_base()
@@ -1244,6 +1279,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
             return
         mark_invalid(row, False)
         self.db.set_setting(f'default_template_{kind}', text)
+        self._show_kinds()
 
     def _on_currency(self, row, _param=None) -> None:
         self.db.set_setting('default_currency', row.code)
