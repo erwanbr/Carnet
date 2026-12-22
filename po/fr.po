@@ -1682,8 +1682,16 @@ msgstr ""
 msgid "Title"
 msgstr ""
 
+#: src/datepicker.py
+msgid "Hours"
+msgstr ""
+
+#: src/datepicker.py
+msgid "Minutes"
+msgstr ""
+
 #: src/dashboard.py:796
-msgid "Start time (e.g. 9:30)"
+msgid "Start time"
 msgstr ""
 
 #: src/dashboard.py:797

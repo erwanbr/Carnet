@@ -4579,6 +4579,46 @@ _pth2.mark_colours(_pd); _pold = _pd / 'old.jpg'; _pold.write_bytes(b'x'); _pos.
 ok(_pth2.has_old_colours(_pold, _pd / 'a.jpg') and _pth2.has_old_colours(_pold, _pd / 'a.jpg'), 'colours: the thumbnail of an Adobe RGB photo made before is made again')
 ok(not _pth2.has_old_colours(_pold, _pd / 'gone.jpg') and _pold.stat().st_mtime == 1, 'colours: its photo missing, it is looked at another time')
 ok(not _pth2.has_old_colours(_pold, _pd / 'b.jpg') and not _pth2.has_old_colours(_pold, _pd / 'a.jpg'), 'colours: any other is looked at once, and kept')
+# the times of an event: hours and minutes, typed in one go
+if Gtk.init_check():
+    Adw.init()
+    from carnet.dashboard import AgendaDialog as _AgD
+    from carnet.datepicker import TimeRow as _TR
+    _tr, _tr2 = _TR('Start time'), _TR('End time')
+    _trb = Gtk.ListBox(); _trb.append(_tr); _trb.append(_tr2)
+    _trw = Gtk.Window(child=_trb)
+    def _type(keys, row=_tr):
+        """Type in the row from its hours, as the keyboard would."""
+        row.set_value(None); row.hours.grab_focus()
+        for key in keys:
+            _trw.get_focus().emit('insert-at-cursor', key)
+        try:
+            return row.value
+        except ValueError:
+            return 'bad'
+    _typed = {k: _type(k) for k in ('1430', '930', '0930', '14:30', '9h30', '1:30', '21.05', '14', '9', '0', '', '2575', '1275', 'abc')}
+    ok(_typed == {'1430': '14:30', '930': '09:30', '0930': '09:30', '14:30': '14:30', '9h30': '09:30', '1:30': '01:30', '21.05': '21:05', '14': '14:00', '9': '09:00', '0': '00:00', '': None, '2575': 'bad', '1275': 'bad', 'abc': None}, f'event times: typed in one go ({_typed})')
+    ok(_type(['14:30']) == '14:30' and _type(['0930']) == '09:30' and _type(['lunch']) is None, 'event times: a whole time pasted')
+    _type('14'); _to_minutes = _trw.get_focus() is _tr.minutes.get_delegate()
+    _tr.hours.grab_focus(); _tr.hours.select_region(2, 2); _trw.get_focus().emit('backspace')
+    ok(_to_minutes and _tr.hours.get_text() == '1' and _trw.get_focus() is _tr.hours.get_delegate(), 'event times: the minutes take over once the hours are complete, not when they are erased')
+    _type('9'); _tr._complete()
+    ok((_tr.hours.get_text(), _tr.minutes.get_text()) == ('09', '00'), 'event times: shown in full once left')
+    _tr.clear.emit('clicked')
+    ok(_tr.value is None and not _tr.clear.get_sensitive(), 'event times: cleared')
+    _agsaved = []
+    _agd = _AgD(1, 'event', date(2026, 12, 2), _agsaved.append, _agsaved.append)
+    _agd.title_row.set_text('Interview')
+    ok(_agd.validate() and (_agd.collect().start_time, _agd.collect().end_time) == (None, None), 'event times: none for the whole day')
+    _agd.start_row.set_value('14:30'); _agd.end_row.set_value('13:00'); _before = _agd.validate()
+    _agd.end_row.set_value('16:00')
+    ok(not _before and _agd.save_button.get_sensitive() and (_agd.collect().start_time, _agd.collect().end_time) == ('14:30', '16:00'), 'event times: an end before the start is refused')
+    _agi = _agd.collect()
+    _agd2 = _AgD(1, 'event', date(2026, 12, 2), _agsaved.append, _agsaved.append, item=_agi)
+    ok((_agd2.start_row.value, _agd2.end_row.value) == ('14:30', '16:00'), 'event times: those of an event are shown to edit it')
+    _agd2.start_row.set_value(None)
+    ok(not _agd2.validate(), 'event times: an end alone is refused')
+    _trw.destroy()
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

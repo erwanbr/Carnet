@@ -25,13 +25,13 @@ from .day_report_ui import DayReportCard
 from .map_page import MapPage
 from .calendar_view import MonthCalendar
 from .covers import CoverArt
-from .datepicker import DateRow
+from .datepicker import DateRow, TimeRow
 from .dates import (day_number, default_day, format_date, format_day,
-                    format_period, parse_time, upper_first)
+                    format_period, upper_first)
 from .db import EVENT, TASK, AgendaItem
 from .documents_ui import DocumentsCard
 from .widgets import (RecordDialog, SplitColumns, clear_box, heading,
-                      mark_invalid, plain_row, status_badge)
+                      plain_row, status_badge)
 
 SAVE_DELAY_MS = 600     # wait for a pause in typing before saving
 EVENING_HOUR = 18       # from then the end of the day is put forward
@@ -871,8 +871,8 @@ class AgendaDialog(RecordDialog):
 
         self.title_row = Adw.EntryRow(title=_('Title'))
         self.day_row = DateRow(_('Day'))
-        self.start_row = Adw.EntryRow(title=_('Start time (e.g. 9:30)'))
-        self.end_row = Adw.EntryRow(title=_('End time'))
+        self.start_row = TimeRow(_('Start time'))
+        self.end_row = TimeRow(_('End time'))
         self.location_row = Adw.EntryRow(title=_('Place'))
         self.details_row = Adw.EntryRow(title=_('Details'))
         group = Adw.PreferencesGroup()
@@ -884,8 +884,8 @@ class AgendaDialog(RecordDialog):
 
         if editing:
             self.title_row.set_text(item.title)
-            self.start_row.set_text(item.start_time or '')
-            self.end_row.set_text(item.end_time or '')
+            self.start_row.set_value(item.start_time)
+            self.end_row.set_value(item.end_time)
             self.location_row.set_text(item.location)
             self.details_row.set_text(item.details)
             day = date.fromisoformat(item.day) if item.day else None
@@ -894,7 +894,8 @@ class AgendaDialog(RecordDialog):
         for row in (self.title_row, self.start_row, self.end_row):
             row.connect('changed', self.refresh)
         self.day_row.connect('changed', self.refresh)
-        self.title_row.connect('entry-activated', lambda _row: self.save())
+        for row in (self.title_row, self.start_row, self.end_row):
+            row.connect('entry-activated', lambda _row: self.save())
         self.set_focus(self.title_row)
         self._on_kind_changed()
 
@@ -908,15 +909,15 @@ class AgendaDialog(RecordDialog):
     def _times(self) -> tuple[str | None, str | None] | None:
         """The start and end times, or None when one is invalid."""
         try:
-            start = parse_time(self.start_row.get_text())
+            start = self.start_row.value
         except ValueError:
             start = ''
         try:
-            end = parse_time(self.end_row.get_text())
+            end = self.end_row.value
         except ValueError:
             end = ''
-        mark_invalid(self.start_row, start == '' or (end and not start))
-        mark_invalid(self.end_row, end == '' or bool(
+        self.start_row.set_invalid(start == '' or bool(end and not start))
+        self.end_row.set_invalid(end == '' or bool(
             start and end and end < start))
         if start == '' or end == '' or (end and not start) or (
                 start and end and end < start):
@@ -927,8 +928,8 @@ class AgendaDialog(RecordDialog):
         is_event = self.kind.get_active_name() == EVENT
         times = self._times() if is_event else (None, None)
         if not is_event:
-            mark_invalid(self.start_row, False)
-            mark_invalid(self.end_row, False)
+            self.start_row.set_invalid(False)
+            self.end_row.set_invalid(False)
         missing_day = is_event and self.day_row.value is None
         self.day_row.set_subtitle(
             _('An event needs a day') if missing_day else '')
