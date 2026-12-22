@@ -386,13 +386,11 @@ def _complete_with_gexiv2(path: str | Path, found: dict) -> None:
     if not found['lens']:
         found['lens'] = tag('Exif.Photo.LensModel')
     if found['latitude'] is None:
-        try:
-            ok, longitude, latitude, _altitude = metadata.try_get_gps_info()
-        except Exception:   # noqa: BLE001
-            ok = False
-        if ok and (latitude, longitude) != (0, 0):
-            found['latitude'] = round(latitude, 6)
-            found['longitude'] = round(longitude, 6)
+        from .xmp import position
+        where = position(metadata)
+        if where is not None:
+            found['latitude'] = round(where[0], 6)
+            found['longitude'] = round(where[1], 6)
 
 
 def raw_preview(path: str | Path) -> bytes | None:

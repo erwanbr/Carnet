@@ -3441,6 +3441,13 @@ if _xw.gexiv2() is not None:
     wdb.forget_media([wj.id])
     told_.clear(); writer_.request([wj.uuid], now=True, done=told_.append); writer_.flush()
     ok(told_ and told_[0].count == 0 and not told_[0].errors, 'metadata writer: a media removed meanwhile is not written')
+    # a position written in a JPEG is read again, whatever GExiv2 returns
+    shutil.copy(wroot / 'DSC_0002.JPG', wroot / 'located.jpg')
+    _where = _xw.Fields(caption='A well.', latitude=16.97, longitude=7.99)
+    _xw.write_inside(wroot / 'located.jpg', _where)
+    ok(_xw.holds(wroot / 'located.jpg', _where) and not _xw.holds(wroot / 'located.jpg', _xw.Fields(caption='A well.', latitude=1.0, longitude=2.0)), 'xmp: a photo with a position is known to hold what was written')
+    _gps = lambda *said: _xw.position(types.SimpleNamespace(get_gps_info=lambda: said))
+    ok(_gps(7.99, 16.97, 0.0) == (16.97, 7.99) and _gps(True, 7.99, 16.97, 0.0) == (16.97, 7.99) and _gps(False, 7.99, 16.97, 0.0) is None and _gps(float('nan'), float('nan'), 0.0) is None and _gps(0.0, 0.0, 0.0) is None, 'xmp: the position given by GExiv2 0.16 and by the older ones')
     # signed by the camera (C2PA): the file stays as it is, a sidecar says it
     def _c2pa_jpeg(path):
         """A JPEG with an (empty) C2PA box where a camera puts it."""
