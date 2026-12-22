@@ -103,6 +103,7 @@ carnet_sources = [
   'paper_edit.py',
   'paper_edit_window.py',
   'people_page.py',
+  'pictures.py',
   'pitch.py',
   'places.py',
   'preferences.py',

@@ -4282,6 +4282,41 @@ try:
     ok(_lgot is None and _lt < 5, f'quitting: a server that does not answer is given up ({_lt:.1f} s)')
 finally:
     _lss.synchronise, _lss.QUIT_WAIT_SECONDS = _lreal, _lwait
+# light table: big pictures, read ahead
+from carnet import images as _pim, pictures as _ppi
+from gi.repository import GdkPixbuf as _PPB, GLib as _PGL
+_pd = Path(tempfile.mkdtemp()); _prow = bytes((x * k) % 256 for x in range(900) for k in (3, 5, 7))
+_ppix = _PPB.Pixbuf.new_from_bytes(_PGL.Bytes.new(_prow * 601), _PPB.Colorspace.RGB, False, 8, 900, 601, 2700)
+_pwant = _ppix.scale_simple(500, 334, _PPB.InterpType.BILINEAR); _pgot = _pim._fit(_ppix, 500)
+_pline = lambda p: [bytes(p.get_pixels())[y * p.get_rowstride():y * p.get_rowstride() + p.get_width() * 3] for y in range(p.get_height())]
+ok(_pline(_pgot) == _pline(_pwant), 'pictures: downscaled in bands, the very same pixels as in one go')
+_seg = lambda m, body: bytes([0xFF, m]) + struct.pack('>H', len(body) + 2) + body
+_sof = _seg(0xC0, bytes([8, 0, 9, 0, 9, 3]) + bytes(9))
+ok(_pim._is_plain_jpeg(b'\xff\xd8' + _seg(0xE1, b'Exif') + _sof), "pictures: a camera's JPEG goes to GTK")
+ok(not _pim._is_plain_jpeg(b'\xff\xd8' + _seg(0xE2, b'ICC_PROFILE\0\1\1xx') + _sof), 'pictures: a JPEG with a colour profile stays with glycin')
+ok(not any(map(_pim._is_plain_jpeg, (b'', b'\xff\xd8', b'\x89PNG', b'\xff\xd8' + _seg(0xC0, bytes([8, 0, 9, 0, 9, 4]) + bytes(12))))), 'pictures: anything else too (CMYK, cut, not a JPEG)')
+import threading as _pth
+_pread, _plog, _pgate, _pready = _ppi.read, [], _pth.Event(), []
+def _pslow(path, side):
+    _plog.append(path.name); _pgate.wait(10)
+    return None if path.name == 'bad' else _ppix
+def _pspin(until):
+    _pend = time.monotonic() + 10
+    while not until() and time.monotonic() < _pend:
+        _PGL.MainContext.default().iteration(False); time.sleep(0.002)
+try:
+    _ppi.read = _pslow
+    _pp = _ppi.Pictures(2560, 3, 1, _pready.append); _pw = lambda *n: _pp.want([(x, Path(x)) for x in n])
+    _pw('a', 'b'); _pw('c', 'bad', 'd'); _pgate.set(); _pspin(lambda: not _pp._reading and len(_plog) == 4)
+    ok(_plog == ['a', 'c', 'bad', 'd'] and _pready == ['a', 'c', 'd'], f'pictures: the most urgent first, what is no longer wanted is not read ({_plog})')
+    _pw('d', 'e'); _pspin(lambda: _pp.get('e') is not None)
+    ok(_pp.get('a') is None and _pp.get('d') and _plog[4:] == ['e'] and len(_pp._kept) == 3, 'pictures: the last ones kept, not read twice')
+    _pw('bad'); _pspin(lambda: not _pp._reading)
+    ok(_plog[5:] == ['bad'], 'pictures: one that could not be read is tried again when it comes back')
+    _pp.close(); _pw('z')
+    ok(not _pp._reading and _pp.get('d') is None, 'pictures: closed, nothing is read or kept')
+finally:
+    _ppi.read = _pread
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

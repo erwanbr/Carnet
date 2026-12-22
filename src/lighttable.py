@@ -28,20 +28,26 @@ from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
-from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
-from . import culling, exif, images
+from . import culling
 from .db import LABELS, PHOTO, REJECTED
 from .dates import day_label
 from .media import is_raw
+from .pictures import Pictures
 from .widgets import anonymity_mark
 
 LOUPE_SIDE = 2560
+LOUPE_KEEP = 8          # about 13 MB each
+LOUPE_AHEAD = (0, 1, -1, 2)     # the photo shown, then those around it
 # Print widths; the last step fills the window (one print at a time).
 SIZES = (180, 220, 270, 330, 400, 520, 680, 900)
 FILL = len(SIZES)
 SHARP_FROM = 520        # beyond, the RAW's own JPEG replaces the thumbnail
 SHARP_SIDE = 1800
+SHARP_KEEP = 40         # about 6 MB each
+SHARP_AHEAD = 24        # at most, those nearest to the middle
+SETTLED = 150           # ms on a print before its loupe is prepared
 # Colours by their initial, apart from the stars' digits.
 KEY_LABELS = {getattr(Gdk, f'KEY_{key}'): label
               for letter, label in (('r', 'red'), ('y', 'yellow'),
@@ -106,13 +112,17 @@ class LightTable(Adw.Window):
         self._stop_measure = threading.Event()
 
         self._prints = table_items(items)
-        self._sharp: dict[str, Gdk.Texture] = {}
-        self._loading_sharp: set[str] = set()
+        self._sharp = Pictures(SHARP_SIDE, SHARP_KEEP, 4, self._sharp_ready)
+        self._full = Pictures(LOUPE_SIDE, LOUPE_KEEP, 3, self._full_ready)
+        self._sharp_timer = 0
+        self._loupe_timer = 0
         self.store = Gio.ListStore()
         self.filter = Gtk.CustomFilter.new(self._matches)
         filtered = Gtk.FilterListModel(model=self.store, filter=self.filter)
         filtered.connect('items-changed', lambda *_a: self._update_title())
         self.selection = Gtk.MultiSelection(model=filtered)
+        self.selection.connect('selection-changed',
+                               lambda *_a: self._prepare_loupe())
         factory = Gtk.SignalListItemFactory()
         factory.connect('setup', self._setup)
         factory.connect('bind', self._bind)
@@ -124,6 +134,9 @@ class LightTable(Adw.Window):
             self.selection.get_model().get_item(pos)))
         scroll = Gtk.ScrolledWindow(child=self.grid, vexpand=True,
                                     css_classes=['lighttable'])
+        self.scroll = scroll
+        scroll.get_vadjustment().connect('value-changed',
+                                         lambda _a: self._want_sharp())
 
         # The loupe, over the table.
         self.loupe_picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN,
@@ -215,10 +228,19 @@ class LightTable(Adw.Window):
                                    if day in self._days else 0)
         self._show_day()
         self.connect('notify::default-width', lambda *_a: self._redraw())
-        self.connect('close-request', lambda _w: (
-            self._stop_measure.set(), False)[1])
+        self.connect('close-request', self._on_close)
         self._measure()
         self.connect('notify::fullscreened', lambda *_a: self._redraw())
+
+    def _on_close(self, _window) -> bool:
+        self._stop_measure.set()
+        for timer in (self._sharp_timer, self._loupe_timer):
+            if timer:
+                GLib.source_remove(timer)
+        self._sharp_timer = self._loupe_timer = 0
+        self._sharp.close()
+        self._full.close()
+        return False
 
     def _show_day(self, keep: str = '') -> None:
         """The prints of the day chosen, bursts closed unless opened;
@@ -466,12 +488,10 @@ class LightTable(Adw.Window):
         picture, sticker, cross, kind, paper, number, stars = cell.parts
         size = self._print_size()
         paper.set_size_request(size, round(size * 0.72))
-        picture.set_paintable(self._sharp.get(item.media.uuid)
-                              if size >= SHARP_FROM and
-                              item.media.uuid in self._sharp
-                              else item.texture)
+        sharp = self._sharp.get(media.uuid) if size >= SHARP_FROM else None
+        picture.set_paintable(sharp or item.texture)
         if size >= SHARP_FROM:
-            self._load_sharp(item)
+            self._want_sharp()
         sticker.set_css_classes(['sticker', media.label] if media.label
                                 else ['sticker'])
         sticker.set_visible(bool(media.label))
@@ -546,40 +566,36 @@ class LightTable(Adw.Window):
         for cell in list(self._cells):
             self._draw(cell)
 
-    def _load_sharp(self, item) -> None:
-        """For big prints, the picture at a size fit for them."""
-        uuid = item.media.uuid
-        path = item.path
-        if uuid in self._sharp or uuid in self._loading_sharp or \
-                path is None or not path.exists():
-            return
-        self._loading_sharp.add(uuid)
+    def _want_sharp(self) -> None:
+        """For big prints, the pictures at a size fit for them: asked once
+        the grid is laid out."""
+        if not self._sharp_timer and self._print_size() >= SHARP_FROM:
+            self._sharp_timer = GLib.timeout_add(30, self._ask_sharp)
 
-        def work() -> None:
-            try:
-                if is_raw(path.name):
-                    preview = exif.raw_preview(path)
-                    pixbuf = images.load_scaled_bytes(
-                        preview, SHARP_SIDE, exif.orientation(path)) \
-                        if preview else None
-                else:
-                    pixbuf = images.load_scaled(str(path), SHARP_SIDE)
-            except (GLib.Error, OSError, ValueError):
-                pixbuf = None
-            GLib.idle_add(self._sharp_loaded, uuid, pixbuf)
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def _sharp_loaded(self, uuid: str, pixbuf) -> bool:
-        self._loading_sharp.discard(uuid)
-        if pixbuf is not None:
-            if len(self._sharp) > 40:           # keep memory in check
-                self._sharp.pop(next(iter(self._sharp)))
-            self._sharp[uuid] = Gdk.Texture.new_for_pixbuf(pixbuf)
-            for cell in list(self._cells):
-                if cell.item is not None and cell.item.media.uuid == uuid:
-                    self._draw(cell)
+    def _ask_sharp(self) -> bool:
+        """The prints in view first. The grid also holds many out of
+        view, which are not all read."""
+        self._sharp_timer = 0
+        middle = self.scroll.get_height() / 2
+        near = []
+        for cell in self._cells:
+            item = cell.item
+            if item is None or item.path is None or not cell.get_mapped():
+                continue
+            found, bounds = cell.compute_bounds(self.scroll)
+            if found:
+                away = abs(bounds.get_y() + bounds.get_height() / 2 - middle)
+                near.append((away, bounds.get_x(), item))
+        near.sort(key=lambda n: n[:2])
+        self._sharp.want([(item.media.uuid, item.path)
+                          for _y, _x, item in near[:SHARP_AHEAD]])
         return GLib.SOURCE_REMOVE
+
+    def _sharp_ready(self, uuid: str) -> None:
+        for cell in list(self._cells):
+            if cell.item is not None and cell.item.media.uuid == uuid and \
+                    self._print_size() >= SHARP_FROM:
+                cell.parts[0].set_paintable(self._sharp.get(uuid))
 
     def _toggle_fullscreen(self) -> None:
         if self.is_fullscreen():
@@ -677,9 +693,12 @@ class LightTable(Adw.Window):
     def _open_loupe(self, item) -> None:
         self._loupe_item = item
         self.loupe.set_visible(True)
-        self.loupe_picture.set_paintable(item.texture)
+        # At once if it was read ahead; else the best there is meanwhile.
+        uuid = item.media.uuid
+        self.loupe_picture.set_paintable(
+            self._full.get(uuid) or self._sharp.get(uuid) or item.texture)
         self._show_loupe_info()
-        self._load_full(item)
+        self._want_full(item)
 
     def _close_loupe(self) -> None:
         item = self._loupe_item
@@ -707,30 +726,30 @@ class LightTable(Adw.Window):
             parts.append(media.caption)
         self.loupe_info.set_label('   ·   '.join(parts))
 
-    def _load_full(self, item) -> None:
-        """The picture at screen size (the RAW's own JPEG for RAW files)."""
-        path = item.path
-        if item.media.kind != PHOTO or path is None or not path.exists():
-            return
+    def _want_full(self, item) -> None:
+        """The picture at screen size, and those of the prints around it."""
+        model = self.selection.get_model()
+        position = self._position(item)
+        items = [item] if position < 0 else [
+            model.get_item(position + step) for step in LOUPE_AHEAD
+            if 0 <= position + step < model.get_n_items()]
+        self._full.want([(i.media.uuid, i.path) for i in items
+                         if i.media.kind == PHOTO and i.path is not None])
 
-        def work() -> None:
-            try:
-                if is_raw(path.name):
-                    preview = exif.raw_preview(path)
-                    pixbuf = images.load_scaled_bytes(
-                        preview, LOUPE_SIDE, exif.orientation(path)) \
-                        if preview else None
-                else:
-                    pixbuf = images.load_scaled(str(path), LOUPE_SIDE)
-            except (GLib.Error, OSError, ValueError):
-                pixbuf = None
-            if pixbuf is not None:
-                GLib.idle_add(self._show_full, item, pixbuf)
+    def _full_ready(self, uuid: str) -> None:
+        if self._loupe_item is not None and \
+                self._loupe_item.media.uuid == uuid:
+            self.loupe_picture.set_paintable(self._full.get(uuid))
 
-        threading.Thread(target=work, daemon=True).start()
+    def _prepare_loupe(self) -> None:
+        """The loupe of the print chosen, read before it is opened."""
+        if self._loupe_timer:
+            GLib.source_remove(self._loupe_timer)
+        self._loupe_timer = GLib.timeout_add(SETTLED, self._loupe_ahead)
 
-    def _show_full(self, item, pixbuf: GdkPixbuf.Pixbuf) -> bool:
-        if item is self._loupe_item:
-            self.loupe_picture.set_paintable(
-                Gdk.Texture.new_for_pixbuf(pixbuf))
+    def _loupe_ahead(self) -> bool:
+        self._loupe_timer = 0
+        position = self._first_selected()
+        if self._loupe_item is None and position is not None:
+            self._want_full(self.selection.get_model().get_item(position))
         return GLib.SOURCE_REMOVE

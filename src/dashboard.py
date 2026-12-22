@@ -44,6 +44,24 @@ def _time_span(item: AgendaItem) -> str:
     return item.start_time or _('All day')
 
 
+def sort_tasks(tasks: list[AgendaItem], shown: str, today: str) \
+        -> tuple[list[AgendaItem], ...]:
+    """The tasks overdue, to do, coming up and done, seen from the day
+    `shown`. Those coming up are due after that day and after today: what
+    is for today is never put away, even seen from a day gone by."""
+    late, now, later, done = [], [], [], []
+    for task in tasks:
+        if task.done:
+            done.append(task)
+        elif task.day and shown <= today and task.day < today:
+            late.append(task)
+        elif task.day and task.day > max(shown, today):
+            later.append(task)
+        else:
+            now.append(task)
+    return late, now, later, done
+
+
 class DashboardPage(Gtk.ScrolledWindow):
     """Metadata and calendar on the left, the agenda on the right."""
 
@@ -93,6 +111,7 @@ class DashboardPage(Gtk.ScrolledWindow):
                                                           'day-panel'])
         self.todo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                             spacing=12)
+        self._unfolded: set[tuple[str, str]] = set()
         self.coming = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                               spacing=12)
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24,
@@ -655,15 +674,14 @@ class DashboardPage(Gtk.ScrolledWindow):
 
     def _build_todo(self, iso: str) -> None:
         clear_box(self.todo)
+        # Another day shown: its lines are folded again.
+        self._unfolded = {key for key in self._unfolded if key[1] == iso}
         tasks = [i for i in self._items if i.kind == TASK and i.day != iso]
         today = date.today().isoformat()
         # Seen from a day to come, nothing is said overdue: what is late
         # is told on today and the days gone by.
         self._mark_late = iso <= today
-        late = [t for t in tasks if not t.done and t.day and t.day < today
-                and self._mark_late]
-        open_tasks = [t for t in tasks if not t.done and t not in late]
-        done = [t for t in tasks if t.done]
+        late, open_tasks, later, done = sort_tasks(tasks, iso, today)
         if not tasks:
             return
         if late:
@@ -684,12 +702,32 @@ class DashboardPage(Gtk.ScrolledWindow):
                                      margin_top=12 if late else 0))
         if open_tasks:
             self.todo.append(self._item_list(open_tasks, show_day=True))
+        if later:
+            self._folded_tasks('later', iso, ngettext(
+                '%d task coming up', '%d tasks coming up',
+                len(later)) % len(later), later)
         if done:
-            expander = Gtk.Expander(label=ngettext(
-                '%d task done', '%d tasks done', len(done)) % len(done))
-            expander.set_child(self._item_list(done, show_day=True,
-                                               margin_top=12))
-            self.todo.append(expander)
+            self._folded_tasks('done', iso, ngettext(
+                '%d task done', '%d tasks done', len(done)) % len(done),
+                done)
+
+    def _folded_tasks(self, name: str, iso: str, label: str,
+                      tasks: list[AgendaItem]) -> None:
+        """Tasks under a line to unfold. Once unfolded it stays so while
+        that day is shown: ticking a task builds the lists again."""
+        expander = Gtk.Expander(label=label,
+                                expanded=(name, iso) in self._unfolded)
+        expander.set_child(self._item_list(tasks, show_day=True,
+                                           margin_top=12))
+
+        def on_expanded(*_args) -> None:
+            if expander.get_expanded():
+                self._unfolded.add((name, iso))
+            else:
+                self._unfolded.discard((name, iso))
+
+        expander.connect('notify::expanded', on_expanded)
+        self.todo.append(expander)
 
     def _build_coming(self, iso: str) -> None:
         clear_box(self.coming)

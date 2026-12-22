@@ -8,13 +8,15 @@
 
 GdkPixbuf decodes through glycin, which runs its decoders in a sandbox
 that may be unavailable (in some containers): GTK, which reads JPEG,
-PNG and TIFF on its own, takes over when it fails. These functions may be
-called from worker threads.
+PNG and TIFF on its own, takes over when it fails. The JPEGs of cameras
+go to GTK first: libjpeg reads them in half the time, without a sandbox to
+start. These functions may be called from worker threads.
 """
 
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import gi
@@ -27,6 +29,8 @@ from gi.repository import Gdk, GdkPixbuf, GLib  # noqa: E402
 from . import exif  # noqa: E402
 
 JPEG_QUALITY = '85'
+STRIPS = 4                      # a picture is downscaled in as many threads
+_scalers = ThreadPoolExecutor(STRIPS, thread_name_prefix='scale')
 
 
 def _fit(pixbuf: GdkPixbuf.Pixbuf, max_side: int) -> GdkPixbuf.Pixbuf:
@@ -34,9 +38,25 @@ def _fit(pixbuf: GdkPixbuf.Pixbuf, max_side: int) -> GdkPixbuf.Pixbuf:
     if max(width, height) <= max_side:
         return pixbuf
     ratio = max_side / max(width, height)
-    return pixbuf.scale_simple(max(1, round(width * ratio)),
-                               max(1, round(height * ratio)),
-                               GdkPixbuf.InterpType.BILINEAR)
+    new_width = max(1, round(width * ratio))
+    new_height = max(1, round(height * ratio))
+    scaled = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB,
+                                  pixbuf.get_has_alpha(), 8,
+                                  new_width, new_height)
+    if scaled is None:
+        raise GLib.Error('not enough memory')
+
+    def strip(number: int) -> None:
+        # The very pixels scale_simple gives, a band at a time.
+        top = new_height * number // STRIPS
+        bottom = new_height * (number + 1) // STRIPS
+        if bottom > top:
+            pixbuf.scale(scaled, 0, top, new_width, bottom - top, 0, 0,
+                         new_width / width, new_height / height,
+                         GdkPixbuf.InterpType.BILINEAR)
+
+    list(_scalers.map(strip, range(STRIPS)))
+    return scaled
 
 
 def orient(pixbuf: GdkPixbuf.Pixbuf, orientation: int) -> GdkPixbuf.Pixbuf:
@@ -66,11 +86,55 @@ def _pixbuf_of_texture(texture: Gdk.Texture) -> GdkPixbuf.Pixbuf:
         texture.get_width(), texture.get_height(), stride)
 
 
+def _is_plain_jpeg(data: bytes) -> bool:
+    """Whether GTK reads this image as well as glycin: a JPEG in 8-bit
+    colours, without a colour profile (which only glycin applies)."""
+    if data[:2] != b'\xff\xd8':
+        return False
+    position = 2
+    while position + 10 <= len(data) and data[position] == 0xFF:
+        marker = data[position + 1]
+        if marker == 0xFF:               # fill byte
+            position += 1
+            continue
+        if marker in (0xC0, 0xC1, 0xC2):        # the frame: its format
+            return data[position + 4] == 8 and data[position + 9] == 3
+        if marker == 0xE2 and \
+                data[position + 4:position + 16] == b'ICC_PROFILE\0':
+            return False
+        if marker in (0xD9, 0xDA):
+            return False
+        position += 2 + int.from_bytes(data[position + 2:position + 4],
+                                       'big')
+    return False
+
+
+def _plain_jpeg(data: bytes) -> GdkPixbuf.Pixbuf | None:
+    """The pixels of a camera's JPEG; None: to be read by glycin."""
+    if not _is_plain_jpeg(data):
+        return None
+    try:
+        return _pixbuf_of_texture(
+            Gdk.Texture.new_from_bytes(GLib.Bytes.new(data)))
+    except GLib.Error:
+        return None
+
+
 def load_scaled(source: str, max_side: int) -> GdkPixbuf.Pixbuf:
     """An image file, upright, at most `max_side` pixels wide or high.
 
     Raises GLib.Error if it cannot be read.
     """
+    try:
+        with open(source, 'rb') as handle:
+            data = handle.read(2)
+            if data == b'\xff\xd8':
+                data += handle.read()
+    except OSError:
+        data = b''                      # said by GdkPixbuf below
+    pixbuf = _plain_jpeg(data)
+    if pixbuf is not None:
+        return orient(_fit(pixbuf, max_side), exif.orientation(source))
     try:
         info = GdkPixbuf.Pixbuf.get_file_info(source)
         if info is None or info[0] is None:
@@ -91,6 +155,9 @@ def load_scaled(source: str, max_side: int) -> GdkPixbuf.Pixbuf:
 def load_scaled_bytes(data: bytes, max_side: int,
                       orientation: int = 1) -> GdkPixbuf.Pixbuf:
     """An image in memory (a RAW file's JPEG preview), like load_scaled."""
+    pixbuf = _plain_jpeg(data)
+    if pixbuf is not None:
+        return orient(_fit(pixbuf, max_side), orientation)
     try:
         loader = GdkPixbuf.PixbufLoader()
         loader.write(data)
