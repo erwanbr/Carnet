@@ -26,7 +26,8 @@ from pathlib import Path
 from .db import Media
 from .xmp import (BOTH, DARKTABLE_LABELS, LABEL_NAMES,
                   darktable_sidecar_path, gexiv2, read_values, sidecar_path,
-                  sidecar_paths, written_by_darktable, writes_inside)
+                  sidecar_paths, signed_inside, written_by_darktable,
+                  writes_inside)
 
 MARGIN = 2.0            # seconds: Carnet's own writing just after a change
 SYNCED = ('rating', 'label', 'tags', 'caption')
@@ -139,7 +140,7 @@ def look(items: list[tuple[Media, Path]], seen: dict[Path, float],
     stamps = stamps or {}
     found = []
     for item, path in items:
-        if inside and writes_inside(path):
+        if inside and writes_inside(path) and not signed_inside(path):
             change = _changed_inside(item, path, seen, stamps)
             if change is not None:
                 found.append(change)
