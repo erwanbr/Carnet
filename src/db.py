@@ -541,6 +541,15 @@ MIGRATIONS = [
     ALTER TABLE metadata_written ADD COLUMN files TEXT NOT NULL
         DEFAULT '{}';
     """,
+    # Where a media's position comes from ('' its file, a GPS, or not
+    # known; 'track' a GPS track; 'hand' the map), and whether its Place
+    # was named by Carnet from it (GeoNames) rather than written: a
+    # position redone moves only what came from a track, and renames
+    # only what Carnet named. Synchronised with the media.
+    """
+    ALTER TABLE media ADD COLUMN position_source TEXT NOT NULL DEFAULT '';
+    ALTER TABLE media ADD COLUMN place_auto INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 
@@ -988,6 +997,12 @@ class Transcript:
             _('Speaker %d') % (label + 1)
 
 
+# Where a media's position comes from (`Media.position_source`): '' is
+# its file (a GPS in the camera or the phone) or not known.
+TRACK, HAND = 'track', 'hand'
+POSITION_SOURCES = ('', TRACK, HAND)
+
+
 @dataclass
 class MediaFaces:
     """The faces found in a photo (`faces.parse` reads them), by the
@@ -1074,6 +1089,11 @@ class Media:
     people: list[int] = field(default_factory=list)   # person ids
     updated_at: str = ''
     label: str = ''                 # colour label ('' or LABELS)
+    position_source: str = ''       # '' (file, GPS), TRACK or HAND
+    place_auto: bool = False        # Place named by Carnet (GeoNames)
+
+    def __post_init__(self) -> None:
+        self.place_auto = bool(self.place_auto)     # 0/1 in SQLite
 
     @property
     def day(self) -> str:

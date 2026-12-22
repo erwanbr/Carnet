@@ -34,7 +34,7 @@ from gi.repository import (Adw, Gdk, GLib, Graphene, Gtk,  # noqa: E402
 
 from . import geo, roles  # noqa: E402
 from .dates import format_date  # noqa: E402
-from .db import Pin  # noqa: E402
+from .db import TRACK, Pin  # noqa: E402
 from .files_store import add_file  # noqa: E402
 from .widgets import (RecordDialog, clear_box, heading,  # noqa: E402
                       plain_row, section_separators, sectioned_model)
@@ -565,10 +565,9 @@ class MapPage(Gtk.Box):
         checked). Nothing is written without that. `message`: the toast
         to show anyway."""
         tracks = [t for _s, t in self._stored_tracks()]
-        captured = [(i.media.uuid, i.media.captured_at)
-                    for i in getattr(self.window.media, '_items', [])
-                    if i.media.captured_at and i.media.latitude is None
-                    and (uuids is None or i.media.uuid in uuids)]
+        captured = geo.to_locate(
+            i.media for i in getattr(self.window.media, '_items', [])
+            if uuids is None or i.media.uuid in uuids)
         count = geo.placeable(captured, tracks,
                               self.proposed_offset(tracks)) \
             if tracks and captured else 0
@@ -687,6 +686,7 @@ class MapPage(Gtk.Box):
         for item in items:
             item.media.latitude, item.media.longitude = found[
                 item.media.uuid]
+            item.media.position_source = TRACK
         if items:
             # The town and country too, where none was given; then the
             # positions go into the files at once (XMP, JPEG).
@@ -802,12 +802,12 @@ class LocateDialog(RecordDialog):
         self.error.set_value(0)     # else it starts at its minimum
         self.error.set_title(_('Camera clock ahead by (minutes)'))
         self.error.set_subtitle(_('Negative if it was late'))
-        # Off: a position of their own (a GPS in the camera or the phone,
-        # one placed by hand) is better than one read on the track.
+        # Only what a track placed is redone: a position of a GPS (the
+        # camera's, the phone's) or one set by hand is never touched.
         self.replace = Adw.SwitchRow(
-            title=_('Replace positions already set'),
-            subtitle=_('Media placed by their own GPS or earlier get the '
-                       'track’s position instead'))
+            title=_('Redo positions taken from a track'),
+            subtitle=_('For a wrong time zone or camera clock: GPS and '
+                       'hand-set positions are never touched'))
         group = Adw.PreferencesGroup(description=_(
             'Each photo, video and sound is placed where the phone was when '
             'it was recorded (within ten minutes), and its position is '
@@ -823,11 +823,9 @@ class LocateDialog(RecordDialog):
         self.refresh()
 
     def _found(self) -> dict[str, tuple[float, float]]:
-        replace = self.replace.get_active()
-        photos = [(i.media.uuid, i.media.captured_at)
-                  for i in self._page.window.media._items
-                  if i.media.captured_at
-                  and (replace or i.media.latitude is None)]
+        photos = geo.to_locate(
+            [i.media for i in self._page.window.media._items],
+            self.replace.get_active())
         return geo.locate(photos, self._tracks,
                           self._offsets[self.zone.get_selected()],
                           int(self.error.get_value()))

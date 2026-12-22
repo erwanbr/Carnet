@@ -206,6 +206,12 @@ def apply(item: Media, outside: Outside) -> None:
     """Give a media what the other program set."""
     for key, value in outside.values.items():
         setattr(item, key, value)
+    # A position, a place another program wrote: theirs, not a track's
+    # nor Carnet's.
+    if 'latitude' in outside.values:
+        item.position_source = ''
+    if 'place' in outside.values:
+        item.place_auto = False
 
 
 # -- what a file holds before Carnet writes into it ------------------------

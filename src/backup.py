@@ -31,6 +31,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
+                 POSITION_SOURCES,
                  MEDIA_KINDS, TASK, AgendaItem, Database, Document,
                  FactCheck, Folder,
                  Media, MediaFaces, Note, PersonalDocument, Pin, Project,
@@ -244,7 +245,8 @@ def _media_entry(item: Media, people_uuids: dict[int, str]) -> dict:
         'uuid', 'kind', 'rel_path', 'original_name', 'size', 'source_key',
         'checksum', 'captured_at', 'imported_at', 'camera', 'lens', 'width',
         'height', 'duration', 'latitude', 'longitude', 'caption', 'place',
-        'category', 'rating', 'tags', 'label', 'updated_at')}
+        'category', 'rating', 'tags', 'label', 'updated_at',
+        'position_source', 'place_auto')}
     entry['people'] = [people_uuids[pid] for pid in item.people
                        if pid in people_uuids]
     return entry
@@ -826,5 +828,8 @@ def _import_media(db: Database, project_id: int, entries: list[dict],
             uuid(item, 'media'), _names(item.get('tags')),
             [people[p] for p in _names(item.get('people')) if p in people],
             label=item.get('label') if item.get('label') in LABELS else '',
-            updated_at=when(item)))
+            updated_at=when(item),
+            position_source=item.get('position_source')
+            if item.get('position_source') in POSITION_SOURCES else '',
+            place_auto=item.get('place_auto') is True))
     db.save_media(items, touch=False)

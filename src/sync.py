@@ -43,7 +43,8 @@ from uuid import uuid4
 
 from .backup import _clean_date, _names, _text, _time
 from .contacts import contact_entry, read_contact
-from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS, TASK,
+from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS,
+                 POSITION_SOURCES, TASK,
                  AgendaItem, Database, Document, FactCheck, Folder, Media,
                  MediaFaces, Note,
                  PersonalDocument, Pin, Project, Sequence, StoredFile,
@@ -978,7 +979,11 @@ class _Merger:
             _text(data['uuid']), _names(data.get('tags')),
             [self.people[p] for p in _names(data.get('people'))
              if p in self.people], updated,
-            data.get('label') if data.get('label') in LABELS else '')
+            data.get('label') if data.get('label') in LABELS else '',
+            # Unknown to an older Carnet: what it sends says nothing.
+            data.get('position_source')
+            if data.get('position_source') in POSITION_SOURCES else '',
+            data.get('place_auto') is True)
 
     # notes changed on both sides
 

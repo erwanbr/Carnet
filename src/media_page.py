@@ -31,7 +31,8 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 from .calendar_view import MonthCalendar
 from .dates import (day_label, day_number, format_date, format_day,
                     upper_first)
-from .db import AUDIO, LABELS, PHOTO, REJECTED, VIDEO, Media, now_iso
+from .db import (AUDIO, HAND, LABELS, PHOTO, REJECTED, VIDEO, Media,
+                 now_iso)
 from .import_dialog import ImportDialog, ProgressDialog
 from .folder_watch import Changes, look, others_files, places
 from .importer import make_media, removable_sources
@@ -42,7 +43,7 @@ from .media import (CATEGORIES, Cancelled, caption_codes,
                     source_file)
 from .transcription import TranscriptionError
 from .opening import kind_of_media, open_media
-from .places import place_text, world_places
+from .places import may_name, place_text, world_places
 from .textutils import fold, merge_edit, unique_names
 from .thumbnails import (make_thumbnail, media_info, thumbnail_file,
                          video_frame)
@@ -1271,6 +1272,7 @@ class MediaPage(Gtk.Stack):
         self.renew(items)
         for item in items:
             item.media.latitude, item.media.longitude = lat, lon
+            item.media.position_source = HAND
         uuids = [item.media.uuid for item in items]
         self.db.forget_place_named(uuids)
         self.fill_places([item.media for item in items])
@@ -1519,11 +1521,14 @@ class MediaPage(Gtk.Stack):
                     item.longitude is None:
                 continue
             looked.append(item.uuid)
-            if item.place.strip():
+            if not may_name(item.place, item.place_auto):
                 continue                # the reporter's own
             found = gazetteer.nearest(item.latitude, item.longitude)
             if found is not None:
-                item.place = place_text(*found)
+                item.place, item.place_auto = place_text(*found), True
+                filled.append(item)
+            elif item.place_auto:       # named from where it no longer is
+                item.place, item.place_auto = '', False
                 filled.append(item)
         self.db.mark_places_named(looked)
         return filled
@@ -2366,6 +2371,8 @@ class MediaPanel(Gtk.ScrolledWindow):
                                           key=lambda pid: pid)
             else:
                 setattr(media, name, now[name])
+                if name == 'place':
+                    media.place_auto = False    # the reporter's own now
         self._form = now
         # Saved here: the panel stays as it is (rebuilding it would close
         # the suggestions being chosen).
@@ -2416,7 +2423,7 @@ class MediaPanel(Gtk.ScrolledWindow):
             if caption:
                 media.caption = caption
             if place:
-                media.place = place
+                media.place, media.place_auto = place, False
             if category is not None:
                 media.category = category
             if self._rating:
