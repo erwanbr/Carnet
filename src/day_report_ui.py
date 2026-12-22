@@ -25,11 +25,11 @@ from gettext import ngettext
 
 from gi.repository import Adw, Gdk, GLib, Graphene, Gtk, Pango
 
-from . import culling, day_report, exif, images
+from . import culling, day_report, images
 from .budget import category_label, format_amount
 from .cloud import same_signature
 from .db import AUDIO, EXPENSE, PHOTO, VIDEO
-from .media import duration_text, is_raw
+from .media import duration_text
 from .thumbnails import thumbnail_file
 from .widgets import clear_box
 
@@ -210,8 +210,7 @@ class DayReportCard(Gtk.Box):
                     known[:2] == signature:
                 scores[item.media.uuid] = known[2]
             else:
-                todo.append((item.media.uuid, path,
-                             is_raw(item.media.rel_path), signature))
+                todo.append((item.media.uuid, path, signature))
         return scores, todo[:MEASURED_AT_MOST]
 
     def _measure(self, iso: str, todo: list) -> None:
@@ -229,8 +228,8 @@ class DayReportCard(Gtk.Box):
 
         def work() -> None:
             found = {}
-            for uuid, path, raw, signature in todo:
-                score = culling.sharpness(path, raw)
+            for uuid, path, signature in todo:
+                score = culling.sharpness(path)
                 if score is not None:
                     found[uuid] = signature + [round(score, 3)]
             GLib.idle_add(finished, found)
@@ -501,13 +500,7 @@ class DayReportCard(Gtk.Box):
 
         def work() -> None:
             try:
-                if is_raw(path.name):
-                    preview = exif.raw_preview(path)
-                    pixbuf = images.load_scaled_bytes(
-                        preview, HERO_SIDE, exif.orientation(path)) \
-                        if preview else None
-                else:
-                    pixbuf = images.load_scaled(str(path), HERO_SIDE)
+                pixbuf = images.load_photo(path, HERO_SIDE)
             except (GLib.Error, OSError, ValueError):
                 pixbuf = None
             if pixbuf is not None:

@@ -21,19 +21,14 @@ from pathlib import Path
 
 from gi.repository import Gdk, GLib
 
-from . import exif, images
-from .media import is_raw
+from . import images
 
 
 def read(path: Path, side: int):
     """A photo, upright, at most `side` pixels wide or high (the RAW's own
     JPEG for RAW files); None if it cannot be read."""
     try:
-        if not is_raw(path.name):
-            return images.load_scaled(str(path), side)
-        preview = exif.raw_preview(path)
-        return images.load_scaled_bytes(
-            preview, side, exif.orientation(path)) if preview else None
+        return images.load_photo(path, side)
     except (GLib.Error, OSError, ValueError):
         return None
 

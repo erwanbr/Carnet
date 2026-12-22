@@ -3833,7 +3833,7 @@ if all((_samples / n).is_file() for n in _expect):
         _pv = exif.raw_preview(_f); _md = exif.read_metadata(_f)
         ok(_pv is not None and exif._jpeg_size(_pv) == _size and _md['camera'] == _cam and _md['captured_at'] == _when, f'{_f.suffix}: the preview at full size, camera and date ({_md})')
         _tdir = Path(tempfile.mkdtemp())
-        ok(_th.make_thumbnail(_f, 'photo', _tdir, 'u' + _n[:5]) is not None and _cu.sharpness(_f, raw=True) is not None, f'{_f.suffix}: a thumbnail, and a sharpness for the light table')
+        ok(_th.make_thumbnail(_f, 'photo', _tdir, 'u' + _n[:5]) is not None and _cu.sharpness(_f) is not None, f'{_f.suffix}: a thumbnail, and a sharpness for the light table')
     # held upright: the orientation is read (CR3: in CMT1; RAF: in the EXIF of its JPEG)
     for _n, _marker in (('Canon_EOS_R6.CR3', b'CMT1'), ('Fujifilm_X-T4.RAF', b'Exif\x00\x00')):
         _copy = Path(tempfile.mkdtemp()) / _n
@@ -4339,6 +4339,39 @@ try:
     ok(not _pp._reading and _pp.get('d') is None, 'pictures: closed, nothing is read or kept')
 finally:
     _ppi.read = _pread
+# colours: photos taken in Adobe RGB, shown in sRGB
+from carnet import colours as _pcol, thumbnails as _pth2
+import os as _pos
+def _pifd(entries, at, big=False):
+    out = struct.pack('<H', len(entries))
+    for tag, kind, count, value in entries:
+        out += struct.pack('<HHI', tag, kind, count) + (value if isinstance(value, bytes) else struct.pack('<HH' if kind == 3 else '<I', *((value, 0) if kind == 3 else (value,))))
+    return out + bytes(4)
+def _pexif(space, index=None, note=b''):
+    """A TIFF block: IFD0, the EXIF IFD at 26, the interoperability IFD at 80, a maker note at 98."""
+    entries = ([(0xA001, 3, 1, space)] if space else []) + ([(0xA005, 4, 1, 80)] if index else []) + ([(0x927C, 7, len(note), 98)] if note else [])
+    block = b'II*\0' + struct.pack('<I', 8) + _pifd([(0x8769, 4, 1, 26)], 8)
+    block = (block + _pifd(entries, 26)).ljust(80, b'\0')
+    return (block + _pifd([(1, 2, 4, (index or 'R98').encode() + b'\0')], 80)).ljust(98, b'\0') + note
+def _pjpeg(name, block):
+    path = _pd / name; path.write_bytes(b'\xff\xd8' + _seg(0xE1, b'Exif\0\0' + block) + b'\xff\xd9'); return path
+def _pnikon(space):
+    return b'Nikon\0\2\x11\0\0II*\0' + struct.pack('<I', 8) + _pifd([(0x1E, 3, 1, space)], 8)
+ok(exif.is_adobe_rgb(_pjpeg('a.jpg', _pexif(0xFFFF, 'R03'))) and not exif.is_adobe_rgb(_pjpeg('b.jpg', _pexif(1, 'R98'))) and not exif.is_adobe_rgb(_pjpeg('_c.jpg', _pexif(0xFFFF, 'R98'))), 'colours: a JPEG in Adobe RGB is told by its EXIF data')
+ok(exif.is_adobe_rgb(_pjpeg('_d.jpg', _pexif(0xFFFF))) and not exif.is_adobe_rgb(_pjpeg('d.jpg', _pexif(0xFFFF))) and not exif.is_adobe_rgb(_pd / 'missing.jpg'), 'colours: else by its name, as cameras name them')
+for _pspace, _pname in ((2, 'n2.nef'), (1, 'n1.nef')):
+    (_pd / _pname).write_bytes(_pexif(None, None, _pnikon(_pspace)))
+ok(exif.is_adobe_rgb(_pd / 'n2.nef') and not exif.is_adobe_rgb(_pd / 'n1.nef'), "colours: a NEF, by Nikon's own data")
+if _pcol._library() is None:
+    print('SKIP colours: LittleCMS is not installed')
+else:
+    _pin = bytes([128, 128, 128, 200, 100, 50, 0, 0, 255, 255, 255, 255, 0, 0, 0, 9, 9, 9]) * 5
+    _pout = _pcol.adobe_to_srgb(_pin, 2, 5, 18, 3)
+    ok(all(abs(a - b) <= 1 for a, b in zip(_pout[:6], (129, 129, 129, 227, 100, 42))) and _pout[:6] == _pout[-18:-12] and len(_pout) == 90, f'colours: Adobe RGB to sRGB, greys kept, in bands ({list(_pout[:6])})')
+_pth2.mark_colours(_pd); _pold = _pd / 'old.jpg'; _pold.write_bytes(b'x'); _pos.utime(_pold, (1, 1))
+ok(_pth2.has_old_colours(_pold, _pd / 'a.jpg') and _pth2.has_old_colours(_pold, _pd / 'a.jpg'), 'colours: the thumbnail of an Adobe RGB photo made before is made again')
+ok(not _pth2.has_old_colours(_pold, _pd / 'gone.jpg') and _pold.stat().st_mtime == 1, 'colours: its photo missing, it is looked at another time')
+ok(not _pth2.has_old_colours(_pold, _pd / 'b.jpg') and not _pth2.has_old_colours(_pold, _pd / 'a.jpg'), 'colours: any other is looked at once, and kept')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

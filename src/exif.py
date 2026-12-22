@@ -94,6 +94,9 @@ IMAGE_WIDTH, IMAGE_LENGTH, COMPRESSION = 0x0100, 0x0101, 0x0103
 STRIP_OFFSETS, STRIP_BYTES = 0x0111, 0x0117
 SUB_IFDS, EXIF_IFD, GPS_IFD = 0x014A, 0x8769, 0x8825
 JPEG_OFFSET, JPEG_LENGTH = 0x0201, 0x0202
+COLOR_SPACE, INTEROP_IFD, MAKER_NOTE = 0xA001, 0xA005, 0x927C
+DNG_VERSION, DNG_PREVIEW_COLORS = 0xC612, 0xC71A
+NIKON_COLOR_SPACE = 0x001E
 DATE_TIME, DATE_ORIGINAL = 0x0132, 0x9003
 PIXEL_X, PIXEL_Y, LENS_MODEL = 0xA002, 0xA003, 0xA434
 
@@ -391,6 +394,72 @@ def _complete_with_gexiv2(path: str | Path, found: dict) -> None:
         if where is not None:
             found['latitude'] = round(where[0], 6)
             found['longitude'] = round(where[1], 6)
+
+
+def is_adobe_rgb(path: str | Path) -> bool:
+    """Whether the camera took this photo in Adobe RGB, and so the JPEG
+    preview of its RAW: cameras only say it in the EXIF data. A JPEG's own
+    colour profile, which would come first, is not looked for."""
+    try:
+        with open(path, 'rb') as handle:
+            data = handle.read(16)
+            kind = container(data)
+            if kind == CR3:
+                block = _cr3(handle).get('CMT2')
+                if not block:
+                    return False
+                tiff = _Tiff(block)
+                return _says_adobe(tiff, tiff.ifd(tiff.first)[0], path)
+            if kind == RAF:
+                where = _raf_jpeg(handle)
+                if where is None:
+                    return False
+                handle.seek(where[0])
+            else:
+                handle.seek(0)
+            data = handle.read(_HEADER_BYTES if kind == TIFF
+                               else _HEAD_BYTES)
+        block = _exif_tiff(data)
+        if block is None:
+            return False
+        tiff = _Tiff(block)
+        ifd0, _next = tiff.ifd(tiff.first)
+        if DNG_VERSION in ifd0:         # made by a converter: it says so
+            offsets = tiff.values(ifd0[SUB_IFDS]) if SUB_IFDS in ifd0 else []
+            said = [tiff.value(ifd, DNG_PREVIEW_COLORS) for ifd in
+                    [ifd0] + [tiff.ifd(offset)[0] for offset in offsets]]
+            if any(said):
+                return 3 in said        # 3: Adobe RGB
+        if EXIF_IFD not in ifd0:
+            return False
+        return _says_adobe(
+            tiff, tiff.ifd(tiff.value(ifd0, EXIF_IFD))[0], path)
+    except (OSError, struct.error, KeyError, IndexError, TypeError,
+            ValueError):
+        return False
+
+
+def _says_adobe(tiff: _Tiff, exif_ifd: dict, path: str | Path) -> bool:
+    space = tiff.value(exif_ifd, COLOR_SPACE)
+    if space in (1, 2):                 # sRGB; Adobe RGB, for some
+        return space == 2
+    if INTEROP_IFD in exif_ifd:
+        interop, _next = tiff.ifd(tiff.value(exif_ifd, INTEROP_IFD))
+        index = tiff.value(interop, 1)
+        if index in ('R03', 'R98'):
+            return index == 'R03'
+    if MAKER_NOTE in exif_ifd:          # NEF: only there
+        _kind, size, field_at = exif_ifd[MAKER_NOTE]
+        (start,) = struct.unpack(tiff.order + 'I',
+                                 tiff.data[field_at:field_at + 4])
+        note = tiff.data[start:start + size]
+        if note.startswith(b'Nikon\0'):
+            nikon = _Tiff(note[10:])
+            said = nikon.value(nikon.ifd(nikon.first)[0], NIKON_COLOR_SPACE)
+            if said is not None:
+                return said == 2
+    # Not sRGB, and named as cameras name their Adobe RGB photos.
+    return space == 0xFFFF and Path(path).name.startswith('_')
 
 
 def raw_preview(path: str | Path) -> bytes | None:

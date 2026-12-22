@@ -309,8 +309,7 @@ class LightTable(Adw.Window):
                     known[:2] == signature:
                 self._scores[item.media.uuid] = known[2]
             else:
-                todo.append((item.media.uuid, path,
-                             is_raw(item.media.rel_path), signature))
+                todo.append((item.media.uuid, path, signature))
         self._show_soft()
         if not todo:
             return
@@ -321,10 +320,10 @@ class LightTable(Adw.Window):
 
         def work() -> None:
             found = {}
-            for done, (uuid, path, raw, signature) in enumerate(todo, 1):
+            for done, (uuid, path, signature) in enumerate(todo, 1):
                 if stop.is_set():
                     break
-                score = culling.sharpness(path, raw)
+                score = culling.sharpness(path)
                 if score is not None:
                     found[uuid] = signature + [round(score, 3)]
                 GLib.idle_add(task.update, done / len(todo))

@@ -13,6 +13,7 @@ here run in worker threads.
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from array import array
@@ -30,9 +31,11 @@ from gi.repository import (GdkPixbuf, GLib, Gst, GstPbutils,  # noqa: E402
 
 from . import exif, images  # noqa: E402
 from .db import PHOTO, VIDEO  # noqa: E402
-from .media import is_raw, waveform_peaks  # noqa: E402
+from .media import waveform_peaks  # noqa: E402
 
 THUMB_SIDE = 480
+# Its date: when Carnet began to follow the colours of Adobe RGB photos.
+COLOURS_MARK = '.colours'
 TIMEOUT = 10 * Gst.SECOND
 _init_lock = threading.Lock()
 
@@ -50,6 +53,32 @@ def thumbnail_file(folder: Path, uuid: str) -> Path | None:
         if path.is_file():
             return path
     return None
+
+
+def mark_colours(folder: Path) -> None:
+    """Note, once, that the thumbnails made from now on have the right
+    colours."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / COLOURS_MARK).touch(exist_ok=False)
+    except OSError:
+        pass                    # already there, or a read-only folder
+
+
+def has_old_colours(thumbnail: Path, source: Path) -> bool:
+    """Whether the thumbnail of a photo was made before Carnet followed
+    its colours, and is to be made again. The answer is noted (the date of
+    the thumbnail): a photo is only looked at once."""
+    try:
+        mark = (thumbnail.parent / COLOURS_MARK).stat().st_mtime_ns
+        if thumbnail.stat().st_mtime_ns >= mark or not source.is_file():
+            return False
+        if exif.is_adobe_rgb(source):
+            return True
+        os.utime(thumbnail)
+    except OSError:
+        pass
+    return False
 
 
 def make_thumbnail(source: Path, kind: str, folder: Path,
@@ -71,13 +100,7 @@ def make_thumbnail(source: Path, kind: str, folder: Path,
 
 
 def _photo(source: Path) -> GdkPixbuf.Pixbuf | None:
-    if is_raw(source.name):
-        preview = exif.raw_preview(source)
-        if preview is None:
-            return None
-        return images.load_scaled_bytes(preview, THUMB_SIDE,
-                                        exif.orientation(source))
-    return images.load_scaled(str(source), THUMB_SIDE)
+    return images.load_photo(source, THUMB_SIDE)
 
 
 def media_info(source: Path) -> dict:

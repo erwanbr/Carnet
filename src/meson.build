@@ -48,6 +48,7 @@ carnet_sources = [
   'cloud_restore.py',
   'cloud_service.py',
   'cloud_sync.py',
+  'colours.py',
   'contacts.py',
   'copies.py',
   'copies_dialog.py',

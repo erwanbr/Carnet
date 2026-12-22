@@ -11,6 +11,9 @@ that may be unavailable (in some containers): GTK, which reads JPEG,
 PNG and TIFF on its own, takes over when it fails. The JPEGs of cameras
 go to GTK first: libjpeg reads them in half the time, without a sandbox to
 start. These functions may be called from worker threads.
+
+Photos are given in sRGB: glycin applies the colour profile of the files
+that have one, `colours` converts those of cameras set to Adobe RGB.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ gi.require_version('GdkPixbuf', '2.0')
 
 from gi.repository import Gdk, GdkPixbuf, GLib  # noqa: E402
 
-from . import exif  # noqa: E402
+from . import colours, exif  # noqa: E402
 
 JPEG_QUALITY = '85'
 STRIPS = 4                      # a picture is downscaled in as many threads
@@ -134,7 +137,8 @@ def load_scaled(source: str, max_side: int) -> GdkPixbuf.Pixbuf:
         data = b''                      # said by GdkPixbuf below
     pixbuf = _plain_jpeg(data)
     if pixbuf is not None:
-        return orient(_fit(pixbuf, max_side), exif.orientation(source))
+        return orient(_photo_colours(_fit(pixbuf, max_side), source),
+                      exif.orientation(source))
     try:
         info = GdkPixbuf.Pixbuf.get_file_info(source)
         if info is None or info[0] is None:
@@ -169,6 +173,37 @@ def load_scaled_bytes(data: bytes, max_side: int,
         pixbuf = _pixbuf_of_texture(
             Gdk.Texture.new_from_bytes(GLib.Bytes.new(data)))
     return orient(_fit(pixbuf, max_side), orientation)
+
+
+def _photo_colours(pixbuf: GdkPixbuf.Pixbuf,
+                   source: str | Path) -> GdkPixbuf.Pixbuf:
+    """The pixels of a photo without a profile, in sRGB."""
+    if pixbuf.get_has_alpha() or not exif.is_adobe_rgb(source):
+        return pixbuf
+    width, height = pixbuf.get_width(), pixbuf.get_height()
+    stride = pixbuf.get_rowstride()
+    converted = colours.adobe_to_srgb(
+        pixbuf.read_pixel_bytes().get_data(), width, height, stride,
+        STRIPS, _scalers.map)
+    if converted is None:
+        return pixbuf
+    return GdkPixbuf.Pixbuf.new_from_bytes(
+        GLib.Bytes.new(converted), GdkPixbuf.Colorspace.RGB, False, 8,
+        width, height, stride)
+
+
+def load_photo(path: str | Path, max_side: int) -> GdkPixbuf.Pixbuf | None:
+    """A photo, like load_scaled; for a RAW file, its own JPEG preview
+    (None if it has none)."""
+    if not exif.is_raw_name(path):
+        return load_scaled(str(path), max_side)
+    preview = exif.raw_preview(path)
+    if preview is None:
+        return None
+    pixbuf = load_scaled_bytes(preview, max_side)
+    if _is_plain_jpeg(preview):         # else glycin saw to its profile
+        pixbuf = _photo_colours(pixbuf, path)
+    return orient(pixbuf, exif.orientation(path))
 
 
 def save_image(pixbuf: GdkPixbuf.Pixbuf, target: Path) -> Path:

@@ -48,7 +48,8 @@ from .transcription import TranscriptionError
 from .opening import kind_of_media, open_media
 from .places import may_name, place_text, world_places
 from .textutils import fold, merge_edit, unique_names
-from .thumbnails import (make_thumbnail, media_info, thumbnail_file,
+from .thumbnails import (has_old_colours, make_thumbnail, mark_colours,
+                         media_info, thumbnail_file,
                          video_frame)
 from .tokenentry import TokenEntryRow
 from .transcript_window import open_transcript
@@ -101,6 +102,9 @@ class ThumbnailLoader:
     def __init__(self, folder: Path):
         self.folder = folder
         self._queue: queue.LifoQueue = queue.LifoQueue()
+        # Shown; their colours are looked at once nothing else waits.
+        self._shown: list[MediaItem] = []
+        mark_colours(folder)
         threading.Thread(target=self._work, daemon=True).start()
 
     def request(self, item: MediaItem) -> None:
@@ -110,7 +114,11 @@ class ThumbnailLoader:
 
     def _work(self) -> None:
         while True:
-            item = self._queue.get()
+            try:
+                item = self._queue.get(block=not self._shown)
+            except queue.Empty:
+                self._renew_colours(self._shown.pop())
+                continue
             media = item.media
             path = thumbnail_file(self.folder, media.uuid)
             if path is None and item.path is not None and \
@@ -125,6 +133,22 @@ class ThumbnailLoader:
                 texture = Gdk.Texture.new_from_filename(str(path))
             except GLib.Error:
                 continue
+            GLib.idle_add(self._set, item, texture)
+            if media.kind == PHOTO and item.path is not None:
+                self._shown.append(item)
+
+    def _renew_colours(self, item: MediaItem) -> None:
+        """Make again a thumbnail older than the reading of colours."""
+        path = thumbnail_file(self.folder, item.media.uuid)
+        if path is None or not has_old_colours(path, item.path):
+            return
+        path = make_thumbnail(item.path, PHOTO, self.folder,
+                              item.media.uuid)
+        if path is not None:
+            try:
+                texture = Gdk.Texture.new_from_filename(str(path))
+            except GLib.Error:
+                return
             GLib.idle_add(self._set, item, texture)
 
     @staticmethod

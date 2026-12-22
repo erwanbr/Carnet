@@ -50,6 +50,7 @@ AppDir:
       - libegl1
       - libgl1
       - libglib2.0-bin
+      - liblcms2-2
       - liblzo2-2
       - librsvg2-common
       - libwayland-client0
