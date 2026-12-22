@@ -68,6 +68,9 @@ class DashboardPage(Gtk.ScrolledWindow):
             handler = cloud.connect('changed',
                                     lambda *_a: self.evening_soon())
             window.connect('destroy', lambda _w: cloud.disconnect(handler))
+            # The media arriving on the server, counted as they do.
+            copies = cloud.connect('copies-changed', self._sent_more)
+            window.connect('destroy', lambda _w: cloud.disconnect(copies))
         calendar_card = Gtk.Box(css_classes=['card'])
         calendar_card.append(self.calendar)
 
@@ -150,14 +153,32 @@ class DashboardPage(Gtk.ScrolledWindow):
         copies, in Actions)."""
         if getattr(self.window, 'media', None) is None:
             return
-        from .copies_dialog import count_of
-        # Told on the action's row only, not as an alert.
-        self.alone = set(count_of(self.window).alone())
-        self.exports.alone = len(self.alone)
+        from .copies_dialog import look_at
+        self._looked = look_at(self.window)
+        self._count_alone()
         self.exports.update_actions()
         dialog = getattr(self, 'copies_dialog', None)
         if dialog is not None:
             dialog.look()
+
+    def _count_alone(self) -> None:
+        from .copies_dialog import servers_of
+        # Told on the action's row only, not as an alert.
+        self.alone = set(
+            self._looked.count(servers_of(self.window)).alone())
+        self.exports.alone = len(self.alone)
+
+    def _sent_more(self, _service, uuid: str) -> None:
+        """The server holds other media: counted from what was last
+        looked at, no file is read again."""
+        if uuid != self.project.uuid or \
+                getattr(self, '_looked', None) is None:
+            return
+        self._count_alone()
+        self.exports.show_alone()
+        dialog = getattr(self, 'copies_dialog', None)
+        if dialog is not None:
+            dialog.sent_more()
 
     def _open_copies(self) -> None:
         from .copies_dialog import CopiesDialog

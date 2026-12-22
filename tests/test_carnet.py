@@ -2994,6 +2994,72 @@ ok(_cin == _cout and _cout.places == {'u0': 2} and _cout.by_disk == {'/run/media
 ok(_cp.count([_cp.Media('u0', 'P0.NEF', 5, None)], {}, {}, 'Here').places == {'u0': 0}, 'copies: a file deleted counts nowhere')
 _have2, _ = _cp.copy_missing(_disk, _cpproj, _cpm, _have)
 ok(set(_have2) == {'u0', 'u1', 'u2'}, 'copies: only the missing ones copied, never one not on this computer')
+# a sending under way: each media counts as soon as it is on the server,
+# checked, never before; the dialog follows without reading a file again
+from types import SimpleNamespace as _CSN
+from carnet import cloud_service as _ccs, copies_dialog as _ccd, dashboard as _cda
+from gi.repository import GLib as _CGL, Gtk as _CGtk
+_ccdb = Database(tmp / 'cplive' / 'carnet.db'); _ccroot = Path(tempfile.mkdtemp()); _ccsrv = Path(tempfile.mkdtemp())
+_ccp = _ccdb.save_project(Project(None, 'Live')); _ccdb.set_media_root(_ccp.uuid, str(_ccroot))
+_ccm = [_Media(None, _ccp.id, 'photo', f'L{_i}.NEF', f'L{_i}.NEF', 5, f'live{_i}', '', f'2026-12-0{_i + 1}T10:00:00') for _i in range(4)]
+for _m in _ccm:
+    (_ccroot / _m.rel_path).write_bytes(b'photo')
+_ccdb.save_media(_ccm)
+cl.save_destinations(_ccdb, [cl.Destination('live', 'Live', _ccsrv.as_uri(), False)])
+_ccdb.set_setting(f'cloud:{_ccp.uuid}', _js.dumps({'destination': 'live', 'auto': False}))
+_cctask = _CSN(update=lambda *_a: None, finish=lambda: None)
+_ccapp = _CSN(db=_ccdb, activity=_CSN(add=lambda *_a: _cctask), flush_windows=lambda: None)
+_ccsvc = CloudService(_ccapp); _ccapp.cloud = _ccsvc
+_cctold = []; _ccsvc.connect('copies-changed', lambda _s, u: _cctold.append((u, len(_ccsvc.on_server(_ccp) & {m.uuid for m in _ccm}))))
+def _ccwait(what, seconds=20):
+    end = time.monotonic() + seconds
+    while not what() and time.monotonic() < end:
+        _CGL.MainContext.default().iteration(False); time.sleep(0.002)
+    return what()
+_ccgui = _CGtk.init_check()
+_ccrow = []
+if _ccgui:
+    _ccwin = _CSN(db=_ccdb, project=_ccp, get_application=lambda: _ccapp, dashboard=_CSN(),
+                  media=_CSN(_items=[_CSN(media=m, path=_ccroot / m.rel_path, available=True, linked=True) for m in _ccm]))
+    _ccdialog = _ccd.CopiesDialog(_ccwin)
+    _ccdash = _CSN(window=_ccwin, project=_ccp, copies_dialog=_ccdialog, _looked=_ccd.look_at(_ccwin),
+                   exports=_CSN(alone=0, show_alone=lambda: _ccrow.append(_ccdash.exports.alone)))
+    _ccdash._count_alone = lambda: _cda.DashboardPage._count_alone(_ccdash)
+    _ccsvc.connect('copies-changed', lambda s, u: _cda.DashboardPage._sent_more(_ccdash, s, u))
+_ccsent = []; _ccgate = threading.Event()
+_ccreal = (cl.send_file, cl.write_manifest, _ccs.TELL_MS, _ccd.look_at)
+def _ccsend(source, target, *a, **k):
+    if len(_ccsent) == 3:           # the backup and two photos are there
+        _ccsent.append('')
+        _ccgate.wait(30)
+    size = _ccreal[0](source, target, *a, **k)
+    _ccsent.append(source.name)
+    return size
+def _ccmanifest(folder, manifest, *a, **k):
+    if len(manifest.files) > 1:     # the last one: the connection is gone
+        raise cl.CloudError('gone')
+    return _ccreal[1](folder, manifest, *a, **k)
+try:
+    cl.send_file, cl.write_manifest, _ccs.TELL_MS = _ccsend, _ccmanifest, 20
+    def _ccnolook(*_a, **_k): raise AssertionError('files read again')
+    _ccd.look_at = _ccnolook
+    _ccsvc._send(_ccp, _ccsvc.settings(_ccp))
+    ok(_ccwait(lambda: _cctold and _cctold[-1] == (_ccp.uuid, 2)) and _ccsvc.running == _ccp.uuid and not _ccsvc.state(_ccp).get('sent'),
+       f'copies: during a sending, the media there counted, not the one on its way ({_cctold})')
+    if _ccgui:
+        ok(_ccdialog._servers['Live'].get_label() == _ccdialog._held(2) and _ccdialog._summary.get_description() == _ccdialog._told(2) and _ccrow[-1] == 2,
+           f'copies: the dialog and the Dashboard follow the sending, no file read again ({_ccrow})')
+    _ccgate.set()
+    ok(_ccwait(lambda: not _ccsvc.running) and set(_ccsvc.state(_ccp)['sent']) == {'project'} and _ccsvc.state(_ccp)['error'] == 'gone' and _cctold[-1][1] == 0,
+       'copies: the connection lost, only what the server lists is kept')
+    cl.write_manifest = _ccreal[1]
+    _ccsvc._end(); _ccsvc._send(_ccp, _ccsvc.settings(_ccp))
+    ok(_ccwait(lambda: not _ccsvc.running) and len(_ccsvc.state(_ccp)['sent']) == 5 and _cctold[-1][1] == 4 and not _ccsvc._telling
+       and (not _ccgui or (_ccdialog._servers['Live'].get_label() == _ccdialog._held(4) and _ccrow[-1] == 0)), 'copies: all sent, all counted at once')
+finally:
+    cl.send_file, cl.write_manifest, _ccs.TELL_MS, _ccd.look_at = _ccreal; _ccgate.set()
+if _ccsvc._delay:
+    _CGL.source_remove(_ccsvc._delay); _ccsvc._delay = 0
 # the facts to check, in what was said and written
 from carnet import facts as _fc
 from carnet.db import FactCheck as _FCk, Transcript as _FTr, Note as _FNo

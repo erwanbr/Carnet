@@ -1214,7 +1214,9 @@ def send_project(destination: Destination, keys: Keys | None,
                  progress: Callable[[str, int], None] = lambda _k, _n: None,
                  limit: int = 0,
                  cancellable: Gio.Cancellable | None = None,
-                 gone: set[str] | None = None) -> Report:
+                 gone: set[str] | None = None,
+                 arrived: Callable[[list[str], bool], None]
+                 = lambda _k, _l: None) -> Report:
     """Send what the server lacks of a project, most important first.
 
     `manifest_info` carries the project's title and dates; the server's
@@ -1222,6 +1224,9 @@ def send_project(destination: Destination, keys: Keys | None,
     after each file, and written back. `gone`: the media whose file this
     computer no longer has, said in the manifest (`GONE`): the computer
     that placed them writes their metadata itself from then on.
+    `arrived` is told, as it goes, the files that are there (each one
+    checked, under its own name) and whether the server's manifest lists
+    them already.
     """
     report = Report()
     root = destination.root
@@ -1250,6 +1255,8 @@ def send_project(destination: Destination, keys: Keys | None,
             report.present.append(item.key)
         else:
             pending.append(item)
+    arrived(list(report.present), True)
+    unlisted = []
     written_since = 0
     failures = 0
     for item in pending:
@@ -1301,12 +1308,16 @@ def send_project(destination: Destination, keys: Keys | None,
         if report.sums is not None and report.sums.digest:
             manifest.files[item.key]['sha256'] = report.sums.digest
         report.sent.append(item.key)
+        unlisted.append(item.key)
+        arrived([item.key], False)
         report.bytes += size
         written_since += size
         if free is not None:
             free -= size
         if item.kind == 'project' or written_since > 50 * CHUNK:
             write_manifest(folder, manifest, keys, cancellable)
+            arrived(unlisted, True)
+            unlisted = []
             written_since = 0
     # What was sent is written down even after Stop (a few seconds at
     # most: Stop must stop).

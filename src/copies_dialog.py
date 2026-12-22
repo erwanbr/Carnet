@@ -11,6 +11,7 @@ plugged in."""
 from __future__ import annotations
 
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from gettext import gettext as _
 from gettext import ngettext
@@ -60,13 +61,25 @@ def servers_of(window) -> dict[str, set[str]]:
         if settings.destination else None
     if destination is None:
         return {}
-    sent = set((service.state(window.project).get('sent') or {}))
-    return {destination.name: sent}
+    return {destination.name: service.on_server(window.project)}
 
 
-def count_of(window, scan: bool = False) -> copies.Count:
-    """How many places hold each media; `scan`: look again at the disks
-    plugged in."""
+@dataclass
+class Looked:
+    """The media and the backup disks, as looked at: during a sending
+    only what the server holds is counted anew, no file is read."""
+
+    media: list[copies.Media]
+    held: dict[str, dict[str, int]]     # by the backup disks
+    roots: dict[str, str]
+
+    def count(self, servers: dict[str, set[str]]) -> copies.Count:
+        return copies.count(self.media, servers, self.held,
+                            _('This computer'), self.roots)
+
+
+def look_at(window, scan: bool = False) -> Looked:
+    """`scan`: look again at the disks plugged in."""
     db, project = window.db, window.project
     media = media_of(window)
     held, roots = {}, {}
@@ -78,8 +91,12 @@ def count_of(window, scan: bool = False) -> copies.Count:
             copies.set_seen(db, disk, project,
                             copies.scan(disk, project, media))
         held[disk.name] = copies.seen(db, disk, project)
-    return copies.count(media, servers_of(window), held,
-                        _('This computer'), roots)
+    return Looked(media, held, roots)
+
+
+def count_of(window, scan: bool = False) -> copies.Count:
+    """How many places hold each media; `scan`: see `look_at`."""
+    return look_at(window, scan).count(servers_of(window))
 
 
 class CopiesDialog(Adw.Dialog):
@@ -112,6 +129,36 @@ class CopiesDialog(Adw.Dialog):
         if self._state() != self._shown:
             self.show()
 
+    def sent_more(self) -> None:
+        """The server holds other media (a sending goes on): only the
+        numbers change, in place, from what was last looked at."""
+        servers = servers_of(self.window)
+        if list(servers) != list(self._servers):
+            self.show()             # another server
+            return
+        found = self._looked.count(servers)
+        for name, label in self._servers.items():
+            label.set_label(self._held(found.by_place.get(name, 0)))
+        self._summary.set_description(self._told(len(found.alone())))
+
+    def _held(self, held: int) -> str:
+        return _('%(held)d of %(total)d') % {
+            'held': held, 'total': len(self._looked.media)}
+
+    def _told(self, alone: int) -> str:
+        """How many media are in one place only, and what to plug in."""
+        if not alone:
+            return _('Every media exists in two places at least.')
+        text = ngettext('%d media exists in one place only.',
+                        '%d media exist in one place only.', alone) % alone
+        media = self._looked.media
+        away = {m.disk for m in media if m.away}
+        if away:
+            names = disk_names(self.window.db, media)
+            text += ' ' + _('Plug in “%s” to copy its media.') \
+                % '”, “'.join(names[root] for root in sorted(away))
+        return text
+
     def show(self) -> None:
         for group in self._groups:
             self.page.remove(group)
@@ -119,31 +166,24 @@ class CopiesDialog(Adw.Dialog):
         self._shown = self._state()
         window = self.window
         db, project = window.db, window.project
-        media = media_of(window)
-        found = count_of(window, scan=True)
-        alone = len(found.alone())
+        self._looked = look_at(window, scan=True)
+        media = self._looked.media
+        servers = servers_of(window)
+        found = self._looked.count(servers)
         names = disk_names(db, media)
         away = {m.disk for m in media if m.away}
-        text = ngettext(
-            '%d media exists in one place only.',
-            '%d media exist in one place only.', alone) % alone \
-            if alone else _('Every media exists in two places at least.')
-        if alone and away:
-            text += ' ' + _('Plug in “%s” to copy its media.') \
-                % '”, “'.join(names[root] for root in sorted(away))
-        summary = Adw.PreferencesGroup(description=text)
-        self._add(summary)
+        self._summary = Adw.PreferencesGroup(
+            description=self._told(len(found.alone())))
+        self._add(self._summary)
         places = Adw.PreferencesGroup(title=_('Where they are'))
-        total = len(media)
 
         def row(title: str, held: int, subtitle: str = '',
                 icon: str = 'drive-harddisk-symbolic') -> Adw.ActionRow:
             line = Adw.ActionRow(title=title, subtitle=subtitle)
             line.add_prefix(Gtk.Image(icon_name=icon))
-            line.add_suffix(Gtk.Label(
-                label=_('%(held)d of %(total)d') % {'held': held,
-                                                    'total': total},
-                css_classes=['dim-label', 'numeric']))
+            line.held = Gtk.Label(label=self._held(held),
+                                  css_classes=['dim-label', 'numeric'])
+            line.add_suffix(line.held)
             places.add(line)
             return line
 
@@ -156,9 +196,10 @@ class CopiesDialog(Adw.Dialog):
             row(name, found.by_disk.get(root, 0),
                 _('Not plugged in: what it held last time')
                 if root in away else home_relative(Path(root)))
-        for name in servers_of(window):
-            row(name, found.by_place.get(name, 0),
-                _('Sent by the Cloud'), 'network-server-symbolic')
+        self._servers = {
+            name: row(name, found.by_place.get(name, 0),
+                      _('Sent by the Cloud'), 'network-server-symbolic').held
+            for name in servers}
         for disk in copies.load_disks(db):
             line = row(disk.name, found.by_place.get(disk.name, 0),
                        home_relative(Path(disk.path)) if disk.here else

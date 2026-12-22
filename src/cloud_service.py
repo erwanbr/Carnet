@@ -469,6 +469,7 @@ PLACE_SECONDS = 60             # media received, placed
 VERIFY_EVERY_HOURS = 24         # what the server holds, looked at again
 SPEED_SAMPLE = 4_000_000       # bytes sent before a speed is believed
 FIRST_DELAY_SECONDS = 20
+TELL_MS = 1000                  # between two counts during a sending
 SCHEMA = Secret.Schema.new(
     'io.github.erwanbr.Carnet.Cloud', Secret.SchemaFlags.NONE,
     {'destination': Secret.SchemaAttributeType.STRING})
@@ -534,13 +535,16 @@ def forget_passphrase(destination: Destination) -> None:
 
 
 class CloudService(GObject.Object):
-    """Signals `changed` (a project's state moved: its uuid) and
+    """Signals `changed` (a project's state moved: its uuid),
+    `copies-changed` (its server holds other files than before, see
+    `on_server`: its uuid; once a second at most during a sending) and
     `placing-changed` (the media received waiting to be placed, `waiting`,
     are no longer the same, or the mirror moved)."""
 
     __gtype_name__ = 'CarnetCloudService'
     __gsignals__ = {
         'changed': (GObject.SignalFlags.RUN_LAST, None, (str,)),
+        'copies-changed': (GObject.SignalFlags.RUN_LAST, None, (str,)),
         'placing-changed': (GObject.SignalFlags.RUN_LAST, None, ()),
     }
 
@@ -549,6 +553,11 @@ class CloudService(GObject.Object):
         self.app = app
         self.running: str = ''          # uuid of the project being sent
         self.progress = (0, 0)          # bytes sent, bytes to send
+        # What the sending under way found or put on its server (the
+        # state is only written at its end), and that server's id.
+        self._arrived: set[str] = set()
+        self._arrived_at = ''
+        self._telling = 0
         self._stop: threading.Event | None = None
         self._cancellable: Gio.Cancellable | None = None
         self._again: set[str] = set()
@@ -647,6 +656,16 @@ class CloudService(GObject.Object):
         elif owner != current:
             return {'destination': current}
         return data
+
+    def on_server(self, project: Project) -> set[str]:
+        """The keys of the files of a project its server holds, those
+        the sending under way just put there included."""
+        state = self.state(project)
+        held = set(state.get('sent') or {})
+        if self.running == project.uuid and \
+                self._arrived_at == state['destination']:
+            held |= self._arrived
+        return held
 
     # -- what to send -----------------------------------------------------
 
@@ -1042,6 +1061,8 @@ class CloudService(GObject.Object):
         self._stop = threading.Event()
         self._cancellable = Gio.Cancellable()
         self.running = project.uuid
+        self._arrived = set()
+        self._arrived_at = ''
         return self._stop
 
     def _end(self) -> bool:
@@ -1110,6 +1131,7 @@ class CloudService(GObject.Object):
                         Path(self.db.media_root(project.uuid) or '').name)
         stop = self._begin(project)
         cancellable = self._cancellable
+        self._arrived_at = destination.id
         total = sum(i.size for i in todo)
         self.progress = (0, total)
         task = self.app.activity.add(
@@ -1124,6 +1146,13 @@ class CloudService(GObject.Object):
             done[0] += count
             GLib.idle_add(self._moved, task, done[0], total)
 
+        listed: set[str] = set()    # by the server's manifest
+
+        def arrived(keys: list[str], known: bool) -> None:
+            if known:
+                listed.update(keys)
+            GLib.idle_add(self._arrive, keys)
+
         def work() -> None:
             report, error = None, ''
             try:
@@ -1132,7 +1161,7 @@ class CloudService(GObject.Object):
                 started = time.monotonic()
                 report = cloud.send_project(destination, keys, info, items,
                                             stop, moved, limit, cancellable,
-                                            gone)
+                                            gone, arrived)
                 elapsed = time.monotonic() - started
                 if done[0] >= SPEED_SAMPLE and elapsed > 0:
                     GLib.idle_add(self._speed, destination,
@@ -1143,7 +1172,7 @@ class CloudService(GObject.Object):
                 error = f'{type(failure).__name__}: {failure}'
                 print(f'carnet: sending failed: {error}', file=sys.stderr)
             GLib.idle_add(self._sent, project, task, items, report, error,
-                          backup, destination.id, gone)
+                          backup, destination.id, gone, listed)
 
         threading.Thread(target=work, daemon=True).start()
         self.emit('changed', project.uuid)
@@ -1249,6 +1278,7 @@ class CloudService(GObject.Object):
             state['verify_error'] = error
         self.db.set_setting(f'cloud_state:{project.uuid}', json.dumps(state))
         self.emit('changed', project.uuid)
+        self._copies_now(project)
         # Checked: now sent what is missing. Not concluded: this project
         # waits for the next round, the others go on.
         if not stopped:
@@ -1273,6 +1303,26 @@ class CloudService(GObject.Object):
             self.emit('changed', self.running)
         return GLib.SOURCE_REMOVE
 
+    def _arrive(self, keys: list[str]) -> bool:
+        """Files are on the server: said once a second at most."""
+        if self.running and not self._arrived.issuperset(keys):
+            self._arrived.update(keys)
+            if not self._telling:
+                self._telling = GLib.timeout_add(TELL_MS, self._tell_copies,
+                                                 self.running)
+        return GLib.SOURCE_REMOVE
+
+    def _tell_copies(self, uuid: str) -> bool:
+        self._telling = 0
+        self.emit('copies-changed', uuid)
+        return GLib.SOURCE_REMOVE
+
+    def _copies_now(self, project: Project) -> None:
+        """The state was written: said at once."""
+        if self._telling:
+            GLib.source_remove(self._telling)
+        self._tell_copies(project.uuid)
+
     def _record(self, project: Project, sent: dict, failed: dict,
                 error: str, project_size: int | None = None,
                 destination: str | None = None) -> None:
@@ -1291,7 +1341,8 @@ class CloudService(GObject.Object):
     def _sent(self, project: Project, task, items: list[Item],
               report: cloud.Report | None, error: str,
               backup: Path | None, destination: str,
-              gone: set[str] | None = None) -> bool:
+              gone: set[str] | None = None,
+              listed: set[str] | None = None) -> bool:
         task.finish()
         stopped = self._end()
         signatures = {i.key: i.signature for i in items}
@@ -1306,7 +1357,14 @@ class CloudService(GObject.Object):
                          sizes['project'] if 'project' in sent else None,
                          destination)
         else:
-            self._record(project, {}, {}, error, destination=destination)
+            # Cut before its end: what the server's manifest lists by
+            # then is there all the same.
+            sent = {k: signatures[k] for k in listed or ()
+                    if k in signatures}
+            self._record(project, sent, {}, error,
+                         sizes['project'] if 'project' in sent else None,
+                         destination)
+        self._copies_now(project)
         sums = report.sums if report is not None else None
         if sums is not None and (sums.checked or sums.reason):
             state = self.state(project)

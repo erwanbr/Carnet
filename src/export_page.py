@@ -129,6 +129,11 @@ class ExportCard(Gtk.Box):
 
     alone = 0               # media in one place only (dashboard)
 
+    def show_alone(self) -> None:
+        self._row_note('copies', ngettext(
+            '%d media in one place only', '%d media in one place only',
+            self.alone) % self.alone if self.alone else '', self.alone > 0)
+
     def update_actions(self) -> None:
         """Grey out what has nothing to work on yet: the copies without
         media, the facts without anything said or written to read; say
@@ -143,9 +148,7 @@ class ExportCard(Gtk.Box):
         self._row_note('facts', ngettext('%d to check', '%d to check',
                                          todo) % todo if todo else '',
                        todo > 0)
-        self._row_note('copies', ngettext(
-            '%d media in one place only', '%d media in one place only',
-            self.alone) % self.alone if self.alone else '', self.alone > 0)
+        self.show_alone()
         for key, usable, why in (
                 ('copies', has_media, _('No media in this project yet')),
                 ('facts', has_facts, _('No figure, date or institution in '
