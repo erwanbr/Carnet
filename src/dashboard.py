@@ -122,7 +122,10 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.integrity.append(self.integrity_label)
         page.append(self.integrity)
         page.append(self.columns)
-        self.set_child(Adw.Clamp(maximum_size=1200, child=page))
+        # The threshold at the maximum: below it, the width would also
+        # depend on what the cards contain.
+        self.set_child(Adw.Clamp(maximum_size=1200,
+                                 tightening_threshold=1200, child=page))
 
         # Each time the dashboard is shown: notes may have been written.
         self.connect('map', lambda _w: self.exports.update_actions())
@@ -166,6 +169,12 @@ class DashboardPage(Gtk.ScrolledWindow):
         if getattr(self, '_narrow', None) != narrow:
             self._narrow = narrow
             self.report.set_narrow(narrow)
+            self._orient_day_top()
+
+    def _orient_day_top(self) -> None:
+        self._day_top.set_orientation(
+            Gtk.Orientation.VERTICAL if getattr(self, '_narrow', False)
+            else Gtk.Orientation.HORIZONTAL)
 
     @property
     def project(self):
@@ -288,7 +297,7 @@ class DashboardPage(Gtk.ScrolledWindow):
             part = _('Day %d of the reportage') % number
             overline = f'{overline} · {part}' if overline else part
         if overline:
-            titles.append(Gtk.Label(label=overline, xalign=0,
+            titles.append(Gtk.Label(label=overline, xalign=0, wrap=True,
                                     css_classes=['day-overline']))
         titles.append(Gtk.Label(label=upper_first(format_day(day)),
                                 xalign=0, wrap=True,
@@ -344,7 +353,9 @@ class DashboardPage(Gtk.ScrolledWindow):
         else:
             self._evening = (None, None)
 
-        top = Gtk.Box(spacing=12)
+        # In a narrow window, the buttons go under the title.
+        top = self._day_top = Gtk.Box(spacing=12)
+        self._orient_day_top()
         top.append(titles)
         top.append(right)
         panel.append(top)
@@ -529,20 +540,25 @@ class DashboardPage(Gtk.ScrolledWindow):
 
     def _sky(self, day: date) -> Gtk.Widget | None:
         """Sunrise, sunset, the golden hour and, if allowed, the weather
-        forecast: one line under the day's title."""
+        forecast: under the day's title."""
         where = self._where(day)
         if where is None:
             return None
         lat, lon, country, label = where
         zone = sun.time_zone(lat, lon, country)
         times = sun.sun_times(day, lat, lon, zone)
-        line = Gtk.Box(spacing=6, css_classes=['day-sky'])
+        # The texts wrap, the forecast on a line of its own: on one line
+        # that could not, a long forecast widened the whole column.
+        line = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                       css_classes=['day-sky'])
+        hours = Adw.WrapBox(child_spacing=12, line_spacing=2)
+        line.append(hours)
 
-        def part(icon: str, text: str) -> None:
-            if line.get_first_child() is not None:
-                line.append(Gtk.Label(label='·', css_classes=['dim-label']))
-            line.append(Gtk.Image(icon_name=icon, pixel_size=14))
-            line.append(Gtk.Label(label=text))
+        def part(icon: str, text: str, into=hours) -> None:
+            box = Gtk.Box(spacing=6)
+            box.append(Gtk.Image(icon_name=icon, pixel_size=14))
+            box.append(Gtk.Label(label=text, xalign=0, wrap=True))
+            into.append(box)
 
         def hour(moment) -> str:
             return moment.strftime('%H:%M')
@@ -585,7 +601,7 @@ class DashboardPage(Gtk.ScrolledWindow):
                 facts.append(_('rain %d%%') % forecast.rain)
             if forecast.wind is not None:
                 facts.append(_('wind %d km/h') % round(forecast.wind))
-            part(icon, ' · '.join(facts))
+            part(icon, ' · '.join(facts), line)
 
         at, cached = weather.from_json(self.db.get_setting(key))
         if weather.fresh(at):
