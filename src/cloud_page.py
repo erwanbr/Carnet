@@ -43,6 +43,7 @@ class CloudPage(Adw.Bin):
         super().__init__(**kwargs)
         self.window = window
         self._loading = False
+        self._summary = None        # as last read, the files looked at
         page = Adw.PreferencesPage()
         page.add(self._settings_group())
         page.add(self._verdict_group())
@@ -52,6 +53,8 @@ class CloudPage(Adw.Bin):
         if service is not None:
             handler = service.connect('changed', self._on_changed)
             window.connect('destroy', lambda _w: service.disconnect(handler))
+            copies = service.connect('copies-changed', self._sent_more)
+            window.connect('destroy', lambda _w: service.disconnect(copies))
         self.connect('map', lambda _w: self.refresh())
 
     @property
@@ -217,6 +220,23 @@ class CloudPage(Adw.Bin):
             return
         self._show_state()
 
+    def _sent_more(self, _service, uuid: str) -> None:
+        """Files arrived on the server (a sending goes on): counted
+        without looking at those of this computer again."""
+        service = self.service
+        if uuid != self.project.uuid or service.running != uuid or \
+                self._summary is None or not self.get_mapped():
+            return      # once it is over, `changed` shows it all
+        summary = service.followed(self.project, self._summary)
+        self._show_sent(summary)
+        self._show_verdict(True, True, summary, '', '')
+
+    def _show_sent(self, summary) -> None:
+        self.sent_row.set_subtitle(_files(summary.sent_files,
+                                          summary.sent_bytes))
+        self.level.set_value(summary.fraction)
+        self.percent.set_label(f'{summary.fraction:.0%}')
+
     def _show_state(self) -> None:
         service = self.service
         project = self.project
@@ -226,13 +246,11 @@ class CloudPage(Adw.Bin):
             row.set_sensitive(active)
         running = service.running == project.uuid
         state = service.state(project)
-        summary = service.summary(project)
+        self._summary = service.summary(project)
+        summary = service.followed(project, self._summary)
         self.local_row.set_subtitle(_files(summary.local_files,
                                            summary.local_bytes))
-        self.sent_row.set_subtitle(_files(summary.sent_files,
-                                          summary.sent_bytes))
-        self.level.set_value(summary.fraction)
-        self.percent.set_label(f'{summary.fraction:.0%}')
+        self._show_sent(summary)
         todo, size = summary.todo_files, summary.todo_bytes
         waiting = service.why_waiting()
         if running:

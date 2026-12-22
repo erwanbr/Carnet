@@ -27,7 +27,7 @@ import shutil
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from gettext import gettext as _
 from pathlib import Path
@@ -486,6 +486,8 @@ class Summary:
     sent_files: int
     sent_bytes: int
     failed: int = 0
+    # The files not there: key -> (signature, bytes).
+    waiting: dict[str, tuple[str, int]] = field(default_factory=dict)
 
     @property
     def todo_files(self) -> int:
@@ -557,6 +559,7 @@ class CloudService(GObject.Object):
         # state is only written at its end), and that server's id.
         self._arrived: set[str] = set()
         self._arrived_at = ''
+        self._sending: dict[str, str] = {}      # key -> signature
         self._telling = 0
         self._stop: threading.Event | None = None
         self._cancellable: Gio.Cancellable | None = None
@@ -744,7 +747,22 @@ class CloudService(GObject.Object):
                 if cloud.same_signature(sent.get(i.key), i.signature)]
         return Summary(len(items), sum(i.size for i in items),
                        len(done), sum(i.size for i in done),
-                       len(state.get('failed') or {}))
+                       len(state.get('failed') or {}),
+                       {i.key: (i.signature, i.size) for i in items
+                        if not cloud.same_signature(sent.get(i.key),
+                                                    i.signature)})
+
+    def followed(self, project: Project, summary: Summary) -> Summary:
+        """`summary` with what the sending under way put on the server
+        since: no file is read again."""
+        if self.running != project.uuid or \
+                self._arrived_at != self.settings(project).destination:
+            return summary
+        sizes = [size for key, (signature, size) in summary.waiting.items()
+                 if key in self._arrived and
+                 cloud.same_signature(self._sending.get(key), signature)]
+        return replace(summary, sent_files=summary.sent_files + len(sizes),
+                       sent_bytes=summary.sent_bytes + sum(sizes))
 
     # -- running ----------------------------------------------------------
 
@@ -1132,6 +1150,7 @@ class CloudService(GObject.Object):
         stop = self._begin(project)
         cancellable = self._cancellable
         self._arrived_at = destination.id
+        self._sending = {i.key: i.signature for i in items}
         total = sum(i.size for i in todo)
         self.progress = (0, total)
         task = self.app.activity.add(

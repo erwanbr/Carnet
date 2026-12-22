@@ -3043,9 +3043,23 @@ try:
     cl.send_file, cl.write_manifest, _ccs.TELL_MS = _ccsend, _ccmanifest, 20
     def _ccnolook(*_a, **_k): raise AssertionError('files read again')
     _ccd.look_at = _ccnolook
+    _ccbase = _ccsvc.summary(_ccp); _ccitems = _ccsvc.items
     _ccsvc._send(_ccp, _ccsvc.settings(_ccp))
     ok(_ccwait(lambda: _cctold and _cctold[-1] == (_ccp.uuid, 2)) and _ccsvc.running == _ccp.uuid and not _ccsvc.state(_ccp).get('sent'),
        f'copies: during a sending, the media there counted, not the one on its way ({_cctold})')
+    _ccsvc.items = _ccnolook
+    _ccnow = _ccsvc.followed(_ccp, _ccbase)
+    ok((_ccbase.sent_files, _ccnow.sent_files, _ccnow.sent_bytes, _ccnow.todo_files) == (0, 3, 10, 2), f'cloud: what is sent and left follows the sending, no file read again ({_ccnow})')
+    _ccold = _ccs.replace(_ccbase, waiting={k: ('9:9', s) for k, (_g, s) in _ccbase.waiting.items()})
+    ok(_ccsvc.followed(_ccp, _ccold).sent_files == 0, 'cloud: a file changed since the sending began is still to send')
+    if _ccgui:
+        from carnet import cloud_page as _ccpg
+        _ccpage = _ccpg.CloudPage(_CSN(db=_ccdb, project=_ccp, get_application=lambda: _ccapp, connect=lambda *_a: 0, flush=lambda: None))
+        _ccpage.get_mapped = lambda: True; _ccpage._summary = _ccbase
+        _ccpage._sent_more(_ccsvc, _ccp.uuid)
+        ok(_ccpage.sent_row.get_subtitle() == _ccpg._files(3, 10) and _ccpage.percent.get_label() == '50%' and _ccpg._files(2, 10) in _ccpage.verdict_detail.get_label(), f'cloud: the tab follows the sending ({_ccpage.sent_row.get_subtitle()}, {_ccpage.percent.get_label()})')
+        _ccpage.get_mapped = lambda: False
+    _ccsvc.items = _ccitems
     if _ccgui:
         ok(_ccdialog._servers['Live'].get_label() == _ccdialog._held(2) and _ccdialog._summary.get_description() == _ccdialog._told(2) and _ccrow[-1] == 2,
            f'copies: the dialog and the Dashboard follow the sending, no file read again ({_ccrow})')
