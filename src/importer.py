@@ -249,7 +249,9 @@ def library_folders(db, project) -> list[Path]:
 
 
 def _holds_library(root: str, library: Iterable[Path]) -> bool:
-    """Whether the volume mounted at `root` has a folder of `library`."""
+    """Whether the volume mounted at `root` has a folder of `library`.
+    It reads that volume: never asked of a server (GVfs mounts those too),
+    which may have stopped answering and would keep Carnet waiting."""
     top = Path(root).resolve()
     return any(folder.resolve().is_relative_to(top) for folder in library)
 
@@ -259,17 +261,21 @@ def is_card(mount: Gio.Mount, library: Iterable[Path] = ()) -> bool:
     disk: what is taken out of its reader, when an SSD or a hard disk is
     unplugged whole. The disk holding the media library (`library`, see
     `library_folders`) never is one."""
-    root = mount.get_root()
-    path = root.get_path() if root else None
-    if path and _holds_library(path, library):
-        return False
     drive = mount.get_drive()
     if drive is None:               # a camera or a phone, by its cable
-        return mount.can_eject()
-    device = drive.get_identifier(Gio.VOLUME_IDENTIFIER_KIND_UNIX_DEVICE)
-    return drive.is_media_removable() or (
-        # The card slot of a laptop.
-        drive.is_removable() and (device or '').startswith('/dev/mmcblk'))
+        card = mount.can_eject()
+    else:
+        device = drive.get_identifier(
+            Gio.VOLUME_IDENTIFIER_KIND_UNIX_DEVICE)
+        card = drive.is_media_removable() or (
+            # The card slot of a laptop.
+            drive.is_removable()
+            and (device or '').startswith('/dev/mmcblk'))
+    if not card:                    # a server among them: never read
+        return False
+    root = mount.get_root()
+    path = root.get_path() if root else None
+    return not (path and _holds_library(path, library))
 
 
 def removable_sources(library: Iterable[Path] = (),
@@ -282,13 +288,14 @@ def removable_sources(library: Iterable[Path] = (),
     for mount in Gio.VolumeMonitor.get().get_mounts():
         root = mount.get_root()
         path = root.get_path() if root else None
-        if not path or mount.is_shadowed() or _holds_library(path, library):
+        if not path or mount.is_shadowed():
             continue
         drive = mount.get_drive()
         removable = mount.can_eject() or (
             drive is not None and (drive.is_removable()
                                    or drive.is_media_removable()))
-        if not removable:
+        # In this order: a server (not removable) is never read.
+        if not removable or _holds_library(path, library):
             continue
         folder = Path(path)
         found.append((mount.get_name(), folder, is_card(mount, library)))

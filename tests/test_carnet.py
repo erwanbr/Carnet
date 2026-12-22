@@ -752,6 +752,19 @@ finally:
     importer.Gio = _gio5
 ok([s[0] for s in _all5] == ['card', 'ssd'] and [s[0] for s in _kept5] == ['card'],
    'import: the cards first, then the disks, never the disk of the media library')
+# a server mounted by GVfs that stopped answering: reading it would never
+# return, and Carnet would start without ever showing its window
+_srv5 = _Mount5(Path(tempfile.mkdtemp()), None); _srv5.get_name = lambda: 'server'; _srv5.is_shadowed = lambda: False
+_read5, _holds5 = [], importer._holds_library
+importer._holds_library = lambda root, library: _read5.append(root) or _holds5(root, library)
+importer.Gio = types.SimpleNamespace(VOLUME_IDENTIFIER_KIND_UNIX_DEVICE='unix-device', VolumeMonitor=types.SimpleNamespace(
+    get=lambda: types.SimpleNamespace(get_mounts=lambda: [_srv5, _sd5])))
+try:
+    _found5 = [s[0] for s in importer.removable_sources([_vol5 / 'Pool'])]; _iscard5 = importer.is_card(_srv5, [_vol5 / 'Pool'])
+finally:
+    importer.Gio, importer._holds_library = _gio5, _holds5
+ok(_found5 == ['card'] and not _iscard5 and _read5 and str(_srv5.p) not in _read5,
+   'import: a server mounted in Files is never read when looking for cards')
 end = datetime(2026, 11, 30, 7, 11, 0)
 ok(med.recording_time('2026-11-30T06:10:00+00:00', end, 60) == '2026-11-30T07:10:00', 'video date in UTC: shown in local time')
 ok(med.recording_time('2026-11-30T07:10:00+00:00', end, 60) == '2026-11-30T07:10:00', 'camera wrote its local time as UTC: the card date decides')
