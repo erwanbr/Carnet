@@ -139,7 +139,7 @@ def send(card, agency: agencies.Agency, items: list[delivery.Delivered],
     untouched = card.originals()
     if untouched:
         longest = 0                 # resizing would break the signature
-    sign = card.signer(resized=bool(longest))
+    sign = card.signer()
     keep = card.keeps_credentials() and sign is None
     stop = threading.Event()
     task = card.app.activity.add(
@@ -153,14 +153,16 @@ def send(card, agency: agencies.Agency, items: list[delivery.Delivered],
             raise InterruptedError
         if untouched or keep and credentials.has_manifest(copy):
             return                  # as the camera made it, or signed
+        said = fields[item.name]
         try:
-            write_xmp(copy, fields[item.name])
+            write_xmp(copy, said)
             strip_sorting(copy)
         except (OSError, GLib.Error, ValueError) as error:
             print(f'carnet: cannot write into {copy}: {error}',
                   file=sys.stderr)
+            said = None
         if sign is not None:        # captioned, then signed by you
-            sign(item, copy)
+            sign(item, copy, said)
 
     def work() -> None:
         report, error = agencies.Report(), ''
@@ -186,11 +188,14 @@ def send(card, agency: agencies.Agency, items: list[delivery.Delivered],
         except OSError as failure:
             error = str(failure)
         finally:
+            if sign is not None:
+                sign.close()
             shutil.rmtree(work_dir, ignore_errors=True)
         GLib.idle_add(finished, report, error)
 
     def finished(report: agencies.Report, error: str) -> bool:
         task.finish()
+        card.tell_unsigned(sign)
         done = agencies.sent(db, agency, project.uuid)
         done.update({name: signatures[name] for name in report.sent})
         agencies.remember(db, agency, project.uuid, done)

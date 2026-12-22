@@ -2783,34 +2783,98 @@ try:
 finally:
     del os.environ['CARNET_C2PATOOL']
 ok(_cr.tool_model() is None or _cr.tool_model().name.endswith('.tar.gz'), 'credentials: c2patool downloadable for this computer')
-# provenance: the photographer's certificate, and signing with c2patool
+# provenance: the photographer's certificate, its key encrypted, and
+# signing with c2patool, which never sees the key
 from carnet import provenance as _pv
+from carnet import delivery as _dlp
+from carnet.xmp import Fields as _PF
+_ring = {}          # never the real keyring
+_pv.store_passphrase = lambda f, p: _ring.__setitem__(str(f), p)
+_pv.lookup_passphrase = lambda f: _ring.get(str(f), '')
+_pv.clear_passphrase = lambda f: _ring.pop(str(f), None)
 pdir_ = Path(tempfile.mkdtemp())
 id_ = _pv.make_certificate(pdir_, 'Erwan Briand')
 from cryptography import x509 as _x509
+from cryptography.hazmat.primitives import hashes as _hsh, serialization as _srl
+from cryptography.hazmat.primitives.asymmetric import ec as _ec, rsa as _rsa
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature as _dss
 from cryptography.x509.oid import ExtendedKeyUsageOID as _EKU
 chain_ = _x509.load_pem_x509_certificates(id_.chain.read_bytes())
 ok(len(chain_) == 2 and chain_[0].issuer == chain_[1].subject and _EKU.EMAIL_PROTECTION in chain_[0].extensions.get_extension_for_class(_x509.ExtendedKeyUsage).value and chain_[1].extensions.get_extension_for_class(_x509.BasicConstraints).value.ca, 'provenance: a root of one\'s own and a signing certificate under it')
-ok(id_.name == 'Erwan Briand' and id_.expires > '2028' and (id_.key.stat().st_mode & 0o777) == 0o600 and (_pv.folder_of(pdir_).stat().st_mode & 0o777) == 0o700, 'provenance: the key readable by its owner only')
-m_ = _pv.manifest(id_, 'p.jpg', 'Erwan Briand', resized=True, parent=True)
-acts_ = [a['action'] for a in m_['assertions'][0]['data']['actions']]
-ok(acts_ == ['c2pa.edited', 'c2pa.resized'] and m_['alg'] == 'es256' and m_['assertions'][1]['data']['author'][0]['name'] == 'Erwan Briand', 'provenance: what is signed: opened from the RAW, developed, resized, by whom')
+ok(id_.name == 'Erwan Briand' and id_.own and not id_.expired and id_.expires > '2028' and (id_.key.stat().st_mode & 0o777) == 0o600 and (_pv.folder_of(pdir_).stat().st_mode & 0o777) == 0o700, 'provenance: the key readable by its owner only')
+pk_ = _pv.load_key(id_)
+ok(b'ENCRYPTED' in id_.key.read_bytes() and pk_.public_key() == chain_[0].public_key(), 'provenance: the key encrypted on the disk, its passphrase in the keyring')
+_kept = dict(_ring); _ring.clear()
 try:
-    _pv.import_certificate(pdir_ / 'other', b'nothing', b'nothing'); ok(False, 'bad import')
+    _pv.load_key(id_); ok(False, 'a key opened without its passphrase')
 except _pv.SigningError:
-    ok(_pv.identity(pdir_ / 'other') is None, 'provenance: an import needs a key and a chain')
+    ok(True, 'provenance: no passphrase, no key')
+_ring.update(_kept)
+plain_ = pk_.private_bytes(_srl.Encoding.PEM, _srl.PrivateFormat.PKCS8, _srl.NoEncryption())
+id_.key.write_bytes(plain_)
+ok(_pv.load_key(id_).public_key() == pk_.public_key() and b'ENCRYPTED' in id_.key.read_bytes() and _pv.load_key(id_).public_key() == pk_.public_key(), 'provenance: a key kept in clear by an older Carnet is encrypted')
+for _bad, _why in (((b'nothing', b'nothing'), 'a key and a chain needed'), ((_ec.generate_private_key(_ec.SECP256R1()).private_bytes(_srl.Encoding.PEM, _srl.PrivateFormat.PKCS8, _srl.NoEncryption()), id_.chain.read_bytes()), 'the key of another certificate refused')):
+    try:
+        _pv.import_certificate(pdir_ / 'other', *_bad); ok(False, 'bad import')
+    except _pv.SigningError:
+        ok(_pv.identity(pdir_ / 'other') is None, f'provenance: import, {_why}')
+_imp = _pv.import_certificate(pdir_ / 'other', plain_, id_.chain.read_bytes())
+ok(_imp.name == 'Erwan Briand' and _pv.load_key(_imp).public_key() == pk_.public_key(), 'provenance: a certificate imported')
+ok(_pv.algorithm(_rsa.generate_private_key(65537, 2048)) == 'ps256' and _pv.algorithm(_ec.generate_private_key(_ec.SECP384R1())) == 'es384', 'provenance: the algorithm follows the key')
+# what is signed
+_flds = _PF(caption='A well.', author='Erwan Briand', city='Agadez', country='Niger', created='2026-12-02T10:00:00', people=['Fatima'], rating=5, label='red', latitude=16.97, longitude=7.99)
+m_ = _pv.manifest('p.jpg', _flds, resized=True)
+_acts = m_['assertions'][0]
+ok(_acts['label'] == 'c2pa.actions.v2' and _acts['created'] and [a['action'] for a in _acts['data']['actions']] == ['c2pa.edited.metadata', 'c2pa.resized.proportional'] and _acts['data']['allActionsIncluded'] is False, 'provenance: what Carnet did, and that more may have been done elsewhere')
+ok(_pv.manifest('p.jpg', whole=True)['assertions'][0]['data']['allActionsIncluded'] is True and m_['claim_generator_info'][0]['specVersion'] == '2.4' and not any(a['label'].startswith('stds.') for a in m_['assertions']) and 'private_key' not in json.dumps(m_), 'provenance: no deprecated assertion, no key in the manifest')
+_said = m_['assertions'][1]['data']
+ok(_said['dc:creator'] == ['Erwan Briand'] and _said['photoshop:City'] == 'Agadez' and _said['exif:GPSLatitude'].endswith('N') and not any('ating' in k or 'abel' in k for k in _said) and 'photoshop:Credit' not in _said and set(_said['@context']) == {'dc', 'photoshop', 'exif', 'Iptc4xmpExt'}, 'provenance: the metadata of the file signed, neither stars nor labels')
+ok(_pv.metadata_assertion(_PF()) == {}, 'provenance: no metadata, no assertion')
+raw_ = pdir_ / 'DSC_1.NEF'; raw_.write_bytes(b'raw')
+_dev = pdir_ / 'DSC_1.jpg'; _PbP = __import__('gi.repository.GdkPixbuf', fromlist=['Pixbuf'])
+_PbP.Pixbuf.new(_PbP.Colorspace.RGB, False, 8, 64, 48).savev(str(_dev), 'jpeg', [], [])
+_sgn = pdir_ / 'signed.jpg'; _sgn.write_bytes((cdir_ / 'signed.jpg').read_bytes())
+ok(_pv.parent_of(_dev, raw_, 4) == raw_ and _pv.parent_of(_dev, raw_, 2) == _dev and _pv.parent_of(_sgn, raw_, 4) == _sgn and _pv.parent_of(_dev, pdir_ / 'gone.NEF', 4) == _dev and _pv.parent_of(_dev, None, 0) == _dev, 'provenance: the RAW is the origin only when surely so; a signed JPEG comes first')
+# c2patool asks for the signature; the key stays in Carnet
 fk_ = pdir_ / 'fake-c2patool'
-fk_.write_text('#!/bin/sh\necho "$@" > "$(dirname "$0")/args.txt"\nwhile [ $# -gt 0 ]; do case "$1" in -o) shift; out="$1";; -m) shift; cp "$1" "$(dirname "$0")/manifest.json";; esac; shift; done\nprintf signed > "$out"\n'); fk_.chmod(0o755)
-copy_ = pdir_ / 'out' / '01_DSC_1.jpg'; copy_.parent.mkdir(); copy_.write_bytes(b'jpeg'); raw_ = pdir_ / 'DSC_1.NEF'; raw_.write_bytes(b'raw')
+fk_.write_text("""#!/usr/bin/env python3
+import json, subprocess, sys
+from pathlib import Path
+a = sys.argv; here = Path(a[0]).parent
+get = lambda name: a[a.index(name) + 1]
+run = get('--signer-path').split()
+info = json.loads(subprocess.run(run + ['--signer-info'], capture_output=True, check=True).stdout)
+sig = subprocess.run(run, input=b'to be signed', capture_output=True, check=True).stdout
+(here / 'seen.json').write_text(json.dumps({'info': info, 'sig': sig.hex(), 'args': a, 'manifest': json.loads(Path(get('-m')).read_text()), 'settings': json.loads(Path(get('--settings')).read_text())}))
+Path(get('-o')).write_bytes(Path(a[1]).read_bytes() + (b'' if (here / 'lazy').exists() else b'jumb....jumdc2pa'))
+"""); fk_.chmod(0o755)
+copy_ = pdir_ / 'out' / '01_DSC_1.jpg'; copy_.parent.mkdir(); shutil.copy(_dev, copy_)
+_med1 = _Media(None, 1, 'photo', 'DSC_1.NEF', 'DSC_1.NEF', 3, 'pv1', uuid='pv1')
+_itm = _dlp.Delivered(_med1, _dev, copy_.name)
+_dlp_read, _dlp.read_exported = _dlp.read_exported, lambda p: _dlp.Exported(p, ['DSC_1.NEF'])
 os.environ['CARNET_C2PATOOL'] = str(fk_)
 try:
-    _pv.sign(copy_, pdir_, id_, 'Erwan Briand', raw_, False)
-    args_ = (pdir_ / 'args.txt').read_text()
-    ok(copy_.read_bytes() == b'signed' and '-p ' + str(raw_) in args_ and json.loads((pdir_ / 'manifest.json').read_text())['sign_cert'] == str(id_.chain) and not list(copy_.parent.glob('.carnet-sign-*')), 'provenance: the copy signed in place, the RAW as its parent')
+    _sg = _pv.Signing(id_, pdir_, {'pv1': raw_})
+    _sg(_itm, copy_, _flds)
+    _seen = json.loads((pdir_ / 'seen.json').read_text())
+    _sigb = bytes.fromhex(_seen['sig'])
+    chain_[0].public_key().verify(_dss(int.from_bytes(_sigb[:32], 'big'), int.from_bytes(_sigb[32:], 'big')), b'to be signed', _ec.ECDSA(_hsh.SHA256()))
+    ok(not _sg.failed and len(_sigb) == 64 and _seen['info']['alg'] == 'es256' and _seen['info']['sign_cert'] == id_.chain.read_text() and 'PRIVATE' not in json.dumps(_seen), f'provenance: signed for c2patool, which never has the key ({_sg.failed})')
+    ok(_cr.has_manifest(copy_) and _seen['args'][_seen['args'].index('-p') + 1] == str(raw_) and not list(copy_.parent.glob('.carnet-sign-*')), 'provenance: the copy signed in place, the RAW as its parent')
+    ok(_seen['settings']['builder']['thumbnail']['enabled'] is False and _seen['settings']['verify']['remote_manifest_fetch'] is False, 'provenance: no preview of the uncropped original, nothing fetched')
+    shutil.copy(_dev, copy_); (pdir_ / 'lazy').touch(); _sg(_itm, copy_, _flds); _sg(_itm, copy_, None)
+    ok(len(_sg.failed) == 2 and copy_.read_bytes() == _dev.read_bytes(), 'provenance: a photo left unsigned is counted, never damaged')
+    _where = Path(_sg._signer._folder.name); _sg.close()
+    ok(not _where.exists(), 'provenance: the way to the key closed after the delivery')
 finally:
-    del os.environ['CARNET_C2PATOOL']
+    del os.environ['CARNET_C2PATOOL']; _dlp.read_exported = _dlp_read
 _pv.forget(pdir_)
-ok(_pv.identity(pdir_) is None, 'provenance: a certificate removed')
+ok(_pv.identity(pdir_) is None and str(_pv.folder_of(pdir_)) not in _ring, 'provenance: a certificate removed, and its passphrase')
+_arc = pdir_ / 'c2patool.tar.gz'; _arc.write_bytes(b'\x1f\x8b not it')
+try:
+    _cr.unpack(pdir_, _arc); ok(False, 'an archive not checked')
+except OSError:
+    ok(not _arc.exists() and not (pdir_ / _cr.FOLDER).exists(), 'credentials: a c2patool that is not the published one is never unpacked')
 # unretouched: the camera's own files keep their extension
 from carnet import delivery as _dl3
 nm_ = [d.name for d in _dl3.delivery_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o1', captured_at='2026-12-01T10:00:00'), Path('/x/DSC_1.NEF')), (_Media(None, 1, 'photo', 'b.JPG', 'b.JPG', 1, 'b', uuid='o2', captured_at='2026-12-01T11:00:00'), Path('/x/DSC_2.JPG'))])]

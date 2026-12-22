@@ -2015,6 +2015,15 @@ msgstr ""
 msgid "Photos delivered without signature: %s"
 msgstr ""
 
+msgid "no certificate"
+msgstr "aucun certificat"
+
+#, python-format
+msgid "%(count)d photo delivered without signature: %(error)s"
+msgid_plural "%(count)d photos delivered without signature: %(error)s"
+msgstr[0] "%(count)d photo livrée sans signature : %(error)s"
+msgstr[1] "%(count)d photos livrées sans signature : %(error)s"
+
 #: src/export_page.py:324
 msgid "Developed photos"
 msgstr ""

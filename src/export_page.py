@@ -271,34 +271,33 @@ class ExportCard(Gtk.Box):
         self._camera = None
         self._show()
 
-    def signer(self, resized: bool = False):
-        # (None too when the camera's own files go, untouched.)
-        """A function signing a delivered copy (C2PA, the RAW as its
-        origin), or None when signing is off or impossible. Made in the
-        main thread: the work thread never reads the database."""
+    def signer(self) -> provenance.Signing | None:
+        """What signs the delivered copies (C2PA), or None when signing
+        is off, impossible, or the camera's own files go untouched. Made
+        in the main thread: the work thread never reads the database."""
         if self.db.get_setting('c2pa_sign') != '1' or self.originals():
             return None
         service = self.app.transcriber
-        found = provenance.identity(service.data_dir)
-        if found is None:
+        try:
+            found = provenance.identity(service.data_dir)
+            if found is None:
+                raise provenance.SigningError(_('no certificate'))
+            return provenance.Signing(
+                found, service.models_folder,
+                {media.uuid: path for media, path in self.chosen()})
+        except (provenance.SigningError, OSError) as error:
+            self.window.toast(_('Photos delivered without signature: %s')
+                              % error)
             return None
-        folder, author = service.models_folder, author_name(self.db)
-        raws = {media.uuid: path for media, path in self.chosen()}
-        window = self.window
-        told = []
 
-        def sign(item, copy: Path) -> None:
-            try:
-                provenance.sign(copy, folder, found, author,
-                                raws.get(item.media.uuid), resized)
-            except provenance.SigningError as error:
-                print(f'carnet: {copy.name} not signed: {error}',
-                      file=sys.stderr)
-                if not told:
-                    told.append(error)
-                    GLib.idle_add(window.toast, _(
-                        'Photos delivered without signature: %s') % error)
-        return sign
+    def tell_unsigned(self, sign: provenance.Signing | None) -> None:
+        """After a delivery: the photos that left without a signature."""
+        if sign is not None and sign.failed:
+            count = len(sign.failed)
+            self.window.toast(ngettext(
+                '%(count)d photo delivered without signature: %(error)s',
+                '%(count)d photos delivered without signature: %(error)s',
+                count) % {'count': count, 'error': sign.failed[0][1]})
 
     def originals(self) -> bool:
         """The camera's own files are delivered, untouched."""
@@ -549,14 +548,16 @@ class ExportCard(Gtk.Box):
                 raise InterruptedError
             if untouched or keep and credentials.has_manifest(copy):
                 return              # as the camera made it, or signed
+            said = fields[item.name]
             try:
-                write_xmp(copy, fields[item.name])
+                write_xmp(copy, said)
                 strip_sorting(copy)
             except (OSError, GLib.Error, ValueError) as error:
                 print(f'carnet: cannot write into {copy}: {error}',
                       file=sys.stderr)
+                said = None
             if sign is not None:    # captioned, then signed by you
-                sign(item, copy)
+                sign(item, copy, said)
 
         def work() -> None:
             made, error = None, ''
@@ -568,7 +569,11 @@ class ExportCard(Gtk.Box):
                 error = _('Stopped')
             except OSError as failure:
                 error = str(failure)
+            finally:
+                if sign is not None:
+                    sign.close()
             GLib.idle_add(self._delivered, task, made, len(items), error)
+            GLib.idle_add(self.tell_unsigned, sign)
 
         threading.Thread(target=work, daemon=True).start()
 

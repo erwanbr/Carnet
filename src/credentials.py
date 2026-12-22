@@ -18,12 +18,14 @@ sent anywhere. This module does not import GTK.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
 import shutil
 import subprocess
 import tarfile
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -33,10 +35,16 @@ VERSION = 'v0.27.23'
 FOLDER = 'c2patool'                 # in the models' folder
 GZIP = b'\x1f\x8b'
 _ARCHIVES = {'x86_64': 11_366_973}
+# What the release publishes; an archive that differs is never run.
+SHA256 = '7b8a09f85eeb4c8fe96ce00ffb6985209ebbb05fc39d6c13224a8b33547ba2a4'
 EDGE = 4 * 1024 * 1024              # bytes read at each end of a file
 # A C2PA manifest store inside a file: a JUMBF description box whose
 # type (a UUID) starts with the bytes "c2pa".
 _MARK = b'jumdc2pa'
+
+# A photo may name a server where its credentials would be: never asked.
+OFFLINE = {'version': 1, 'verify': {'remote_manifest_fetch': False,
+                                    'ocsp_fetch': False}}
 
 # Trusted: intact, signed by a certificate of a trust list; intact:
 # unchanged since it was signed, the signer not checked; invalid: changed
@@ -57,6 +65,11 @@ def tool_model() -> Model | None:
 
 
 def unpack(folder: Path, archive: Path) -> None:
+    with open(archive, 'rb') as handle:
+        found = hashlib.file_digest(handle, 'sha256').hexdigest()
+    if found != SHA256:
+        archive.unlink(missing_ok=True)
+        raise OSError('this is not the expected c2patool')
     target = Path(folder) / FOLDER
     target.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive, 'r:gz') as tar:
@@ -164,9 +177,13 @@ def check(path: Path, folder: Path) -> Credentials | None:
     if tool is None or not has_manifest(path):
         return None
     try:
-        result = subprocess.run([str(tool), str(path)],
-                                stdin=subprocess.DEVNULL,
-                                capture_output=True, text=True, timeout=60)
+        with tempfile.TemporaryDirectory(prefix='carnet-c2pa-') as aside:
+            settings = Path(aside) / 'settings.json'
+            settings.write_text(json.dumps(OFFLINE))
+            result = subprocess.run(
+                [str(tool), str(path), '--settings', str(settings)],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return parse_report(result.stdout)
