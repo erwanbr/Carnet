@@ -41,6 +41,7 @@ from .widgets import (RecordDialog, clear_box, heading,  # noqa: E402
 
 USER_AGENT = 'Carnet/0.1 (GNOME; reportage notebook)'
 TRACK_COLOURS = ('#e01b24', '#3584e4', '#2ec27e', '#e66100', '#9141ac')
+PLACE_SPAN = 0.25       # degrees shown around a place known by its name
 
 
 class SquareThumb(Gtk.Widget):
@@ -354,13 +355,14 @@ class MapPage(Gtk.Box):
             self._tracks.append((stored, track))
 
     def set_day(self, day: str | None) -> None:
-        """Show only the media (and track) of a day, and go there."""
+        """Show only the media (and track) of a day, and go there (a day
+        without any: to the area of the reportage)."""
         if day == self.day:
             return
         self.day = day
         self.refresh()
         if self.get_mapped():
-            self._fit(self._coordinates())
+            self._fit(self._area())
         else:
             self._fitted = False
 
@@ -413,6 +415,29 @@ class MapPage(Gtk.Box):
             found += [(p[1], p[2]) for p in track.points]
         return found
 
+    def _area(self) -> list[tuple[float, float]]:
+        """Where to look: what the map shows, else (a day without a
+        position) all that the reportage has, else its first place known
+        to GeoNames. Empty: nowhere, the map shows the world."""
+        found = self._coordinates()
+        if found:
+            return found
+        found = [(i.media.latitude, i.media.longitude)
+                 for i in self.window.media._items
+                 if i.media.latitude is not None
+                 and i.media.longitude is not None]
+        for _stored, track in self._stored_tracks():
+            found += [(p[1], p[2]) for p in track.points]
+        if found:
+            return found
+        dashboard = getattr(self.window, 'dashboard', None)
+        place = dashboard.first_place() if dashboard is not None else None
+        if place is None:
+            return []
+        lat, lon = place[0], place[1]
+        return [(lat - PLACE_SPAN, lon - PLACE_SPAN),
+                (lat + PLACE_SPAN, lon + PLACE_SPAN)]
+
     def _fit_once(self) -> None:
         if not self._fitted:
             self._fitted = True
@@ -422,7 +447,7 @@ class MapPage(Gtk.Box):
         if self.focus is not None:
             self._go_to(*self.focus)
         else:
-            self._fit(self._coordinates())
+            self._fit(self._area())
         return GLib.SOURCE_REMOVE
 
     def _fit(self, coordinates: list[tuple[float, float]]) -> None:
@@ -607,10 +632,9 @@ class MapPage(Gtk.Box):
             path = self.db.stored_path(stored)
             if path is None or not path.is_file():
                 continue
-            try:
-                found.append((stored, geo.read_gpx(path)))
-            except ValueError:
-                continue
+            track = self._track(path, None)
+            if track is not None:
+                found.append((stored, track))
         return found
 
     def import_gpx(self, path: Path) -> None:
@@ -663,7 +687,7 @@ class MapPage(Gtk.Box):
             self.db.save_pin(Pin(None, project.id, lat, lon, name))
         self.window.files.refresh()
         self.refresh()
-        self._fit(self._coordinates())
+        self._fit(self._area())
         dashboard = getattr(self.window, 'dashboard', None)
         if dashboard is not None:
             dashboard.evening_changed()     # today's track
@@ -694,7 +718,7 @@ class MapPage(Gtk.Box):
             self.window.media.fill_places([item.media for item in items])
             self.window.media.save(items, write=True)
         self.refresh()
-        self._fit(self._coordinates())
+        self._fit(self._area())
         self._toast(ngettext('%d media located and written',
                              '%d media located and written',
                              len(items)) % len(items))

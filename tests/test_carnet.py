@@ -3873,6 +3873,20 @@ if Gtk.init_check():
     finally:
         _geo3.read_gpx = _orig_read
     ok(_n_once == 1 and len(_t1.points) == 3 and _t2 is _t3 and _t4.name == 'Niamey-Zinder' and len(_reads) == 2, f'map: a GPS track is read once, again only when its file changes ({len(_reads)} reads)')
+# a day without a position: the map goes to the area of the reportage
+if Gtk.init_check():
+    from types import SimpleNamespace as _SN
+    from carnet import map_page as _mp4
+    _where4 = lambda la, lo: _SN(media=_SN(latitude=la, longitude=lo))
+    _pt4 = _SN(points=[(None, 47.9, -3.1)])
+    def _map4(shown=(), items=(), tracks=(), place=None):
+        return _mp4.MapPage._area(_SN(_coordinates=lambda: list(shown), _stored_tracks=lambda: [(None, t) for t in tracks],
+                                      window=_SN(media=_SN(_items=list(items)), dashboard=_SN(first_place=lambda: place))))
+    _near4 = _map4(place=(48.1, -1.7, 'FR', 'Rennes'))
+    ok(_map4(shown=[(1, 2)], items=[_where4(47.6, -2.9)]) == [(1, 2)]
+       and _map4(items=[_where4(47.6, -2.9), _where4(None, None)], tracks=[_pt4]) == [(47.6, -2.9), (47.9, -3.1)]
+       and len(_near4) == 2 and _near4[0][0] < 48.1 < _near4[1][0] and _map4() == [],
+       'map: a day without a position shows the area of the reportage')
 # a sealed file that is empty, or not even its header, is cut short
 for _cut in (b'', _cl2.MAGIC[:5]):
     try:

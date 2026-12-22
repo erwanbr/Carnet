@@ -377,15 +377,24 @@ class DashboardPage(Gtk.ScrolledWindow):
             found = gazetteer.nearest(lat, lon) if gazetteer else None
             return (lat, lon, found[1] if found else '',
                     place_text(*found) if found else '')
-        for place in self.project.places if gazetteer else []:
-            found = gazetteer.find(place)
-            if found is not None:
-                return found[0], found[1], found[2], place
+        place = self.first_place()
+        if place is not None:
+            return place
         if here is not None:
             found = gazetteer.nearest(*here) if gazetteer else None
             return (here[0], here[1], found[1] if found else '',
                     place_text(*found) if found else _('this computer'))
         self.locate_computer()
+        return None
+
+    def first_place(self) -> tuple[float, float, str, str] | None:
+        """(latitude, longitude, country, name) of the project's first
+        place found in GeoNames."""
+        gazetteer = self._gazetteer()
+        for place in self.project.places if gazetteer else []:
+            found = gazetteer.find(place)
+            if found is not None:
+                return found[0], found[1], found[2], place
         return None
 
     def locate_computer(self) -> None:
