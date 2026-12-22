@@ -721,6 +721,7 @@ os.utime(plain, (yesterday, yesterday))
 ok(med.wav_info(wav) == {'captured_at': '2026-11-30T07:12:00', 'camera': 'ZOOM H6'} and med.wav_info(plain)['captured_at'] == '' and med.wav_info(src_photo)['captured_at'] == '', 'recording time and recorder of a broadcast WAV')
 ok(med.looks_like_card(rec) and med.looks_like_card(card) and not med.looks_like_card(Path(tempfile.mkdtemp())), 'cards: cameras (DCIM) and sound recorders')
 # an external disk is no memory card, nor is the disk of the media library
+import types
 from gi.repository import Gio
 class _Drive5:
     def __init__(self, removable, media, device): self.r, self.m, self.d = removable, media, device
@@ -738,6 +739,18 @@ _slot5 = _Mount5(_vol5, _Drive5(True, False, '/dev/mmcblk0')); _cam5 = _Mount5(_
 ok(not importer.is_card(_ssd5) and all(importer.is_card(m) for m in (_sd5, _slot5, _cam5))
    and not importer.is_card(_sd5, [_vol5 / 'Pool']) and importer.is_card(_sd5, [_vol5.parent / (_vol5.name + '-other')]),
    'cards: an external SSD or hard disk is not one, nor the disk of the media library')
+for _m5, _n5 in ((_ssd5, 'ssd'), (_sd5, 'card')):
+    _m5.get_name = lambda n=_n5: n; _m5.is_shadowed = lambda: False
+_sd5.p = Path(tempfile.mkdtemp())
+_gio5 = importer.Gio
+importer.Gio = types.SimpleNamespace(VOLUME_IDENTIFIER_KIND_UNIX_DEVICE='unix-device', VolumeMonitor=types.SimpleNamespace(
+    get=lambda: types.SimpleNamespace(get_mounts=lambda: [_ssd5, _sd5])))
+try:
+    _all5 = importer.removable_sources(); _kept5 = importer.removable_sources([_vol5 / 'Pool'])
+finally:
+    importer.Gio = _gio5
+ok([s[0] for s in _all5] == ['card', 'ssd'] and [s[0] for s in _kept5] == ['card'],
+   'import: the cards first, then the disks, never the disk of the media library')
 end = datetime(2026, 11, 30, 7, 11, 0)
 ok(med.recording_time('2026-11-30T06:10:00+00:00', end, 60) == '2026-11-30T07:10:00', 'video date in UTC: shown in local time')
 ok(med.recording_time('2026-11-30T07:10:00+00:00', end, 60) == '2026-11-30T07:10:00', 'camera wrote its local time as UTC: the card date decides')

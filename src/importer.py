@@ -240,6 +240,12 @@ def library_folders(db, project) -> list[Path]:
     return [Path(folder) for folder in folders if folder]
 
 
+def _holds_library(root: str, library: Iterable[Path]) -> bool:
+    """Whether the volume mounted at `root` has a folder of `library`."""
+    top = Path(root).resolve()
+    return any(folder.resolve().is_relative_to(top) for folder in library)
+
+
 def is_card(mount: Gio.Mount, library: Iterable[Path] = ()) -> bool:
     """Whether a volume is a memory card (or a camera), not an external
     disk: what is taken out of its reader, when an SSD or a hard disk is
@@ -247,8 +253,7 @@ def is_card(mount: Gio.Mount, library: Iterable[Path] = ()) -> bool:
     `library_folders`) never is one."""
     root = mount.get_root()
     path = root.get_path() if root else None
-    if path and any(folder.resolve().is_relative_to(Path(path).resolve())
-                    for folder in library):
+    if path and _holds_library(path, library):
         return False
     drive = mount.get_drive()
     if drive is None:               # a camera or a phone, by its cable
@@ -262,12 +267,14 @@ def is_card(mount: Gio.Mount, library: Iterable[Path] = ()) -> bool:
 def removable_sources(library: Iterable[Path] = (),
                       ) -> list[tuple[str, Path, bool]]:
     """Mounted memory cards, then external disks: (name, folder to import
-    from, whether it is a card, see `is_card`)."""
+    from, whether it is a card, see `is_card`). Not the disk of the media
+    library: its files are where imports go, not where they come from."""
+    library = list(library)
     found = []
     for mount in Gio.VolumeMonitor.get().get_mounts():
         root = mount.get_root()
         path = root.get_path() if root else None
-        if not path or mount.is_shadowed():
+        if not path or mount.is_shadowed() or _holds_library(path, library):
             continue
         drive = mount.get_drive()
         removable = mount.can_eject() or (
