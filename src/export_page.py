@@ -14,7 +14,7 @@ Export is what leaves Carnet for others:
   their captions written in and a CSV.
 - A PDF to offer the reportage to an editor (see `pitch`).
 
-Actions, under it, is the rest: the facts to check, the copies of the
+Actions, above it, is the rest: the facts to check, the copies of the
 media, the backup, the border mode.
 
 The cards have one line per entry; the settings of the exports (which
