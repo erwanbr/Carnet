@@ -252,7 +252,7 @@ class EndOfDayDialog(Adw.Dialog):
                       found: end_of_day.Checked) -> None:
         window = self.window
         service = getattr(window.get_application(), 'cloud', None)
-        name, summary = found.server, found.summary
+        name = found.server
         if found.sending == end_of_day.RUNNING:
             done, total = service.progress
             self._row(group, INFO, _('Sending to %s…') % name, _(
@@ -263,22 +263,31 @@ class EndOfDayDialog(Adw.Dialog):
             settings = service.settings(window.project)
             destination = service.destination(settings.destination)
             speed = end_of_day.measured_speed(window.db, destination.id)
-            eta = end_of_day.sending_time(summary.todo_bytes, speed)
+            eta = end_of_day.sending_time(found.todo_bytes, speed)
             details = ngettext(
                 '%(files)d file left to send (%(size)s)',
                 '%(files)d files left to send (%(size)s)',
-                summary.todo_files) % {
-                    'files': summary.todo_files,
-                    'size': GLib.format_size(summary.todo_bytes)}
+                found.todo_files) % {
+                    'files': found.todo_files,
+                    'size': GLib.format_size(found.todo_bytes)}
             if eta is not None:
                 details += ' · ' + _('%s at the last speed seen') \
                     % _duration(eta)
-            why = service.why_waiting()
+            why = service.why_waiting() or found.project_stuck
             if why:
                 details += '\n' + why
             row = self._row(group, TODO, _('Not all sent to %s') % name,
                             details)
             self._button(row, _('Send now'), self._send)
+        elif found.sending == end_of_day.SENT and found.project_waits:
+            # Notes, tasks… changed since: nothing to do for it.
+            details = _('The project’s file (notes, tasks, budget…) goes '
+                        'by itself.')
+            why = service.why_waiting()
+            if why:
+                details += '\n' + why
+            self._row(group, DONE, _('All the media are on %s') % name,
+                      details)
         elif found.sending == end_of_day.SENT:
             self._row(group, DONE, _('Everything is on %s') % name)
         from .agency import load_agencies
@@ -396,9 +405,14 @@ def check(window, day: str, scan: bool = False) -> end_of_day.Checked:
         if service.running == project.uuid:
             found.sending = end_of_day.RUNNING
         else:
-            found.summary = service.summary(project)
+            summary = service.summary(project)
+            found.project_waits = 'project' in summary.waiting
+            if found.project_waits:
+                found.project_stuck = service.project_stuck(project)
+            found.todo_files, found.todo_bytes = end_of_day.to_send(
+                summary, found.project_stuck)
             found.sending = end_of_day.LEFT \
-                if found.summary.todo_files else end_of_day.SENT
+                if found.todo_files else end_of_day.SENT
     return found
 
 

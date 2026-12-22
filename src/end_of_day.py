@@ -97,7 +97,10 @@ class Checked:
     unwritten: bool = False     # no note that day, chosen by the reporter
     untracked: bool = False     # no track that day, chosen likewise
     server: str = ''            # the server's name
-    summary: object = None      # what it has (see cloud_service.summary)
+    todo_files: int = 0         # to send (see `to_send`)
+    todo_bytes: int = 0
+    project_waits: bool = False     # the project's file is not there yet
+    project_stuck: str = ''     # why it will not go by itself
 
 
 def copies_left(found: Checked) -> bool:
@@ -134,6 +137,15 @@ def left(found: Checked) -> list[str]:
 
 
 # -- sending -------------------------------------------------------------
+
+def to_send(summary, stuck: str = '') -> tuple[int, int]:
+    """The files left to send, and their bytes: the media. The project's
+    own file changes with every note or task and goes by itself minutes
+    after: it counts only when it will not (`stuck`: why)."""
+    sizes = [size for key, (_signature, size) in summary.waiting.items()
+             if key != 'project' or stuck]
+    return len(sizes), sum(sizes)
+
 
 def sending_time(todo_bytes: int, speed: float) -> float | None:
     """Seconds left to send (None: speed unknown)."""

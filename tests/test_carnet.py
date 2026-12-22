@@ -3268,6 +3268,32 @@ ok(_eod.left(_eod.Checked(points=1, unwritten=True)) == [] and _eod.left(_eod.Ch
 _eod.set_no_track(eodb_, 'P', '2026-12-04')
 ok(_eod.no_track(eodb_, 'P', '2026-12-04') and not _eod.no_track(eodb_, 'P', '2026-12-05') and not _eod.no_track(eodb_, 'Q', '2026-12-04'), 'end of day: a day closed without a GPS track, that day and that project only')
 ok(_eod.left(_eod.Checked(written=1, untracked=True)) == [] and _eod.left(_eod.Checked(written=1)) == ['track'], 'end of day: no track chosen, no track left to import')
+# what is left to send tonight: the media; the project's file only when it
+# will not go by itself
+ws_ = Summary(3, 30, 1, 10, waiting={'project': ('T', 5), 'k1': ('s', 15)})
+ok(_eod.to_send(ws_) == (1, 15) and _eod.to_send(ws_, 'why') == (2, 20), "end of day: the project's file is not counted with the media, unless it will not go by itself")
+from carnet import end_of_day_window as _eow0
+_wdb = Database(tmp / 'eodsend' / 'carnet.db'); _wapp = _App(); _wapp.db = _wdb
+_wsvc = CloudService(_wapp); _wapp.cloud = _wsvc
+cl.save_destinations(_wdb, [cl.Destination('w1', 'NAS', 'sftp://nas/x', False)])
+_wp = _wdb.save_project(Project(None, 'Evening'))
+_wset = lambda **k: _wdb.set_setting(f'cloud:{_wp.uuid}', json.dumps({'destination': 'w1', **k}))
+_wstate = lambda **k: _wdb.set_setting(f'cloud_state:{_wp.uuid}', json.dumps({'destination': 'w1', 'sent': {}, 'project_size': 7, **k}))
+_wwin = type('_W', (), {'db': _wdb, 'project': _wp, 'get_application': lambda s: _wapp})()
+_wcheck = lambda: (lambda f: (f.sending, f.todo_files, f.project_waits, f.project_stuck))(_eow0.check(_wwin, '2026-12-04'))
+_wset(); _wstate()
+ok(_wcheck() == (_eod.SENT, 0, True, ''), "end of day: the project's file changed since the last sending is nothing to do")
+_wstate(error='No route to host')
+ok(_wcheck() == (_eod.LEFT, 1, True, 'No route to host'), "end of day: a project's file that could not be sent is left to do, and why")
+_wstate(failed={'project': 'refused'})
+ok(_wcheck()[0::3] == (_eod.LEFT, 'refused'), "end of day: a project's file the server refused is left to do")
+_wstate(verify_error='unreachable')
+ok(_wcheck()[0::3] == (_eod.LEFT, 'unreachable'), 'end of day: a daily check that fails holds the sending: left to do')
+_wset(auto=False); _wstate()
+ok(_wcheck()[:3] == (_eod.LEFT, 1, True) and _wcheck()[3], "end of day: without automatic sending, the project's file is left to do")
+_wstate(sent={'project': _wdb.get_project(_wp.id).updated_at}, error='old')
+ok(_wcheck() == (_eod.SENT, 0, False, ''), "end of day: the project's file on the server, nothing left")
+_wdb.close()
 eodb_.set_setting(_eod.speed_key('srv'), '250000')
 ok(_eod.kept_from(eodb_, 'P') == 3, 'end of day: kept from 3 stars unless changed')
 eodb_.set_setting('deliver_stars:P', '4')

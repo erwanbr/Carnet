@@ -752,6 +752,20 @@ class CloudService(GObject.Object):
                         if not cloud.same_signature(sent.get(i.key),
                                                     i.signature)})
 
+    def project_stuck(self, project: Project) -> str:
+        """Why the file of a project will not reach its server by itself
+        ('' if it will, at a next round): not sent automatically, or the
+        last sending or daily check failed."""
+        state = self.state(project)
+        failed = state.get('failed') or {}
+        why = state.get('error') or failed.get('project') or \
+            state.get('verify_error')
+        if why:
+            return str(why)
+        if not self.settings(project).auto:
+            return _('Automatic sending is off for this project.')
+        return ''
+
     def followed(self, project: Project, summary: Summary) -> Summary:
         """`summary` with what the sending under way put on the server
         since: no file is read again."""
