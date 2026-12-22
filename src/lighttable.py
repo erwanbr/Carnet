@@ -265,6 +265,7 @@ class LightTable(Adw.Window):
                 [culling.top_of(run)]
             for media in shown:
                 self.store.append(items[media.uuid])
+        self._count_soft()
         self._update_title()
         selected = 0
         if keep:
@@ -345,14 +346,20 @@ class LightTable(Adw.Window):
     def _show_soft(self) -> None:
         medias = [i.media for i in self._prints]
         self._soft = culling.soft(self._scores, culling.bursts(medias))
-        count = len(self._soft)
+        self._count_soft()
+        self._refilter()
+        self._redraw()
+
+    def _count_soft(self) -> None:
+        """The button says how many soft prints it would show: those of
+        the day chosen, a closed burst being one print."""
+        count = sum(1 for i in range(self.store.get_n_items())
+                    if self.store.get_item(i).media.uuid in self._soft)
         self.soft_button.set_label(
             ngettext('%d soft', '%d soft', count) % count)
         self.soft_button.set_visible(bool(count))
         if not count and self._soft_only:
             self.soft_button.set_active(False)
-        self._refilter()
-        self._redraw()
 
     def _on_stack(self, button) -> None:
         self._stack = button.get_active()
