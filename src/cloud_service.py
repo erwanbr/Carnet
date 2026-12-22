@@ -642,9 +642,8 @@ class CloudService(GObject.Object):
 
     def state(self, project: Project) -> dict:
         """{'destination': server id, 'sent': {key: signature},
-        'failed': {key: error}, 'error': '', 'at': ISO time, 'sums':
-        'ok' or why the content is not checked (SSH)} of a project
-        on this computer, towards its server: what was sent to another
+        'failed': {key: error}, 'error': '', 'at': ISO time} of a
+        project on this computer, towards its server: what was sent to another
         one counts for nothing (all of it goes to a new server)."""
         try:
             data = json.loads(self.db.get_setting(
@@ -1402,15 +1401,6 @@ class CloudService(GObject.Object):
                          sizes['project'] if 'project' in sent else None,
                          destination)
         self._copies_now(project)
-        sums = report.sums if report is not None else None
-        if sums is not None and (sums.checked or sums.reason):
-            state = self.state(project)
-            if state['destination'] == destination:
-                # How what is sent is checked there: 'ok' (its content),
-                # else why by its size alone (see cloud.SumCheck).
-                state['sums'] = sums.reason or 'ok'
-                self.db.set_setting(f'cloud_state:{project.uuid}',
-                                    json.dumps(state))
         if report is not None and gone is not None:
             state = self.state(project)     # said there: not said again
             state['gone'] = sorted(gone)

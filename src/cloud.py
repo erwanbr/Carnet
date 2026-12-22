@@ -626,7 +626,7 @@ class SumCheck:
     gets its name: the server computes the SHA-256 of what it holds
     (`sha256sum`), compared with that of the bytes as they left. Only
     the sum comes back: nothing is downloaded. Other servers: the size
-    alone (a disk here, WebDAV over HTTPS)."""
+    alone (a disk here, WebDAV over HTTPS). Not said on the page."""
 
     reason: str = ''        # why the content cannot be checked ('': it is)
     checked: int = 0        # files whose content was compared, this round
@@ -646,7 +646,7 @@ def ssh_sum_command(file: Gio.File) -> list[str]:
     SHA-256. Never asks for a password: a key or an agent."""
     parts = urlsplit(file.get_uri())
     if parts.scheme != 'sftp' or not parts.hostname:
-        raise SumUnavailable(_('not a server reached over SSH'))
+        raise SumUnavailable('not a server reached over SSH')
     command = ['ssh', '-o', 'BatchMode=yes',
                '-o', f'ConnectTimeout={SSH_TIMEOUT}']
     if parts.port:
@@ -668,8 +668,8 @@ def remote_sha256(file: Gio.File,
             command, Gio.SubprocessFlags.STDOUT_PIPE
             | Gio.SubprocessFlags.STDERR_PIPE)
     except GLib.Error as error:
-        raise SumUnavailable(_('ssh cannot be run: %s')
-                             % error.message) from error
+        raise SumUnavailable(
+            f'ssh cannot be run: {error.message}') from error
     try:
         _ok, out, err = process.communicate_utf8(None, cancellable)
     except GLib.Error as error:
@@ -684,12 +684,10 @@ def remote_sha256(file: Gio.File,
     said = (err or '').strip().splitlines()
     said = said[-1][:200] if said else ''
     if status == 255:
-        raise SumUnavailable(_('SSH connection with a key needed (%s)')
-                             % said if said else
-                             _('SSH connection with a key needed'))
+        raise SumUnavailable(f'the SSH connection failed ({said})')
     if status == 127:
-        raise SumUnavailable(_('sha256sum missing on the server'))
-    raise SumUnavailable(said or _('sha256sum failed on the server'))
+        raise SumUnavailable('sha256sum missing on the server')
+    raise SumUnavailable(said or 'sha256sum failed on the server')
 
 
 def send_file(source: Path, target: Gio.File, keys: Keys | None,

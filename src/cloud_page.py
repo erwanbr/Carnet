@@ -194,18 +194,14 @@ class CloudPage(Adw.Bin):
         self.verified_row = Adw.ActionRow(title=_('Last checked'),
                                           use_markup=False,
                                           css_classes=['property'])
-        # Over SSH, each file sent is checked by its content (cloud).
-        self.sums_row = Adw.ActionRow(title=_('Content checked when sent'),
-                                      css_classes=['property'])
         self.error_row = Adw.ActionRow(title=_('Problem'),
                                        css_classes=['property', 'error'],
                                        subtitle_selectable=True)
         self.failed_row = Adw.ExpanderRow(title=_('Not sent'))
         self._failed: list[Gtk.Widget] = []
         for row in (self.local_row, self.sent_row, self.todo_row,
-                    self.last_row, self.verified_row, self.sums_row,
-                    self.error_row,
-                    self.failed_row):
+                    self.last_row, self.verified_row,
+                    self.error_row, self.failed_row):
             group.add(row)
         buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER,
                           margin_top=18)
@@ -306,13 +302,6 @@ class CloudPage(Adw.Bin):
         checked = _check_text(state, summary.sent_files)
         self.verified_row.set_visible(bool(checked))
         self.verified_row.set_subtitle(checked)
-        sums = state.get('sums') if active else None
-        self.sums_row.set_visible(isinstance(sums, str) and bool(sums))
-        self.sums_row.set_subtitle(
-            _('Yes: each file is compared with what the server holds')
-            if sums == 'ok' else
-            _('No, its size only: %s') % sums if isinstance(sums, str)
-            else '')
         error = state.get('error') or ''
         self.error_row.set_visible(bool(error))
         self.error_row.set_subtitle(error)
