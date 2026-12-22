@@ -2997,11 +2997,13 @@ ok(set(_have2) == {'u0', 'u1', 'u2'}, 'copies: only the missing ones copied, nev
 # tasks of the dashboard: those to come are put away under a line
 from carnet import dashboard as _tda
 _tdt = [AgendaItem(None, 1, dbm.TASK, *x) for x in (('late', '2026-12-10'), ('today', '2026-12-22'), ('soon', '2026-12-24'), ('far', '2027-02-01'), ('undated', None))]
-_tdt.append(AgendaItem(None, 1, dbm.TASK, 'ticked', '2026-12-30', done=True))
+from datetime import datetime as _tdd
+_tdu = lambda day: _tdd.fromisoformat(day + 'T12:00').astimezone(dbm.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+_tdt += [AgendaItem(None, 1, dbm.TASK, *x, done=True, updated_at=_tdu(at)) for *x, at in (('ticked', '2026-12-10', '2026-12-22'), ('ticked undated', None, '2026-12-22'), ('ticked before', '2026-12-10', '2026-12-10'), ('undated before', None, '2026-12-01'))]
 _tds = lambda shown: [[t.title for t in part] for part in _tda.sort_tasks(_tdt, shown, '2026-12-22')]
-ok(_tds('2026-12-22') == [['late'], ['today', 'undated'], ['soon', 'far'], ['ticked']], 'tasks: those of the days to come apart, the undated ones stay')
-ok(_tds('2026-12-25') == [[], ['late', 'today', 'soon', 'undated'], ['far'], ['ticked']], 'tasks: from a day to come, only what is due after it')
-ok(_tds('2026-12-01') == [['late'], ['today', 'undated'], ['soon', 'far'], ['ticked']], "tasks: from a day gone by, today's are never put away")
+ok(_tds('2026-12-22') == [['late'], ['today', 'undated'], ['soon', 'far'], ['ticked', 'ticked undated']], 'tasks: those of the days to come apart, the undated ones stay; done, only those ticked that day')
+ok(_tds('2026-12-25') == [[], ['late', 'today', 'soon', 'undated'], ['far'], []], 'tasks: from a day to come, only what is due after it')
+ok(_tds('2026-12-01') == [['late'], ['today', 'undated'], ['soon', 'far'], ['undated before']], "tasks: from a day gone by, today's are never put away; done, those ticked that day")
 # the events to come too, all of them, under a line of their own
 from types import SimpleNamespace as _TSN
 from gi.repository import Gtk as _TGtk

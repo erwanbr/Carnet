@@ -43,15 +43,27 @@ def _time_span(item: AgendaItem) -> str:
     return item.start_time or _('All day')
 
 
+def _done_on(task: AgendaItem) -> str:
+    """The day a task done was ticked, here: that of its last change."""
+    try:
+        moment = datetime.fromisoformat(task.updated_at.replace('Z', '+00:00'))
+    except ValueError:
+        return ''
+    return moment.astimezone().date().isoformat()
+
+
 def sort_tasks(tasks: list[AgendaItem], shown: str, today: str) \
         -> tuple[list[AgendaItem], ...]:
     """The tasks overdue, to do, coming up and done, seen from the day
     `shown`. Those coming up are due after that day and after today: what
-    is for today is never put away, even seen from a day gone by."""
+    is for today is never put away, even seen from a day gone by. Those
+    done are the ones ticked on the day shown: an older one is found on
+    the day it was due, or by the search."""
     late, now, later, done = [], [], [], []
     for task in tasks:
         if task.done:
-            done.append(task)
+            if _done_on(task) == shown:
+                done.append(task)
         elif task.day and shown <= today and task.day < today:
             late.append(task)
         elif task.day and task.day > max(shown, today):
@@ -315,7 +327,8 @@ class DashboardPage(Gtk.ScrolledWindow):
                 widget.add_css_class('day-gone')
             else:
                 widget.remove_css_class('day-gone')
-        self.coming.set_visible(not past)
+        self.coming.set_visible(
+            not past and self.coming.get_first_child() is not None)
 
     def _build_day_panel(self, day: date, items: list[AgendaItem]) -> None:
         panel = self.day_panel
@@ -681,7 +694,9 @@ class DashboardPage(Gtk.ScrolledWindow):
         # is told on today and the days gone by.
         self._mark_late = iso <= today
         late, open_tasks, later, done = sort_tasks(tasks, iso, today)
-        if not tasks:
+        # Empty, it would still take the space between two sections.
+        self.todo.set_visible(bool(late or open_tasks or later or done))
+        if not self.todo.get_visible():
             return
         if late:
             # Not done in time: first, in red, before what is to come.
@@ -704,19 +719,20 @@ class DashboardPage(Gtk.ScrolledWindow):
         if later:
             self._folded(self.todo, 'later', iso, ngettext(
                 '%d task coming up', '%d tasks coming up',
-                len(later)) % len(later), later)
+                len(later)) % len(later), later, margin_top=12)
         if done:
             self._folded(self.todo, 'done', iso, ngettext(
                 '%d task done', '%d tasks done', len(done)) % len(done),
-                done)
+                done, margin_top=12)
 
     def _folded(self, into: Gtk.Box, name: str, iso: str, label: str,
-                items: list[AgendaItem]) -> None:
+                items: list[AgendaItem], **props) -> None:
         """Events or tasks under a line to unfold. Once unfolded it stays
         so while that day is shown: ticking a task builds the lists again.
         """
         expander = Gtk.Expander(label=label,
-                                expanded=(name, iso) in self._unfolded)
+                                expanded=(name, iso) in self._unfolded,
+                                **props)
         expander.set_child(self._item_list(items, show_day=True,
                                            margin_top=12))
 
