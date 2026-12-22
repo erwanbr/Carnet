@@ -34,7 +34,6 @@ from .widgets import (RecordDialog, SplitColumns, clear_box, heading,
                       mark_invalid, plain_row, status_badge)
 
 SAVE_DELAY_MS = 600     # wait for a pause in typing before saving
-COMING_UP = 6           # events listed after the selected day
 EVENING_HOUR = 18       # from then the end of the day is put forward
 
 
@@ -703,21 +702,22 @@ class DashboardPage(Gtk.ScrolledWindow):
         if open_tasks:
             self.todo.append(self._item_list(open_tasks, show_day=True))
         if later:
-            self._folded_tasks('later', iso, ngettext(
+            self._folded(self.todo, 'later', iso, ngettext(
                 '%d task coming up', '%d tasks coming up',
                 len(later)) % len(later), later)
         if done:
-            self._folded_tasks('done', iso, ngettext(
+            self._folded(self.todo, 'done', iso, ngettext(
                 '%d task done', '%d tasks done', len(done)) % len(done),
                 done)
 
-    def _folded_tasks(self, name: str, iso: str, label: str,
-                      tasks: list[AgendaItem]) -> None:
-        """Tasks under a line to unfold. Once unfolded it stays so while
-        that day is shown: ticking a task builds the lists again."""
+    def _folded(self, into: Gtk.Box, name: str, iso: str, label: str,
+                items: list[AgendaItem]) -> None:
+        """Events or tasks under a line to unfold. Once unfolded it stays
+        so while that day is shown: ticking a task builds the lists again.
+        """
         expander = Gtk.Expander(label=label,
                                 expanded=(name, iso) in self._unfolded)
-        expander.set_child(self._item_list(tasks, show_day=True,
+        expander.set_child(self._item_list(items, show_day=True,
                                            margin_top=12))
 
         def on_expanded(*_args) -> None:
@@ -727,15 +727,16 @@ class DashboardPage(Gtk.ScrolledWindow):
                 self._unfolded.discard((name, iso))
 
         expander.connect('notify::expanded', on_expanded)
-        self.todo.append(expander)
+        into.append(expander)
 
     def _build_coming(self, iso: str) -> None:
         clear_box(self.coming)
         events = [i for i in self._items
-                  if i.kind == EVENT and i.day and i.day > iso][:COMING_UP]
+                  if i.kind == EVENT and i.day and i.day > iso]
         if events:
-            self.coming.append(heading(_('Coming up')))
-            self.coming.append(self._item_list(events, show_day=True))
+            self._folded(self.coming, 'events', iso, ngettext(
+                '%d event coming up', '%d events coming up',
+                len(events)) % len(events), events)
 
     def _item_list(self, items: list[AgendaItem], show_day: bool,
                    **props) -> Gtk.ListBox:

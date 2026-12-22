@@ -3002,6 +3002,20 @@ _tds = lambda shown: [[t.title for t in part] for part in _tda.sort_tasks(_tdt, 
 ok(_tds('2026-12-22') == [['late'], ['today', 'undated'], ['soon', 'far'], ['ticked']], 'tasks: those of the days to come apart, the undated ones stay')
 ok(_tds('2026-12-25') == [[], ['late', 'today', 'soon', 'undated'], ['far'], ['ticked']], 'tasks: from a day to come, only what is due after it')
 ok(_tds('2026-12-01') == [['late'], ['today', 'undated'], ['soon', 'far'], ['ticked']], "tasks: from a day gone by, today's are never put away")
+# the events to come too, all of them, under a line of their own
+from types import SimpleNamespace as _TSN
+from gi.repository import Gtk as _TGtk
+if _TGtk.init_check():
+    _tdl = []; _tdp = _TSN(coming=_TGtk.Box(), _unfolded=set(), _item_list=lambda items, **_k: (_tdl.append([e.title for e in items]), _TGtk.Box())[1])
+    _tdp._items = [AgendaItem(None, 1, dbm.EVENT, f'e{_i}', f'2026-12-{20 + _i}') for _i in range(9)] + _tdt
+    _tdp._folded = lambda *a: _tda.DashboardPage._folded(_tdp, *a)
+    def _tdc(iso):
+        _tda.DashboardPage._build_coming(_tdp, iso); return _tdp.coming.get_first_child()
+    _tde = _tdc('2026-12-20')
+    ok(_tde.get_label().startswith('8 ') and not _tde.get_expanded() and _tdl == [[f'e{_i}' for _i in range(1, 9)]], 'events to come: all of them, folded, without the tasks')
+    _tde.set_expanded(True)
+    ok(_tdc('2026-12-20').get_expanded() and not _tdc('2026-12-21').get_expanded(), 'events to come: unfolded, the line stays so for that day only')
+    ok(_tdc('2026-12-28') is None, 'events to come: no line when there are none')
 # a sending under way: each media counts as soon as it is on the server,
 # checked, never before; the dialog follows without reading a file again
 from types import SimpleNamespace as _CSN
