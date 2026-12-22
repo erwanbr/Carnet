@@ -1576,6 +1576,9 @@ class MediaPage(Gtk.Stack):
     def _import_finished(self) -> None:
         self._importing = False
         self.refresh()
+        map_page = getattr(self.window, 'map', None)
+        if map_page is not None:
+            map_page.refresh()      # its media, and those it cannot place
         self._offer_locating(getattr(self, '_imported_now', set()))
         self._imported_now = set()
 

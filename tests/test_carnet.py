@@ -4239,6 +4239,31 @@ if Gtk.init_check():
     ok(sorted(_shown5[0].collect()) == ['own', 'today'], 'end of the day: replacing positions there keeps to today')
     _said5, _shown5, _a5, _s5 = _evening5(_m5('own', '2026-12-03T09:20:00', 13.0), _m5('late', '2026-12-03T20:00:00'), _m5('before', '2026-12-02T09:20:00'))
     ok(not _shown5 and _said5 == [({'before'}, 'told')], 'end of the day: nothing opens when the track places no media of today')
+# photos taken after the track stopped: the map tells they have no
+# position, and an export already there says when it ends
+ok(_geo.local_time(_dt.fromisoformat('2026-12-22T17:01:06+00:00'), 47.648, -2.916, lambda *_a: 'FR').strftime('%d %H:%M') == '22 18:01', 'track: its end told in the time of the place')
+if Gtk.init_check():
+    from types import SimpleNamespace as _SN
+    from carnet import map_page as _mp6
+    _m6 = lambda u, la=None, day='2026-12-22': _SN(media=_SN(uuid=u, day=day, latitude=la, longitude=la))
+    def _summary6(items, day='2026-12-22'):
+        said = []
+        shown = [i for i in items if i.media.latitude is not None and day in (None, i.media.day)]
+        page = _SN(db=_SN(get_setting=lambda *_a: '0'), map=_SN(set_map_source=lambda _s: None), offline=_SN(set_revealed=lambda _r: None),
+                   _fill_photos=lambda: None, _fill_pins=lambda: None, _fill_tracks=lambda: None, _fill_lists=lambda: None, _photo_items=shown,
+                   _pins=[], _tracks=[], day=day, window=_SN(media=_SN(_items=items)), summary=_SN(set_label=said.append), locate=_SN(set_sensitive=lambda _s: None))
+        _mp6.MapPage.refresh(page)
+        return said[0]
+    _i6 = [_m6('a', 47.5), _m6('b', 47.5), _m6('c'), _m6('d', day='2026-12-21')]
+    ok(_summary6(_i6).startswith('2 located media that day · 1 without a position · ') and _summary6(_i6, None).startswith('2 located media · 2 without a position · ')
+       and 'without' not in _summary6(_i6[:2]), f'map: the media without a position are told beside those located ({_summary6(_i6)})')
+    _said6 = []
+    _g6 = tmp / 'evening6.gpx'
+    _g6.write_text('<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="47.648" lon="-2.916"><time>2026-12-22T17:01:06Z</time></trkpt></trkseg></trk></gpx>')
+    _kept6 = _geo.read_gpx(_g6); _kept6.merged = True
+    _mp6.MapPage.import_gpx(_SN(project=_SN(id=1, start_date='2026-12-21', end_date='2026-12-29'), _stored_tracks=lambda: [(None, _kept6)],
+                                db=_SN(pins=lambda _p: []), _country_at=lambda *_a: 'FR'), _g6, _said6.append)
+    ok(len(_said6) == 1 and _said6[0].startswith('Nothing new') and _said6[0].endswith('18:01'), f'map: a track already there says when it ends ({_said6})')
 # the time zone a camera writes in its photos, used to locate them
 def _exif_zone(zone, order='<', tag=0x9011):
     text = zone.encode() + b'\0'

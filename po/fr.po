@@ -3067,8 +3067,15 @@ msgstr ""
 #, python-format
 msgid "%d located media that day"
 msgid_plural "%d located media that day"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%d média localisé ce jour-là"
+msgstr[1] "%d médias localisés ce jour-là"
+
+#: src/map_page.py:241
+#, python-format
+msgid "%d without a position"
+msgid_plural "%d without a position"
+msgstr[0] "%d sans position"
+msgstr[1] "%d sans position"
 
 #: src/map_page.py:208
 #, python-format
@@ -3128,7 +3135,12 @@ msgstr ""
 
 #: src/map_page.py:495
 msgid "Nothing new: this track is already there"
-msgstr ""
+msgstr "Rien de nouveau : cette trace est déjà là"
+
+#: src/map_page.py:700
+#, python-format
+msgid "it ends on %(day)s at %(time)s"
+msgstr "elle s’arrête le %(day)s à %(time)s"
 
 #: src/map_page.py:503
 #, python-format

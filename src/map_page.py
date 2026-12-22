@@ -233,11 +233,22 @@ class MapPage(Gtk.Box):
                           '%d located media that day', located)
                  if self.day else ngettext('%d located media',
                                            '%d located media', located))
+        media %= located
+        # Those the map cannot show: else its count passes for all the
+        # media of the day.
+        waiting = sum(1 for item in self.window.media._items
+                      if (self.day is None or item.media.day == self.day)
+                      and (item.media.latitude is None
+                           or item.media.longitude is None))
+        if waiting:
+            media += ' · ' + ngettext('%d without a position',
+                                      '%d without a position',
+                                      waiting) % waiting
         pins = ngettext('%d pin', '%d pins', len(self._pins)) \
             % len(self._pins)
         tracks = ngettext('%d track', '%d tracks', len(self._tracks)) \
             % len(self._tracks)
-        self.summary.set_label(f'{media % located} · {pins} · {tracks}')
+        self.summary.set_label(f'{media} · {pins} · {tracks}')
         self.locate.set_sensitive(bool(self._tracks))
         self._fill_lists()
 
@@ -685,7 +696,14 @@ class MapPage(Gtk.Box):
                 self._toast(_('No point of this track is within the dates '
                               'of the reportage'))
             else:   # already there: its media may still wait for it
-                offer(_('Nothing new: this track is already there'))
+                message = _('Nothing new: this track is already there')
+                if track.points:    # why it places none of the last ones
+                    end = geo.local_time(*track.points[-1],
+                                         self._country_at)
+                    message += ' · ' + _('it ends on %(day)s at %(time)s') \
+                        % {'day': format_date(end.date()),
+                           'time': end.strftime('%H:%M')}
+                offer(message)
             return
         result.track.name = project.title
         try:

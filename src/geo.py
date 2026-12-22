@@ -471,6 +471,14 @@ def xmp_coordinate(value: float, positive: str, negative: str) -> str:
     return f'{degrees},{(value - degrees) * 60:.6f}{letter}'
 
 
+def local_time(when: datetime, latitude: float, longitude: float,
+               country_at: CountryAt | None = None) -> datetime:
+    """The time of a track point where it was taken (the place's time
+    zone, else this computer's)."""
+    return when.astimezone(sun.time_zone(latitude, longitude, _country(
+        country_at, latitude, longitude)))
+
+
 def local_day(when: datetime, latitude: float, longitude: float,
               zones: dict | None = None,
               country_at: CountryAt | None = None) -> str:
