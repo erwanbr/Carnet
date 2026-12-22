@@ -472,6 +472,20 @@ def gexiv2():
         return None
 
 
+def position(metadata) -> tuple[float, float] | None:
+    """Latitude and longitude that a GExiv2 metadata holds (0.16 gives
+    longitude, latitude and altitude; older ones, first, whether it
+    could), None: none, or 0, 0."""
+    try:
+        *said, longitude, latitude, _altitude = metadata.get_gps_info()
+    except Exception:  # noqa: BLE001 - none
+        return None
+    if (said and not said[0]) or not (abs(latitude) <= 90
+                                      and abs(longitude) <= 180):
+        return None                 # not a number, too
+    return (latitude, longitude) if (latitude, longitude) != (0, 0) else None
+
+
 def write_inside(path: Path, fields: Fields) -> None:
     """Set the fields inside an image file. Raises OSError on failure.
 
@@ -604,12 +618,9 @@ def _holds_inside(path: Path, fields: Fields) -> bool:
         if found != wanted:
             return False
     if fields.latitude is not None and fields.longitude is not None:
-        try:
-            _ok, longitude, latitude, _alt = metadata.get_gps_info()
-        except (TypeError, ValueError):
-            return False
-        if not _ok or abs(latitude - fields.latitude) > 1e-5 or \
-                abs(longitude - fields.longitude) > 1e-5:
+        found = position(metadata)
+        if found is None or abs(found[0] - fields.latitude) > 1e-5 or \
+                abs(found[1] - fields.longitude) > 1e-5:
             return False
     return True
 
