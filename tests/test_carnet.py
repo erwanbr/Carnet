@@ -1314,6 +1314,17 @@ os.environ['CARNET_WHISPER'] = str(fake)
 seen = []
 got = tr.transcribe(sound, tr.model_path(model_dir / 'models'), 'fr', seen.append, work_dir=wdir)
 ok(got == ('fr', [(0, 1000, 'Hello.')]) and seen[-1] == 1.0 and any(0.5 < f < 0.6 for f in seen), 'transcription: sound converted to 16 kHz mono, progress, result')
+def _silence(seconds):
+    with wave.open(str(wdir / 'short.wav'), 'wb') as w_:
+        w_.setnchannels(1); w_.setsampwidth(2); w_.setframerate(16000); w_.writeframes(b'\0\0' * int(16000 * seconds))
+    return wdir / 'short.wav'
+ok([tr.window(_silence(s)) for s in (2, 14, 40)] == [512, 832, 0] and tr.window(wdir / 'missing.wav') == 0, 'transcription: a short sentence is listened to in a window of its length')
+ok(tr.said_twice([(0, 1, 'We live here now.'), (1, 2, 'We live here now.')]) and not tr.said_twice([(0, 1, 'No. No. We live here.')]), 'transcription: a sentence written twice is seen')
+twice = wdir / 'twice-whisper'
+twice.write_text('#!/usr/bin/env python3\nimport json, sys\nargs = sys.argv\ntext = "We live here now." + (" We live here now." if "-ac" in args else "")\njson.dump({"transcription": [{"offsets": {"from": 0, "to": 1000}, "text": text}]}, open(args[args.index("-of") + 1] + ".json", "w"))\n')
+twice.chmod(0o755); os.environ['CARNET_WHISPER'] = str(twice)
+ok(tr.transcribe(_silence(2), tr.model_path(model_dir / 'models'), 'en', work_dir=wdir, short=True)[1] == [(0, 1000, 'We live here now.')], 'transcription: written twice, listened to again in full')
+os.environ['CARNET_WHISPER'] = str(fake)
 ok(not list(wdir.glob('.transcribe-*')), 'transcription: the converted sound is removed')
 import threading as _th
 stop_ = _th.Event(); stop_.set()
@@ -3153,7 +3164,12 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self): self._send({'status': 'ok'})
     def do_POST(self):
         asked = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        self._send({'content': 'Translation: « Et le riz ? »' if 'into French' in asked['prompt'] else '?'})
+        assert asked['id_slot'] == 1
+        if not asked.get('stream'): return self._send({'content': ''})
+        self.send_response(200); self.end_headers()
+        for piece in ('Translation: ', '« Et le', ' riz ? »'):
+            self.wfile.write(b'data: ' + json.dumps({'content': piece, 'stop': False}).encode() + b'\\n\\n')
+        if 'cut' not in asked['prompt']: self.wfile.write(b'data: {"content": "", "stop": true}\\n\\n')
 class S(socketserver.UnixStreamServer):
     def get_request(self):
         request, _ = super().get_request(); return request, ('local', 0)
@@ -3165,7 +3181,13 @@ try:
     sv_ = _ip.Server(Path('/m.gguf'))
     try:
         sv_.wait()
-        ok(sv_.translate('And the rice?', 'en', 'fr') == 'Et le riz ?', "interpreter: translated by llama.cpp's server on a socket")
+        sv_.prepare('en', 'fr', _ip.THEM); shown_ = []
+        ok(sv_.translate('And the rice?', 'en', 'fr', _ip.THEM, shown_.append) == 'Et le riz ?', "interpreter: translated by llama.cpp's server on a socket")
+        ok(shown_ == ['Et le', 'Et le riz ?'], 'interpreter: the translation shown as it is written')
+        try:
+            sv_.translate('cut', 'en', 'fr', _ip.THEM); ok(False, 'interpreter: cut')
+        except _ip.InterpreterError:
+            ok(True, 'interpreter: a translation cut half-way is an error, not a translation')
     finally:
         folder_ = sv_.folder; sv_.stop()
     ok(not os.path.exists(folder_), 'interpreter: the server stopped, its socket removed')
