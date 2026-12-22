@@ -142,8 +142,8 @@ class EndOfDayDialog(Adw.Dialog):
         else:
             self._row(group, DONE, ngettext(
                 'Today’s media exists in two places at least',
-                'Today’s %d media exist in two places at least',
-                found.today) % found.today)
+                'Today’s %(count)d media exist in two places at least',
+                found.today) % {'count': found.today})
 
         sorted_ = found.sorting
         if sorted_.photos:
