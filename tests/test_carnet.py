@@ -2584,6 +2584,17 @@ ok(_dl2.caption_text('{CITY}, {country} — {date}: {caption} ({credit})', cap_m
 got_cap = _dl2.caption_text('{CITY}, {country} — {date}: {caption} ({credit})', cap_m, {'caption': cap_m.caption, 'city': 'Kalsaka'})
 ok('()' not in got_cap and ', —' not in got_cap and got_cap == 'KALSAKA: Un orpailleur remonte du puits.', f'captions: empty fields leave no stray punctuation ({got_cap})')
 ok(_dl2.caption_text('', cap_m, vals_) == cap_m.caption, 'captions: no template, the caption')
+_ct = lambda t, **v: _dl2.caption_text(t, cap_m, v)
+ok(_dl2.caption_text(_dl2.SCENE_FIRST, cap_m, vals_) == 'Un orpailleur remonte du puits. — Kalsaka, Burkina Faso, 3 Dec 2026 (Erwan Briand / Collectif)' and _ct(_dl2.SCENE_FIRST, caption='A', country='Niger') == 'A, Niger', 'captions: place and date after the scene')
+ok(_ct(_dl2.DATELINE, city='Agadez', country='Niger', date='3 Dec 2026', credit='E') == 'AGADEZ, Niger — 3 Dec 2026 (E)', 'captions: a photo not captioned yet, its place and date')
+ok(_ct(_dl2.DATELINE) == '' and _ct(_dl2.DATELINE, caption='A') == 'A' and _ct('({author} / {agency})', author='E') == '(E)' and _ct('({author} / {agency})', agency='C') == '(C)', 'captions: nothing left of the empty fields')
+_own = 'He said :  «go» -- then, - left ( )\nTwo lines, {city} -'
+ok(_ct(_dl2.DATELINE, caption=_own, city='Agadez', credit='E') == f'AGADEZ: {_own} (E)', 'captions: the words of the reporter are never tidied')
+ok(_ct('{caption}. {city}.', caption='A.', city='B') == 'A. B.', 'captions: one full stop')
+ok(_dl2.unknown_fields('{CITY} {lieu}') == ['lieu'] and not any(_dl2.unknown_fields(t) for t in (_dl2.DATELINE, _dl2.SCENE_FIRST)), 'captions: unknown fields told')
+_tdb = Database(tmp / 'captpl' / 'carnet.db')
+ok(_dl2.caption_template(_tdb) == _dl2.DATELINE, 'captions: a press caption until another is chosen')
+_tdb.set_setting('caption_template', ''); ok(_dl2.caption_template(_tdb) == '', 'captions: an emptied template stays empty'); _tdb.close()
 cdb_ = Database(tmp / 'codes' / 'carnet.db'); set_caption_codes(cdb_, {'PM': 'Prime Minister', 'x': ''})
 ok(caption_codes(cdb_) == {'pm': 'Prime Minister'} and expand_codes('The =pm= and =Pm= said =unknown=', caption_codes(cdb_)) == 'The Prime Minister and Prime Minister said =unknown=', 'captions: shortcuts typed between = signs')
 import gi as _gi; _gi.require_version('GdkPixbuf', '2.0'); from gi.repository import GdkPixbuf as _Pb

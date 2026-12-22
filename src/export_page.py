@@ -482,10 +482,9 @@ class ExportCard(Gtk.Box):
         author = author_name(self.db)
         rights = self.db.get_setting('copyright')
         agency = self.db.get_setting('agency_name')
-        credit = f'{author} / {agency}' if author and agency \
-            else (author or agency or rights)
+        credit = delivery.credit_line(author, agency, rights)
         title = self.project.title
-        template = self.db.get_setting('caption_template')
+        template = delivery.caption_template(self.db)
         headlines = {}
         captioned = []
         for item in items:
