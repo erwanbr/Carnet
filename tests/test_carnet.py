@@ -2818,12 +2818,38 @@ id_.key.write_bytes(plain_)
 ok(_pv.load_key(id_).public_key() == pk_.public_key() and b'ENCRYPTED' in id_.key.read_bytes() and _pv.load_key(id_).public_key() == pk_.public_key(), 'provenance: a key kept in clear by an older Carnet is encrypted')
 for _bad, _why in (((b'nothing', b'nothing'), 'a key and a chain needed'), ((_ec.generate_private_key(_ec.SECP256R1()).private_bytes(_srl.Encoding.PEM, _srl.PrivateFormat.PKCS8, _srl.NoEncryption()), id_.chain.read_bytes()), 'the key of another certificate refused')):
     try:
-        _pv.import_certificate(pdir_ / 'other', *_bad); ok(False, 'bad import')
+        _pv.import_certificate(pdir_ / 'other', list(_bad)); ok(False, 'bad import')
     except _pv.SigningError:
         ok(_pv.identity(pdir_ / 'other') is None, f'provenance: import, {_why}')
-_imp = _pv.import_certificate(pdir_ / 'other', plain_, id_.chain.read_bytes())
+_imp = _pv.import_certificate(pdir_ / 'other', [id_.chain.read_bytes(), plain_])
 ok(_imp.name == 'Erwan Briand' and _pv.load_key(_imp).public_key() == pk_.public_key(), 'provenance: a certificate imported')
 ok(_pv.algorithm(_rsa.generate_private_key(65537, 2048)) == 'ps256' and _pv.algorithm(_ec.generate_private_key(_ec.SECP384R1())) == 'es384', 'provenance: the algorithm follows the key')
+# a .p12 file and its password; a certificate made for something else
+from cryptography.hazmat.primitives.serialization import pkcs12 as _p12
+_pack = _p12.serialize_key_and_certificates(b'me', pk_, chain_[0], [chain_[1]], _srl.BestAvailableEncryption(b'secret'))
+for _pw in ('', 'wrong'):
+    try:
+        _pv.import_certificate(pdir_ / 'p12', [_pack], _pw); ok(False, 'a .p12 opened without its password')
+    except _pv.PasswordNeeded:
+        ok(_pv.identity(pdir_ / 'p12') is None, f'provenance: a .p12 asks for its password ({_pw or "none"} given)')
+_ip = _pv.import_certificate(pdir_ / 'p12', [_pack], 'secret')
+ok(_ip.chain.read_bytes() == id_.chain.read_bytes() and _pv.load_key(_ip).public_key() == pk_.public_key(), 'provenance: a .p12 imported, its chain in order')
+_enc = pk_.private_bytes(_srl.Encoding.PEM, _srl.PrivateFormat.PKCS8, _srl.BestAvailableEncryption(b'secret'))
+_kc = _pv.open_certificate([_enc, b''.join(reversed([c.public_bytes(_srl.Encoding.PEM) for c in chain_]))], 'secret')
+ok(_kc[1] == id_.chain.read_bytes(), 'provenance: a protected PEM key, the certificates in any order')
+import datetime as _dtm
+def _site(eku, ca=False):
+    now = _dtm.datetime.now(_dtm.timezone.utc); nm = _x509.Name([_x509.NameAttribute(_x509.NameOID.COMMON_NAME, 'example.org')])
+    return (_x509.CertificateBuilder().subject_name(nm).issuer_name(nm).public_key(pk_.public_key()).serial_number(7).not_valid_before(now).not_valid_after(now + _dtm.timedelta(days=9))
+            .add_extension(_x509.BasicConstraints(ca=ca, path_length=None), True).add_extension(_x509.KeyUsage(True, False, False, False, False, ca, False, False, False), True)
+            .add_extension(_x509.ExtendedKeyUsage([eku]), False).sign(pk_, _hsh.SHA256()))
+for _crt, _why in ((_site(_EKU.SERVER_AUTH), 'a web site'), (_site(_EKU.ANY_EXTENDED_KEY_USAGE), 'anything'), (_site(_EKU.EMAIL_PROTECTION, True), 'an authority')):
+    try:
+        _pv.import_certificate(pdir_ / 'site', [plain_, _crt.public_bytes(_srl.Encoding.PEM)]); ok(False, f'the certificate of {_why} taken')
+    except _pv.SigningError:
+        ok(_pv.identity(pdir_ / 'site') is None, f'provenance: a certificate made for {_why} refused')
+_pub = _pv.public_certificate(id_)
+ok(_pub == id_.chain.read_bytes() and b'PRIVATE' not in _pub, 'provenance: the public certificate exported, without the key')
 # what is signed
 _flds = _PF(caption='A well.', author='Erwan Briand', city='Agadez', country='Niger', created='2026-12-02T10:00:00', people=['Fatima'], rating=5, label='red', latitude=16.97, longitude=7.99)
 m_ = _pv.manifest('p.jpg', _flds, resized=True)
@@ -2894,9 +2920,9 @@ if _real and _xmp_gex():
         _made = [a['url'].split('/')[-1] for a in _cj['claim.v2']['created_assertions']]
         _act2 = _cj['assertions']['c2pa.actions.v2']
         ok({'c2pa.ingredient.v3', 'c2pa.actions.v2', _pv.SOURCE} <= set(_made) and _act2['actions'][0]['action'] == 'c2pa.opened' and len(_act2['actions'][0]['parameters']['ingredients']) == 1 and 'digitalSourceType' not in _act2['actions'][0] and _act2['allActionsIncluded'] is True, 'real c2patool: the manifest as the conformance rules of C2PA 2.4 want it')
-        _trust = _cr.TRUST; _mine = pdir_ / 'mine.pem'; _mine.write_text(_trust.read_text() + chain_[1].public_bytes(_srl.Encoding.PEM).decode())
+        _trust = _cr.TRUST; _mine = pdir_ / 'mine.pem'; _mine.write_bytes(_pub)      # what was exported, given to a third party
         _cr.TRUST = _mine; _known = _cr.check(copy_, pdir_); _cr.TRUST = _trust
-        ok(_known.state == _cr.TRUSTED and not _known.problems, f'real c2patool: a signer under an authority of the list is known ({_known})')
+        ok(_known.state == _cr.TRUSTED and not _known.problems, f'real c2patool: known to whoever was given the exported certificate ({_known})')
         _once = copy_.read_bytes()
         for _what, _at in (('picture', len(_once) - 30), ('signed caption', _once.find(b'A well.'))):
             _chg = bytearray(_once); _chg[_at] ^= 1; copy_.write_bytes(bytes(_chg))

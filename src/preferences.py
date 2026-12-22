@@ -368,6 +368,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
                                       subtitle_lines=3)
         for label, action in ((_('Create…'), self._create_certificate),
                               (_('Import…'), self._import_certificate),
+                              (_('Export…'), self._export_certificate),
                               (_('Remove'), self._forget_certificate)):
             button = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
             button.connect('clicked', lambda _b, a=action: a())
@@ -409,6 +410,10 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self.cert_row.set_subtitle(_('%(name)s, until %(date)s') % {
                 'name': found.name or '?', 'date': found.expires or '?'})
         self._cert__forget_certificate.set_visible(found is not None)
+        self._cert__export_certificate.set_visible(found is not None)
+        self._cert__export_certificate.set_tooltip_text(
+            _('The public certificate, for whoever checks your photos; '
+              'your key stays here'))
         self._cert__create_certificate.set_visible(found is None)
         self._cert__import_certificate.set_visible(found is None)
         self.sign_row.set_sensitive(found is not None)
@@ -444,41 +449,103 @@ class PreferencesDialog(Adw.PreferencesDialog):
         dialog.present(self)
 
     def _import_certificate(self) -> None:
-        files = Gtk.FileFilter(name=_('Certificates and keys (PEM)'))
-        for pattern in ('*.pem', '*.crt', '*.key', '*.cer'):
+        files = Gtk.FileFilter(name=_('Certificates and keys (P12, PEM)'))
+        for pattern in ('*.p12', '*.pfx', '*.pem', '*.crt', '*.key',
+                        '*.cer'):
             files.add_pattern(pattern)
-        dialog = Gtk.FileDialog(title=_('The certificate chain, then its '
-                                        'private key'),
-                                default_filter=files)
+        dialog = Gtk.FileDialog(title=_('The certificate and its private '
+                                        'key'), default_filter=files)
 
         def chosen(source, result) -> None:
             try:
                 picked = source.open_multiple_finish(result)
+                found = [Path(f.get_path()).read_bytes() for f in picked]
             except GLib.Error:
                 return
-            paths = [Path(f.get_path()) for f in picked]
-            key = next((p for p in paths
-                        if b'PRIVATE KEY' in p.read_bytes()), None)
-            chain = next((p for p in paths
-                          if b'CERTIFICATE' in p.read_bytes()), None)
-            try:
-                if key is None or chain is None:
-                    raise provenance.SigningError(
-                        _('Choose both the certificate chain and its '
-                          'private key'))
-                provenance.import_certificate(
-                    self.app.transcriber.data_dir, key.read_bytes(),
-                    chain.read_bytes())
-            except (provenance.SigningError, OSError) as error:
+            except OSError as error:
                 self.add_toast(Adw.Toast(title=str(error)))
-            self._show_certificate()
+                return
+            self._keep_certificate(found)
         dialog.open_multiple(self.get_root(), None, chosen)
 
-    def _forget_certificate(self) -> None:
-        provenance.forget(self.app.transcriber.data_dir)
-        self.db.set_setting('c2pa_sign', '0')
-        self.sign_row.set_active(False)
+    def _keep_certificate(self, files: list[bytes],
+                          password: str = '') -> None:
+        try:
+            provenance.import_certificate(self.app.transcriber.data_dir,
+                                          files, password)
+        except provenance.PasswordNeeded:
+            self._ask_certificate_password(files, bool(password))
+        except (provenance.SigningError, OSError) as error:
+            self.add_toast(Adw.Toast(title=str(error)))
         self._show_certificate()
+
+    def _ask_certificate_password(self, files: list[bytes],
+                                  again: bool) -> None:
+        dialog = Adw.AlertDialog(
+            heading=_('Password of the certificate'),
+            body=_('This is not the password of this file.') if again else
+            _('The one chosen when it was made or given with it. Carnet '
+              'does not keep it.'))
+        entry = Adw.PasswordEntryRow(title=_('Password'),
+                                     activates_default=True)
+        box = Adw.PreferencesGroup()
+        box.add(entry)
+        dialog.set_extra_child(box)
+        dialog.add_response('cancel', _('Cancel'))
+        dialog.add_response('open', _('Import'))
+        dialog.set_response_appearance('open',
+                                       Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('open')
+        dialog.connect('response', lambda _d, response: (
+            self._keep_certificate(files, entry.get_text())
+            if response == 'open' and entry.get_text() else None))
+        dialog.present(self)
+
+    def _export_certificate(self) -> None:
+        """The public side only, for whoever checks the signatures."""
+        found = provenance.identity(self.app.transcriber.data_dir)
+        if found is None:
+            return
+        name = ''.join(c if c.isalnum() else '-' for c in found.name)
+        dialog = Gtk.FileDialog(
+            title=_('Export the public certificate'),
+            initial_name=f'{name or "carnet"}-c2pa.pem')
+
+        def chosen(source, result) -> None:
+            try:
+                target = source.save_finish(result)
+                Path(target.get_path()).write_bytes(
+                    provenance.public_certificate(found))
+            except GLib.Error:
+                return
+            except (OSError, ValueError) as error:
+                self.add_toast(Adw.Toast(title=str(error)))
+                return
+            self.add_toast(Adw.Toast(
+                title=_('Public certificate exported, without the key')))
+        dialog.save(self.get_root(), None, chosen)
+
+    def _forget_certificate(self) -> None:
+        """Asked first: its key is nowhere else."""
+        dialog = Adw.AlertDialog(
+            heading=_('Remove the signing certificate?'),
+            body=_('Its key is erased from this computer and cannot be '
+                   'made again. The photos already signed stay valid; the '
+                   'next ones would carry another certificate.'))
+        dialog.add_response('cancel', _('Cancel'))
+        dialog.add_response('remove', _('Remove'))
+        dialog.set_response_appearance('remove',
+                                       Adw.ResponseAppearance.DESTRUCTIVE)
+
+        def answered(_dialog, response: str) -> None:
+            if response != 'remove':
+                return
+            provenance.forget(self.app.transcriber.data_dir)
+            self.db.set_setting('c2pa_sign', '0')
+            self.sign_row.set_active(False)
+            self._show_certificate()
+        dialog.connect('response', answered)
+        dialog.present(self)
 
     def _show_c2pa(self) -> None:
         if not hasattr(self, 'c2pa_row'):

@@ -261,32 +261,110 @@ def load_key(identity_: Identity):
         raise SigningError('the signing key cannot be opened') from error
 
 
-def import_certificate(data_dir: Path, key_pem: bytes,
-                       chain_pem: bytes) -> Identity:
-    """Keep a certificate given by an authority (its chain, the signing
-    certificate first, and its private key, both PEM)."""
-    if b'PRIVATE KEY' not in key_pem or b'CERTIFICATE' not in chain_pem:
-        raise SigningError('a PEM private key and a PEM certificate chain '
-                           'are needed')
-    from cryptography import x509
+class PasswordNeeded(SigningError):
+    """The file of a certificate is protected (or the password is not
+    the right one)."""
+
+
+def open_certificate(files: list[bytes], password: str = ''):
+    """The private key and the chain (PEM, the signing certificate
+    first) of what an authority gave: one PKCS #12 file (.p12, .pfx), or
+    the key and the certificates in PEM. Raises PasswordNeeded."""
     from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.serialization import pkcs12
+    secret = password.encode() or None
+    pem = b'\n'.join(data for data in files if b'-----BEGIN' in data)
+    packed = [data for data in files if b'-----BEGIN' not in data]
     try:
-        key = serialization.load_pem_private_key(key_pem, None)
-        first = x509.load_pem_x509_certificates(chain_pem)[0]
-    except (ValueError, TypeError, IndexError) as error:
+        if packed:
+            key, first, others = pkcs12.load_key_and_certificates(
+                packed[0], secret)
+            found = ([first] if first else []) + list(others)
+        else:
+            if b'PRIVATE KEY' not in pem or b'CERTIFICATE' not in pem:
+                raise SigningError('a private key and its certificates are '
+                                   'needed (PEM, or one .p12 file)')
+            from cryptography import x509
+            found = x509.load_pem_x509_certificates(pem)
+            begin = pem.rindex(b'-----BEGIN', 0, pem.index(b'PRIVATE KEY'))
+            key = serialization.load_pem_private_key(pem[begin:], secret)
+    except TypeError as error:          # protected, no password given
+        raise PasswordNeeded(str(error)) from error
+    except ValueError as error:
+        if packed and packed[0][:1] == b'\x30' or b'ENCRYPTED' in pem:
+            raise PasswordNeeded(str(error)) from error
         raise SigningError(f'unreadable key or certificate: {error}') \
             from error
+    if key is None or not found:
+        raise SigningError('a private key and its certificates are needed '
+                           '(PEM, or one .p12 file)')
     form = (serialization.Encoding.DER,
             serialization.PublicFormat.SubjectPublicKeyInfo)
-    if key.public_key().public_bytes(*form) != \
-            first.public_key().public_bytes(*form):
-        raise SigningError('this private key is not that of the first '
+    public = key.public_key().public_bytes(*form)
+    chain = [c for c in found if c.public_key().public_bytes(*form)
+             == public][:1]
+    if not chain:
+        raise SigningError('this private key is not that of the '
                            'certificate')
-    if first.not_valid_after_utc < datetime.datetime.now(
-            datetime.timezone.utc):
+    while chain[-1].issuer != chain[-1].subject:    # then who issued it
+        above = next((c for c in found if c not in chain
+                      and c.subject == chain[-1].issuer), None)
+        if above is None:
+            break
+        chain.append(above)
+    return key, b''.join(c.public_bytes(serialization.Encoding.PEM)
+                         for c in chain)
+
+
+# What a certificate must be made for, to sign with C2PA: its own
+# purpose, e-mail or documents.
+PURPOSES = ('1.3.6.1.4.1.62558.2.1', '1.3.6.1.5.5.7.3.4',
+            '1.3.6.1.5.5.7.3.36')
+
+
+def suits(certificate) -> None:
+    """Raises SigningError if C2PA refuses this certificate (that of a
+    web site, for example)."""
+    from cryptography import x509
+
+    def extension(kind):
+        try:
+            return certificate.extensions.get_extension_for_class(kind).value
+        except x509.ExtensionNotFound:
+            return None
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if certificate.not_valid_after_utc < now:
         raise SigningError('this certificate has expired')
+    usage = extension(x509.KeyUsage)
+    constraints = extension(x509.BasicConstraints)
+    purposes = [p.dotted_string
+                for p in extension(x509.ExtendedKeyUsage) or ()]
+    if constraints is not None and constraints.ca or usage is None or \
+            not usage.digital_signature or \
+            not any(p in PURPOSES for p in purposes) or \
+            '2.5.29.37.0' in purposes:      # good for anything: refused
+        raise SigningError('this certificate is not made to sign '
+                           'documents: C2PA would refuse it')
+
+
+def import_certificate(data_dir: Path, files: list[bytes],
+                       password: str = '') -> Identity:
+    """Keep a certificate made elsewhere (see `open_certificate`)."""
+    from cryptography import x509
+    key, chain = open_certificate(files, password)
+    suits(x509.load_pem_x509_certificates(chain)[0])
     algorithm(key)                      # one C2PA accepts
-    return _keep(data_dir, key, chain_pem)
+    return _keep(data_dir, key, chain)
+
+
+def public_certificate(identity_: Identity) -> bytes:
+    """What to give to whoever wants to check one's signatures: the
+    certificates only, made again one by one, never the key."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    return b''.join(
+        c.public_bytes(serialization.Encoding.PEM) for c in
+        x509.load_pem_x509_certificates(identity_.chain.read_bytes()))
 
 
 def forget(data_dir: Path) -> None:
