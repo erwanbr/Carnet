@@ -4239,6 +4239,56 @@ if Gtk.init_check():
     ok(sorted(_shown5[0].collect()) == ['own', 'today'], 'end of the day: replacing positions there keeps to today')
     _said5, _shown5, _a5, _s5 = _evening5(_m5('own', '2026-12-03T09:20:00', 13.0), _m5('late', '2026-12-03T20:00:00'), _m5('before', '2026-12-02T09:20:00'))
     ok(not _shown5 and _said5 == [({'before'}, 'told')], 'end of the day: nothing opens when the track places no media of today')
+# the time zone a camera writes in its photos, used to locate them
+def _exif_zone(zone, order='<', tag=0x9011):
+    text = zone.encode() + b'\0'
+    tiff = (b'II' if order == '<' else b'MM') + struct.pack(order + 'HI', 42, 8)
+    tiff += struct.pack(order + 'HHHIII', 1, 0x8769, 4, 1, 26, 0)
+    tiff += struct.pack(order + 'HHHIII', 1, tag, 2, len(text), 44, 0) + text
+    return tiff
+def _zone_file(name, data):
+    path = tmp / name; path.write_bytes(data); return path
+_jpeg_zone = lambda zone: b'\xff\xd8\xff\xe1' + struct.pack('>H', len(_exif_zone(zone)) + 8) + b'Exif\0\0' + _exif_zone(zone) + b'\xff\xd9'
+from carnet import exif as _exz, geo as _gz
+ok([_exz.utc_offset(_zone_file('z.nef', _exif_zone(z, o, t))) for z, o, t in (('+01:00', '<', 0x9011), ('-03:30', '>', 0x9011), ('+05:45', '<', 0x9010), ('+00:00', '<', 0x9011), ('   :  ', '<', 0x9011), ('+99:00', '<', 0x9011))] == [60, -210, 345, 0, None, None]
+   and _exz.utc_offset(_zone_file('z.jpg', _jpeg_zone('+02:00'))) == 120 and _exz.utc_offset(_zone_file('z0.jpg', b'\xff\xd8\xff\xd9')) is None and _exz.utc_offset(tmp / 'nowhere.jpg') is None,
+   'EXIF: the time zone of the camera, none when it did not say')
+from datetime import datetime as _dtz, timedelta as _tdz, timezone as _tzz
+def _drive(year, month, day, lat, lon, hours=12):     # from 7 am UTC, a point a minute, 30 km/h
+    start = _dtz(year, month, day, 7, tzinfo=_tzz.utc)
+    return _gz.Track('t', [(start + _tdz(minutes=i), lat + i * 0.0045, lon) for i in range(hours * 60 + 1)])
+_MZ = lambda u, when, cam='Z fc': _Media(None, 1, 'photo', u, u, 1, u, uuid=u, captured_at=when, camera=cam)
+_where_z = lambda la, lo: 'BF' if la < 30 else 'FR'
+if _sun.time_zone(12.4, -1.5, 'BF') is not None:
+    _bf = _drive(2026, 12, 2, 12.37, -1.52)
+    _mz = [_MZ('paris', '2026-12-02T11:00:00'), _MZ('local', '2026-12-02T10:00:00', 'Z 6'), _MZ('silent', '2026-12-02T10:00:00', 'Zoom')]
+    _oz = {'paris': 60, 'local': 0}
+    _zz = _gz.camera_zones(_mz, _oz, [_bf], _where_z)
+    ok([(z.camera, z.offset, z.place_offset, z.country, z.uuids) for z in _zz] == [('Z fc', 60, 0, 'BF', {'paris'})], 'camera zones: only the camera left on the time of Paris is told, in Burkina Faso')
+    _fz = _gz.locate([(m.uuid, m.captured_at) for m in _mz], [_bf], 0, offsets=_oz)
+    ok(_fz['paris'] == _fz['local'] == _fz['silent'], 'locating media: two cameras on two time zones, at the same place at the same moment')
+    _fr = [_drive(2026, 7, 2, 47.6, 2.0), _drive(2026, 11, 20, 47.6, 2.0)]
+    _sz = [_MZ('july', '2026-07-02T12:00:00'), _MZ('november', '2026-11-20T12:00:00'), _MZ('winter', '2026-11-20T11:00:00')]
+    ok([(z.offset, z.place_offset, z.uuids) for z in _gz.camera_zones(_sz, {'july': 120, 'november': 120, 'winter': 60}, _fr, _where_z)] == [(120, 60, {'november'})], 'camera zones: summer time is that of the day of the photos')
+    ok(_gz.camera_zones([_MZ('far', '2026-12-09T11:00:00')], {'far': 60}, [_bf], _where_z) == [] and _gz.camera_zones(_mz, _oz, [], _where_z) == [], 'camera zones: nothing told far from the tracks')
+    if Gtk.init_check():
+        from types import SimpleNamespace as _SN
+        from carnet import map_page as _mpz
+        _files_z = {'paris': _zone_file('p.nef', _exif_zone('+01:00')), 'local': _zone_file('l.nef', _exif_zone('+00:00')), 'silent': None}
+        def _page_z(media, tracks, proposed):
+            page = _SN(window=_SN(media=_SN(_items=[_SN(media=m, path=_files_z.get(m.uuid)) for m in media])), _stored_tracks=lambda: [(None, t) for t in tracks],
+                       proposed_offset=lambda _t: proposed, _country_at=_where_z, apply_locations=lambda _f: None)
+            return page, _mpz.LocateDialog(page, tracks)
+        _pz, _dz = _page_z(_mz, [_bf], 0)
+        ok(len(_dz.cameras) == 1 and _dz.cameras[0][1].get_visible() and _dz.zone.get_visible() and _dz.collect() == _fz and _mpz.MapPage.placeable(_pz) == 3, 'locate dialog: the camera left on Paris time has its row, its own zone chosen')
+        _row_z = _dz.cameras[0][1]; _row_z.set_selected(_dz._offsets.index(0))
+        ok(_dz.collect()['paris'] != _fz['paris'] and _dz.collect()['local'] == _fz['local'], 'locate dialog: back to the zone of the track, for that camera alone')
+        _row_z.set_selected(_dz._offsets.index(60)); _dz.zone.set_selected(_dz._offsets.index(60))
+        ok(_dz.collect()['paris'] == _fz['paris'] and _dz.collect()['local'] == _dz.collect()['silent'] != _fz['local'], 'locate dialog: « Camera time zone » still moves the other media')
+        _pz, _dz = _page_z(_mz[1:], [_bf], 0)
+        ok(_dz.cameras == [] and _dz.zone.get_visible() and set(_dz.collect()) == {'local', 'silent'}, 'locate dialog: nothing more when camera and track agree')
+        _pz, _dz = _page_z(_mz[:1], [_bf], 0)
+        ok(not _dz.zone.get_visible() and _dz.collect() == {'paris': _fz['paris']}, 'locate dialog: one camera, one time zone row')
 # every project stores its media where the Preferences say; those it
 # already has stay where they are, a disk unplugged is told
 from carnet import disks as _dk

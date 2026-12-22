@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date
 from gettext import gettext as _
 from gettext import ngettext
@@ -32,10 +32,11 @@ gi.require_version('Graphene', '1.0')
 from gi.repository import (Adw, Gdk, GLib, Graphene, Gtk,  # noqa: E402
                            Pango, Shumate)
 
-from . import geo, roles  # noqa: E402
+from . import exif, geo, roles  # noqa: E402
 from .dates import format_date, format_day, upper_first  # noqa: E402
-from .db import TRACK, Pin  # noqa: E402
+from .db import PHOTO, TRACK, Pin  # noqa: E402
 from .files_store import add_file  # noqa: E402
+from .places import country_names  # noqa: E402
 from .widgets import (RecordDialog, clear_box, heading,  # noqa: E402
                       plain_row, section_separators, sectioned_model)
 
@@ -587,14 +588,19 @@ class MapPage(Gtk.Box):
 
     def placeable(self, uuids: set[str] | None = None) -> int:
         """How many media without a position (`uuids`: only those) the
-        project's tracks would place, in the time zone proposed."""
+        project's tracks would place, in the time zone their camera wrote
+        or, without one, the one proposed."""
         tracks = [t for _s, t in self._stored_tracks()]
-        captured = geo.to_locate(
-            i.media for i in getattr(self.window.media, '_items', [])
-            if uuids is None or i.media.uuid in uuids)
-        return geo.placeable(captured, tracks,
-                             self.proposed_offset(tracks)) \
-            if tracks and captured else 0
+        items = [i for i in getattr(self.window.media, '_items', [])
+                 if uuids is None or i.media.uuid in uuids]
+        captured = geo.to_locate(i.media for i in items)
+        if not tracks or not captured:
+            return 0
+        waiting = {uuid for uuid, _when in captured}
+        return geo.placeable(
+            captured, tracks, self.proposed_offset(tracks),
+            offsets=camera_offsets(
+                [i for i in items if i.media.uuid in waiting], tracks))
 
     def offer_locating(self, uuids: set[str] | None = None,
                        message: str = '') -> None:
@@ -816,9 +822,44 @@ class PinDialog(RecordDialog):
         return self._pin
 
 
+_offsets_read: dict[str, int | None] = {}     # by path: it never changes
+
+
+def camera_offsets(items: Iterable, tracks: list[geo.Track]
+                   ) -> dict[str, int]:
+    """The time zone the camera wrote in the photos of `items` (by uuid,
+    minutes from UTC). Only photos taken around the days of the tracks
+    are read: no other can be placed."""
+    times = [p[0] for t in tracks for p in t.points]
+    if not times:
+        return {}
+    first = (min(times) - geo.DATE_MARGIN).date().isoformat()
+    last = (max(times) + geo.DATE_MARGIN).date().isoformat()
+    found = {}
+    for item in items:
+        media, path = item.media, getattr(item, 'path', None)
+        if path is None or media.kind != PHOTO or \
+                not first <= media.day <= last:
+            continue
+        key = str(path)
+        if key not in _offsets_read:
+            if not path.is_file():      # its disk may come back
+                continue
+            _offsets_read[key] = exif.utc_offset(path)
+        offset = _offsets_read[key]
+        if offset is not None:
+            found[media.uuid] = offset
+    return found
+
+
 class LocateDialog(RecordDialog):
     """Place the photos without position with the GPS tracks (`day`:
-    those of that day only, named in the dialog)."""
+    those of that day only, named in the dialog).
+
+    The time zone a camera wrote in its photos is used. When it is not
+    the track's, a row at the top says so, one for each camera; its zone
+    may be wrong too (a clock set by hand), so the track's is one click
+    away."""
 
     def __init__(self, page: MapPage, tracks: list[geo.Track],
                  day: str = ''):
@@ -831,13 +872,23 @@ class LocateDialog(RecordDialog):
         # Where the tracks were (the camera set to the local time), not
         # this computer's time zone: located back home, they are wrong.
         offset = page.proposed_offset(tracks)
-        self._offsets = list(range(-12 * 60, 14 * 60 + 1, 30))
+        self._proposed = offset
+        items = [i for i in page.window.media._items
+                 if not day or i.media.day == day]
+        self._written = camera_offsets(items, tracks)
+        zones = geo.camera_zones([i.media for i in items], self._written,
+                                 tracks, page._country_at) \
+            if self._written else []
+        self._offsets = sorted({*range(-12 * 60, 14 * 60 + 1, 30), offset,
+                                *(z.offset for z in zones),
+                                *(z.place_offset for z in zones)})
+        self.cameras = [(zone, self._camera_row(zone)) for zone in zones]
         self.zone = Adw.ComboRow(
             title=_('Camera time zone'),
-            subtitle=_('The time its clock was set to'),
+            subtitle=_('For the other media') if zones else
+            _('The time its clock was set to'),
             model=Gtk.StringList.new([_utc(m) for m in self._offsets]))
-        self.zone.set_selected(min(range(len(self._offsets)), key=lambda i:
-                                   abs(self._offsets[i] - offset)))
+        self.zone.set_selected(self._offsets.index(offset))
         self.error = Adw.SpinRow.new_with_range(-180, 180, 1)
         self.error.set_value(0)     # else it starts at its minimum
         self.error.set_title(_('Camera clock ahead by (minutes)'))
@@ -856,7 +907,8 @@ class LocateDialog(RecordDialog):
             'agencies.'))
         if day:
             group.set_title(upper_first(format_day(date.fromisoformat(day))))
-        for row in (self.zone, self.error, self.replace):
+        for row in (*(row for _z, row in self.cameras), self.zone,
+                    self.error, self.replace):
             group.add(row)
             row.connect('notify', lambda *_a: self.refresh())
         self.result = Gtk.Label(wrap=True, xalign=0,
@@ -865,14 +917,58 @@ class LocateDialog(RecordDialog):
         self.content.append(self.result)
         self.refresh()
 
+    def _camera_row(self, zone: geo.CameraZone) -> Adw.ComboRow:
+        """A camera that was not on the time of the place: its own time
+        zone chosen, the place's in one click."""
+        values = {'camera': _utc(zone.offset),
+                  'track': _utc(zone.place_offset),
+                  'country': country_names().get(zone.country, '')}
+        row = Adw.ComboRow(
+            use_markup=False, title=zone.camera or _('Camera'),
+            subtitle=(_('Camera set to %(camera)s, track in %(country)s '
+                        '(%(track)s)') if values['country'] else
+                      _('Camera set to %(camera)s, track in %(track)s'))
+            % values,
+            model=Gtk.StringList.new([_utc(m) for m in self._offsets]))
+        row.add_prefix(Gtk.Image(icon_name='dialog-warning-symbolic',
+                                 css_classes=['warning']))
+        row.set_selected(self._offsets.index(zone.offset))
+        place = self._offsets.index(zone.place_offset)
+        back = Gtk.Button(label=_('Use %s') % values['track'],
+                          valign=Gtk.Align.CENTER, css_classes=['flat'],
+                          tooltip_text=_('Use the time zone of the track'))
+        back.connect('clicked', lambda _b: row.set_selected(place))
+        row.connect('notify::selected', lambda *_a: back.set_sensitive(
+            row.get_selected() != place))
+        row.add_suffix(back)
+        return row
+
+    def _own_offsets(self) -> dict[str, int]:
+        """The time zone of the media that have one: written by their
+        camera (moved with « Camera time zone » if it is changed), or
+        chosen in the row of that camera."""
+        moved = self._offsets[self.zone.get_selected()] - self._proposed
+        own = {uuid: offset + moved
+               for uuid, offset in self._written.items()}
+        for zone, row in self.cameras:
+            own.update(dict.fromkeys(
+                zone.uuids, self._offsets[row.get_selected()]))
+        return own
+
     def _found(self) -> dict[str, tuple[float, float]]:
         photos = geo.to_locate(
             [i.media for i in self._page.window.media._items
              if not self._day or i.media.day == self._day],
             self.replace.get_active())
+        # Only the rows that say something of the media to place.
+        left = {uuid for uuid, _when in photos}
+        for zone, row in self.cameras:
+            row.set_visible(not left.isdisjoint(zone.uuids))
+        apart = {uuid for zone, _row in self.cameras for uuid in zone.uuids}
+        self.zone.set_visible(not left or not left <= apart)
         return geo.locate(photos, self._tracks,
                           self._offsets[self.zone.get_selected()],
-                          int(self.error.get_value()))
+                          int(self.error.get_value()), self._own_offsets())
 
     def validate(self) -> bool:
         if not hasattr(self, 'result'):

@@ -3228,6 +3228,29 @@ msgstr ""
 msgid "The time its clock was set to"
 msgstr ""
 
+#: src/map_page.py:977
+#, python-format
+msgid "Camera set to %(camera)s, track in %(country)s (%(track)s)"
+msgstr "Boîtier réglé sur %(camera)s, trace : %(country)s (%(track)s)"
+
+#: src/map_page.py:979
+#, python-format
+msgid "Camera set to %(camera)s, track in %(track)s"
+msgstr "Boîtier réglé sur %(camera)s, trace en %(track)s"
+
+#: src/map_page.py:895
+msgid "For the other media"
+msgstr "Pour les autres médias"
+
+#: src/map_page.py:986
+#, python-format
+msgid "Use %s"
+msgstr "Utiliser %s"
+
+#: src/map_page.py:988
+msgid "Use the time zone of the track"
+msgstr "Utiliser le fuseau de la trace"
+
 #: src/map_page.py:647
 msgid "Camera clock ahead by (minutes)"
 msgstr ""

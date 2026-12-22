@@ -300,13 +300,17 @@ def position_at(points: list[tuple[datetime, float, float]],
 
 def locate(captured: list[tuple[str, str]], tracks: list[Track],
            utc_offset_minutes: int, clock_error_minutes: int = 0,
+           offsets: dict[str, int] | None = None,
            ) -> dict[str, tuple[float, float]]:
-    """Positions of photos ((uuid, captured_at) pairs) on the tracks."""
+    """Positions of photos ((uuid, captured_at) pairs) on the tracks.
+    `offsets`: the time zone of those (by uuid) that have their own."""
+    offsets = offsets or {}
     points = sorted((p for t in tracks for p in t.points),
                     key=lambda point: point[0])
     found = {}
     for uuid, captured_at in captured:
-        moment = camera_to_utc(captured_at, utc_offset_minutes,
+        moment = camera_to_utc(captured_at,
+                               offsets.get(uuid, utc_offset_minutes),
                                clock_error_minutes)
         if moment is None:
             continue
@@ -325,11 +329,12 @@ def to_locate(media: Iterable, replace: bool = False
 
 
 def placeable(captured: list[tuple[str, str]], tracks: list[Track],
-              utc_offset_minutes: int, clock_error_minutes: int = 0) -> int:
+              utc_offset_minutes: int, clock_error_minutes: int = 0,
+              offsets: dict[str, int] | None = None) -> int:
     """How many of `captured` ((uuid, captured_at) pairs) the tracks
     would place: a dry run of `locate`, to offer it."""
     return len(locate(captured, tracks, utc_offset_minutes,
-                      clock_error_minutes))
+                      clock_error_minutes, offsets))
 
 
 def local_offset_minutes(day: str | None = None) -> int:
@@ -384,6 +389,57 @@ def track_offset_minutes(tracks: list[Track],
         when = when.replace(tzinfo=timezone.utc)
     offset = when.astimezone(zone).utcoffset()
     return int(offset.total_seconds() // 60) if offset is not None else None
+
+
+@dataclass
+class CameraZone:
+    """Media whose camera was not on the time of the place."""
+
+    camera: str
+    offset: int             # what the camera wrote, minutes from UTC
+    place_offset: int       # that of the track, the days of these media
+    country: str            # where the track was ('' unknown)
+    uuids: set[str] = field(default_factory=set)
+
+
+def camera_zones(media: Iterable, offsets: dict[str, int],
+                 tracks: list[Track], country_at: CountryAt | None = None
+                 ) -> list[CameraZone]:
+    """The cameras set to another time zone than that of the track where
+    it was at that moment (summer time as on that day), each with its
+    media. `offsets`: the time zone written in the media (by uuid); those
+    without one, or more than a day from the tracks, are left out."""
+    points = sorted((p for t in tracks for p in t.points),
+                    key=lambda point: point[0])
+    times = [point[0] for point in points]
+    places: dict[tuple[float, float], tuple] = {}
+    found: dict[tuple[str, int, int], CameraZone] = {}
+    for item in media:
+        offset = offsets.get(item.uuid)
+        moment = None if offset is None else \
+            camera_to_utc(item.captured_at, offset)
+        if moment is None or not points:
+            continue
+        index = bisect_left(times, moment)
+        when, latitude, longitude = min(
+            points[max(0, index - 1):index + 1],
+            key=lambda point: abs(point[0] - moment))
+        if abs(when - moment) > DATE_MARGIN:
+            continue
+        key = (round(latitude, 1), round(longitude, 1))
+        if key not in places:
+            country = _country(country_at, latitude, longitude)
+            places[key] = (country,
+                           sun.time_zone(latitude, longitude, country))
+        country, zone = places[key]
+        if zone is None:
+            continue
+        there = int(moment.astimezone(zone).utcoffset().total_seconds()
+                    // 60)
+        if there != offset:
+            found.setdefault((item.camera, offset, there), CameraZone(
+                item.camera, offset, there, country)).uuids.add(item.uuid)
+    return [found[key] for key in sorted(found)]
 
 
 def bounds(coordinates: list[tuple[float, float]],

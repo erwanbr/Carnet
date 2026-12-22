@@ -16,6 +16,7 @@ the others.
 
 from __future__ import annotations
 
+import re
 import struct
 from datetime import datetime
 from pathlib import Path
@@ -98,6 +99,7 @@ COLOR_SPACE, INTEROP_IFD, MAKER_NOTE = 0xA001, 0xA005, 0x927C
 DNG_VERSION, DNG_PREVIEW_COLORS = 0xC612, 0xC71A
 NIKON_COLOR_SPACE = 0x001E
 DATE_TIME, DATE_ORIGINAL = 0x0132, 0x9003
+OFFSET_TIME, OFFSET_ORIGINAL = 0x9010, 0x9011
 PIXEL_X, PIXEL_Y, LENS_MODEL = 0xA002, 0xA003, 0xA434
 
 
@@ -212,6 +214,49 @@ def _exif_date(text) -> str:
     except ValueError:
         return ''
     return candidate
+
+
+def _offset_minutes(text) -> int | None:
+    """'+01:00' -> 60 (None if it is not a time zone)."""
+    match = re.fullmatch(r'([+-])(\d\d):?([0-5]\d)', str(text or '').strip())
+    if match is None:
+        return None
+    minutes = int(match.group(2)) * 60 + int(match.group(3))
+    minutes = -minutes if match.group(1) == '-' else minutes
+    return minutes if -12 * 60 <= minutes <= 14 * 60 else None
+
+
+def utc_offset(path: str | Path) -> int | None:
+    """The time zone the camera was set to when it took this photo, in
+    minutes from UTC, summer time included (None if it did not say)."""
+    try:
+        with open(path, 'rb') as handle:
+            data = handle.read(_HEAD_BYTES)
+            kind = container(data)
+            if kind == CR3:
+                data = _cr3(handle).get('CMT2') or b''
+            elif kind == RAF:           # the EXIF of its JPEG
+                where = _raf_jpeg(handle)
+                if where is None:
+                    return None
+                handle.seek(where[0])
+                data = handle.read(min(where[1], _HEAD_BYTES))
+            elif data[:2] in (b'II', b'MM'):    # RAW: a longer header
+                data += handle.read(_HEADER_BYTES - len(data))
+            block = _exif_tiff(data)
+            if block is None:
+                return None
+            tiff = _Tiff(block)
+            entries, _next = tiff.ifd(tiff.first)
+            if kind != CR3:             # there, it is the EXIF already
+                entries, _next = tiff.ifd(tiff.value(entries, EXIF_IFD))
+    except (OSError, struct.error, KeyError, TypeError, ValueError):
+        return None
+    for tag in (OFFSET_ORIGINAL, OFFSET_TIME):
+        minutes = _offset_minutes(tiff.value(entries, tag))
+        if minutes is not None:
+            return minutes
+    return None
 
 
 def _gps(tiff: _Tiff, entries: dict) -> tuple[float | None, float | None]:
