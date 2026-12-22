@@ -9,6 +9,8 @@ from carnet.db import Database, Project
 # Every temporary file of the tests in one folder, removed at the end
 # (even after a failure): /tmp is often in memory.
 import atexit, shutil
+import os as _os0
+_real_c2patool = _os0.environ.get('CARNET_C2PATOOL')   # before fakes take its place
 tempfile.tempdir = tempfile.mkdtemp(prefix='carnet-tests-')
 atexit.register(shutil.rmtree, tempfile.tempdir, True)
 tmp = Path(tempfile.mkdtemp())
@@ -2787,7 +2789,8 @@ ok(_cr.tool_model() is None or _cr.tool_model().name.endswith('.tar.gz'), 'crede
 # signing with c2patool, which never sees the key
 from carnet import provenance as _pv
 from carnet import delivery as _dlp
-from carnet.xmp import Fields as _PF
+from carnet.xmp import Fields as _PF, gexiv2 as _xmp_gex
+from carnet import xmp as _pxmp
 _ring = {}          # never the real keyring
 _pv.store_passphrase = lambda f, p: _ring.__setitem__(str(f), p)
 _pv.lookup_passphrase = lambda f: _ring.get(str(f), '')
@@ -2868,6 +2871,35 @@ try:
     ok(not _where.exists(), 'provenance: the way to the key closed after the delivery')
 finally:
     del os.environ['CARNET_C2PATOOL']; _dlp.read_exported = _dlp_read
+# the parent told by its content, when it is not signed
+_src = _pv.source_assertion(raw_)
+ok(_src == {'name': 'DSC_1.NEF', 'sha256': hashlib.sha256(b'raw').hexdigest()} and _pv.source_assertion(_sgn) == {} and _pv.manifest('p.jpg', source=_src)['assertions'][-1] == {'label': _pv.SOURCE, 'created': True, 'data': _src} and _seen['manifest']['assertions'][-1]['data'] == _src, 'provenance: the RAW told by its SHA-256, a signed parent by its own manifest')
+# the real c2patool, when this computer has it
+_real = _real_c2patool or shutil.which('c2patool')
+if _real and _xmp_gex():
+    _was = os.environ.get('CARNET_C2PATOOL'); os.environ['CARNET_C2PATOOL'] = _real
+    try:
+        shutil.copy(_dev, copy_); _pxmp.write_inside(copy_, _flds)
+        with _pv.Signer(pk_, id_.chain.read_bytes()) as _sr:
+            _pv.sign(copy_, pdir_, _sr, _pv.manifest(copy_.name, _flds, False, True, _pv.source_assertion(_dev)), _dev)
+        _got = _cr.check(copy_, pdir_)
+        ok(_got.state == _cr.INTACT and _got.issuer == 'Erwan Briand' and _got.actions == ['opened', 'edited.metadata'] and _got.problems == ['signingCredential.untrusted'] and _pxmp.holds(copy_, _flds), f'real c2patool: signed, intact, the metadata still there ({_got})')
+        _cj = json.loads(subprocess.run([_real, str(copy_), '--crjson'], capture_output=True, text=True).stdout)['manifests'][0]
+        _made = [a['url'].split('/')[-1] for a in _cj['claim.v2']['created_assertions']]
+        _act2 = _cj['assertions']['c2pa.actions.v2']
+        ok({'c2pa.ingredient.v3', 'c2pa.actions.v2', _pv.SOURCE} <= set(_made) and _act2['actions'][0]['action'] == 'c2pa.opened' and len(_act2['actions'][0]['parameters']['ingredients']) == 1 and 'digitalSourceType' not in _act2['actions'][0] and _act2['allActionsIncluded'] is True, 'real c2patool: the manifest as the conformance rules of C2PA 2.4 want it')
+        _once = copy_.read_bytes()
+        for _what, _at in (('picture', len(_once) - 30), ('signed caption', _once.find(b'A well.'))):
+            _chg = bytearray(_once); _chg[_at] ^= 1; copy_.write_bytes(bytes(_chg))
+            ok(_cr.check(copy_, pdir_).state == _cr.INVALID, f'real c2patool: one bit of the {_what} changed, it shows')
+    finally:
+        os.environ.pop('CARNET_C2PATOOL', None)
+        if _was: os.environ['CARNET_C2PATOOL'] = _was
+else:
+    print('SKIP real c2patool: not installed (CARNET_C2PATOOL)')
+if _xmp_gex():
+    shutil.copy(_dev, copy_); _pxmp.write_inside(copy_, _flds)
+    ok(_pxmp.holds(copy_, _flds) and not _pxmp.holds(copy_, _PF(caption='A well.', latitude=1.0, longitude=2.0)), 'xmp: a photo with a position is known to hold what was written')
 _pv.forget(pdir_)
 ok(_pv.identity(pdir_) is None and str(_pv.folder_of(pdir_)) not in _ring, 'provenance: a certificate removed, and its passphrase')
 _arc = pdir_ / 'c2patool.tar.gz'; _arc.write_bytes(b'\x1f\x8b not it')

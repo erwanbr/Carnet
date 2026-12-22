@@ -154,8 +154,9 @@ def parse_report(text: str) -> Credentials | None:
     results = report.get('validation_results') or {}
     active_results = results.get('activeManifest') or {}
     statuses += list(active_results.get('failure') or [])
-    problems = [str(s.get('code', '')) for s in statuses
-                if isinstance(s, dict) and s.get('code')]
+    problems = list(dict.fromkeys(  # c2patool says some of them twice
+        str(s['code']) for s in statuses
+        if isinstance(s, dict) and s.get('code')))
     serious = [code for code in problems
                if not code.startswith('signingCredential.untrusted')]
     said = str(report.get('validation_state', '')).lower()

@@ -19,7 +19,9 @@ The manifest (C2PA 2.4, claim version 2) says no more than Carnet knows:
 - what Carnet did: metadata written, picture made smaller;
 - whether that is all that was done (`allActionsIncluded`): not when the
   parent is a RAW, developed in a program Carnet did not watch;
-- the caption, credit, place and date written in the file, signed too.
+- the caption, credit, place and date written in the file, signed too;
+- the name and the SHA-256 of the parent when it is not signed: whoever
+  keeps the RAW can show, later, that it is the one that was meant.
 
 A signature proves that the file did not change since, and which
 certificate signed it. It does not prove that the scene is true, nor,
@@ -35,6 +37,7 @@ its passphrase in the session's keyring, never synchronised; c2patool
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import os
 import secrets
@@ -55,6 +58,7 @@ CHAIN = 'signing-chain.pem'
 VERSION = '0.1.0'               # of Carnet
 SPEC_VERSION = '2.4'            # of C2PA, that the manifests follow
 OWN_ROOT = ' (Carnet root)'      # ends the name of a root made here
+SOURCE = 'io.github.erwanbr.carnet.source'     # an assertion of ours
 SURE = 4                        # `delivery.score`: this RAW, for sure
 
 
@@ -455,7 +459,7 @@ class Signing:
                 item.media, delivery.read_exported(item.source)))
             sign(copy, self.folder, self._signer, manifest(
                 copy.name, fields, _size(copy) != _size(item.source),
-                parent == item.source), parent)
+                parent == item.source, source_assertion(parent)), parent)
         except Exception as error:  # noqa: BLE001 - the photo still goes
             print(f'carnet: {copy.name} not signed: {error}',
                   file=sys.stderr)
@@ -499,8 +503,20 @@ def metadata_assertion(fields: Fields) -> dict:
                          if name in used}, **data}
 
 
+def source_assertion(parent: Path) -> dict:
+    """The parent told by its content: a manifest only gives the type of
+    a file that is not signed. Empty for a signed one, whose manifest
+    comes along."""
+    if has_manifest(parent):
+        return {}
+    with open(parent, 'rb') as handle:
+        digest = hashlib.file_digest(handle, 'sha256').hexdigest()
+    return {'name': parent.name, 'sha256': digest}
+
+
 def manifest(title: str, fields: Fields | None = None,
-             resized: bool = False, whole: bool = False) -> dict:
+             resized: bool = False, whole: bool = False,
+             source: dict | None = None) -> dict:
     """What c2patool signs. `whole`: Carnet did all that was done since
     the parent. c2patool adds by itself, first, that the parent was
     opened."""
@@ -515,6 +531,9 @@ def manifest(title: str, fields: Fields | None = None,
     said = metadata_assertion(fields) if fields is not None else {}
     if said:
         assertions.append({'label': 'cawg.metadata', 'data': said})
+    if source:
+        assertions.append({'label': SOURCE, 'created': True,
+                           'data': source})
     return {'claim_generator_info': [{'name': 'Carnet', 'version': VERSION,
                                       'specVersion': SPEC_VERSION}],
             'title': title, 'assertions': assertions}
@@ -525,7 +544,10 @@ def manifest(title: str, fields: Fields | None = None,
 SETTINGS = {'version': 1,
             'verify': {'remote_manifest_fetch': False, 'ocsp_fetch': False,
                        'verify_after_sign': True},
-            'builder': {'thumbnail': {'enabled': False}}}
+            # The parent, opened, must be said on the same side as the
+            # action that names it: by the signer.
+            'builder': {'thumbnail': {'enabled': False},
+                        'created_assertion_labels': ['c2pa.ingredient']}}
 
 
 def sign(path: Path, models_folder: Path, signer: Signer, definition: dict,
