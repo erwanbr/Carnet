@@ -160,6 +160,16 @@ def _disk_of(known: list[Disk], path: str | Path) -> Disk | None:
     return Disk('', Path(root).name, root)
 
 
+def disk_at(known: list[Disk], path: str | Path) -> Disk | None:
+    """The external disk `path` is on, mounted now or not (None: the
+    computer's own)."""
+    disk = max((d for d in known if _inside(path, d.root)),
+               key=lambda d: len(d.root), default=None)
+    if disk is None and (root := _by_place(path)):
+        disk = Disk('', Path(root).name, root)
+    return disk
+
+
 def offline(db, path: str | Path) -> bool:
     """Whether the disk of `path` is not mounted (from any thread)."""
     return _disk_of(known_disks(db), path) is not None

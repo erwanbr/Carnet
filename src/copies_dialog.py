@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """Where the media of a project exist (see `copies`): this computer, the
-Cloud's server, the backup disks; the missing ones copied onto a disk
+external disk they are stored on (even unplugged), the Cloud's server, the backup disks; the missing ones copied onto a disk
 plugged in."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from gettext import ngettext
 
 from gi.repository import Adw, GLib, Gtk
 
-from . import copies
+from . import copies, disks
 from .media_page import home_relative
 from .xmp import sidecar_paths
 
@@ -25,6 +25,7 @@ from .xmp import sidecar_paths
 def media_of(window) -> list[copies.Media]:
     """The project's media as the copies see them."""
     found = []
+    known = disks.known_disks(window.db)
     for item in getattr(window.media, '_items', []):
         # Media knows which files are here (it looks in a thread).
         here = item.path if item.available and item.path is not None \
@@ -32,7 +33,20 @@ def media_of(window) -> list[copies.Media]:
         found.append(copies.Media(
             item.media.uuid, item.media.rel_path, item.media.size, here,
             sidecar_paths(here) if here is not None else []))
+        # Seen on a disk not there now: still on it.
+        found[-1].away = here is None and item.linked and \
+            item.absence.state in (disks.UNPLUGGED, disks.UNMOUNTED)
+        if here is not None or found[-1].away:
+            disk = disks.disk_at(known, item.path)
+            found[-1].disk = disk.root if disk is not None else ''
     return found
+
+
+def disk_names(db, media: list[copies.Media]) -> dict[str, str]:
+    """The external disks the media are stored on: where -> name."""
+    known = disks.known_disks(db)
+    return {root: disks.disk_at(known, root + '/x').name
+            for root in sorted({m.disk for m in media if m.disk})}
 
 
 def servers_of(window) -> dict[str, set[str]]:
@@ -55,14 +69,17 @@ def count_of(window, scan: bool = False) -> copies.Count:
     plugged in."""
     db, project = window.db, window.project
     media = media_of(window)
-    disks = {}
+    held, roots = {}, {}
+    known = disks.known_disks(db)
     for disk in copies.load_disks(db):
+        at = disks.disk_at(known, disk.path)
+        roots[disk.name] = at.root if at is not None else ''
         if scan and disk.here:
             copies.set_seen(db, disk, project,
                             copies.scan(disk, project, media))
-        disks[disk.name] = copies.seen(db, disk, project)
-    return copies.count(media, servers_of(window), disks,
-                        _('This computer'))
+        held[disk.name] = copies.seen(db, disk, project)
+    return copies.count(media, servers_of(window), held,
+                        _('This computer'), roots)
 
 
 class CopiesDialog(Adw.Dialog):
@@ -77,22 +94,44 @@ class CopiesDialog(Adw.Dialog):
         self.set_child(view)
         self._groups: list[Adw.PreferencesGroup] = []
         self._stop: threading.Event | None = None
+        self._shown: list = []
         self.show()
+        # A disk plugged in or out while it is open (see `look`).
+        window.dashboard.copies_dialog = self
+        self.connect('closed', lambda _d: setattr(
+            window.dashboard, 'copies_dialog', None))
+
+    def _state(self) -> list:
+        """What the list depends on: where the media are, the disks."""
+        return [[(m.uuid, m.path is not None, m.away, m.disk)
+                 for m in media_of(self.window)],
+                [(d.path, d.here) for d in copies.load_disks(self.window.db)]]
+
+    def look(self) -> None:
+        """The media were looked at again: shown anew if that changed."""
+        if self._state() != self._shown:
+            self.show()
 
     def show(self) -> None:
         for group in self._groups:
             self.page.remove(group)
         self._groups = []
+        self._shown = self._state()
         window = self.window
         db, project = window.db, window.project
         media = media_of(window)
         found = count_of(window, scan=True)
         alone = len(found.alone())
-        summary = Adw.PreferencesGroup(
-            description=ngettext(
-                '%d media exists in one place only.',
-                '%d media exist in one place only.', alone) % alone
-            if alone else _('Every media exists in two places at least.'))
+        names = disk_names(db, media)
+        away = {m.disk for m in media if m.away}
+        text = ngettext(
+            '%d media exists in one place only.',
+            '%d media exist in one place only.', alone) % alone \
+            if alone else _('Every media exists in two places at least.')
+        if alone and away:
+            text += ' ' + _('Plug in “%s” to copy its media.') \
+                % '”, “'.join(names[root] for root in sorted(away))
+        summary = Adw.PreferencesGroup(description=text)
         self._add(summary)
         places = Adw.PreferencesGroup(title=_('Where they are'))
         total = len(media)
@@ -109,7 +148,14 @@ class CopiesDialog(Adw.Dialog):
             return line
 
         here = _('This computer')
-        row(here, found.by_place.get(here, 0), icon='computer-symbolic')
+        if found.by_place.get(here) or not names:
+            row(here, found.by_place.get(here, 0), icon='computer-symbolic')
+        # The disk of the collection: its media are still on it when it
+        # is not plugged in.
+        for root, name in names.items():
+            row(name, found.by_disk.get(root, 0),
+                _('Not plugged in: what it held last time')
+                if root in away else home_relative(Path(root)))
         for name in servers_of(window):
             row(name, found.by_place.get(name, 0),
                 _('Sent by the Cloud'), 'network-server-symbolic')

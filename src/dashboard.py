@@ -152,6 +152,9 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.alone = set(count_of(self.window).alone())
         self.exports.alone = len(self.alone)
         self.exports.update_actions()
+        dialog = getattr(self, 'copies_dialog', None)
+        if dialog is not None:
+            dialog.look()
 
     def _open_copies(self) -> None:
         from .copies_dialog import CopiesDialog

@@ -1859,6 +1859,15 @@ ok(_psvc.gone_files(_pp) == set(), 'gone: a computer that has its files has none
 _pvaway = _pvideo.with_name('ailleurs.MP4'); _pvideo.rename(_pvaway)
 ok(_psvc.gone_files(_pp) == {_pm2.uuid}, 'gone: a file no longer here is said gone')
 _pvaway.rename(_pvideo)
+# on a disk that is unplugged, it is still this computer's: never said
+# removed, neither to the server nor to the computer that placed it
+from carnet import disks as _gdk
+_gwas = _pdb.media_paths([_pm2]).get(_pm2.uuid); _gknown = _pdb.get_setting(_gdk.SETTING)
+_groot = Path(tempfile.mkdtemp()) / 'ssd'; _pdb.set_media_paths({_pm2.uuid: str(_groot / 'Pool' / 'C0001.MP4')})
+ok(_psvc.gone_files(_pp) == {_pm2.uuid}, 'gone: in a folder of this computer that is not there, removed')
+_pdb.set_setting(_gdk.SETTING, json.dumps({'u-1': {'name': 'ssd', 'root': str(_groot)}}))
+ok(_gdk.offline(_pdb, _groot / 'Pool' / 'C0001.MP4') and _psvc.gone_files(_pp) == set(), 'gone: media on an unplugged disk are not said removed')
+_pdb.set_setting(_gdk.SETTING, _gknown); _pdb.set_media_paths({_pm2.uuid: _gwas or str(_pvideo)})
 ok(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), [], gone={_pm1.uuid}).sent == [] and _js.loads((_px / 'Carnet' / _pp.uuid / 'manifest').read_text())['files'][_pm1.uuid].get(cl.GONE), 'gone: said in the manifest of the mirror')
 _psvc._placed = None
 ok(not _psvc.in_mirror(_pphoto) and _psvc.in_mirror(_pvideo) and _psvc.own_files({_pm1.uuid, _pm2.uuid}) == {_pm1.uuid}, 'gone: the photo placed here is now this computer\'s to write')
@@ -2942,6 +2951,12 @@ ok(_cp.scan(_disk, _cpproj, _cpm) == _have, 'copies: a disk looked at again find
 _cp.set_seen(_cpdb, _disk, _cpproj, _have)
 _cnt = _cp.count(_cpm, {'Server': {'u1', 'gone'}}, {'SSD': _cp.seen(_cpdb, _disk, _cpproj)}, 'Here')
 ok(_cnt.places == {'u0': 2, 'u1': 3, 'u2': 1, 'gone': 1} and sorted(_cnt.alone()) == ['gone', 'u2'] and _cnt.by_place == {'Here': 3, 'SSD': 2, 'Server': 2}, f'copies: how many places hold each media ({_cnt})')
+# the disk of the collection unplugged: its media are still on it, in one place
+def _cpon(path, away):
+    return _cp.Media('u0', 'P0.NEF', 5, path, disk='/run/media/x/ssd', away=away)
+_cin, _cout = [_cp.count([_m], {'Server': {'u0'}}, {'Pool': {'u0': 5}}, 'Here', {'Pool': '/run/media/x/ssd'}) for _m in (_cpon(_cpf[0], False), _cpon(None, True))]
+ok(_cin == _cout and _cout.places == {'u0': 2} and _cout.by_disk == {'/run/media/x/ssd': 1} and 'Here' not in _cout.by_place, f'copies: the same whether the disk of the media is plugged in or not; a copy on that disk is no other place ({_cout})')
+ok(_cp.count([_cp.Media('u0', 'P0.NEF', 5, None)], {}, {}, 'Here').places == {'u0': 0}, 'copies: a file deleted counts nowhere')
 _have2, _ = _cp.copy_missing(_disk, _cpproj, _cpm, _have)
 ok(set(_have2) == {'u0', 'u1', 'u2'}, 'copies: only the missing ones copied, never one not on this computer')
 # the facts to check, in what was said and written
@@ -4071,6 +4086,21 @@ print('LEFT')
        f'quitting: no timer runs once the database is closed {(_q.stdout + _q.stderr)[-3000:]}')
 else:
     print('SKIP quitting (no display)')
+# quitting: a server that does not answer is not waited for without end
+from carnet import sync_service as _lss
+_ldb = dbm.Database(tmp / 'lastsync.db'); _lx = Path(tempfile.mkdtemp())
+cl.save_destinations(_ldb, [cl.Destination('ls', 'LS', _lx.as_uri(), False)]); _ldb.set_setting('sync_destination', 'ls')
+_lsvc = _lss.SyncService(type('_A', (), {'db': _ldb, 'flush_windows': lambda self: None})())
+_lreal, _lwait = _lss.synchronise, _lss.QUIT_WAIT_SECONDS
+try:
+    _lss.synchronise = lambda db, _d, _p: ('told', db is not _ldb)
+    ok(_lsvc.run_before_quitting() == ('told', True), 'quitting: what the last synchronisation brought is returned')
+    import threading as _lth
+    _lfree = _lth.Event(); _lss.QUIT_WAIT_SECONDS = 0.3; _lss.synchronise = lambda *_a: _lfree.wait(30)
+    _lt = time.monotonic(); _lgot = _lsvc.run_before_quitting(); _lt = time.monotonic() - _lt; _lfree.set()
+    ok(_lgot is None and _lt < 5, f'quitting: a server that does not answer is given up ({_lt:.1f} s)')
+finally:
+    _lss.synchronise, _lss.QUIT_WAIT_SECONDS = _lreal, _lwait
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

@@ -37,7 +37,7 @@ import gi
 gi.require_version('Secret', '1')
 from gi.repository import Gio, GLib, GObject, Secret  # noqa: E402
 
-from . import cloud, xmp  # noqa: E402
+from . import cloud, disks, xmp  # noqa: E402
 from .backup import export_backup  # noqa: E402
 from .cloud import CloudError, Destination, Item, Manifest  # noqa: E402
 from .cloud_sync import SYNC as _SYNC  # noqa: E402
@@ -788,15 +788,17 @@ class CloudService(GObject.Object):
         return kept
 
     def gone_files(self, project: Project) -> set[str]:
-        """The media of a project whose file this computer no longer has
-        (removed, or on a disk that is not there)."""
+        """The media of a project whose file this computer no longer has.
+        Not those on a disk that is unplugged: they are still this
+        computer's, which writes into them once the disk is back."""
         media = self.db.media(project.id)
         roots = self.db.kind_roots(project.uuid)
         paths = self.db.media_paths(media)
         gone = set()
         for item in media:
             path = self.db.locate(item, roots, paths)
-            if path is None or not path.is_file():
+            if path is None or not (path.is_file() or
+                                    disks.offline(self.db, path)):
                 gone.add(item.uuid)
         return gone
 

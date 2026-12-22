@@ -99,6 +99,8 @@ class Media:
     size: int
     path: Path | None       # on this computer, if it is here
     sidecars: list[Path] = field(default_factory=list)
+    disk: str = ''          # where the external disk it is on is mounted
+    away: bool = False      # that disk is not there: the file still is on it
 
 
 def scan(disk: Disk, project, media: list[Media]) -> dict[str, int]:
@@ -159,6 +161,7 @@ class Count:
 
     places: dict[str, int] = field(default_factory=dict)   # uuid -> count
     by_place: dict[str, int] = field(default_factory=dict)  # place -> media
+    by_disk: dict[str, int] = field(default_factory=dict)   # `Media.disk`
 
     def alone(self) -> list[str]:
         """The media in one place only (or none)."""
@@ -166,21 +169,32 @@ class Count:
 
 
 def count(media: list[Media], servers: dict[str, set[str]],
-          disks: dict[str, dict[str, int]], here: str) -> Count:
-    """`servers`: name -> uuids sent; `disks`: name -> what was seen."""
+          disks: dict[str, dict[str, int]], here: str,
+          roots: dict[str, str] | None = None) -> Count:
+    """`servers`: name -> uuids sent; `disks`: name -> what was seen;
+    `roots`: name -> the external disk (as `Media.disk`) it is on. A copy
+    on the very disk of the media is no other place."""
+    roots = roots or {}
     found = Count()
     for item in media:
         places = 0
-        if item.path is not None:
+        original = item.path is not None or item.away
+        if original:
             places += 1
-            found.by_place[here] = found.by_place.get(here, 0) + 1
+            if item.disk:
+                found.by_disk[item.disk] = \
+                    found.by_disk.get(item.disk, 0) + 1
+            else:
+                found.by_place[here] = found.by_place.get(here, 0) + 1
         for name, sent in servers.items():
             if item.uuid in sent:
                 places += 1
                 found.by_place[name] = found.by_place.get(name, 0) + 1
         for name, have in disks.items():
             if have.get(item.uuid) == item.size:
-                places += 1
+                if not (original and item.disk
+                        and roots.get(name) == item.disk):
+                    places += 1
                 found.by_place[name] = found.by_place.get(name, 0) + 1
         found.places[item.uuid] = places
     return found

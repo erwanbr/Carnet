@@ -17,6 +17,7 @@ from __future__ import annotations
 import shutil
 import sys
 import threading
+import time
 from gettext import gettext as _
 from pathlib import Path
 from uuid import uuid4
@@ -33,7 +34,7 @@ from .sync import DEVICES, SyncError, SyncReport, device_id
 
 INTERVAL_SECONDS = 60
 FIRST_DELAY_SECONDS = 3
-QUIT_WAIT_SECONDS = 60          # for one under way, when quitting
+QUIT_WAIT_SECONDS = 15          # at most, for the last one when quitting
 
 
 def sync_destination(db: Database) -> Destination | None:
@@ -250,6 +251,13 @@ class SyncService(GObject.Object):
         passphrase = self._passphrase(destination)
         if passphrase is None:
             return None
+        path = self.db.path
+        if path is None:
+            return None
+        # The window is closed already: a server that does not answer
+        # never keeps Carnet running unseen. What is not sent now is at
+        # the next start.
+        until = time.monotonic() + QUIT_WAIT_SECONDS
         worker = self._worker
         if worker is not None and worker.is_alive():
             # One under way: never two at once (they share their files).
@@ -258,9 +266,23 @@ class SyncService(GObject.Object):
                 print('carnet: last synchronisation skipped: one is still '
                       'running', file=sys.stderr)
                 return None
-        try:
-            return synchronise(self.db, destination, passphrase)
-        except (SyncError, CloudError, OSError) as error:
-            print(f'carnet: last synchronisation failed: {error}',
-                  file=sys.stderr)
-        return None
+        reports: list[SyncReport] = []
+
+        def work() -> None:
+            try:
+                db = Database(path)
+                try:
+                    reports.append(synchronise(db, destination, passphrase))
+                finally:
+                    db.close()
+            except Exception as error:  # noqa: BLE001 - Carnet is leaving
+                print(f'carnet: last synchronisation failed: {error}',
+                      file=sys.stderr)
+
+        last = threading.Thread(target=work, daemon=True)
+        last.start()
+        last.join(max(0.0, until - time.monotonic()))
+        if last.is_alive():
+            print('carnet: last synchronisation given up: the server does '
+                  'not answer', file=sys.stderr)
+        return reports[0] if reports else None
