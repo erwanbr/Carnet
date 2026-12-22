@@ -4022,8 +4022,6 @@ if Gtk.init_check():
         def __init__(self, db):
             Adw.PreferencesDialog.__init__(self); self.db, self.app = db, None
             self.add(self._general_page())
-        def _calendar_group(self):
-            return Adw.PreferencesGroup(title='Calendar')
     def _under(w, kind):
         c = w.get_first_child()
         while c is not None:
@@ -4035,6 +4033,15 @@ if Gtk.init_check():
     _gk = _gd.kinds_row
     ok(not _gk.get_expanded() and all(r.is_ancestor(_gk) for r in _gd.default_templates.values()) and not _gd.base_row.is_ancestor(_gk) and not _gd.developed_row.is_ancestor(_gk), 'preferences: folders and names of each kind folded, the base directory and the exported JPEGs always seen')
     ok([g.get_title() for g in _under(_gd.get_visible_page(), Adw.PreferencesGroup)][-1] == 'Budget', 'preferences: Budget at the bottom of General')
+    class _Privacy(_PrefD):     # its Privacy page alone, no service
+        def __init__(self, db):
+            Adw.PreferencesDialog.__init__(self); self.db = db
+            self.app = types.SimpleNamespace(guard=types.SimpleNamespace(enabled=False))
+            self.add(self._privacy_page())
+        def _load_calendars(self):
+            pass
+    _vd = _Privacy(_gdb)
+    ok([[g.get_title() for g in _under(p.get_visible_page(), Adw.PreferencesGroup)].count('GNOME Calendar') for p in (_gd, _vd)] == [0, 1], 'preferences: GNOME Calendar in Privacy, no longer in General')
     ok(not _gd.kinds_warning.get_visible() and 'usual' in _gk.get_subtitle(), 'preferences: nothing of its own, the folded row says so')
     _glib = tmp / 'R&D <lib>'; _glib.mkdir()
     next(r for r in _under(_gk, Adw.ActionRow) if r.get_title() == 'Photos folder').set_path(str(_glib))

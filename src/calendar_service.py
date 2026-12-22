@@ -6,7 +6,7 @@
 
 """Keeps a GNOME calendar and task list in step with Carnet's agenda.
 
-Chosen in Preferences › Agenda (per computer: `gnome_calendar` and
+Chosen in Preferences › Privacy (per computer: `gnome_calendar` and
 `gnome_tasks` in `local_settings`). Carnet copies its entries shortly
 after starting, a few seconds after the agenda changes, and checks every
 minute for changes coming from elsewhere (synchronisation, a restored

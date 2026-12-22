@@ -170,7 +170,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(self._watch_group())
 
         page.add(self._open_with_group())
-        page.add(self._calendar_group())
 
         budget = Adw.PreferencesGroup(title=_('Budget'))
         self.default_currency = CurrencyRow(
@@ -1343,6 +1342,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         weather_group = Adw.PreferencesGroup(title=_('Weather'))
         weather_group.add(forecast)
         page.add(weather_group)
+        # The agenda leaves Carnet for the calendars of the computer.
+        page.add(self._calendar_group())
         self._show_lock()
         return page
 
