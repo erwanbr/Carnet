@@ -2593,7 +2593,7 @@ ok(_ct(_dl2.DATELINE, caption=_own, city='Agadez', credit='E') == f'AGADEZ: {_ow
 ok(_ct('{caption}. {city}.', caption='A.', city='B') == 'A. B.', 'captions: one full stop')
 ok(_dl2.unknown_fields('{CITY} {lieu}') == ['lieu'] and not any(_dl2.unknown_fields(t) for t in (_dl2.DATELINE, _dl2.SCENE_FIRST)), 'captions: unknown fields told')
 _tdb = Database(tmp / 'captpl' / 'carnet.db')
-ok(_dl2.caption_template(_tdb) == _dl2.DATELINE, 'captions: a press caption until another is chosen')
+ok(_dl2.caption_template(_tdb) == _dl2.SCENE_FIRST, 'captions: a press caption until another is chosen')
 _tdb.set_setting('caption_template', ''); ok(_dl2.caption_template(_tdb) == '', 'captions: an emptied template stays empty'); _tdb.close()
 cdb_ = Database(tmp / 'codes' / 'carnet.db'); set_caption_codes(cdb_, {'PM': 'Prime Minister', 'x': ''})
 ok(caption_codes(cdb_) == {'pm': 'Prime Minister'} and expand_codes('The =pm= and =Pm= said =unknown=', caption_codes(cdb_)) == 'The Prime Minister and Prime Minister said =unknown=', 'captions: shortcuts typed between = signs')

@@ -317,8 +317,8 @@ _MARKS = ',:;/—–-'
 
 def caption_template(db) -> str:
     """The template of the delivered captions (Preferences › Metadata);
-    `DATELINE` until another is chosen."""
-    return db.get_setting('caption_template', DATELINE)
+    `SCENE_FIRST` until another is chosen."""
+    return db.get_setting('caption_template', SCENE_FIRST)
 
 
 def unknown_fields(template: str) -> list[str]:

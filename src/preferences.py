@@ -361,11 +361,11 @@ class PreferencesDialog(Adw.PreferencesDialog):
                           'Shortcuts are typed between = signs: =pm=.'))
         # Usual forms to start from; the last is one's own.
         self._following = False
-        self._forms = (DATELINE, SCENE_FIRST, CAPTION_ALONE)
+        self._forms = (SCENE_FIRST, DATELINE, CAPTION_ALONE)
         self.form_row = Adw.ComboRow(
             title=_('Caption of the delivered photos'),
             model=Gtk.StringList.new([
-                _('Place and date first'), _('Place and date last'),
+                _('Place and date last'), _('Place and date first'),
                 _('Caption alone'), _('Custom')]))
         self.template_row = Adw.EntryRow(title=_('Template'),
                                          show_apply_button=True)
