@@ -78,6 +78,9 @@ images.
   numbered, captioned from a template, as a folder or a zip; or sent to
   an agency by FTP or SFTP; or offered to an editor as a PDF with rich
   text, the photos and a map of where they were taken.
+- **Content credentials** (C2PA): camera signatures shown and
+  kept, and a chain of provenance signed by the photographer on
+  delivery.
 
 ## Videography
 

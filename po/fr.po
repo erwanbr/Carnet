@@ -1990,8 +1990,29 @@ msgstr ""
 msgid "Leave out the people who asked for anonymity"
 msgstr ""
 
+#: src/export_page.py:211
+msgid "Keep content credentials"
+msgstr ""
+
+#: src/export_page.py:212
+msgid ""
+"Photos signed by the camera or the editing program are delivered untouched; "
+"their caption is in the table only"
+msgstr ""
+
 #: src/export_page.py:223
 msgid "Unretouched"
+msgstr ""
+
+#: src/export_page.py:224
+msgid ""
+"The JPEG the camera made beside each RAW (else the RAW), untouched: the "
+"camera's content credentials stay valid; captions in the table only"
+msgstr ""
+
+#: src/export_page.py:282
+#, python-format
+msgid "Photos delivered without signature: %s"
 msgstr ""
 
 #: src/export_page.py:324
@@ -3746,6 +3767,41 @@ msgstr ""
 msgid "Show on a map"
 msgstr ""
 
+#: src/media_page.py:1678 src/preferences.py:330
+msgid "Content credentials"
+msgstr ""
+
+#: src/media_page.py:1701
+msgid "None: this file is not signed"
+msgstr ""
+
+#: src/media_page.py:1705
+msgid "Present; download c2patool to check them (Preferences › Metadata)"
+msgstr ""
+
+#: src/media_page.py:1708
+msgid "Present, but unreadable"
+msgstr ""
+
+#: src/media_page.py:1710
+msgid "an unknown signer"
+msgstr ""
+
+#: src/media_page.py:1716
+#, python-format
+msgid "Changed since it was signed by %s"
+msgstr ""
+
+#: src/media_page.py:1720
+#, python-format
+msgid "Signed by %s, unchanged since"
+msgstr ""
+
+#: src/media_page.py:1723
+#, python-format
+msgid "Signed by %s (not in a trust list), unchanged since"
+msgstr ""
+
 #: src/media_page.py:1788
 #, python-format
 msgid "Suggesting a caption for %s"
@@ -4402,6 +4458,74 @@ msgstr ""
 #: src/preferences.py:831
 #, python-format
 msgid "Download (%s)"
+msgstr ""
+
+#: src/preferences.py:331
+msgid ""
+"Recent cameras and programs sign what they make (C2PA). Carnet shows who "
+"signed a photo and whether it changed since, with c2patool (Content "
+"Authenticity Initiative, on GitHub), downloaded once into the folder of the "
+"models."
+msgstr ""
+
+#: src/preferences.py:345
+msgid "Signing certificate"
+msgstr ""
+
+#: src/preferences.py:347
+msgid "Create…"
+msgstr ""
+
+#: src/preferences.py:356
+msgid "Sign the delivered photos"
+msgstr ""
+
+#: src/preferences.py:357
+msgid ""
+"With your certificate, the RAW as their origin: its own credentials (the "
+"camera's) come along"
+msgstr ""
+
+#: src/preferences.py:371
+msgid ""
+"None: create one (shown as not in a trust list) or import the one of an "
+"authority"
+msgstr ""
+
+#: src/preferences.py:375
+#, python-format
+msgid "%(name)s, until %(date)s"
+msgstr ""
+
+#: src/preferences.py:384
+msgid "Create a signing certificate"
+msgstr ""
+
+#: src/preferences.py:385
+msgid ""
+"Carnet makes a root of your own and a certificate under it, valid three "
+"years, kept on this computer only. Verifiers show the chain intact, the "
+"signer as not in a trust list."
+msgstr ""
+
+#: src/preferences.py:389
+msgid "Name on the certificate"
+msgstr ""
+
+#: src/preferences.py:412
+msgid "Certificates and keys (PEM)"
+msgstr ""
+
+#: src/preferences.py:415
+msgid "The certificate chain, then its private key"
+msgstr ""
+
+#: src/preferences.py:432
+msgid "Choose both the certificate chain and its private key"
+msgstr ""
+
+#: src/preferences.py:469
+msgid "Not published for this computer: install c2patool"
 msgstr ""
 
 #: src/preferences.py:492
