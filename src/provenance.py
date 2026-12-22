@@ -59,6 +59,9 @@ VERSION = '0.1.0'               # of Carnet
 SPEC_VERSION = '2.4'            # of C2PA, that the manifests follow
 OWN_ROOT = ' (Carnet root)'      # ends the name of a root made here
 SOURCE = 'io.github.erwanbr.carnet.source'     # an assertion of ours
+# Dates the signatures (RFC 3161), free and without an account. It is
+# given the hash of a signature, nothing of the photo nor of its caption.
+STAMP = 'http://timestamp.digicert.com'
 SURE = 4                        # `delivery.score`: this RAW, for sure
 
 
@@ -349,12 +352,19 @@ sys.stdout.buffer.write(said[1:])
 class Signer:
     """Signs what c2patool asks for, while open: `command` is what it
     runs (`--signer-path`). The socket is in a folder only this user can
-    enter, removed when done."""
+    enter, removed when done. `stamp`: the address of a time-stamping
+    authority, that c2patool asks to date each signature ('': none)."""
 
-    def __init__(self, key, chain_pem: bytes):
-        self.key, self.chain = key, chain_pem
-        self.info = json.dumps({'alg': algorithm(key),
-                                'sign_cert': chain_pem.decode()}).encode()
+    def __init__(self, key, chain_pem: bytes, stamp: str = ''):
+        self.key, self.chain, self.stamp = key, chain_pem, stamp
+        self.name = algorithm(key)
+
+    @property
+    def info(self) -> bytes:
+        said = {'alg': self.name, 'sign_cert': self.chain.decode()}
+        if self.stamp:
+            said['tsa_url'] = self.stamp
+        return json.dumps(said).encode()
 
     def __enter__(self) -> Signer:
         # c2patool cuts its command at the spaces: a path without any.
@@ -431,17 +441,19 @@ class Signing:
     """Signs the copies of one delivery, one after another (work
     thread). `originals`: media uuid -> its file in the project. Made in
     the main thread, which may have to open the keyring: raises
-    SigningError. `failed`: the copies left unsigned, and why."""
+    SigningError. `failed`: the copies left unsigned, and why;
+    `undated`: how many were signed without the time stamp wanted."""
 
     def __init__(self, identity_: Identity, models_folder: Path,
-                 originals: dict[str, Path | None]):
+                 originals: dict[str, Path | None], stamp: str = ''):
         if identity_.expired:
             raise SigningError(f'the certificate expired on '
                                f'{identity_.expires}')
         self.folder, self.originals = models_folder, originals
         self.failed: list[tuple[str, str]] = []
+        self.undated, self._stamp = 0, stamp
         self._signer = Signer(load_key(identity_),
-                              identity_.chain.read_bytes())
+                              identity_.chain.read_bytes(), stamp)
         self._open = False
 
     def __call__(self, item, copy: Path, fields: Fields | None) -> None:
@@ -460,6 +472,8 @@ class Signing:
             sign(copy, self.folder, self._signer, manifest(
                 copy.name, fields, _size(copy) != _size(item.source),
                 parent == item.source, source_assertion(parent)), parent)
+            if self._stamp and not self._signer.stamp:
+                self.undated += 1
         except Exception as error:  # noqa: BLE001 - the photo still goes
             print(f'carnet: {copy.name} not signed: {error}',
                   file=sys.stderr)
@@ -539,7 +553,7 @@ def manifest(title: str, fields: Fields | None = None,
             'title': title, 'assertions': assertions}
 
 
-# Nothing asked of the network, and no preview of the parent kept: it
+# Nothing asked of the network but the time stamp, and no preview of the parent kept: it
 # would show what was cropped out of the photo, or blurred in it.
 SETTINGS = {'version': 1,
             'verify': {'remote_manifest_fetch': False, 'ocsp_fetch': False,
@@ -553,10 +567,33 @@ SETTINGS = {'version': 1,
 def sign(path: Path, models_folder: Path, signer: Signer, definition: dict,
          parent: Path) -> None:
     """Sign a delivered copy in place; `parent`: see `parent_of`. The
-    copy is replaced only by a signed photo. Raises SigningError."""
+    copy is replaced only by a signed photo. Raises SigningError.
+
+    No time stamp to be had (no network): signed without one, and the
+    signer asks for no more, rather than waiting at each photo."""
     tool = program(models_folder)
     if tool is None:
         raise SigningError('c2patool is missing (Preferences › Metadata)')
+    if signer.stamp:
+        wanted = signer.stamp
+        try:
+            _sign(tool, path, signer, definition, parent, 30)
+            return
+        except SigningError as error:
+            signer.stamp = ''
+            try:
+                _sign(tool, path, signer, definition, parent)
+            except SigningError:
+                signer.stamp = wanted       # it was not the stamp
+                raise
+            print(f'carnet: no time stamp from {wanted}: {error}',
+                  file=sys.stderr)
+            return
+    _sign(tool, path, signer, definition, parent)
+
+
+def _sign(tool: Path, path: Path, signer: Signer, definition: dict,
+          parent: Path, patience: int = 120) -> None:
     with tempfile.TemporaryDirectory(dir=path.parent,
                                      prefix='.carnet-sign-') as folder:
         said = Path(folder) / 'manifest.json'
@@ -570,7 +607,7 @@ def sign(path: Path, models_folder: Path, signer: Signer, definition: dict,
         try:
             result = subprocess.run(command, stdin=subprocess.DEVNULL,
                                     capture_output=True, text=True,
-                                    timeout=120)
+                                    timeout=patience)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise SigningError(str(error)) from error
         if result.returncode != 0 or not signed.is_file():

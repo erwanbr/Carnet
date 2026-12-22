@@ -45,6 +45,8 @@ _MARK = b'jumdc2pa'
 # A photo may name a server where its credentials would be: never asked.
 OFFLINE = {'version': 1, 'verify': {'remote_manifest_fetch': False,
                                     'ocsp_fetch': False}}
+# The authorities of C2PA's lists, that make a signer known.
+TRUST = Path(__file__).with_name('c2pa-trust.pem')
 
 # Trusted: intact, signed by a certificate of a trust list; intact:
 # unchanged since it was signed, the signer not checked; invalid: changed
@@ -171,6 +173,15 @@ def parse_report(text: str) -> Credentials | None:
                        problems)
 
 
+def checking() -> dict:
+    """c2patool's settings to check a file: offline, with the
+    authorities C2PA trusts."""
+    try:
+        return OFFLINE | {'trust': {'trust_anchors': TRUST.read_text()}}
+    except OSError:
+        return OFFLINE              # every signer is then unknown
+
+
 def check(path: Path, folder: Path) -> Credentials | None:
     """Check the credentials of a file with c2patool (None: none, or
     the tool is missing)."""
@@ -180,7 +191,7 @@ def check(path: Path, folder: Path) -> Credentials | None:
     try:
         with tempfile.TemporaryDirectory(prefix='carnet-c2pa-') as aside:
             settings = Path(aside) / 'settings.json'
-            settings.write_text(json.dumps(OFFLINE))
+            settings.write_text(json.dumps(checking()))
             result = subprocess.run(
                 [str(tool), str(path), '--settings', str(settings)],
                 stdin=subprocess.DEVNULL, capture_output=True, text=True,

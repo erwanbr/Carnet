@@ -138,4 +138,4 @@ carnet_sources = [
   'xmp_watch.py',
 ]
 
-install_data(carnet_sources, install_dir: moduledir)
+install_data(carnet_sources, 'c2pa-trust.pem', install_dir: moduledir)

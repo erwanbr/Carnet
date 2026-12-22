@@ -284,7 +284,9 @@ class ExportCard(Gtk.Box):
                 raise provenance.SigningError(_('no certificate'))
             return provenance.Signing(
                 found, service.models_folder,
-                {media.uuid: path for media, path in self.chosen()})
+                {media.uuid: path for media, path in self.chosen()},
+                provenance.STAMP
+                if self.db.get_setting('c2pa_stamp') == '1' else '')
         except (provenance.SigningError, OSError) as error:
             self.window.toast(_('Photos delivered without signature: %s')
                               % error)
@@ -298,6 +300,9 @@ class ExportCard(Gtk.Box):
                 '%(count)d photo delivered without signature: %(error)s',
                 '%(count)d photos delivered without signature: %(error)s',
                 count) % {'count': count, 'error': sign.failed[0][1]})
+        elif sign is not None and sign.undated:
+            self.window.toast(_('Photos signed, but without a time stamp: '
+                                'the authority did not answer'))
 
     def originals(self) -> bool:
         """The camera's own files are delivered, untouched."""

@@ -4485,6 +4485,26 @@ msgstr ""
 msgid "Create…"
 msgstr ""
 
+#: src/preferences.py
+msgid "Date the signatures"
+msgstr "Dater les signatures"
+
+#: src/preferences.py
+msgid ""
+"An authority (DigiCert) certifies when each photo was signed, which stays "
+"provable after the certificate expires. It receives a fingerprint of the "
+"signature, never the photo; needs a connection"
+msgstr ""
+"Une autorité (DigiCert) certifie la date de signature de chaque photo, qui "
+"reste prouvable après l’expiration du certificat. Elle reçoit une empreinte "
+"de la signature, jamais la photo ; demande une connexion"
+
+#: src/export_page.py
+msgid ""
+"Photos signed, but without a time stamp: the authority did not answer"
+msgstr ""
+"Photos signées, mais sans horodatage : l’autorité n’a pas répondu"
+
 #: src/preferences.py:356
 msgid "Sign the delivered photos"
 msgstr ""

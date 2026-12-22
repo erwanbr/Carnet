@@ -2867,6 +2867,11 @@ try:
     ok(_seen['settings']['builder']['thumbnail']['enabled'] is False and _seen['settings']['verify']['remote_manifest_fetch'] is False, 'provenance: no preview of the uncropped original, nothing fetched')
     shutil.copy(_dev, copy_); (pdir_ / 'lazy').touch(); _sg(_itm, copy_, _flds); _sg(_itm, copy_, None)
     ok(len(_sg.failed) == 2 and copy_.read_bytes() == _dev.read_bytes(), 'provenance: a photo left unsigned is counted, never damaged')
+    # no time stamp to be had: signed without, and asked no more
+    (pdir_ / 'lazy').unlink(); shutil.copy(_dev, copy_)
+    fk_.write_text(fk_.read_text().replace("sig = sub", "(here / 'asked').open('a').write(info.get('tsa_url', '-') + ' ')\nif 'tsa_url' in info: sys.exit('no answer')\nsig = sub"))
+    _su = _pv.Signing(id_, pdir_, {'pv1': raw_}, 'http://stamp.test'); _su(_itm, copy_, _flds); _su(_itm, copy_, _flds); _su.close()
+    ok(_cr.has_manifest(copy_) and not _su.failed and _su.undated == 2 and (pdir_ / 'asked').read_text() == 'http://stamp.test - - ', f'provenance: no time stamp, signed all the same ({_su.failed})')
     _where = Path(_sg._signer._folder.name); _sg.close()
     ok(not _where.exists(), 'provenance: the way to the key closed after the delivery')
 finally:
@@ -2874,6 +2879,7 @@ finally:
 # the parent told by its content, when it is not signed
 _src = _pv.source_assertion(raw_)
 ok(_src == {'name': 'DSC_1.NEF', 'sha256': hashlib.sha256(b'raw').hexdigest()} and _pv.source_assertion(_sgn) == {} and _pv.manifest('p.jpg', source=_src)['assertions'][-1] == {'label': _pv.SOURCE, 'created': True, 'data': _src} and _seen['manifest']['assertions'][-1]['data'] == _src, 'provenance: the RAW told by its SHA-256, a signed parent by its own manifest')
+ok(len(_x509.load_pem_x509_certificates(_cr.TRUST.read_bytes())) > 40 and 'trust_anchors' in _cr.checking()['trust'], 'credentials: the authorities C2PA trusts come with Carnet')
 # the real c2patool, when this computer has it
 _real = _real_c2patool or shutil.which('c2patool')
 if _real and _xmp_gex():
@@ -2888,6 +2894,9 @@ if _real and _xmp_gex():
         _made = [a['url'].split('/')[-1] for a in _cj['claim.v2']['created_assertions']]
         _act2 = _cj['assertions']['c2pa.actions.v2']
         ok({'c2pa.ingredient.v3', 'c2pa.actions.v2', _pv.SOURCE} <= set(_made) and _act2['actions'][0]['action'] == 'c2pa.opened' and len(_act2['actions'][0]['parameters']['ingredients']) == 1 and 'digitalSourceType' not in _act2['actions'][0] and _act2['allActionsIncluded'] is True, 'real c2patool: the manifest as the conformance rules of C2PA 2.4 want it')
+        _trust = _cr.TRUST; _mine = pdir_ / 'mine.pem'; _mine.write_text(_trust.read_text() + chain_[1].public_bytes(_srl.Encoding.PEM).decode())
+        _cr.TRUST = _mine; _known = _cr.check(copy_, pdir_); _cr.TRUST = _trust
+        ok(_known.state == _cr.TRUSTED and not _known.problems, f'real c2patool: a signer under an authority of the list is known ({_known})')
         _once = copy_.read_bytes()
         for _what, _at in (('picture', len(_once) - 30), ('signed caption', _once.find(b'A well.'))):
             _chg = bytearray(_once); _chg[_at] ^= 1; copy_.write_bytes(bytes(_chg))

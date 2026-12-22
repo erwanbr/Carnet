@@ -383,6 +383,18 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self.db.set_setting('c2pa_sign',
                                 '1' if r.get_active() else '0')))
         group.add(self.sign_row)
+        # Asks the network at each photo: only when wanted.
+        self.stamp_row = Adw.SwitchRow(
+            title=_('Date the signatures'),
+            subtitle=_('An authority (DigiCert) certifies when each photo '
+                       'was signed, which stays provable after the '
+                       'certificate expires. It receives a fingerprint of '
+                       'the signature, never the photo; needs a connection'))
+        self.stamp_row.set_active(self.db.get_setting('c2pa_stamp') == '1')
+        self.stamp_row.connect('notify::active', lambda r, _p: (
+            self.db.set_setting('c2pa_stamp',
+                                '1' if r.get_active() else '0')))
+        group.add(self.stamp_row)
         self._show_c2pa()
         self._show_certificate()
         return group
@@ -400,6 +412,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._cert__create_certificate.set_visible(found is None)
         self._cert__import_certificate.set_visible(found is None)
         self.sign_row.set_sensitive(found is not None)
+        self.stamp_row.set_sensitive(found is not None)
 
     def _create_certificate(self) -> None:
         dialog = Adw.AlertDialog(
