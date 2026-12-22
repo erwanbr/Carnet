@@ -507,7 +507,8 @@ class DashboardPage(Gtk.ScrolledWindow):
 
     def _evening_later(self) -> bool:
         self._evening_pending = 0
-        self.evening_changed()
+        if self.window.get_application() is not None:   # still open
+            self.evening_changed()
         return GLib.SOURCE_REMOVE
 
     def open_evening(self) -> None:
