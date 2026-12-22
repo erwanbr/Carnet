@@ -25,6 +25,7 @@ src/day_report_ui.py
 src/datepicker.py
 src/dates.py
 src/db.py
+src/disks.py
 src/documents.py
 src/documents_ui.py
 src/end_of_day_window.py
@@ -34,6 +35,7 @@ src/facts_window.py
 src/files_page.py
 src/geonames.py
 src/import_dialog.py
+src/importer.py
 src/interpreter.py
 src/interpreter_window.py
 src/languages.py

@@ -33,13 +33,16 @@ from .dates import (day_label, day_number, format_date, format_day,
                     upper_first)
 from .db import (AUDIO, HAND, LABELS, PHOTO, REJECTED, VIDEO, Media,
                  now_iso)
+from . import disks
+from .cloud_service import disk_moved
 from .import_dialog import ImportDialog, ProgressDialog
 from .folder_watch import Changes, look, others_files, places
 from .importer import library_folders, make_media, removable_sources
 from .media import (CATEGORIES, Cancelled, caption_codes,
                     categories_for, expand_codes,
                     category_label, checksum, developed_folder,
-                    duration_text, find_media, is_raw, looks_like_card,
+                    duration_text, find_media, follow_preferences,
+                    free_name, is_raw, looks_like_card, project_folder,
                     source_file)
 from .transcription import TranscriptionError
 from .opening import kind_of_media, open_media
@@ -83,6 +86,8 @@ class MediaItem(GObject.Object):
         super().__init__()
         self.media = media
         self.path = path
+        self.absence = disks.Absence()  # its disk, if it is the reason
+        self.linked = False     # was seen on this computer
         self.requested = False
 
 
@@ -184,6 +189,7 @@ class MediaPage(Gtk.Stack):
         self._xmp_seen: dict[Path, float] = {}  # sidecar -> mtime read
         self._listening = False         # to the metadata writer
         self._importing = False
+        self._import_roots: dict[str, Path] = {}
         self._looked_at = GLib.get_monotonic_time()
         self.loader = ThumbnailLoader(window.thumbnails_dir)
 
@@ -208,6 +214,13 @@ class MediaPage(Gtk.Stack):
                                   lambda _b: self.import_media(self._card))
         empty_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         empty_page.append(self.empty_banner)
+        # The folders of the Preferences cannot be written into.
+        self._storage = None
+        self.storage_banners = (Adw.Banner(), Adw.Banner())
+        for banner in self.storage_banners:
+            banner.connect('button-clicked',
+                           lambda _b: self._on_storage_button())
+        empty_page.append(self.storage_banners[1])
         empty_page.append(self.empty)
         self.add_named(empty_page, 'empty')
 
@@ -215,9 +228,10 @@ class MediaPage(Gtk.Stack):
         self.card_banner = Adw.Banner(button_label=_('Import'))
         self.card_banner.connect('button-clicked',
                                  lambda _b: self.import_media(self._card))
-        self.missing_banner = Adw.Banner(button_label=_('Link media…'))
+        self.missing_banner = Adw.Banner()
         self.missing_banner.connect('button-clicked',
-                                    lambda _b: self.link_media())
+                                    lambda _b: self._on_missing_button())
+        self._absence = disks.Absence()     # why, for the first of them
         # Files that are no longer what was imported (see `integrity`).
         self.integrity_banner = Adw.Banner(button_label=_('Details…'))
         self.integrity_banner.connect('button-clicked',
@@ -385,6 +399,7 @@ class MediaPage(Gtk.Stack):
                                      max_sidebar_width=300)
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         page.append(self.card_banner)
+        page.append(self.storage_banners[0])
         page.append(self.missing_banner)
         page.append(self.integrity_banner)
         page.append(split)
@@ -392,9 +407,15 @@ class MediaPage(Gtk.Stack):
 
         monitor = Gio.VolumeMonitor.get()
         self._monitor = monitor
-        monitor.connect('mount-added',
-                        lambda *_a: self._check_cards(inserted=True))
-        monitor.connect('mount-removed', lambda *_a: self._check_cards())
+        handlers = [
+            monitor.connect('mount-added',
+                            lambda *_a: self._disks_changed(inserted=True))]
+        handlers += [
+            monitor.connect(signal, lambda *_a: self._disks_changed())
+            for signal in ('mount-removed', 'volume-added',
+                           'volume-removed')]
+        window.connect('destroy', lambda _w: [
+            monitor.disconnect(handler) for handler in handlers])
         self.refresh()
         self._check_cards()
         window.connect('notify::is-active', self._on_active)
@@ -410,8 +431,19 @@ class MediaPage(Gtk.Stack):
 
     # -- loading ----------------------------------------------------------
 
+    def _follow_storage(self) -> None:
+        """The disks mounted elsewhere, then the Preferences, are
+        followed: where the media are, and where the next ones go."""
+        for old, new in disks.follow(self.db):
+            disk_moved(self.db, old, new)
+        root = self.db.media_root(self.project.uuid)
+        # A mirror's media are placed by the Cloud, which then follows.
+        if not self._importing and not (root and self._in_mirror(root)):
+            follow_preferences(self.db, self.project)
+
     def refresh(self) -> None:
         """Reload the media from the database."""
+        self._follow_storage()
         project = self.project
         media = self.db.media(project.id)
         root = self.db.kind_roots(project.uuid)
@@ -475,10 +507,14 @@ class MediaPage(Gtk.Stack):
             return
         self._looking = True
         self._look_again = False
+        self._follow_storage()
         items = list(self._items)
         media = [item.media for item in items]
         project = self.project
         paths = self.db.media_paths(media)
+        kind_roots = self.db.kind_roots(project.uuid)
+        for item in items:
+            item.path = self.db.locate(item.media, kind_roots, paths)
         skip = [Path(folder) for folder in (
             developed_folder(self.db, project.uuid),
             self.db.get_setting('developed_folder')) if folder]
@@ -489,7 +525,12 @@ class MediaPage(Gtk.Stack):
         # not taken (unless Preferences › General say otherwise).
         foreign = others_files(self.db, project) \
             if self.db.get_setting('watch_skip_others', '1') == '1' \
-            and any(place.scopes is not None for place in where) else set()
+            and (any(place.scopes is not None for place in where)
+                 # Another project of the same title has the same folder.
+                 or any(project_folder(self.db, other) ==
+                        project_folder(self.db, project)
+                        for other in self.db.list_projects()
+                        if other.uuid != project.uuid)) else set()
         # Files added by hand imported (moved ones are always followed).
         adopt = not self._importing and \
             self.db.get_setting('watch_folders', '1') == '1'
@@ -504,8 +545,11 @@ class MediaPage(Gtk.Stack):
                   for path, mtime in files.items()}
         thumbs = self.window.thumbnails_dir
 
+        names = {m.rel_path for m in media}
+
         def work() -> None:
             changes, new = Changes(), []
+            places_of: dict[str, str] = {}
             try:
                 if where:
                     changes = look(where, media, paths, skip, adopt,
@@ -515,10 +559,16 @@ class MediaPage(Gtk.Stack):
                     if source is None:
                         continue
                     root = changes.roots[path]
-                    new.append(make_media(
+                    found = make_media(
                         source, project.id, root,
                         path.relative_to(root).as_posix(),
-                        checksum(path), thumbs))
+                        checksum(path), thumbs)
+                    # A name in the project another media has, in another
+                    # folder: the file keeps its own.
+                    found.rel_path = free_name(found.rel_path, names)
+                    names.add(found.rel_path)
+                    places_of[found.uuid] = str(path)
+                    new.append(found)
             except (OSError, Cancelled) as error:
                 print(f'carnet: looking at the media folder: {error}',
                       file=sys.stderr)
@@ -533,8 +583,101 @@ class MediaPage(Gtk.Stack):
                        if item.media.uuid not in moved
                        and (item.path is None or not item.path.exists())]
             GLib.idle_add(self._changes_found, changes, moved, new, missing,
-                          items, outside)
+                          items, outside, places_of)
         threading.Thread(target=work, daemon=True).start()
+
+    def _tell_missing(self, missing: list[MediaItem]) -> None:
+        """The banner: a disk to plug in or to mount first, then the
+        files moved or deleted, then those of another computer."""
+        def rank(item: MediaItem) -> int:
+            if item.absence.state == disks.UNPLUGGED:
+                return 0
+            if item.absence.state == disks.UNMOUNTED:
+                return 1
+            return 2 if item.linked else 3
+        self._absence = disks.Absence()
+        if missing:
+            first = min(missing, key=rank)
+            self._absence = first.absence
+            count = sum(rank(item) == rank(first)
+                        and item.absence.name == first.absence.name
+                        for item in missing)
+            values = {'disk': first.absence.name, 'count': count}
+            title, label = {
+                0: (ngettext('Plug in “%(disk)s” to see %(count)d media',
+                             'Plug in “%(disk)s” to see %(count)d media',
+                             count), None),
+                1: (ngettext('“%(disk)s” is plugged in but not mounted: '
+                             '%(count)d media is on it',
+                             '“%(disk)s” is plugged in but not mounted: '
+                             '%(count)d media are on it', count),
+                    _('Mount')),
+                2: (ngettext('%(count)d media is missing: deleted, or '
+                             'moved out of its folder',
+                             '%(count)d media are missing: deleted, or '
+                             'moved out of their folder', count),
+                    _('Link media…')),
+                3: (ngettext('%(count)d media is not on this computer: '
+                             'imported on another one',
+                             '%(count)d media are not on this computer: '
+                             'imported on another one', count),
+                    _('Link media…'))}[rank(first)]
+            self.missing_banner.set_title(title % values)
+            self.missing_banner.set_button_label(label)
+        self.missing_banner.set_revealed(bool(missing))
+
+    def _on_missing_button(self) -> None:
+        if self._absence.state == disks.UNMOUNTED:
+            self._mount(self._absence)
+        else:
+            self.link_media()
+
+    def _tell_storage(self, now: disks.Disks | None = None) -> None:
+        """Say when the folders of the Preferences cannot be written
+        into (once: not the disk the other banner asks for)."""
+        self._storage = problem = disks.storage_problem(self.db, disks=now)
+        told = problem is not None and problem.name and \
+            self._absence.name == problem.name
+        for banner in self.storage_banners:
+            if problem is not None:
+                banner.set_title(disks.storage_text(problem))
+                banner.set_button_label(
+                    _('Mount') if problem.state == disks.UNMOUNTED
+                    else None if problem.state == disks.UNPLUGGED
+                    else _('Preferences'))
+            banner.set_revealed(problem is not None and not told)
+
+    def _on_storage_button(self) -> None:
+        if self._storage is None:
+            return
+        if self._storage.state == disks.UNMOUNTED:
+            self._mount(self._storage)
+        else:
+            self.window.get_application().activate_action('preferences')
+
+    def _mount(self, absence: disks.Absence) -> None:
+        if absence.volume is not None:
+            disks.mount(absence, Gtk.MountOperation(parent=self.window),
+                        self.window.toast)
+
+    def _disks_changed(self, inserted: bool = False) -> None:
+        """A disk or a card came or went."""
+        self._check_cards(inserted)
+        self._check_available()
+
+    def absence_text(self, item: MediaItem) -> str:
+        """Why the file of a media is not there."""
+        if item.absence.state == disks.UNPLUGGED:
+            return _('On “%s”, which is not plugged in.') \
+                % item.absence.name
+        if item.absence.state == disks.UNMOUNTED:
+            return _('On “%s”, plugged in but not mounted.') \
+                % item.absence.name
+        if item.linked:
+            return _('Its file was deleted or moved. Use “Link media…” to '
+                     'find it again.')
+        return _('Not on this computer: imported on another one. Use “Link '
+                 'media…” if its file is here.')
 
     # -- integrity of the files --------------------------------------------
 
@@ -681,7 +824,8 @@ class MediaPage(Gtk.Stack):
     def _changes_found(self, changes: Changes, moved: dict[str, str],
                        new: list[Media], missing: list[MediaItem],
                        checked: list[MediaItem],
-                       outside: list[xmp_watch.Outside] = ()) -> bool:
+                       outside: list[xmp_watch.Outside] = (),
+                       places_of: dict[str, str] | None = None) -> bool:
         self._looking = False
         self._take_outside(outside)
         if moved:
@@ -692,7 +836,7 @@ class MediaPage(Gtk.Stack):
         known = {item.media.uuid for item in self._items}
         for media in new:
             if media.uuid not in known:
-                self._on_imported(media)
+                self._on_imported(media, (places_of or {}).get(media.uuid))
         self._offer_locating({m.uuid for m in new if m.uuid not in known})
         self._show_missing(missing, checked)
         if new or moved:
@@ -761,14 +905,29 @@ class MediaPage(Gtk.Stack):
             if item.available != available:
                 item.available = available
                 changed = changed or id(item) in shown
-        if missing:
-            self.missing_banner.set_title(ngettext(
-                '%d media is missing: deleted, moved out of the media '
-                'folder, or imported on another computer',
-                '%d media are missing: deleted, moved out of the media '
-                'folder, or imported on another computer',
-                len(missing)) % len(missing))
-        self.missing_banner.set_revealed(bool(missing))
+        # Where each media was seen is noted: a file gone since is then
+        # told from one that never was on this computer.
+        linked = self.db.media_paths([item.media for item in checked])
+        seen = {item.media.uuid: str(item.path) for item in checked
+                if id(item) not in absent and item.path is not None
+                and item.media.uuid not in linked}
+        if seen:
+            self.db.set_media_paths(seen)
+        disks.remember(self.db, [
+            *disks.chosen_folders(self.db), *seen.values(),
+            *(linked[item.media.uuid] for item in checked
+              if id(item) not in absent and item.media.uuid in linked)])
+        now = disks.Disks(self.db)
+        for item in checked:
+            before, item.absence = item.absence, disks.Absence()
+            if id(item) in absent:
+                item.absence = now.absence(item.path) \
+                    if item.path is not None else disks.Absence()
+                item.linked = item.media.uuid in linked
+            if item.absence.state != before.state:
+                changed = changed or id(item) in shown
+        self._tell_missing(missing)
+        self._tell_storage(now)
         if changed:     # never rebuilt for nothing (it loses what is typed)
             self.panel.refresh()
         self._show_copies()
@@ -1332,7 +1491,7 @@ class MediaPage(Gtk.Stack):
     def open_item(self, item: MediaItem) -> None:
         """Open with the application chosen for this kind of file."""
         if item.path is None or not item.path.exists():
-            self.window.toast(_('This media is not on this computer'))
+            self.window.toast(self.absence_text(item))
             return
         kind = kind_of_media(item.media)
         open_media(self.window, item.path, kind,
@@ -1384,6 +1543,7 @@ class MediaPage(Gtk.Stack):
         self.card_banner.set_revealed(False)
         self.empty_banner.set_revealed(False)
         self._importing = True      # its files are not new ones
+        self._import_roots = root
         self._imported_now: set[str] = set()
         ProgressDialog(self.window, files, root, templates, counters, mount,
                        self._on_imported,
@@ -1402,15 +1562,22 @@ class MediaPage(Gtk.Stack):
         if uuids and map_page is not None:
             map_page.offer_locating(uuids)
 
-    def _on_imported(self, media: Media) -> None:
+    def _on_imported(self, media: Media, path: str | None = None) -> None:
         self.fill_places([media])
         self.db.save_media(media)
+        # Where it was stored, whatever the Preferences say later.
+        if path is None and media.kind in self._import_roots:
+            path = str(Path(self._import_roots[media.kind])
+                       / media.rel_path)
+        if path is not None:
+            self.db.set_media_paths({media.uuid: path})
         if self._importing:
             getattr(self, '_imported_now', set()).add(media.uuid)
         if self.get_visible_child_name() == 'empty':
             self.set_visible_child_name('media')
         roots = self.db.kind_roots(self.project.uuid)
-        item = MediaItem(media, self.db.locate(media, roots))
+        item = MediaItem(media, self.db.locate(
+            media, roots, self.db.media_paths([media])))
         self._items.append(item)
         self.store.append(item)
         app = self.window.get_application()
@@ -1454,13 +1621,19 @@ class MediaPage(Gtk.Stack):
 
     def _linked(self, folder: Path, in_place: int, found: dict[str, Path],
                 wanted: int) -> bool:
-        # Only this machine's settings change: never the project.
+        # Only this machine's settings change: never the project, nor
+        # where the next media go (the Preferences alone say it).
+        in_place = {item.media.uuid: str(folder / item.media.rel_path)
+                    for item in self._items if not item.available
+                    and item.media.uuid not in found
+                    and (folder / item.media.rel_path).is_file()} \
+            if in_place else {}
         if in_place:
-            self.db.set_media_root(self.project.uuid, str(folder))
+            self.db.set_media_paths(in_place)
         if found:
             self.db.set_media_paths({uuid: str(path)
                                      for uuid, path in found.items()})
-        linked = in_place + len(found)
+        linked = len(in_place) + len(found)
         still = wanted - linked
         if linked:
             message = ngettext('%d media found', '%d media found',
@@ -1870,8 +2043,7 @@ class MediaPanel(Gtk.ScrolledWindow):
                 % ', '.join(protected)))
         if not item.available:
             warning = Gtk.Label(
-                label=_('Not on this computer: imported on another one, or '
-                        'moved. Use “Link media…” to find it again.'),
+                label=self.page.absence_text(item),
                 xalign=0, wrap=True, css_classes=['warning', 'caption'])
             self.box.append(warning)
         buttons = Gtk.Box(spacing=6)

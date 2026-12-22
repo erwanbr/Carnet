@@ -110,8 +110,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
                                    icon_name='preferences-system-symbolic')
         defaults = Adw.PreferencesGroup(
             title=_('Media'),
-            description=_('Where they are sorted when imported. A project '
-                          'keeps the folders it was created with.'))
+            description=_('Where they are sorted when imported, for every '
+                          'project. Media already imported stay where they '
+                          'are.'))
         self.base_row = Adw.ActionRow(
             title=_('Base directory'), use_markup=False,
             activatable=True, subtitle_selectable=True)

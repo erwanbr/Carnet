@@ -674,6 +674,7 @@ loop = GLib.MainLoop()
 templates = {'photo': 'Photos/{date}/{name}{ext}', 'video': 'rush/{date}/{name}{ext}', 'audio': 'Sons/{date}/{name}{ext}'}
 def finished(result):
     results.append(result); loop.quit()
+job_root.mkdir(parents=True, exist_ok=True)       # made by the dialog
 job = importer.ImportJob(found_files, job_root, templates, mp, thumbs, {}, progress.append, saved.append, finished)
 job.start(); GLib.timeout_add_seconds(60, loop.quit); loop.run()
 res = results[0]
@@ -695,7 +696,7 @@ job.start(); loop = GLib.MainLoop(); GLib.timeout_add_seconds(60, loop.quit); lo
 ok(results[0].already_there == 1 and saved[0].rel_path == 'Photos/2026-12-02/DSC_0001.JPG' and not (job_root / 'Photos/2026-12-02/DSC_0001_2.JPG').exists(), 'a file already at its place is recognised, not copied twice')
 
 # an import into a folder per kind (a photo library, a video folder)
-lib_ = Path(tempfile.mkdtemp()) / 'Photothèque'; vid_ = Path(tempfile.mkdtemp()) / 'Projets vidéo'
+lib_ = Path(tempfile.mkdtemp()) / 'Photothèque'; vid_ = Path(tempfile.mkdtemp()) / 'Projets vidéo'; lib_.mkdir(); vid_.mkdir()
 results.clear(); saved.clear()
 job = importer.ImportJob(found_files, {'photo': lib_, 'video': vid_, 'audio': vid_}, {'photo': '{date}/{name}{ext}', 'video': '{project}/rush/{name}{ext}', 'audio': '{project}/audio/{name}{ext}'}, mp, thumbs, {}, lambda p: None, saved.append, finished)
 job.start(); loop = GLib.MainLoop(); GLib.timeout_add_seconds(60, loop.quit); loop.run()
@@ -955,9 +956,9 @@ ok(cur2.find_project_by_uuid(cp.uuid).currency == 'USD' and cur2.find_project_by
 ok(med.template_default(cur, 'video') == med.default_template('video'), 'built-in template by default')
 cur.set_setting('default_template_video', 'rush/{date}/{name}{ext}')
 ok(med.effective_template(cur, cp, 'video') == 'rush/{date}/{name}{ext}' and med.effective_template(cur, Project(None, 'x', video_template='v/{name}'), 'video') == 'rush/{date}/{name}{ext}', 'templates: those of Preferences › General only (a project\'s own of earlier versions is not used)')
-ok(med.suggested_media_folder(cur, cur.get_project(cp.id)).endswith('Carnet/' + med.project_slug(cur.get_project(cp.id).title)), 'without a Base Directory: Carnet in the Pictures folder')
+ok(med.project_folder(cur, cur.get_project(cp.id)).endswith('Carnet/' + med.project_slug(cur.get_project(cp.id).title)), 'without a Base Directory: Carnet in the Pictures folder')
 cur.set_setting('default_media_base', '/srv/Reportages')
-ok(med.suggested_media_folder(cur, cur.get_project(cp.id)) == '/srv/Reportages/Kyiv' and (cur.set_media_root(cp.uuid, '/nas/Kyiv') or med.suggested_media_folder(cur, cur.get_project(cp.id)) == '/nas/Kyiv'), 'media folder: this machine’s, else the default folder + title')
+ok(med.project_folder(cur, cur.get_project(cp.id)) == '/srv/Reportages/Kyiv' and (cur.set_media_root(cp.uuid, '/nas/Kyiv') or med.project_folder(cur, cur.get_project(cp.id)) == '/srv/Reportages/Kyiv'), 'media folder: always the one of the Preferences + title')
 # host name and thumbnails
 ok(sync.host_name() and sync.device_name(Database(':memory:')) == sync.host_name(), 'machine name prefilled with the computer’s name')
 thumb_a = Database(tmp / 'tha' / 'carnet.db'); thumb_b = Database(tmp / 'thb' / 'carnet.db')
@@ -3918,6 +3919,39 @@ if Gtk.init_check():
        and _map4(items=[_where4(47.6, -2.9), _where4(None, None)], tracks=[_pt4]) == [(47.6, -2.9), (47.9, -3.1)]
        and len(_near4) == 2 and _near4[0][0] < 48.1 < _near4[1][0] and _map4() == [],
        'map: a day without a position shows the area of the reportage')
+# every project stores its media where the Preferences say; those it
+# already has stay where they are, a disk unplugged is told
+from carnet import disks as _dk
+_sdb = Database(tmp / 'storage' / 'carnet.db'); _sp = _sdb.save_project(Project(None, 'Bretagne'))
+_sold = Path(tempfile.mkdtemp()); _snew = Path(tempfile.mkdtemp()); _slib = Path(tempfile.mkdtemp())
+def _smedia(name, kind='photo'):
+    return _Media(None, _sp.id, kind, name, Path(name).name, 1, name, '', '2026-12-21T10:00:00')
+_s1, _s2, _s3 = _smedia('Photos/a.JPG'), _smedia('Photos/never.JPG'), _smedia('Photos/elsewhere.JPG')
+_sdb.save_media([_s1, _s2, _s3]); (_sold / 'Photos').mkdir(); (_sold / 'Photos' / 'a.JPG').write_bytes(b'a')
+_sdb.set_media_root(_sp.uuid, str(_sold)); _sdb.set_kind_root(_sp.uuid, 'photo', str(_sold)); _sdb.set_media_paths({_s3.uuid: '/x/elsewhere.JPG'})
+_sdb.set_setting('default_media_base', str(_snew)); _sdb.set_setting('default_folder_video', str(_slib))
+ok(med.follow_preferences(_sdb, _sp) and _sdb.kind_roots(_sp.uuid) == {'photo': str(_snew / 'Bretagne'), 'video': str(_slib), 'audio': str(_snew / 'Bretagne')} and not med.follow_preferences(_sdb, _sp),
+   'storage: a project made with other folders follows the Preferences')
+ok(_sdb.media_paths([_s1, _s2, _s3]) == {_s1.uuid: str(_sold / 'Photos' / 'a.JPG'), _s3.uuid: '/x/elsewhere.JPG'}, 'storage: the media already there stay where they are')
+_sdb.set_setting('default_media_base', '/run/media/nobody/away/Pool'); med.follow_preferences(_sdb, _sp); _sdb.set_setting('default_media_base', str(_snew)); med.follow_preferences(_sdb, _sp)
+ok(_sdb.media_paths([_s2]) == {_s2.uuid: '/run/media/nobody/away/Pool/Bretagne/Photos/never.JPG'}, 'storage: on a disk that is not there, noted where it was')
+_away = _dk.Disks(_sdb, []).absence('/run/media/nobody/away/Pool/x.JPG')
+_vol = _dk.Volume('U1', 'away', '', object())
+ok((_away.state, _away.name) == (_dk.UNPLUGGED, 'away') and _dk.Disks(_sdb, [_vol]).absence('/run/media/nobody/away/Pool/x.JPG').state == _dk.UNMOUNTED and _dk.Disks(_sdb, []).absence(str(_snew / 'gone.JPG')).state == _dk.HERE,
+   'disks: unplugged, plugged in but not mounted, or there without the file')
+_sdb.set_setting(_dk.SETTING, '{"U1": {"name": "SSD", "root": "/mnt/ssd"}}'); _sdb.set_setting('default_media_base', '/mnt/ssd/Pool'); _sdb.set_setting('default_folder_audio', '/mnt/ssd2/Sons'); _sdb.set_media_paths({_s3.uuid: '/mnt/ssd/Pool/e.JPG'})
+ok(_dk.Disks(_sdb, [_dk.Volume('U2', 'SSD', '')]).absence('/mnt/ssd/Pool/e.JPG').state == _dk.UNPLUGGED, 'disks: known by its identifier, not by its name')
+ok(_dk.follow(_sdb, [_dk.Volume('U1', 'SSD', '/mnt/other')]) == [('/mnt/ssd', '/mnt/other')] and _sdb.media_paths([_s3])[_s3.uuid] == '/mnt/other/Pool/e.JPG' and _sdb.get_setting('default_media_base') == '/mnt/other/Pool' and _sdb.get_setting('default_folder_audio') == '/mnt/ssd2/Sons' and _dk.follow(_sdb, [_dk.Volume('U1', 'SSD', '/mnt/other')]) == [],
+   'disks: one mounted elsewhere is followed, the Preferences and the media with it')
+_sdb.set_setting('default_folder_audio', ''); _sdb.set_setting('default_media_base', '/run/media/nobody/away/Pool'); _pr1 = _dk.storage_problem(_sdb, disks=_dk.Disks(_sdb, []))
+_pr2 = _dk.storage_problem(_sdb, ['video'], _dk.Disks(_sdb, [])); _sdb.set_setting('default_media_base', str(_snew / 'no')); _pr3 = _dk.storage_problem(_sdb, disks=_dk.Disks(_sdb, []))
+_sdb.set_setting('default_media_base', str(_snew)); _pr4 = _dk.storage_problem(_sdb, disks=_dk.Disks(_sdb, []))
+ok(_pr1.state == _dk.UNPLUGGED and _pr2 is None and _pr3.state == _dk.GONE and _pr4 is None and not (_snew / 'no').exists(), 'storage: folders that cannot be written into are told, never made')
+_sdone = []; _sroot = _snew / 'unplugged'
+_sjob = importer.ImportJob(found_files[:1], _sroot, templates, mp, thumbs, {}, lambda p: None, lambda m: None, _sdone.append)
+_sjob._run()
+ok(not _sroot.exists() and len(_sjob.result.errors) == 1 and _sjob.result.imported == 0, 'import: nothing is copied once the folder is gone')
+ok(med.free_name('P/a.JPG', {'P/a.JPG', 'P/a_2.JPG'}) == 'P/a_3.JPG' and med.free_name('P/b.JPG', {'P/a.JPG'}) == 'P/b.JPG', 'storage: a name given once in a project')
 # a sealed file that is empty, or not even its header, is cut short
 for _cut in (b'', _cl2.MAGIC[:5]):
     try:

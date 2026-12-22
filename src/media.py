@@ -408,6 +408,16 @@ def unique_path(root: Path, relative: str, taken: set[str]) -> str:
     return candidate
 
 
+def free_name(relative: str, taken: Iterable[str]) -> str:
+    """`relative`, or 'name_2.ext'… if a media has that name."""
+    path, number, found = Path(relative), 2, relative
+    while found in taken:
+        found = path.with_name(f'{path.stem}_{number}{path.suffix}') \
+            .as_posix()
+        number += 1
+    return found
+
+
 # -- verified copies ------------------------------------------------------
 
 def checksum(path: str | Path, progress: Callable[[int], None] | None = None,
@@ -650,7 +660,7 @@ def first_author(db, session_name: str | None = None) -> str:
 
 
 def base_directory(db) -> str:
-    """Where new projects get their media folder: the Preferences' Base
+    """Where projects have their media folder: the Preferences' Base
     Directory, else Carnet in the computer's Pictures folder."""
     base = db.get_setting('default_media_base')
     if base:
@@ -662,19 +672,37 @@ def base_directory(db) -> str:
 
 
 def default_kind_root(db, kind: str) -> str:
-    """The folder of this computer where a kind of media of new projects
-    goes ('': in the project's media folder), Preferences › General."""
+    """The folder of this computer where a kind of media goes ('': in the project's media folder), Preferences › General."""
     return db.get_setting(f'default_folder_{kind}')
 
 
-def apply_default_kind_roots(db, project_uuid: str) -> None:
-    """Give a project the folders of Preferences › General for the kinds
-    of media without one."""
-    own = db.own_kind_roots(project_uuid)
-    for kind in ('photo', 'video', 'audio'):
-        folder = default_kind_root(db, kind)
-        if folder and kind not in own:
-            db.set_kind_root(project_uuid, kind, folder)
+def follow_preferences(db, project) -> bool:
+    """Every project stores its media where Preferences › General say,
+    always: the folders noted for it are made those (before an import,
+    and whenever its media are looked at). The media it already has stay
+    where they are, which is noted for each. Whether anything changed."""
+    from .disks import offline
+    root = project_folder(db, project)
+    kinds = {kind: folder for kind, folder
+             in default_kind_roots(db).items() if folder}
+    if db.media_root(project.uuid) == root and \
+            db.own_kind_roots(project.uuid) == kinds:
+        return False
+    former = db.kind_roots(project.uuid)
+    away = {folder: offline(db, folder)
+            for folder in set(former.values()) if folder}
+    media = db.media(project.id) if project.id is not None else []
+    known = db.media_paths(media)
+    stay = {}
+    for item in media:
+        path = db.locate(item, former) if item.uuid not in known else None
+        if path is not None and (path.is_file() or away[former[item.kind]]):
+            stay[item.uuid] = str(path)
+    db.set_media_paths(stay)
+    db.set_media_root(project.uuid, root)
+    for kind in (PHOTO, VIDEO, AUDIO):
+        db.set_kind_root(project.uuid, kind, kinds.get(kind, ''))
+    return True
 
 
 def default_kind_roots(db) -> dict[str, str]:
@@ -701,12 +729,18 @@ def restore_roots(defaults: dict[str, str], folder: Path,
 
 def set_restored_roots(db, project_uuid: str, folder: Path,
                        roots: dict[str, Path]) -> None:
-    """Remember where a restored project's media came back."""
+    """Remember where a restored project's media came back, each of them
+    too: the project then follows the Preferences for the next ones."""
     db.set_media_root(project_uuid, str(folder))
     for kind in (PHOTO, VIDEO, AUDIO):
         root = roots.get(kind, folder)
         db.set_kind_root(project_uuid, kind,
                          '' if root == folder else str(root))
+    project = db.find_project_by_uuid(project_uuid)
+    back = {item.uuid: Path(roots.get(item.kind, folder)) / item.rel_path
+            for item in (db.media(project.id) if project else [])}
+    db.set_media_paths({uuid: str(path) for uuid, path in back.items()
+                        if path.is_file()})
 
 
 def restored_folder(db, title: str, folder: Path,
@@ -758,16 +792,15 @@ def developed_folder(db, project_uuid: str) -> str:
             or db.get_setting('developed_folder'))
 
 
-def suggested_media_folder(db, project) -> str:
-    """This machine's media folder for a project, or a folder named after
-    it in the Base Directory."""
-    root = db.media_root(project.uuid) if project.uuid else ''
-    if root:
-        return root
-    base = base_directory(db)
-    if base and project.title.strip():
-        return str(Path(base) / project_slug(project.title))
-    return ''
+def project_folder(db, project) -> str:
+    """The media folder of a project: <Base Directory>/<title>, as the
+    Preferences say, whatever it was before."""
+    from .cloud import MARKER
+    folder = Path(base_directory(db)) / (project_slug(project.title)
+                                         or _('Project'))
+    if (folder / MARKER).exists():      # media sent by an earlier version
+        folder = folder.with_name(folder.name + ' (2)')
+    return str(folder)
 
 
 # Typical files of each kind, to show what a template makes of them.

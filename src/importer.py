@@ -18,6 +18,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from gettext import gettext as _
 from pathlib import Path
 from uuid import uuid4
 
@@ -83,7 +84,11 @@ class ImportJob:
                  project, thumbs_dir: Path, counters: dict[str, int],
                  on_progress: Callable[[Progress], None],
                  on_media: Callable[[Media], None],
-                 on_done: Callable[[Result], None]):
+                 on_done: Callable[[Result], None],
+                 known: Iterable[str] = ()):
+        # The names (`rel_path`) the project's media already have, some
+        # of them in other folders: never given twice.
+        self.known = set(known)
         self.files = files
         # The folder of each kind (see Database.kind_roots).
         self.roots = root if isinstance(root, dict) else \
@@ -141,7 +146,7 @@ class ImportJob:
                 before = self.progress.done_bytes
                 try:
                     item = self._import(source, taken.setdefault(
-                        Path(self.roots[source.kind]), set()))
+                        Path(self.roots[source.kind]), set(self.known)))
                 except Cancelled:
                     raise
                 except (OSError, ValueError) as error:
@@ -165,6 +170,9 @@ class ImportJob:
 
     def _import(self, source: SourceFile, taken: set[str]) -> Media | None:
         root = Path(self.roots[source.kind])
+        if not root.is_dir():       # its disk unplugged: never made anew
+            raise OSError(_('The folder of the media is not there: %s')
+                          % root)
         relative = render(self.templates[source.kind], self._values(source))
         target = root / relative
         if target.is_file() and target.stat().st_size == source.size:

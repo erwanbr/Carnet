@@ -60,6 +60,7 @@ carnet_sources = [
   'day_report_ui.py',
   'db.py',
   'delivery.py',
+  'disks.py',
   'documents.py',
   'documents_ui.py',
   'end_of_day.py',

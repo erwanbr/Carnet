@@ -2485,6 +2485,23 @@ class Database:
                     (new.rstrip('/'), len(old.rstrip('/')) + 1,
                      old.rstrip('/'), len(prefix), prefix))
 
+    def moved_settings(self, old: str, new: str) -> None:
+        """The folders of this machine's settings that were in `old`
+        follow it to `new`."""
+        old, new = old.rstrip('/'), new.rstrip('/')
+        with self.conn:
+            for row in self.conn.execute(
+                    'SELECT key, value FROM local_settings').fetchall():
+                key, value = row['key'], row['value'] or ''
+                if (key in ('default_media_base', 'developed_folder',
+                            'mirror_at') or key.startswith((
+                                'default_folder_', 'developed_folder:',
+                                'cloud_local:'))) and \
+                        (value == old or value.startswith(old + '/')):
+                    self.conn.execute(
+                        'UPDATE local_settings SET value = ? WHERE key = ?',
+                        (new + value[len(old):], key))
+
     def forget_media_path(self, media_uuid: str, path: str) -> None:
         """Forget where a media was on this machine, if it was `path`."""
         with self.conn:

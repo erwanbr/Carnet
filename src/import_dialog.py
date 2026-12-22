@@ -20,12 +20,14 @@ from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 from .dates import day_number, format_day, upper_first
 from .db import AUDIO, MEDIA_KINDS, PHOTO, VIDEO, Media
+from . import disks
+from .cloud_service import disk_moved
 from .importer import ImportJob, Progress, Result, eject, mount_of
 from .thumbnails import media_info
 from .importer import is_card, library_folders, removable_sources
 from .media import (Cancelled, SourceFile, TemplateError,
-                    apply_default_kind_roots, check_template, day_groups,
-                    effective_template, scan, suggested_media_folder)
+                    check_template, day_groups, effective_template,
+                    follow_preferences, scan)
 from .widgets import clear_box
 
 
@@ -80,10 +82,7 @@ class ImportDialog(Adw.Dialog):
         self._scan_cancel = threading.Event()
         self._source: Path | None = None
         project = window.project
-        self._root = suggested_media_folder(window.db, project)
-        # Kinds kept elsewhere (a photo library…).
-        if not window.db.media(project.id):
-            apply_default_kind_roots(window.db, project.uuid)
+        self._problem = None        # the folders cannot be written into
         self._templates = {kind: effective_template(window.db, project, kind)
                            for kind in MEDIA_KINDS}
 
@@ -142,9 +141,21 @@ class ImportDialog(Adw.Dialog):
 
         toolbar = Adw.ToolbarView()
         toolbar.add_top_bar(header)
+        # The folders of the Preferences cannot be reached (a disk
+        # unplugged): said, and nothing is copied elsewhere instead.
+        self.storage_banner = Adw.Banner()
+        self.storage_banner.connect('button-clicked',
+                                    lambda _b: self._mount_storage())
+        toolbar.add_top_bar(self.storage_banner)
         toolbar.set_content(page)
         self.set_child(toolbar)
-        self.connect('closed', lambda _dialog: self._scan_cancel.set())
+        monitor = Gio.VolumeMonitor.get()
+        handlers = [monitor.connect(signal, lambda *_a: self._refresh())
+                    for signal in ('mount-added', 'mount-removed',
+                                   'volume-added', 'volume-removed')]
+        self.connect('closed', lambda _dialog: (
+            self._scan_cancel.set(),
+            [monitor.disconnect(handler) for handler in handlers]))
 
         if source is not None:
             self._select_source(source)
@@ -294,8 +305,29 @@ class ImportDialog(Adw.Dialog):
                 chosen.extend(self._new[day])
         return chosen
 
+    def _look_at_storage(self, chosen: list[SourceFile]) -> None:
+        """Whether the folders of the Preferences can be written into,
+        for the kinds chosen (all of them while nothing is)."""
+        db = self.window.db
+        for old, new in disks.follow(db):
+            disk_moved(db, old, new)
+        self._problem = problem = disks.storage_problem(
+            db, {f.kind for f in chosen} or MEDIA_KINDS)
+        if problem is not None:
+            self.storage_banner.set_title(disks.storage_text(problem))
+            self.storage_banner.set_button_label(
+                _('Mount') if problem.volume is not None else None)
+        self.storage_banner.set_revealed(problem is not None)
+
+    def _mount_storage(self) -> None:
+        if self._problem is not None and self._problem.volume is not None:
+            disks.mount(self._problem,
+                        Gtk.MountOperation(parent=self.window),
+                        self.window.toast)
+
     def _refresh(self) -> None:
         chosen = self._selected()
+        self._look_at_storage(chosen)
         error = self._template_error()
         self.days.set_description(error or None)
         if chosen:
@@ -305,18 +337,29 @@ class ImportDialog(Adw.Dialog):
         else:
             self.import_button.set_label(_('Import'))
         self.import_button.set_sensitive(
-            bool(chosen) and bool(self._root) and not error)
+            bool(chosen) and self._problem is None and not error)
 
     # -- start ------------------------------------------------------------
 
     def _start(self) -> None:
-        chosen = self._selected()
-        if not chosen or not self._root or self._template_error():
-            return
         db, project = self.window.db, self.window.project
-        db.set_media_root(project.uuid, self._root)
+        # Always as the Preferences say now, the folders and the names.
+        self._templates = {kind: effective_template(db, project, kind)
+                           for kind in MEDIA_KINDS}
+        self._refresh()
+        chosen = self._selected()
+        if not chosen or self._problem is not None or \
+                self._template_error():
+            return
+        follow_preferences(db, project)
         roots = {kind: Path(folder)
                  for kind, folder in db.kind_roots(project.uuid).items()}
+        try:
+            for kind in {f.kind for f in chosen}:
+                roots[kind].mkdir(parents=True, exist_ok=True)
+        except OSError as failure:
+            self.window.toast(str(failure))
+            return
         counters = {kind: 0 for kind in MEDIA_KINDS}
         for item in db.media(project.id):
             counters[item.kind] += 1
@@ -379,7 +422,9 @@ class ProgressDialog(Adw.Dialog):
 
         self.job = ImportJob(files, root, templates, window.project,
                              window.thumbnails_dir, counters,
-                             self._progress, on_media, self._done)
+                             self._progress, on_media, self._done,
+                             [m.rel_path for m in window.db.media(
+                                 window.project.id)])
         self._progress(self.job.progress)
         self.job.start()
 

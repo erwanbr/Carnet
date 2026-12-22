@@ -44,8 +44,9 @@ from .cloud_sync import SYNC as _SYNC  # noqa: E402
 from .db import (AUDIO, LABELS, PHOTO, VIDEO, Database,  # noqa: E402
                  Project, now_iso)
 from .delivery import Selection  # noqa: E402
-from .media import (TemplateError, apply_default_kind_roots,  # noqa: E402
-                    base_directory, checksum, effective_template, project_slug,
+from .media import (TemplateError, base_directory, checksum,  # noqa: E402
+                    default_kind_roots, effective_template,
+                    follow_preferences, project_folder, project_slug,
                     render, unique_path)
 from .dates import day_number  # noqa: E402
 from .guards import UnsafePath, inside  # noqa: E402
@@ -161,20 +162,16 @@ def place_received(db, top: Path, project,
         return []
     placed = cloud.read_placed_here(folder)
     received = cloud.local_media_folder(top, project.uuid)
-    current = db.media_root(project.uuid)
-    if not current or _sent_beside(top, Path(current)) or \
-            cloud.mirror_root(top) in Path(current).parents:
-        # Its own folder, as for a project made here (never the folder of
-        # the media itself when it is not there).
-        own = Path(base_directory(db)) / project_slug(project.title)
-        if (own / cloud.MARKER).exists():   # media sent by an earlier version
-            own = own.with_name(own.name + ' (2)')
+    # Where the Preferences say, as for a project made here (never the
+    # folder of the media itself when it is not there).
+    own = project_folder(db, project)
+    if own != db.media_root(project.uuid):
         try:
-            own.mkdir(exist_ok=True)
+            Path(own).mkdir(exist_ok=True)
         except OSError:
-            return []
-        db.set_media_root(project.uuid, str(own))
-        apply_default_kind_roots(db, project.uuid)
+            if not all(default_kind_roots(db).values()):
+                return []
+    follow_preferences(db, project)
     roots = db.kind_roots(project.uuid)
     media = db.media(project.id)
     by_uuid = {m.uuid: m for m in media}
@@ -448,6 +445,23 @@ def move_former_mirror(db) -> bool:
         cloud.save_destinations(db, destinations)
     db.set_setting('mirror_at', str(new))
     return True
+
+
+def disk_moved(db, old: str, new: str) -> None:
+    """A disk of this computer is mounted at `new`, no longer at `old`:
+    what the mirrors note of the media placed on it follows."""
+    old, new = old.rstrip('/'), new.rstrip('/')
+    for top in own_mirrors(db):
+        for entry in _mirror_entries(cloud.mirror_root(top)):
+            placed = cloud.read_placed_here(entry)
+            moved = {key: new + path[len(old):]
+                     if path.startswith(old + '/') else path
+                     for key, path in placed.items()}
+            if moved != placed:
+                try:
+                    cloud.write_placed_here(entry, moved)
+                except OSError as error:
+                    print(f'carnet: {entry}: {error}', file=sys.stderr)
 
 
 CHECK_SECONDS = 10 * 60
