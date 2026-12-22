@@ -36,6 +36,39 @@ def _when(stamp: str) -> str:
     return moment.astimezone().strftime('%x %H:%M')
 
 
+def _check_text(state: dict, sound: int) -> str:
+    """What the daily check of the server found (each file there, at its
+    size: its content is not read), and the last one if it failed."""
+    lines = []
+    checked = _when(state.get('verified_at') or '')
+    found = state.get('verified') or {}
+    if not isinstance(found, dict):
+        found = {}
+    bad = (found.get('missing') or 0) + (found.get('wrong') or 0)
+    # Only what was sent is checked: what is left to send is not.
+    # What was sent since was checked as it went (its size, there):
+    # the count is the sent one now, not the one of that check.
+    if checked:
+        lines.append(
+            ngettext('%(when)s: %(count)d file was missing from the server '
+                     'or of the wrong size, sent again',
+                     '%(when)s: %(count)d files were missing from the '
+                     'server or of the wrong size, sent again', bad)
+            % {'when': checked, 'count': bad} if bad else
+            ngettext('%(when)s: the %(count)d file sent is on the server, '
+                     'at the right size',
+                     '%(when)s: the %(count)d files sent are on the '
+                     'server, at the right size', sound)
+            % {'when': checked, 'count': sound})
+    failed = _when(state.get('verify_failed_at') or '')
+    if failed:
+        lines.append(_('%(when)s: the check failed, it will be tried '
+                       'again (%(error)s)')
+                     % {'when': failed,
+                        'error': state.get('verify_error') or '?'})
+    return '\n'.join(lines)
+
+
 class CloudPage(Adw.Bin):
     """A project's copy on a server."""
 
@@ -159,6 +192,7 @@ class CloudPage(Adw.Bin):
                                       css_classes=['property'])
         # Once a day, what the server holds is looked at (see cloud).
         self.verified_row = Adw.ActionRow(title=_('Last checked'),
+                                          use_markup=False,
                                           css_classes=['property'])
         # Over SSH, each file sent is checked by its content (cloud).
         self.sums_row = Adw.ActionRow(title=_('Content checked when sent'),
@@ -269,27 +303,9 @@ class CloudPage(Adw.Bin):
                            state.get('error') or '', waiting)
         self.last_row.set_subtitle(_when(state.get('at') or '')
                                    or _('Never'))
-        checked = _when(state.get('verified_at') or '')
-        found = state.get('verified') or {}
-        if not isinstance(found, dict):
-            found = {}
-        bad = (found.get('missing') or 0) + (found.get('wrong') or 0)
-        # Only what was sent is checked: what is left to send is not.
-        # What was sent since was checked as it went (its size, there):
-        # the count is the sent one now, not the one of that check.
-        sound = summary.sent_files
+        checked = _check_text(state, summary.sent_files)
         self.verified_row.set_visible(bool(checked))
-        self.verified_row.set_subtitle(
-            ngettext('%(when)s: %(count)d file was missing or damaged on '
-                     'the server, sent again',
-                     '%(when)s: %(count)d files were missing or damaged '
-                     'on the server, sent again', bad)
-            % {'when': checked, 'count': bad} if bad else
-            ngettext('%(when)s: the %(count)d file sent is intact on the '
-                     'server',
-                     '%(when)s: the %(count)d files sent are intact on the '
-                     'server', sound)
-            % {'when': checked, 'count': sound})
+        self.verified_row.set_subtitle(checked)
         sums = state.get('sums') if active else None
         self.sums_row.set_visible(isinstance(sums, str) and bool(sums))
         self.sums_row.set_subtitle(

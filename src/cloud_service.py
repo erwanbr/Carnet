@@ -1292,9 +1292,13 @@ class CloudService(GObject.Object):
             state['verified'] = {'checked': report.checked,
                                  'missing': len(report.missing),
                                  'wrong': len(report.wrong)}
-        else:
-            # Not concluded (no network…): tried again at the next tick.
+            state.pop('verify_error', None)
+            state.pop('verify_failed_at', None)
+        elif not stopped:
+            # Not concluded (no network…): told in the Cloud tab, tried
+            # again at the next tick.
             state['verify_error'] = error
+            state['verify_failed_at'] = now_iso()
         self.db.set_setting(f'cloud_state:{project.uuid}', json.dumps(state))
         self.emit('changed', project.uuid)
         self._copies_now(project)

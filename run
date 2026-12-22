@@ -20,7 +20,8 @@
 #   gir1.2-ical-3.0 (GNOME's calendar), whisper.cpp-tools
 #   (transcription), llama.cpp-tools (translation), ffmpeg, exiftool,
 #   python3-numpy (soft photos on the light table), the geoclue-2.0
-#   service (where the computer is, for the sun of the day).
+#   service (where the computer is, for the sun of the day),
+#   openssh-client (the content of what is sent checked on the server).
 
 set -e
 here=$(cd "$(dirname "$0")" && pwd)

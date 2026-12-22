@@ -3016,6 +3016,21 @@ if _TGtk.init_check():
     _tde.set_expanded(True)
     ok(_tdc('2026-12-20').get_expanded() and not _tdc('2026-12-21').get_expanded(), 'events to come: unfolded, the line stays so for that day only')
     ok(_tdc('2026-12-28') is None, 'events to come: no line when there are none')
+# the daily check of the server: what it found, or why it failed, is told
+from carnet import cloud_page as _vpg
+_vst = {'destination': 'd', 'sent': {'a': 1, 'b': 1}}; _vstop = [False]
+_vsv = _TSN(state=lambda _p: _vst, _end=lambda: _vstop[0], db=_TSN(set_setting=lambda *_a: None), emit=lambda *_a: None, _copies_now=lambda _p: None, _next=lambda _s: False)
+_vrun = lambda report, error='': CloudService._verified(_vsv, _TSN(uuid='u'), _TSN(finish=lambda: None), report, error, 'd')
+_vstop[0] = True; _vrun(None, 'stopped'); _vstop[0] = False
+ok(_vpg._check_text(_vst, 2) == '', 'cloud check: stopped by hand is no failure')
+_vrun(None, 'No route <x>')
+ok('No route <x>' in _vpg._check_text(_vst, 2) and 'right size' not in _vpg._check_text(_vst, 2), 'cloud check: a failure is told, even before any check')
+_vrun(cl.Check(checked=2, listed={'a', 'b'}))
+ok('right size' in _vpg._check_text(_vst, 2) and 'No route' not in _vpg._check_text(_vst, 2), 'cloud check: once it works again, the failure is gone')
+_vrun(None, 'No route')
+ok([('right size' in x, 'No route' in x) for x in _vpg._check_text(_vst, 2).split('\n')] == [(True, False), (False, True)], 'cloud check: the last good check stays above the failure')
+_vrun(cl.Check(checked=2, listed={'a', 'b'}, missing=['a']))
+ok('missing' in _vpg._check_text(_vst, 1) and set(_vst['sent']) == {'b'}, 'cloud check: a missing file is told')
 # a sending under way: each media counts as soon as it is on the server,
 # checked, never before; the dialog follows without reading a file again
 from types import SimpleNamespace as _CSN
