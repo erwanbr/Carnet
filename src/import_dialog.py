@@ -22,7 +22,7 @@ from .dates import day_number, format_day, upper_first
 from .db import AUDIO, MEDIA_KINDS, PHOTO, VIDEO, Media
 from .importer import ImportJob, Progress, Result, eject, mount_of
 from .thumbnails import media_info
-from .importer import removable_sources
+from .importer import is_card, library_folders, removable_sources
 from .media import (Cancelled, SourceFile, TemplateError,
                     apply_default_kind_roots, check_template, day_groups,
                     effective_template, scan, suggested_media_folder)
@@ -103,9 +103,10 @@ class ImportDialog(Adw.Dialog):
         self.sources = Adw.PreferencesGroup(title=_('From'))
         page.add(self.sources)
         self._source_checks: list[Gtk.CheckButton] = []
-        cards = removable_sources()
-        for name, folder in cards:
-            self._add_source_row(name, folder)
+        self._library = library_folders(window.db, window.project)
+        sources = removable_sources(self._library)
+        for name, folder, card in sources:
+            self._add_source_row(name, folder, card)
         self.other_row = Adw.ActionRow(
             title=_('Another folder…'), activatable=True,
             subtitle=_('A card reader that is not detected, a folder of '
@@ -147,7 +148,7 @@ class ImportDialog(Adw.Dialog):
 
         if source is not None:
             self._select_source(source)
-        elif cards:
+        elif sources and sources[0][2]:     # a card, never a disk
             self._source_checks[0].set_active(True)
         else:
             self.summary.set_label(_('Insert a memory card, or choose a '
@@ -163,7 +164,8 @@ class ImportDialog(Adw.Dialog):
         self._source_checks.append(check)
         return check
 
-    def _add_source_row(self, name: str, folder: Path) -> None:
+    def _add_source_row(self, name: str, folder: Path,
+                        card: bool) -> None:
         row = Adw.ActionRow(title=name, subtitle=str(folder),
                             use_markup=False)
         check = self._radio()
@@ -171,7 +173,9 @@ class ImportDialog(Adw.Dialog):
                       and self._select_source(folder))
         row.add_prefix(check)
         row.set_activatable_widget(check)
-        row.add_prefix(Gtk.Image(icon_name='media-flash-symbolic'))
+        row.add_prefix(Gtk.Image(
+            icon_name='media-flash-symbolic' if card
+            else 'drive-harddisk-symbolic'))
         self.sources.add(row)
 
     def _choose_source(self) -> None:
@@ -189,8 +193,10 @@ class ImportDialog(Adw.Dialog):
 
     def _select_source(self, folder: Path) -> None:
         self._source = folder
-        self.eject_row.set_visible(mount_of(folder) is not None)
-        self.eject_row.set_active(mount_of(folder) is not None)
+        mount = mount_of(folder)
+        self.eject_row.set_visible(mount is not None)
+        self.eject_row.set_active(mount is not None
+                                  and is_card(mount, self._library))
         self._scan_cancel.set()
         self._scan_cancel = threading.Event()
         cancel = self._scan_cancel

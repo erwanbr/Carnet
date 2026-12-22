@@ -720,6 +720,24 @@ yesterday = time.mktime((2026, 12, 1, 18, 30, 0, 0, 0, -1))
 os.utime(plain, (yesterday, yesterday))
 ok(med.wav_info(wav) == {'captured_at': '2026-11-30T07:12:00', 'camera': 'ZOOM H6'} and med.wav_info(plain)['captured_at'] == '' and med.wav_info(src_photo)['captured_at'] == '', 'recording time and recorder of a broadcast WAV')
 ok(med.looks_like_card(rec) and med.looks_like_card(card) and not med.looks_like_card(Path(tempfile.mkdtemp())), 'cards: cameras (DCIM) and sound recorders')
+# an external disk is no memory card, nor is the disk of the media library
+from gi.repository import Gio
+class _Drive5:
+    def __init__(self, removable, media, device): self.r, self.m, self.d = removable, media, device
+    def is_removable(self): return self.r
+    def is_media_removable(self): return self.m
+    def get_identifier(self, _kind): return self.d
+class _Mount5:
+    def __init__(self, path, drive, eject=False): self.p, self.d, self.e = path, drive, eject
+    def get_root(self): return Gio.File.new_for_path(str(self.p))
+    def get_drive(self): return self.d
+    def can_eject(self): return self.e
+_vol5 = Path(tempfile.mkdtemp())
+_ssd5 = _Mount5(_vol5, _Drive5(True, False, '/dev/sda')); _sd5 = _Mount5(_vol5, _Drive5(True, True, '/dev/sdb'), True)
+_slot5 = _Mount5(_vol5, _Drive5(True, False, '/dev/mmcblk0')); _cam5 = _Mount5(_vol5, None, True)
+ok(not importer.is_card(_ssd5) and all(importer.is_card(m) for m in (_sd5, _slot5, _cam5))
+   and not importer.is_card(_sd5, [_vol5 / 'Pool']) and importer.is_card(_sd5, [_vol5.parent / (_vol5.name + '-other')]),
+   'cards: an external SSD or hard disk is not one, nor the disk of the media library')
 end = datetime(2026, 11, 30, 7, 11, 0)
 ok(med.recording_time('2026-11-30T06:10:00+00:00', end, 60) == '2026-11-30T07:10:00', 'video date in UTC: shown in local time')
 ok(med.recording_time('2026-11-30T07:10:00+00:00', end, 60) == '2026-11-30T07:10:00', 'camera wrote its local time as UTC: the card date decides')

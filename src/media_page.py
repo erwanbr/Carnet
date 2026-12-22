@@ -35,7 +35,7 @@ from .db import (AUDIO, HAND, LABELS, PHOTO, REJECTED, VIDEO, Media,
                  now_iso)
 from .import_dialog import ImportDialog, ProgressDialog
 from .folder_watch import Changes, look, others_files, places
-from .importer import make_media, removable_sources
+from .importer import library_folders, make_media, removable_sources
 from .media import (CATEGORIES, Cancelled, caption_codes,
                     categories_for, expand_codes,
                     category_label, checksum, developed_folder,
@@ -1347,13 +1347,16 @@ class MediaPage(Gtk.Stack):
     # -- import -----------------------------------------------------------
 
     def _check_cards(self, inserted: bool = False) -> None:
-        """Offer to import a card (camera, sound recorder…) just inserted.
+        """Offer to import a card (camera, sound recorder…) just inserted;
+        never an external disk, nor the one of the media library.
 
         Nothing is imported without the person asking: a banner in this
         tab and, from the other tabs, a notice with an Import button.
         """
-        cards = [(name, path) for name, path in removable_sources()
-                 if looks_like_card(path)]
+        library = library_folders(self.db, self.project)
+        cards = [(name, path) for name, path, card
+                 in removable_sources(library)
+                 if card and looks_like_card(path)]
         self._card = cards[0][1] if cards else None
         for banner in (self.card_banner, self.empty_banner):
             if cards:

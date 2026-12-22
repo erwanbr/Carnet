@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
@@ -26,7 +26,8 @@ from gi.repository import Gio, GLib
 from . import thumbnails
 from .db import MEDIA_KINDS, PHOTO, Media
 from .media import (Cancelled, SourceFile, VerifyError, checksum,
-                    copy_verified, render, template_values, unique_path)
+                    base_directory, copy_verified, default_kind_roots,
+                    render, template_values, unique_path)
 
 
 @dataclass
@@ -231,11 +232,37 @@ def mount_of(path: Path) -> Gio.Mount | None:
     return mount
 
 
-def removable_sources() -> list[tuple[str, Path]]:
-    """Mounted memory cards and disks: (name, folder to import from).
+def library_folders(db, project) -> list[Path]:
+    """Where Carnet keeps media on this computer: the Base Directory and
+    the folders of Preferences › General, and those of the project."""
+    folders = [base_directory(db), *default_kind_roots(db).values(),
+               *db.kind_roots(project.uuid).values()]
+    return [Path(folder) for folder in folders if folder]
 
-    The DCIM folder of cameras is preferred when there is one.
-    """
+
+def is_card(mount: Gio.Mount, library: Iterable[Path] = ()) -> bool:
+    """Whether a volume is a memory card (or a camera), not an external
+    disk: what is taken out of its reader, when an SSD or a hard disk is
+    unplugged whole. The disk holding the media library (`library`, see
+    `library_folders`) never is one."""
+    root = mount.get_root()
+    path = root.get_path() if root else None
+    if path and any(folder.resolve().is_relative_to(Path(path).resolve())
+                    for folder in library):
+        return False
+    drive = mount.get_drive()
+    if drive is None:               # a camera or a phone, by its cable
+        return mount.can_eject()
+    device = drive.get_identifier(Gio.VOLUME_IDENTIFIER_KIND_UNIX_DEVICE)
+    return drive.is_media_removable() or (
+        # The card slot of a laptop.
+        drive.is_removable() and (device or '').startswith('/dev/mmcblk'))
+
+
+def removable_sources(library: Iterable[Path] = (),
+                      ) -> list[tuple[str, Path, bool]]:
+    """Mounted memory cards, then external disks: (name, folder to import
+    from, whether it is a card, see `is_card`)."""
     found = []
     for mount in Gio.VolumeMonitor.get().get_mounts():
         root = mount.get_root()
@@ -249,8 +276,8 @@ def removable_sources() -> list[tuple[str, Path]]:
         if not removable:
             continue
         folder = Path(path)
-        found.append((mount.get_name(), folder))
-    return found
+        found.append((mount.get_name(), folder, is_card(mount, library)))
+    return sorted(found, key=lambda source: not source[2])
 
 
 def eject(mount: Gio.Mount, done: Callable[[bool, str], None]) -> None:
