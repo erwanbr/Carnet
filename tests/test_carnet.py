@@ -2051,7 +2051,7 @@ zsvc = CloudService(_ZApp())
 cl.save_destinations(zdb, [cl.Destination('z', 'Z', Path(tempfile.mkdtemp()).as_uri(), False)])
 _zitems = []
 _zorig = zsvc.items
-zsvc.items = lambda p, st, b: _zitems.extend(_zorig(p, st, b)) or list(_zitems)
+zsvc.items = lambda p, st, b, **k: _zitems.extend(_zorig(p, st, b, **k)) or list(_zitems)
 time.sleep(0.01)
 zsvc._send(zdb.get_project(zp.id), _PC('z', True)); zsvc.stop()
 _zsig = next(i.signature for i in _zitems if i.key == 'project')
@@ -3142,6 +3142,36 @@ finally:
     cl.send_file, cl.write_manifest, _ccs.TELL_MS, _ccd.look_at = _ccreal; _ccgate.set()
 if _ccsvc._delay:
     _CGL.source_remove(_ccsvc._delay); _ccsvc._delay = 0
+# the disk of the media unplugged before all was sent: « Copies of the
+# media », the end of the day and the Cloud tab say the same as before
+from carnet import disks as _cud, end_of_day as _cue, end_of_day_window as _cuw
+_cust = _ccsvc.state(_ccp); _culeft = [_ccm[0].uuid, _ccm[2].uuid]
+_custate = lambda sent: _ccdb.set_setting(f'cloud_state:{_ccp.uuid}', _js.dumps({**_cust, 'sent': sent}))
+_cuall = dict(_cust['sent']); _custate({k: v for k, v in _cuall.items() if k not in _culeft})
+_ccdb.set_setting(_cud.SETTING, _js.dumps({'u-cu': {'name': 'media-ssd', 'root': str(_ccroot)}}))
+def _culook(away):
+    win = _CSN(db=_ccdb, project=_ccp, get_application=lambda: _ccapp, media=_CSN(_items=[
+        _CSN(media=m, path=_ccroot / m.rel_path, available=not away, linked=True, absence=_CSN(state=_cud.UNPLUGGED if away else _cud.HERE)) for m in _ccm]))
+    f = _cuw.check(win, '2026-12-01'); s = _ccsvc.summary(_ccp)
+    return (len(_ccd.look_at(win).count(_ccd.servers_of(win)).alone()), f.alone, f.sending, f.todo_files, f.todo_bytes, s.local_files, s.sent_files, s.todo_bytes), f, s
+_cumount = _cud.os.path.ismount; _cuaway = _ccroot.with_name(_ccroot.name + '-away')
+try:
+    _cud.os.path.ismount = lambda p: str(p) == str(_ccroot) or _cumount(p)
+    _cuin, _cufi, _cusi = _culook(False)
+    _cud.os.path.ismount = _cumount; _ccroot.rename(_cuaway)
+    _cuout, _cufo, _cuso = _culook(True)
+    ok(_cuin == _cuout and _cuout[:4] == (2, 1, _cue.LEFT, 2), f'unplugged: what is not on the server is said left to send, as when the disk is there ({_cuin}, {_cuout})')
+    ok(_cusi.away == {} and _cufi.can_send and set(_cuso.away) == set(_culeft) and _cufo.unplugged == ['media-ssd'] and not _cufo.can_send and not _cuso.can_send, f'unplugged: the disk to plug in is named, nothing can be sent meanwhile ({_cuso.away})')
+    ok(_ccsvc.items(_ccp, _ccsvc.settings(_ccp), None) == [], 'unplugged: a sending never takes a file that is not there')
+    _custate(_cuall)
+    ok(_culook(True)[0][2:4] == (_cue.SENT, 0) and _ccsvc.summary(_ccp).away == {}, 'unplugged: all sent before, everything is on the server')
+    _custate({k: v for k, v in _cuall.items() if k not in _culeft}); _ccdb.set_setting(_cud.SETTING, '{}')
+    ok(_ccsvc.summary(_ccp).todo_files == 0, 'unplugged: a file deleted from this computer is not left to send')
+finally:
+    _cud.os.path.ismount = _cumount
+    if _cuaway.exists():
+        _cuaway.rename(_ccroot)
+    _custate(_cuall)
 # the facts to check, in what was said and written
 from carnet import facts as _fc
 from carnet.db import FactCheck as _FCk, Transcript as _FTr, Note as _FNo

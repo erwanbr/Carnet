@@ -19,6 +19,7 @@ from gettext import ngettext
 
 from gi.repository import Adw, GLib, Gtk
 
+from . import disks
 from .cloud_service import PHOTOS
 
 
@@ -299,6 +300,8 @@ class CloudPage(Adw.Bin):
         else:
             self.bar.set_visible(False)
             text = _files(todo, size)
+            if not waiting and summary.away:
+                waiting = disks.plug_to_send(set(summary.away.values()))
             self.todo_row.set_subtitle(
                 f'{text} — {waiting}' if waiting and todo else text)
         self._show_verdict(active, running, summary,
@@ -328,7 +331,7 @@ class CloudPage(Adw.Bin):
             self.failed_row.add_row(row)
             self._failed.append(row)
         self.send_button.set_visible(not running)
-        self.send_button.set_sensitive(active and todo > 0)
+        self.send_button.set_sensitive(active and summary.can_send)
         self.stop_button.set_visible(running)
 
     def _show_verdict(self, active: bool, running: bool, summary,

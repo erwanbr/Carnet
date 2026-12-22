@@ -99,6 +99,8 @@ class Checked:
     server: str = ''            # the server's name
     todo_files: int = 0         # to send (see `to_send`)
     todo_bytes: int = 0
+    unplugged: list[str] = field(default_factory=list)  # disks of these
+    can_send: bool = True       # some of them can be sent now
     project_waits: bool = False     # the project's file is not there yet
     project_stuck: str = ''     # why it will not go by itself
 

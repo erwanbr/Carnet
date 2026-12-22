@@ -16,7 +16,7 @@ from gettext import ngettext
 
 from gi.repository import Adw, GLib, Gtk
 
-from . import end_of_day
+from . import disks, end_of_day
 from .copies_dialog import count_of, servers_of
 from .dates import format_day, upper_first
 from .db import Note
@@ -99,7 +99,7 @@ class EndOfDayDialog(Adw.Dialog):
     def _row(self, group: Adw.PreferencesGroup, state: str, title: str,
              subtitle: str = '') -> Adw.ActionRow:
         row = Adw.ActionRow(title=title, subtitle=subtitle,
-                            use_markup=False, subtitle_lines=3)
+                            use_markup=False, subtitle_lines=4)
         icon, style = {
             DONE: ('object-select-symbolic', 'success'),
             TODO: ('dialog-warning-symbolic', 'warning'),
@@ -276,9 +276,12 @@ class EndOfDayDialog(Adw.Dialog):
             why = service.why_waiting() or found.project_stuck
             if why:
                 details += '\n' + why
+            if found.unplugged:
+                details += '\n' + disks.plug_to_send(found.unplugged)
             row = self._row(group, TODO, _('Not all sent to %s') % name,
                             details)
-            self._button(row, _('Send now'), self._send)
+            if found.can_send:
+                self._button(row, _('Send now'), self._send)
         elif found.sending == end_of_day.SENT and found.project_waits:
             # Notes, tasks… changed since: nothing to do for it.
             details = _('The project’s file (notes, tasks, budget…) goes '
@@ -411,6 +414,8 @@ def check(window, day: str, scan: bool = False) -> end_of_day.Checked:
                 found.project_stuck = service.project_stuck(project)
             found.todo_files, found.todo_bytes = end_of_day.to_send(
                 summary, found.project_stuck)
+            found.unplugged = sorted(set(summary.away.values()))
+            found.can_send = found.todo_files > len(summary.away)
             found.sending = end_of_day.LEFT \
                 if found.todo_files else end_of_day.SENT
     return found

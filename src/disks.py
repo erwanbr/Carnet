@@ -175,6 +175,19 @@ def offline(db, path: str | Path) -> bool:
     return _disk_of(known_disks(db), path) is not None
 
 
+def away(known: list[Disk], path: str | Path) -> str:
+    """The name of the disk of `path` if it is not mounted, else ''
+    (from any thread); `known`: see `known_disks`."""
+    disk = _disk_of(known, path)
+    return disk.name if disk is not None else ''
+
+
+def plug_to_send(names: Iterable[str]) -> str:
+    """What to do for the media the Cloud cannot send: their disks are
+    not there."""
+    return _('Plug in “%s” to send its media.') % '”, “'.join(sorted(names))
+
+
 class Disks:
     """The disks as they are now, to ask of many paths (main thread)."""
 

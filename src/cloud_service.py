@@ -491,6 +491,14 @@ class Summary:
     # Of these, those the server has as they were before they changed
     # here (metadata written into the photos…): out of date, not absent.
     older: frozenset[str] = frozenset()
+    # Of these, those on a disk that is unplugged: key -> its name. They
+    # are still to send, once it is back.
+    away: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def can_send(self) -> bool:
+        """Is there anything to send now?"""
+        return self.todo_files > len(self.away)
 
     @property
     def todo_files(self) -> int:
@@ -675,10 +683,17 @@ class CloudService(GObject.Object):
     # -- what to send -----------------------------------------------------
 
     def items(self, project: Project, settings: ProjectCloud,
-              backup: Path | None) -> list[Item]:
-        """The files of a project to have on its server."""
+              backup: Path | None, away: bool = False) -> list[Item]:
+        """The files of a project to have on its server. `away`: those on
+        a disk that is unplugged too, as they were last sent (to count
+        them: they cannot be sent)."""
         db = self.db
         found = []
+        known = disks.known_disks(db) if away else []
+        noted: dict[str, list[str]] = {}    # media -> its keys sent
+        sent = (self.state(project).get('sent') or {}) if away else {}
+        for key in sent:
+            noted.setdefault(key.split(':')[0], []).append(key)
         if backup is not None:
             found.append(Item('project', backup, 'project.zip', 'project',
                               backup.stat().st_size, project.updated_at))
@@ -713,13 +728,30 @@ class CloudService(GObject.Object):
             else:
                 continue
             path = db.locate(item, root, paths)
-            if path is None or not path.is_file():
+            if path is None:
                 continue
+            gone_with = ''
+            if not path.is_file():
+                gone_with = disks.away(known, path) if away else ''
+                if not gone_with:
+                    continue
             if mirror is not None and (
                     mirror in path.resolve().parents
                     or _sent_beside(Path(local).resolve(), path.resolve())):
                 continue
             relative = f'media/{item.rel_path}'
+            if gone_with:
+                for key in {item.uuid, *noted.get(item.uuid, ())}:
+                    signature = str(sent.get(key) or '')
+                    size = signature.partition(':')[0]
+                    name = key.partition(':')[2]
+                    found.append(Item(
+                        key, path.with_name(name) if name else path,
+                        str(Path(relative).parent / name) if name
+                        else relative, 'sidecar' if name else kind,
+                        int(size) if size.isdigit() else item.size,
+                        signature, gone_with))
+                continue
             found.append(Item(item.uuid, path, relative, kind,
                               path.stat().st_size, cloud.signature_of(path)))
             for sidecar in (path.with_suffix('.xmp'),
@@ -740,7 +772,7 @@ class CloudService(GObject.Object):
         settings = self.settings(project)
         state = self.state(project)
         sent = state.get('sent') or {}
-        items = self.items(project, settings, None)
+        items = self.items(project, settings, None, away=True)
         size = state.get('project_size')
         items.append(Item('project', Path(), 'project.zip', 'project',
                           size if isinstance(size, int) else 0,
@@ -753,7 +785,9 @@ class CloudService(GObject.Object):
         return Summary(len(items), sum(i.size for i in items),
                        len(done), sum(i.size for i in done),
                        len(state.get('failed') or {}), waiting,
-                       frozenset(waiting.keys() & sent.keys()))
+                       frozenset(waiting.keys() & sent.keys()),
+                       {i.key: i.away for i in items
+                        if i.away and i.key in waiting})
 
     def project_stuck(self, project: Project) -> str:
         """Why the file of a project will not reach its server by itself

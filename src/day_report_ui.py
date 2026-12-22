@@ -25,7 +25,7 @@ from gettext import ngettext
 
 from gi.repository import Adw, Gdk, GLib, Graphene, Gtk, Pango
 
-from . import culling, day_report, images
+from . import culling, day_report, disks, images
 from .budget import category_label, format_amount
 from .cloud import same_signature
 from .db import AUDIO, EXPENSE, PHOTO, VIDEO
@@ -700,13 +700,17 @@ class DayReportCard(Gtk.Box):
         if destination is not None:
             sent = service.state(window.project).get('sent') or {}
             done = todo = 0
-            for item in service.items(window.project, settings, None):
+            unplugged = set()
+            for item in service.items(window.project, settings, None,
+                                      away=True):
                 if item.key.split(':')[0] not in day:
                     continue
                 if same_signature(sent.get(item.key), item.signature):
                     done += item.size
                 else:
                     todo += item.size
+                    if item.away:
+                        unplugged.add(item.away)
 
             def cloud() -> None:
                 window.stack.set_visible_child_name('cloud')
@@ -721,6 +725,7 @@ class DayReportCard(Gtk.Box):
                 eta = end_of_day.sending_time(todo, speed)
                 rows.append(('send-to-symbolic', 'warning',
                              _('%s still to send') % GLib.format_size(todo),
+                             disks.plug_to_send(unplugged) if unplugged else
                              _('%(time)s at the last speed seen (%(speed)s/s)')
                              % {'time': _duration(eta),
                                 'speed': GLib.format_size(int(speed))}

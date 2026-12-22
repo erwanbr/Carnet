@@ -847,6 +847,8 @@ class Item:
     kind: str           # a PRIORITY key
     size: int
     signature: str      # changes when the file changes
+    # The unplugged disk the file is on: it cannot be sent now.
+    away: str = ''
 
     @property
     def priority(self) -> tuple:
