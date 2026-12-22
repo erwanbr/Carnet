@@ -4,17 +4,21 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Exports, a card of the dashboard: what leaves Carnet for others.
+"""Export and Actions, two cards of the dashboard.
+
+Export is what leaves Carnet for others:
 
 - The delivery of the chosen photos, as developed in a RAW editor (see
   `delivery`): which photos, where the editor exports them, which are
   developed and which are still to develop, then a folder with
   their captions written in and a CSV.
 - A PDF to offer the reportage to an editor (see `pitch`).
-- The exports found elsewhere: expense report, backup, border mode.
 
-The card has one line per export; their settings (which photos, where
-the developed ones are, the PDF's summary and contact)
+Actions, under it, is the rest: the facts to check, the copies of the
+media, the backup, the border mode.
+
+The cards have one line per entry; the settings of the exports (which
+photos, where the developed ones are, the PDF's summary and contact)
 are in a dialog. The folder of developed photos is remembered per
 project and computer. Long work runs in a thread and shows in the
 activity button.
@@ -58,7 +62,10 @@ def _open(widget: Gtk.Widget, path: Path) -> None:
 
 
 class ExportCard(Gtk.Box):
-    """The dashboard's card of exports, and its settings dialog."""
+    """The dashboard's card of exports, and its settings dialog.
+
+    `actions` is the card of the other actions, for the dashboard to
+    place: its rows are kept here with those of the exports."""
 
     def __init__(self, window, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL,
@@ -79,7 +86,7 @@ class ExportCard(Gtk.Box):
     def _build_card(self) -> None:
         top = Gtk.Box(spacing=6, margin_start=14, margin_end=8,
                       margin_top=10, margin_bottom=4)
-        top.append(Gtk.Label(label=_('Actions'), xalign=0, hexpand=True,
+        top.append(Gtk.Label(label=_('Export'), xalign=0, hexpand=True,
                              css_classes=['heading']))
         tune = Gtk.Button(icon_name='emblem-system-symbolic',
                           tooltip_text=_('Delivery settings'),
@@ -88,9 +95,16 @@ class ExportCard(Gtk.Box):
         top.append(tune)
         self.append(top)
         self.card_rows = {}
+        self.actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                               css_classes=['card'],
+                               overflow=Gtk.Overflow.HIDDEN)
+        self.actions.append(Gtk.Label(label=_('Actions'), xalign=0,
+                                      margin_start=14, margin_end=14,
+                                      margin_top=14, margin_bottom=8,
+                                      css_classes=['heading']))
         # What reaches the others (photos, a PDF), then the rest.
-        for heading_text, entries in (
-                (None, (
+        for card, entries in (
+                (self, (
                     ('deliver', 'document-send-symbolic',
                      _('Deliver the photos…'), self._deliver),
                     ('agency', 'network-transmit-symbolic',
@@ -99,7 +113,7 @@ class ExportCard(Gtk.Box):
                     ('pitch', 'x-office-document-symbolic',
                      _('Offer to an editor…'),
                      lambda: PitchDialog(self).present(self.window)))),
-                (_('More'), (
+                (self.actions, (
                     ('facts', 'object-select-symbolic',
                      _('Facts to check…'), self._facts),
                     ('copies', 'drive-harddisk-symbolic',
@@ -109,20 +123,16 @@ class ExportCard(Gtk.Box):
                      _('Backup of this project…'), self._backup),
                     ('border', 'channel-secure-symbolic', _('Border mode…'),
                      lambda: self.window.activate_action('win.border'))))):
-            if heading_text:
-                self.append(Gtk.Label(label=heading_text, xalign=0,
-                                      margin_start=14, margin_top=4,
-                                      css_classes=['heading']))
-            actions = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
-                                  css_classes=['navigation-sidebar'],
-                                  margin_bottom=6)
+            rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
+                               css_classes=['navigation-sidebar'],
+                               margin_bottom=6)
             for key, icon, title, action in entries:
                 row = Adw.ActionRow(title=title, activatable=True)
                 row.add_prefix(Gtk.Image(icon_name=icon))
                 row.connect('activated', lambda _r, a=action: a())
-                actions.append(row)
+                rows.append(row)
                 self.card_rows[key] = row
-            self.append(actions)
+            card.append(rows)
         self.update_actions()
         self.card_rows['border'].set_subtitle(
             _('Encrypt and hide it before a checkpoint'))

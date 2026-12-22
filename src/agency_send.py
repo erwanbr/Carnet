@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Send the chosen photos to an agency (Dashboard › Actions).
+"""Send the chosen photos to an agency (Dashboard › Export).
 
 The photos are those of the delivery (stars, colour label, developed
 JPEGs), captioned the same way; they are named after the project and

@@ -173,7 +173,7 @@ class AgenciesGroup(Adw.PreferencesGroup):
         super().__init__(
             title=_('Agencies'),
             description=_('FTP servers where the chosen photos are sent '
-                          'from the field (Dashboard › Actions).'))
+                          'from the field (Dashboard › Export).'))
         self.dialog = dialog
         self.db = dialog.db
         self._rows: list[Gtk.Widget] = []

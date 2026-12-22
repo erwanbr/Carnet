@@ -111,9 +111,10 @@ class DashboardPage(Gtk.ScrolledWindow):
                        width_request=320)
         side.append(self.info)
         side.append(calendar_card)
-        # Deliveries, the PDF for an editor, the other exports.
+        # Deliveries, the PDF for an editor; then the other actions.
         self.exports = ExportCard(window)
         side.append(self.exports)
+        side.append(self.exports.actions)
         # Visa, accreditation, one's passport: what would fail.
         self.alerts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                               spacing=6, margin_top=24, margin_start=24,

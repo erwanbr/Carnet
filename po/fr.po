@@ -162,8 +162,10 @@ msgstr ""
 #: src/agency_prefs.py:175
 msgid ""
 "FTP servers where the chosen photos are sent from the field (Dashboard › "
-"Actions)."
+"Export)."
 msgstr ""
+"Serveurs FTP où les photos choisies sont envoyées depuis le terrain (tableau "
+"de bord › Export)."
 
 #: src/agency_prefs.py:194
 msgid "No agency yet"
@@ -1909,7 +1911,7 @@ msgstr ""
 msgid "Delivery"
 msgstr ""
 
-#: src/export_page.py:82
+#: src/export_page.py:101
 msgid "Actions"
 msgstr ""
 
@@ -1929,7 +1931,7 @@ msgstr ""
 msgid "Offer to an editor…"
 msgstr ""
 
-#: src/export_page.py:102 src/files_page.py:219 src/media_page.py:257
+#: src/files_page.py:219 src/media_page.py:257
 msgid "More"
 msgstr ""
 
@@ -4002,7 +4004,7 @@ msgstr ""
 msgid "Script (text)…"
 msgstr ""
 
-#: src/paper_edit_window.py:83
+#: src/export_page.py:89 src/paper_edit_window.py:83
 msgid "Export"
 msgstr ""
 

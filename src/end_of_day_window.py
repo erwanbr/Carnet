@@ -293,7 +293,7 @@ class EndOfDayDialog(Adw.Dialog):
         from .agency import load_agencies
         if load_agencies(window.db):
             row = self._row(group, INFO, _('Agency'), _(
-                'The photos chosen for the agency, sent from Actions.'))
+                'The photos chosen for the agency, sent from Export.'))
             self._button(row, _('Send to an agency…'), self._agency, False)
 
     # -- actions ----------------------------------------------------------
