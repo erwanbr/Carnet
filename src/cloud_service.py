@@ -488,6 +488,9 @@ class Summary:
     failed: int = 0
     # The files not there: key -> (signature, bytes).
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)
+    # Of these, those the server has as they were before they changed
+    # here (metadata written into the photos…): out of date, not absent.
+    older: frozenset[str] = frozenset()
 
     @property
     def todo_files(self) -> int:
@@ -744,12 +747,13 @@ class CloudService(GObject.Object):
                           project.updated_at))
         done = [i for i in items
                 if cloud.same_signature(sent.get(i.key), i.signature)]
+        waiting = {i.key: (i.signature, i.size) for i in items
+                   if not cloud.same_signature(sent.get(i.key),
+                                               i.signature)}
         return Summary(len(items), sum(i.size for i in items),
                        len(done), sum(i.size for i in done),
-                       len(state.get('failed') or {}),
-                       {i.key: (i.signature, i.size) for i in items
-                        if not cloud.same_signature(sent.get(i.key),
-                                                    i.signature)})
+                       len(state.get('failed') or {}), waiting,
+                       frozenset(waiting.keys() & sent.keys()))
 
     def project_stuck(self, project: Project) -> str:
         """Why the file of a project will not reach its server by itself
@@ -771,11 +775,12 @@ class CloudService(GObject.Object):
         if self.running != project.uuid or \
                 self._arrived_at != self.settings(project).destination:
             return summary
-        sizes = [size for key, (signature, size) in summary.waiting.items()
-                 if key in self._arrived and
-                 cloud.same_signature(self._sending.get(key), signature)]
-        return replace(summary, sent_files=summary.sent_files + len(sizes),
-                       sent_bytes=summary.sent_bytes + sum(sizes))
+        came = {key: size for key, (signature, size)
+                in summary.waiting.items() if key in self._arrived and
+                cloud.same_signature(self._sending.get(key), signature)}
+        return replace(summary, sent_files=summary.sent_files + len(came),
+                       sent_bytes=summary.sent_bytes + sum(came.values()),
+                       older=summary.older - came.keys())
 
     # -- running ----------------------------------------------------------
 

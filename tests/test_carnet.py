@@ -2076,6 +2076,35 @@ ok(zdb.get_project(zstale.id).updated_at != zstale.updated_at, 'cloud: (a change
 zdb.set_setting(f'cloud:{zstale.uuid}', _js.dumps({'destination': 'z'}))
 zdb.set_setting(f'cloud_state:{zstale.uuid}', _js.dumps({'destination': 'z', 'sent': {'project': zdb.get_project(zstale.id).updated_at}}))
 ok(zsvc.summary(zstale).todo_files == 0, 'cloud: what was sent is not still to send for a window opened before')
+# changed here since it was sent (metadata written): out of date on the
+# server, not absent
+from carnet import cloud_page as _olpg
+from gi.repository import Gtk as _OlGtk
+_olp = zdb.save_project(Project(None, 'Older')); zdb.set_setting(f'cloud:{_olp.uuid}', _js.dumps({'destination': 'z'}))
+_olroot = Path(tempfile.mkdtemp()); zdb.set_media_root(_olp.uuid, str(_olroot))
+_olm = [_Media(None, _olp.id, 'photo', f'O{_i}.NEF', f'O{_i}.NEF', 5, f'older{_i}', '', f'2026-12-0{_i + 1}T10:00:00') for _i in range(2)]
+for _m in _olm:
+    (_olroot / _m.rel_path).write_bytes(b'photo')
+zdb.save_media(_olm)
+def _olstate(**sent):
+    _zitems.clear()
+    zdb.set_setting(f'cloud_state:{_olp.uuid}', _js.dumps({'destination': zsvc.settings(_olp).destination, 'sent': {'project': zdb.get_project(_olp.id).updated_at, **sent}}))
+    return zsvc.summary(_olp)
+_olone = _olstate(**{_olm[0].uuid: '4:1'}); _olall = _olstate(**{m.uuid: '4:1' for m in _olm})
+ok((_olone.todo_files, _olone.older, _olall.todo_files, len(_olall.older)) == (2, frozenset({_olm[0].uuid}), 2, 2), f'cloud: a file changed since it was sent is out of date there, not absent ({_olone})')
+zsvc.running = _olp.uuid; zsvc._arrived_at = zsvc.settings(_olp).destination
+zsvc._arrived = {_olm[0].uuid}; zsvc._sending = {_olm[0].uuid: _olall.waiting[_olm[0].uuid][0]}
+ok(zsvc.followed(_olp, _olall).older == {_olm[1].uuid}, 'cloud: sent again, it is no longer out of date')
+zsvc.running = ''; zsvc._arrived = set(); zsvc._sending = {}
+if _OlGtk.init_check():
+    from types import SimpleNamespace as _OlNS
+    _olpage = _olpg.CloudPage(_OlNS(db=zdb, project=_olp, get_application=lambda: None))
+    _olsaid = []
+    for _s in (_olone, _olall):
+        _olpage._show_sent(_s); _olpage._show_verdict(True, False, _s, '', '')
+        _olsaid.append((_olpage.verdict.get_label(), _olpage.sent_row.get_subtitle().split('\n')[-1]))
+    ok(_olsaid == [('1 file is not on the server yet', '1 more in an earlier version, to be updated'), ('2 files on the server are to be updated', '2 more in an earlier version, to be updated')], f'cloud: the tab tells the files to update from those absent ({_olsaid})')
+zdb.delete_project(_olp.id); _zitems.clear()
 _zitems.clear(); zsvc._end()
 ok(zsvc._send(zstale, _PC('z', True)) is False and not zsvc.running and not (zdb.path.parent / f'.cloud-{zstale.uuid}.zip').exists(), 'cloud: nothing to send, no backup made and left for nothing')
 if zsvc._delay:

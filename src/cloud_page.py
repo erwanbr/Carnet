@@ -262,8 +262,14 @@ class CloudPage(Adw.Bin):
         self._show_verdict(True, True, summary, '', '')
 
     def _show_sent(self, summary) -> None:
-        self.sent_row.set_subtitle(_files(summary.sent_files,
-                                          summary.sent_bytes))
+        text = _files(summary.sent_files, summary.sent_bytes)
+        older = len(summary.older)
+        if older:
+            text += '\n' + ngettext(
+                '%d more in an earlier version, to be updated',
+                '%d more in an earlier version, to be updated',
+                older) % older
+        self.sent_row.set_subtitle(text)
         self.level.set_value(summary.fraction)
         self.percent.set_label(f'{summary.fraction:.0%}')
 
@@ -299,7 +305,8 @@ class CloudPage(Adw.Bin):
                            state.get('error') or '', waiting)
         self.last_row.set_subtitle(_when(state.get('at') or '')
                                    or _('Never'))
-        checked = _check_text(state, summary.sent_files)
+        checked = _check_text(
+            state, summary.sent_files + len(summary.older))
         self.verified_row.set_visible(bool(checked))
         self.verified_row.set_subtitle(checked)
         error = state.get('error') or ''
@@ -346,9 +353,13 @@ class CloudPage(Adw.Bin):
             detail = _('They will be tried again; see below why.')
         elif todo:
             style = 'warning'
+            absent = todo - len(summary.older)
+            # Changed here since they were sent: a copy is there.
             text = ngettext('%d file is not on the server yet',
                             '%d files are not on the server yet',
-                            todo) % todo
+                            absent) % absent if absent else ngettext(
+                '%d file on the server is to be updated',
+                '%d files on the server are to be updated', todo) % todo
             detail = waiting or (
                 _('They are sent automatically, or with “Send now”.')
                 if self.auto_row.get_active()

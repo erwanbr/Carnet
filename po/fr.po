@@ -1104,6 +1104,20 @@ msgid_plural "%d files are not on the server yet"
 msgstr[0] ""
 msgstr[1] ""
 
+#: src/cloud_page.py:317
+#, python-format
+msgid "%d file on the server is to be updated"
+msgid_plural "%d files on the server are to be updated"
+msgstr[0] "%d fichier du serveur est à mettre à jour"
+msgstr[1] "%d fichiers du serveur sont à mettre à jour"
+
+#: src/cloud_page.py:246
+#, python-format
+msgid "%d more in an earlier version, to be updated"
+msgid_plural "%d more in an earlier version, to be updated"
+msgstr[0] "%d autre dans une version antérieure, à mettre à jour"
+msgstr[1] "%d autres dans une version antérieure, à mettre à jour"
+
 #: src/cloud_page.py:310
 msgid "They are sent automatically, or with “Send now”."
 msgstr ""
