@@ -3461,6 +3461,26 @@ if _xw.gexiv2() is not None:
     wdb.forget_media([wj.id])
     told_.clear(); writer_.request([wj.uuid], now=True, done=told_.append); writer_.flush()
     ok(told_ and told_[0].count == 0 and not told_[0].errors, 'metadata writer: a media removed meanwhile is not written')
+    # signed by the camera (C2PA): the file stays as it is, a sidecar says it
+    def _c2pa_jpeg(path):
+        """A JPEG with an (empty) C2PA box where a camera puts it."""
+        plain = (wroot / 'DSC_0002.JPG').read_bytes()
+        box = b'JP\x00\x01\x00\x00\x00\x01' + b'\x00\x00\x00\x30jumb\x00\x00\x00\x1ejumdc2pa' + bytes(28)
+        segment = b'\xff\xeb' + (len(box) + 2).to_bytes(2, 'big') + box
+        path.write_bytes(plain[:2] + segment + plain[2:])
+    _c2pa_jpeg(wroot / 'DSC_0005.JPG')
+    ok(_xw.signed_inside(wroot / 'DSC_0005.JPG') and not _xw.signed_inside(wroot / 'DSC_0002.JPG') and not _xw.signed_inside(wroot / 'DSC_0001.NEF') and not _xw.signed_inside(wroot / 'none.jpg'), 'signed photos: a C2PA box noticed in a JPEG')
+    wsig = _Media(None, wp.id, 'photo', 'DSC_0005.JPG', 'DSC_0005.JPG', 9, 'w5', med.checksum(wroot / 'DSC_0005.JPG'), '2026-12-02T10:00:04')
+    wdb.save_media([wsig]); wsig = wdb.media_by_uuid(wsig.uuid); wsig.caption = 'Beside'; wdb.save_media([wsig])
+    _whole = (wroot / 'DSC_0005.JPG').read_bytes()
+    told_.clear(); writer_.request([wsig.uuid], now=True, done=told_.append); writer_.flush()
+    ok((wroot / 'DSC_0005.JPG').read_bytes() == _whole and 'Beside' in _xw.sidecar_path(wroot / 'DSC_0005.JPG').read_text() and told_[0].count == 1, 'signed photos: never written into, the caption goes beside')
+    ok(wsig.uuid not in writer_.sweep(), 'signed photos: written once, not at every sweep')
+    writer_.flush()
+    _xsw = _xw.sidecar_path(wroot / 'DSC_0005.JPG'); _xsw.write_text(_xsw.read_text().replace('Beside', 'Edited elsewhere'))
+    from carnet import xmp_watch as _xwa
+    _said = _xwa.look([(wdb.media_by_uuid(wsig.uuid), wroot / 'DSC_0005.JPG')], {}, True, {str(_xsw): 1})
+    ok(_said and _said[0].values.get('caption') == 'Edited elsewhere', 'signed photos: what another program writes beside is read')
 # changed while its file was being written (synchronisation): written again
 wn = wdb.media_by_uuid(wn.uuid); wn.caption = 'Before'; wdb.save_media([wn])
 writer_.request([wn.uuid], now=True)

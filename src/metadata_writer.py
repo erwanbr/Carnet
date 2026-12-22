@@ -43,7 +43,8 @@ from gi.repository import GLib
 from .db import Database
 from .media import author_name, checksum
 from .xmp import (BOTH, Fields, fields_for, gexiv2, holds, sidecar_paths,
-                  write as write_xmp, writes_inside, written_for)
+                  signed_inside, write as write_xmp, writes_inside,
+                  written_for)
 from .xmp_watch import file_values
 
 DELAY_MS = 1000         # what is asked meanwhile is written at once
@@ -283,8 +284,10 @@ class MetadataWriter:
             if path is None:
                 continue
             jobs.append(_Job(
-                uuid, path, fields, context['inside'], context['style'],
-                media.updated_at,
+                uuid, path, fields,
+                # Signed by the camera: never touched, a sidecar instead.
+                context['inside'] and not signed_inside(path),
+                context['style'], media.updated_at,
                 digest_of(fields, context['inside'], context['style']),
                 uuid in written, stamps.get(uuid, {}),
                 uuid not in self._no_take))

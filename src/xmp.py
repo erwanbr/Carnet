@@ -156,6 +156,32 @@ def writes_inside(path: Path) -> bool:
     return path.suffix.lower() in EMBEDDED and not is_raw(path.name)
 
 
+def signed_inside(path: Path) -> bool:
+    """Whether a JPEG carries content credentials (C2PA): anything
+    written into it afterwards breaks the camera's signature for good.
+    Only the segments before the picture are looked at."""
+    if path.suffix.lower() not in ('.jpg', '.jpeg'):
+        return False
+    try:
+        with open(path, 'rb') as handle:
+            if handle.read(2) != b'\xff\xd8':
+                return False
+            while True:
+                head = handle.read(4)
+                if len(head) < 4 or head[0] != 0xff or head[1] == 0xda:
+                    return False
+                size = int.from_bytes(head[2:], 'big') - 2
+                if size < 0:
+                    return False
+                if head[1] == 0xeb and \
+                        b'jumdc2pa' in handle.read(min(size, 256)):
+                    return True
+                handle.seek(size - (min(size, 256) if head[1] == 0xeb
+                                    else 0), os.SEEK_CUR)
+    except OSError:
+        return False
+
+
 def _values(fields: Fields, attribute: str) -> list[str]:
     if attribute == 'label_name':
         name = LABEL_NAMES.get(fields.label)
