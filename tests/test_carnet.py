@@ -3953,6 +3953,45 @@ if Gtk.init_check():
     ok(not _twu.duplicate_people() and len(_twu.list_people()) == 3, 'twins dialog: « Different people » keeps both, never offered again')
 else:
     print('SKIP calling code list (no display)')
+# quitting: the timers that came due during a last long synchronisation
+# do not run on the closed database (in a process and a home of its own)
+if Gtk.init_check():
+    import os, subprocess
+    _qhome = tmp / 'quit_home'; _qhome.mkdir()
+    _qcode = """
+import time
+import gi
+gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1')
+from gi.repository import Gio, GLib
+from pathlib import Path
+import carnet
+from carnet import calendar_service, cloud_service, lock_window
+Gio.resources_register(Gio.Resource.load(str(Path(carnet.__file__).parent.parent / 'carnet.gresource')))
+calendar_service.CHECK_SECONDS = cloud_service.PLACE_SECONDS = lock_window.CHECK_SECONDS = 1
+from carnet.application import CarnetApplication
+
+class App(CarnetApplication):
+    def do_command_line(self, _line):
+        self.sync.run_before_quitting = lambda: time.sleep(2)
+        self.hold()
+        # As the last window closed: not quit(), which runs nothing more.
+        GLib.timeout_add(100, lambda: (self.release(), False)[1])
+        GLib.timeout_add_seconds(1, lambda: (print('LATE TIMER'), False)[1])
+        return 0
+
+app = App()
+app.set_flags(Gio.ApplicationFlags.NON_UNIQUE | Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+app.run(['carnet'])
+print('LEFT')
+"""
+    _qenv = {**os.environ, 'HOME': str(_qhome), 'PYTHONPATH': os.pathsep.join(p for p in sys.path if p),
+             **{f'XDG_{k}_HOME': str(_qhome / k.lower()) for k in ('DATA', 'CACHE', 'CONFIG')}}
+    _qenv.pop('CARNET_DB', None)        # never the real one
+    _q = subprocess.run([sys.executable, '-c', _qcode], env=_qenv, capture_output=True, text=True, timeout=60)
+    ok('LEFT' in _q.stdout and 'LATE TIMER' not in _q.stdout and 'closed database' not in _q.stderr,
+       f'quitting: no timer runs once the database is closed {(_q.stdout + _q.stderr)[-3000:]}')
+else:
+    print('SKIP quitting (no display)')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

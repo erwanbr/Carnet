@@ -139,6 +139,10 @@ class CarnetApplication(Adw.Application):
                 self.calendar.run_before_quitting()
             self.db.close()
         Adw.Application.do_shutdown(self)
+        # Its last window closed, GApplication still runs once whatever is
+        # due in the main loop: every timer that came due while the lines
+        # above were waiting, the database now closed. Not after quit().
+        self.quit()
 
     def do_activate(self):
         """Launched by D-Bus (GNOME's application grid, Software…):
