@@ -802,12 +802,13 @@ class LocateDialog(RecordDialog):
         self.error.set_value(0)     # else it starts at its minimum
         self.error.set_title(_('Camera clock ahead by (minutes)'))
         self.error.set_subtitle(_('Negative if it was late'))
-        # Only what a track placed is redone: a position of a GPS (the
-        # camera's, the phone's) or one set by hand is never touched.
+        # Off: a position of their own (a GPS in the camera or the phone,
+        # one placed by hand) is better than one read on the track. On:
+        # every media is placed again (a wrong time zone, a camera clock).
         self.replace = Adw.SwitchRow(
-            title=_('Redo positions taken from a track'),
-            subtitle=_('For a wrong time zone or camera clock: GPS and '
-                       'hand-set positions are never touched'))
+            title=_('Replace positions already set'),
+            subtitle=_('Media placed by their own GPS or earlier get the '
+                       'track’s position instead'))
         group = Adw.PreferencesGroup(description=_(
             'Each photo, video and sound is placed where the phone was when '
             'it was recorded (within ten minutes), and its position is '

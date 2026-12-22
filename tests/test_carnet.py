@@ -1142,7 +1142,7 @@ ok(geo.placeable([('x', '2026-12-02T09:20:00'), ('y', '2026-12-02T10:30:00'), ('
 from carnet import db as _pdb, places as _ppl, sync as _psync, backup as _pbk, xmp_watch as _pxw
 from types import SimpleNamespace as _PSN
 _pm = lambda u, lat, src='', when='2026-12-02T09:20:00': _PSN(uuid=u, captured_at=when, latitude=lat, position_source=src)
-ok(geo.to_locate([_pm('n', None), _pm('t', 13.0, 'track'), _pm('g', 13.0), _pm('h', 13.0, 'hand'), _pm('x', None, when='')]) == [('n', '2026-12-02T09:20:00')] and [u for u, _c in geo.to_locate([_pm('n', None), _pm('t', 13.0, 'track'), _pm('g', 13.0), _pm('h', 13.0, 'hand')], True)] == ['n', 't'], 'locating media: redone, only the positions a track gave (never a GPS\'s nor one set by hand)')
+ok(geo.to_locate([_pm('n', None), _pm('t', 13.0, 'track'), _pm('g', 13.0), _pm('h', 13.0, 'hand'), _pm('x', None, when='')]) == [('n', '2026-12-02T09:20:00')] and [u for u, _c in geo.to_locate([_pm('n', None), _pm('t', 13.0, 'track'), _pm('g', 13.0), _pm('h', 13.0, 'hand'), _pm('x', 13.0, when='')], True)] == ['n', 't', 'g', 'h'], 'locating media: those without a position, or all of them when replacing')
 ok(_ppl.may_name('', False) and _ppl.may_name('Vannes, France', True) and not _ppl.may_name('Golfe du Morbihan', False), 'places: Carnet names an empty Place, renames its own, never one written')
 _pd = _pdb.Database(tmp / 'possrc' / 'carnet.db')
 ok({'position_source', 'place_auto'} <= {r[1] for r in _pd.conn.execute('PRAGMA table_info(media)')}, 'migration: where a position comes from, whether Carnet named the Place')

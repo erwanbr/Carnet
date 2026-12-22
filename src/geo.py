@@ -319,11 +319,9 @@ def locate(captured: list[tuple[str, str]], tracks: list[Track],
 def to_locate(media: Iterable, replace: bool = False
               ) -> list[tuple[str, str]]:
     """(uuid, captured_at) of the media a track may place: those without
-    a position and, with `replace` (a wrong time zone or camera clock),
-    those a track placed before; never one of a GPS or set by hand."""
-    return [(m.uuid, m.captured_at) for m in media if m.captured_at and (
-        m.latitude is None
-        or (replace and m.position_source == 'track'))]   # db.TRACK
+    a position or, with `replace`, all of them (whatever placed them)."""
+    return [(m.uuid, m.captured_at) for m in media
+            if m.captured_at and (replace or m.latitude is None)]
 
 
 def placeable(captured: list[tuple[str, str]], tracks: list[Track],
