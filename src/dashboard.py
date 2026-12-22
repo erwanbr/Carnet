@@ -54,23 +54,27 @@ def _done_on(task: AgendaItem) -> str:
 
 def sort_tasks(tasks: list[AgendaItem], shown: str, today: str) \
         -> tuple[list[AgendaItem], ...]:
-    """The tasks overdue, to do, coming up and done, seen from the day
-    `shown`. Those coming up are due after that day and after today: what
-    is for today is never put away, even seen from a day gone by. Those
-    done are the ones ticked on the day shown: an older one is found on
-    the day it was due, or by the search."""
-    late, now, later, done = [], [], [], []
+    """The tasks overdue, to do, due earlier, coming up and done, seen
+    from the day `shown`. Those due earlier are seen from a day to come
+    only: not done yet, they are due before it. Those coming up are due
+    after that day and after today: what is for today is never put away,
+    even seen from a day gone by. Those done are the ones ticked on the
+    day shown: an older one is found on the day it was due, or by the
+    search."""
+    late, now, earlier, later, done = [], [], [], [], []
     for task in tasks:
         if task.done:
             if _done_on(task) == shown:
                 done.append(task)
         elif task.day and shown <= today and task.day < today:
             late.append(task)
+        elif task.day and today < shown and task.day < shown:
+            earlier.append(task)
         elif task.day and task.day > max(shown, today):
             later.append(task)
         else:
             now.append(task)
-    return late, now, later, done
+    return late, now, earlier, later, done
 
 
 class DashboardPage(Gtk.ScrolledWindow):
@@ -693,9 +697,11 @@ class DashboardPage(Gtk.ScrolledWindow):
         # Seen from a day to come, nothing is said overdue: what is late
         # is told on today and the days gone by.
         self._mark_late = iso <= today
-        late, open_tasks, later, done = sort_tasks(tasks, iso, today)
+        late, open_tasks, earlier, later, done = sort_tasks(
+            tasks, iso, today)
         # Empty, it would still take the space between two sections.
-        self.todo.set_visible(bool(late or open_tasks or later or done))
+        self.todo.set_visible(bool(
+            late or open_tasks or earlier or later or done))
         if not self.todo.get_visible():
             return
         if late:
@@ -711,28 +717,32 @@ class DashboardPage(Gtk.ScrolledWindow):
             self.todo.append(self._item_list(late, show_day=True,
                                              css_classes=['boxed-list',
                                                           'overdue-list']))
-        if open_tasks or not late:
+        if open_tasks:
             self.todo.append(heading(_('To do'),
                                      margin_top=12 if late else 0))
-        if open_tasks:
             self.todo.append(self._item_list(open_tasks, show_day=True))
+        if earlier:
+            self._folded(self.todo, 'earlier', iso, ngettext(
+                '%d task due earlier', '%d tasks due earlier',
+                len(earlier)) % len(earlier), earlier)
         if later:
             self._folded(self.todo, 'later', iso, ngettext(
                 '%d task coming up', '%d tasks coming up',
-                len(later)) % len(later), later, margin_top=12)
+                len(later)) % len(later), later)
         if done:
             self._folded(self.todo, 'done', iso, ngettext(
                 '%d task done', '%d tasks done', len(done)) % len(done),
-                done, margin_top=12)
+                done)
 
     def _folded(self, into: Gtk.Box, name: str, iso: str, label: str,
-                items: list[AgendaItem], **props) -> None:
+                items: list[AgendaItem]) -> None:
         """Events or tasks under a line to unfold. Once unfolded it stays
         so while that day is shown: ticking a task builds the lists again.
         """
         expander = Gtk.Expander(label=label,
                                 expanded=(name, iso) in self._unfolded,
-                                **props)
+                                margin_top=12 if into.get_first_child()
+                                else 0)
         expander.set_child(self._item_list(items, show_day=True,
                                            margin_top=12))
 
