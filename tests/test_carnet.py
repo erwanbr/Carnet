@@ -2994,6 +2994,14 @@ ok(_cin == _cout and _cout.places == {'u0': 2} and _cout.by_disk == {'/run/media
 ok(_cp.count([_cp.Media('u0', 'P0.NEF', 5, None)], {}, {}, 'Here').places == {'u0': 0}, 'copies: a file deleted counts nowhere')
 _have2, _ = _cp.copy_missing(_disk, _cpproj, _cpm, _have)
 ok(set(_have2) == {'u0', 'u1', 'u2'}, 'copies: only the missing ones copied, never one not on this computer')
+# tasks of the dashboard: those to come are put away under a line
+from carnet import dashboard as _tda
+_tdt = [AgendaItem(None, 1, dbm.TASK, *x) for x in (('late', '2026-12-10'), ('today', '2026-12-22'), ('soon', '2026-12-24'), ('far', '2027-02-01'), ('undated', None))]
+_tdt.append(AgendaItem(None, 1, dbm.TASK, 'ticked', '2026-12-30', done=True))
+_tds = lambda shown: [[t.title for t in part] for part in _tda.sort_tasks(_tdt, shown, '2026-12-22')]
+ok(_tds('2026-12-22') == [['late'], ['today', 'undated'], ['soon', 'far'], ['ticked']], 'tasks: those of the days to come apart, the undated ones stay')
+ok(_tds('2026-12-25') == [[], ['late', 'today', 'soon', 'undated'], ['far'], ['ticked']], 'tasks: from a day to come, only what is due after it')
+ok(_tds('2026-12-01') == [['late'], ['today', 'undated'], ['soon', 'far'], ['ticked']], "tasks: from a day gone by, today's are never put away")
 # a sending under way: each media counts as soon as it is on the server,
 # checked, never before; the dialog follows without reading a file again
 from types import SimpleNamespace as _CSN
