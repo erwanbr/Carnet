@@ -4007,6 +4007,34 @@ if Gtk.init_check():
        and _map4(items=[_where4(47.6, -2.9), _where4(None, None)], tracks=[_pt4]) == [(47.6, -2.9), (47.9, -3.1)]
        and len(_near4) == 2 and _near4[0][0] < 48.1 < _near4[1][0] and _map4() == [],
        'map: a day without a position shows the area of the reportage')
+# end of the day: the track imported there opens « Locate the media » at
+# once, on the media of today it can place; nothing is written before
+if Gtk.init_check():
+    from types import SimpleNamespace as _SN
+    from datetime import datetime as _dt5, timezone as _tz5
+    from carnet import end_of_day_window as _eow, geo as _geo5, map_page as _mp5
+    _m5 = lambda u, when, la=None: _SN(media=_SN(uuid=u, captured_at=when, day=when[:10], latitude=la))
+    _trk5 = _geo5.Track('t', [(_dt5(2026, 12, d, 9, 20, tzinfo=_tz5.utc), 13.5, 2.1) for d in (2, 3)], [])
+    def _evening5(*items):
+        said, shown, again, saved = [], [], [], []
+        page = _SN(window=_SN(media=_SN(_items=list(items))), _stored_tracks=lambda: [(None, _trk5)], proposed_offset=lambda _t: 0,
+                   offer_locating=lambda uuids, message: said.append((uuids, message)), apply_locations=saved.append)
+        page.placeable = lambda uuids=None: _mp5.MapPage.placeable(page, uuids)
+        def _dialog(day=''):
+            dialog = _mp5.LocateDialog(page, [_trk5], day)
+            dialog.present = lambda _w: shown.append(dialog)
+            return dialog
+        page.locate_dialog = _dialog
+        page.window.map = page
+        _eow.EndOfDayDialog._track_imported(_SN(window=page.window, day='2026-12-03', _again_after=again.append), 'told')
+        return said, shown, again, saved
+    _said5, _shown5, _again5, _saved5 = _evening5(_m5('today', '2026-12-03T09:20:00'), _m5('before', '2026-12-02T09:20:00'), _m5('own', '2026-12-03T09:20:00', 13.0))
+    ok(len(_shown5) == 1 and _again5 == _shown5 and list(_shown5[0].collect()) == ['today'] and _said5 == [({'before'}, 'told')] and not _saved5,
+       'end of the day: a track imported opens « Locate the media » on today, the other days in the toast, nothing written')
+    _shown5[0].replace.set_active(True)
+    ok(sorted(_shown5[0].collect()) == ['own', 'today'], 'end of the day: replacing positions there keeps to today')
+    _said5, _shown5, _a5, _s5 = _evening5(_m5('own', '2026-12-03T09:20:00', 13.0), _m5('late', '2026-12-03T20:00:00'), _m5('before', '2026-12-02T09:20:00'))
+    ok(not _shown5 and _said5 == [({'before'}, 'told')], 'end of the day: nothing opens when the track places no media of today')
 # every project stores its media where the Preferences say; those it
 # already has stay where they are, a disk unplugged is told
 from carnet import disks as _dk

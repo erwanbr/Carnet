@@ -305,7 +305,23 @@ class EndOfDayDialog(Adw.Dialog):
                           lambda _w: GLib.idle_add(self.refresh) and False)
 
     def _import_track(self) -> None:
-        self.window.map.choose_gpx(self.refresh)
+        self.window.map.choose_gpx(self.refresh, self._track_imported)
+
+    def _track_imported(self, message: str) -> None:
+        """The track is in: « Locate the media » opens at once on the
+        media of today it can place (nothing is written until the
+        reporter confirms there). Those of other days are offered by the
+        toast telling of the import, as anywhere else."""
+        page = self.window.map
+        today, others = set(), set()
+        for item in self.window.media._items:
+            (today if item.media.day == self.day else others).add(
+                item.media.uuid)
+        page.offer_locating(others, message)
+        if page.placeable(today):
+            dialog = page.locate_dialog(self.day)
+            self._again_after(dialog)
+            dialog.present(self.window)
 
     def _locate(self) -> None:
         dialog = self.window.map.locate_dialog()

@@ -33,7 +33,7 @@ from gi.repository import (Adw, Gdk, GLib, Graphene, Gtk,  # noqa: E402
                            Pango, Shumate)
 
 from . import geo, roles  # noqa: E402
-from .dates import format_date  # noqa: E402
+from .dates import format_date, format_day, upper_first  # noqa: E402
 from .db import TRACK, Pin  # noqa: E402
 from .files_store import add_file  # noqa: E402
 from .widgets import (RecordDialog, clear_box, heading,  # noqa: E402
@@ -530,22 +530,25 @@ class MapPage(Gtk.Box):
     def _choose_gpx(self) -> None:
         self.choose_gpx()
 
-    def choose_gpx(self, then: Callable[[], None] | None = None) -> None:
-        """Ask for a GPX file and import it; `then` once it is in."""
+    def choose_gpx(self, then: Callable[[], None] | None = None,
+                   offer: Callable[[str], None] | None = None) -> None:
+        """Ask for a GPX file and import it; `then` once it is in;
+        `offer`: see `import_gpx`."""
         tracks = Gtk.FileFilter(name=_('GPS tracks (GPX)'))
         tracks.add_pattern('*.gpx')
         tracks.add_pattern('*.GPX')
         dialog = Gtk.FileDialog(title=_('Import a GPS track'),
                                 default_filter=tracks)
         dialog.open(self.get_root() or self.window, None,
-                    self._on_gpx_chosen, then)
+                    self._on_gpx_chosen, (then, offer))
 
-    def _on_gpx_chosen(self, dialog, result, then=None) -> None:
+    def _on_gpx_chosen(self, dialog, result, after) -> None:
+        then, offer = after
         try:
             path = Path(dialog.open_finish(result).get_path())
         except GLib.Error:
             return
-        self.import_gpx(path)
+        self.import_gpx(path, offer)
         if then is not None:
             then()
 
@@ -582,6 +585,17 @@ class MapPage(Gtk.Box):
                 self.project.start_date or date.today().isoformat())
         return offset
 
+    def placeable(self, uuids: set[str] | None = None) -> int:
+        """How many media without a position (`uuids`: only those) the
+        project's tracks would place, in the time zone proposed."""
+        tracks = [t for _s, t in self._stored_tracks()]
+        captured = geo.to_locate(
+            i.media for i in getattr(self.window.media, '_items', [])
+            if uuids is None or i.media.uuid in uuids)
+        return geo.placeable(captured, tracks,
+                             self.proposed_offset(tracks)) \
+            if tracks and captured else 0
+
     def offer_locating(self, uuids: set[str] | None = None,
                        message: str = '') -> None:
         """After an import: if the tracks would place media without a
@@ -589,13 +603,7 @@ class MapPage(Gtk.Box):
         opens « Locate the media » (where the time zone and the clock are
         checked). Nothing is written without that. `message`: the toast
         to show anyway."""
-        tracks = [t for _s, t in self._stored_tracks()]
-        captured = geo.to_locate(
-            i.media for i in getattr(self.window.media, '_items', [])
-            if uuids is None or i.media.uuid in uuids)
-        count = geo.placeable(captured, tracks,
-                              self.proposed_offset(tracks)) \
-            if tracks and captured else 0
+        count = self.placeable(uuids)
         if not count:
             if message:
                 self._toast(message)
@@ -616,10 +624,12 @@ class MapPage(Gtk.Box):
         overlay = getattr(root, 'toasts', None) or self.window.toast_overlay
         overlay.add_toast(toast)
 
-    def locate_dialog(self) -> 'LocateDialog':
-        """The dialog placing the media with all the project's tracks
-        (not only the day shown on the map)."""
-        return LocateDialog(self, [t for _s, t in self._stored_tracks()])
+    def locate_dialog(self, day: str = '') -> 'LocateDialog':
+        """The dialog placing the media (`day`: those of that day only)
+        with all the project's tracks (not only the day shown on the
+        map)."""
+        return LocateDialog(self, [t for _s, t in self._stored_tracks()],
+                            day)
 
     def _stored_tracks(self) -> list[tuple[object, geo.Track]]:
         """The project's GPS tracks (files) and what they hold."""
@@ -637,14 +647,18 @@ class MapPage(Gtk.Box):
                 found.append((stored, track))
         return found
 
-    def import_gpx(self, path: Path) -> None:
+    def import_gpx(self, path: Path,
+                   offer: Callable[[str], None] | None = None) -> None:
         """Add a GPX file to the project's track.
 
         The project keeps one track, which each import completes: points
         already there are not added again (the same day can be exported
         and imported several times), nor those out of the reportage's
-        dates. Its new waypoints become pins.
+        dates. Its new waypoints become pins. Then the media it can place
+        are offered: by a toast or, given what to tell of the import, by
+        `offer` (a file refused offers nothing).
         """
+        offer = offer or (lambda told: self.offer_locating(message=told))
         try:
             track = geo.read_gpx(path)
         except ValueError as error:
@@ -665,8 +679,7 @@ class MapPage(Gtk.Box):
                 self._toast(_('No point of this track is within the dates '
                               'of the reportage'))
             else:   # already there: its media may still wait for it
-                self.offer_locating(message=_(
-                    'Nothing new: this track is already there'))
+                offer(_('Nothing new: this track is already there'))
             return
         result.track.name = project.title
         try:
@@ -697,7 +710,7 @@ class MapPage(Gtk.Box):
             message += ' · ' + ngettext('%d already there',
                                         '%d already there',
                                         result.known) % result.known
-        self.offer_locating(message=message)
+        offer(message)
 
     def _locate_dialog(self) -> None:
         LocateDialog(self, [t for _s, t in self._tracks]).present(
@@ -804,14 +817,17 @@ class PinDialog(RecordDialog):
 
 
 class LocateDialog(RecordDialog):
-    """Place the photos without position with the GPS tracks."""
+    """Place the photos without position with the GPS tracks (`day`:
+    those of that day only, named in the dialog)."""
 
-    def __init__(self, page: MapPage, tracks: list[geo.Track]):
+    def __init__(self, page: MapPage, tracks: list[geo.Track],
+                 day: str = ''):
         super().__init__(_('Locate the media'), False,
                          lambda found: page.apply_locations(found))
         self.save_button.set_label(_('Locate'))
         self._page = page
         self._tracks = tracks
+        self._day = day
         # Where the tracks were (the camera set to the local time), not
         # this computer's time zone: located back home, they are wrong.
         offset = page.proposed_offset(tracks)
@@ -838,6 +854,8 @@ class LocateDialog(RecordDialog):
             'it was recorded (within ten minutes), and its position is '
             'written into its file (XMP), for Lightroom, darktable and the '
             'agencies.'))
+        if day:
+            group.set_title(upper_first(format_day(date.fromisoformat(day))))
         for row in (self.zone, self.error, self.replace):
             group.add(row)
             row.connect('notify', lambda *_a: self.refresh())
@@ -849,7 +867,8 @@ class LocateDialog(RecordDialog):
 
     def _found(self) -> dict[str, tuple[float, float]]:
         photos = geo.to_locate(
-            [i.media for i in self._page.window.media._items],
+            [i.media for i in self._page.window.media._items
+             if not self._day or i.media.day == self._day],
             self.replace.get_active())
         return geo.locate(photos, self._tracks,
                           self._offsets[self.zone.get_selected()],
