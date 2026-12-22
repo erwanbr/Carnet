@@ -4503,6 +4503,70 @@ print('LEFT')
        f'quitting: no timer runs once the database is closed {(_q.stdout + _q.stderr)[-3000:]}')
 else:
     print('SKIP quitting (no display)')
+# a project's window closed: nothing tells it anything any more (a sending
+# that goes on, a disk plugged in), though Python still holds it
+if Gtk.init_check():
+    _whome = tmp / 'closed_home'; _whome.mkdir()
+    _wcode = """
+import sys, time, traceback
+import gi
+gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1')
+from gi.repository import Gio, GLib
+from pathlib import Path
+import carnet
+Gio.resources_register(Gio.Resource.load(str(Path(carnet.__file__).parent.parent / 'carnet.gresource')))
+from carnet.application import CarnetApplication
+from carnet.db import Project
+
+def spin(seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        GLib.MainContext.default().iteration(False); time.sleep(0.002)
+
+class App(CarnetApplication):
+    def do_command_line(self, _line):
+        try:
+            self.check()
+        except Exception:
+            traceback.print_exc()
+        self.quit()
+        return 0
+
+    def check(self):
+        project = self.db.get_project(self.db.save_project(Project(None, 'Closed')).id)
+        self.open_project(project)
+        window = self.get_windows()[0]
+        window.stack.set_visible_child_name('cloud'); spin(0.5)
+        told = []
+        follow = window.cloud.service.followed
+        self.cloud.followed = lambda *a: (told.append(1), follow(*a))[1]
+        self.cloud.running = project.uuid
+        window.set_visible(False); window.present(); spin(0.3)    # locked, unlocked
+        told.clear(); self.cloud.emit('copies-changed', project.uuid)
+        print('OPEN', len(told))
+        self.show_manager(); spin(0.3)
+        print('CLOSED', window.get_application())
+        told.clear()
+        self.cloud.emit('copies-changed', project.uuid); self.cloud.emit('changed', project.uuid)
+        self.faces.emit('changed', project.uuid)
+        window.media._monitor.emit('volume-removed', None)
+        spin(0.3)
+        print('TOLD', len(told))
+        self.cloud.running = ''
+
+app = App()
+app.set_flags(Gio.ApplicationFlags.NON_UNIQUE | Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+app.run(['carnet'])
+print('LEFT')
+"""
+    _wenv = {**os.environ, 'HOME': str(_whome), 'PYTHONPATH': os.pathsep.join(p for p in sys.path if p),
+             **{f'XDG_{k}_HOME': str(_whome / k.lower()) for k in ('DATA', 'CACHE', 'CONFIG')}}
+    _wenv.pop('CARNET_DB', None)        # never the real one
+    _w = subprocess.run([sys.executable, '-c', _wcode], env=_wenv, capture_output=True, text=True, timeout=60)
+    ok(all(x in _w.stdout for x in ('OPEN 1', 'CLOSED None', 'TOLD 0', 'LEFT')) and 'Traceback' not in _w.stderr,
+       f"closed window: a sending or a disk no longer tells it anything {(_w.stdout + _w.stderr)[-3000:]}")
+else:
+    print('SKIP closed window (no display)')
 # quitting: a server that does not answer is not waited for without end
 from carnet import sync_service as _lss
 _ldb = dbm.Database(tmp / 'lastsync.db'); _lx = Path(tempfile.mkdtemp())

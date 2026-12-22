@@ -21,6 +21,7 @@ from gi.repository import Adw, GLib, Gtk
 
 from . import disks
 from .cloud_service import PHOTOS
+from .widgets import follow
 
 
 def _files(count: int, size: int) -> str:
@@ -85,10 +86,8 @@ class CloudPage(Adw.Bin):
         self.set_child(page)
         service = self.service
         if service is not None:
-            handler = service.connect('changed', self._on_changed)
-            window.connect('destroy', lambda _w: service.disconnect(handler))
-            copies = service.connect('copies-changed', self._sent_more)
-            window.connect('destroy', lambda _w: service.disconnect(copies))
+            follow(window, service, 'changed', self._on_changed)
+            follow(window, service, 'copies-changed', self._sent_more)
         self.connect('map', lambda _w: self.refresh())
 
     @property

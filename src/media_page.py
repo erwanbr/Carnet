@@ -54,7 +54,7 @@ from .thumbnails import (has_old_colours, make_thumbnail, mark_colours,
 from .tokenentry import TokenEntryRow
 from .transcript_window import open_transcript
 from .widgets import (anonymity_banner, anonymity_mark, anonymity_sign,
-                      clear_box)
+                      clear_box, follow)
 from .lighttable import LightTable, label_name, table_items
 from .xmp import written_for
 from .xmp import sidecar_paths as xmp_sidecars
@@ -404,16 +404,12 @@ class MediaPage(Gtk.Stack):
         self.panel = MediaPanel(self)
         faces_service = getattr(window.get_application(), 'faces', None)
         if faces_service is not None:
-            handler = faces_service.connect('changed', self._faces_changed)
-            window.connect('destroy', lambda _w: faces_service.disconnect(
-                handler))
+            follow(window, faces_service, 'changed', self._faces_changed)
         transcriber = getattr(window.get_application(), 'transcriber', None)
         if transcriber is not None:   # "Transcribing…", then the text
-            handlers = [transcriber.connect(
-                signal, lambda _s, uuid, *_a: self.panel.refresh_media(uuid))
-                for signal in ('finished', 'progress')]
-            window.connect('destroy', lambda _w: [
-                transcriber.disconnect(h) for h in handlers])
+            for signal in ('finished', 'progress'):
+                follow(window, transcriber, signal, lambda _s, uuid, *_a:
+                       self.panel.refresh_media(uuid))
         self.details = Adw.OverlaySplitView(
             content=grid_box, sidebar=self.panel, show_sidebar=False,
             sidebar_position=Gtk.PackType.END, min_sidebar_width=300,
@@ -431,15 +427,11 @@ class MediaPage(Gtk.Stack):
 
         monitor = Gio.VolumeMonitor.get()
         self._monitor = monitor
-        handlers = [
-            monitor.connect('mount-added',
-                            lambda *_a: self._disks_changed(inserted=True))]
-        handlers += [
-            monitor.connect(signal, lambda *_a: self._disks_changed())
-            for signal in ('mount-removed', 'volume-added',
-                           'volume-removed')]
-        window.connect('destroy', lambda _w: [
-            monitor.disconnect(handler) for handler in handlers])
+        follow(window, monitor, 'mount-added',
+               lambda *_a: self._disks_changed(inserted=True))
+        for signal in ('mount-removed', 'volume-added', 'volume-removed'):
+            follow(window, monitor, signal,
+                   lambda *_a: self._disks_changed())
         self.refresh()
         self._check_cards()
         window.connect('notify::is-active', self._on_active)
@@ -722,6 +714,7 @@ class MediaPage(Gtk.Stack):
         task = self.window.get_application().activity.add(
             _('Checking the files of %s') % self.project.title, stop.set)
         read = [0]
+        db = self.db
 
         def progress(count: int) -> None:
             read[0] += count
@@ -739,10 +732,15 @@ class MediaPage(Gtk.Stack):
         def done(found: list) -> bool:
             task.finish()
             stamp = now_iso()
-            self._accept_rewritten(found)
-            self.db.set_media_checks([(c.uuid, c.size, c.mtime_ns, stamp,
-                                       c.state) for c in found])
-            self._show_integrity(self.db.media_checks())
+            closed = self.window.get_application() is None
+            if closed:      # the sound ones; the others, read next time
+                found = [c for c in found if c.state == integrity.OK]
+            else:
+                self._accept_rewritten(found)
+            db.set_media_checks([(c.uuid, c.size, c.mtime_ns, stamp,
+                                  c.state) for c in found])
+            if not closed:
+                self._show_integrity(db.media_checks())
             return GLib.SOURCE_REMOVE
 
         threading.Thread(target=work, daemon=True).start()
@@ -851,6 +849,8 @@ class MediaPage(Gtk.Stack):
                        outside: list[xmp_watch.Outside] = (),
                        places_of: dict[str, str] | None = None) -> bool:
         self._looking = False
+        if self.window.get_application() is None:
+            return GLib.SOURCE_REMOVE   # closed since: seen next time
         self._take_outside(outside)
         if moved:
             self.db.set_media_paths(moved)

@@ -328,6 +328,30 @@ def template_preview(row: Gtk.Widget, kind: str,
 SCREEN_FRACTION = 0.8
 
 
+def when_closed(window: Gtk.Window, let_go: Callable[[], None]) -> None:
+    """Call `let_go` as soon as a window is closed.
+
+    Its `destroy` signal comes too late for that: GTK emits it once
+    nothing holds the window any more, and its pages do (Python frees
+    them much later, or never). Until then a closed window, which has no
+    application left, would still be told of what happens. Hidden while
+    Carnet is locked, a window is not closed: nothing is called.
+    """
+    window.connect('unrealize', lambda _w: let_go())
+
+
+def follow(window: Gtk.Window, source: GObject.Object, signal: str,
+           handler: Callable) -> None:
+    """Connect to a signal of something that outlives the window (a
+    service, the disks), until the window is closed."""
+    connected = [source.connect(signal, handler)]
+
+    def let_go() -> None:
+        while connected:
+            source.disconnect(connected.pop())
+    when_closed(window, let_go)
+
+
 def remember_size(window: Gtk.Window, db, name: str,
                   maximized_first: bool = False) -> None:
     """Open a window as it was left on this computer.

@@ -369,7 +369,8 @@ class ExportCard(Gtk.Box):
         task.finish()
         self._finding = False
         self._developed = found
-        self._show()
+        if self.window.get_application() is not None:   # still open
+            self._show()
         return GLib.SOURCE_REMOVE
 
     def _developed_jpegs(self, media: Media,

@@ -30,8 +30,8 @@ from .dates import (day_number, default_day, format_date, format_day,
                     format_period, upper_first)
 from .db import EVENT, TASK, AgendaItem
 from .documents_ui import DocumentsCard
-from .widgets import (RecordDialog, SplitColumns, clear_box, heading,
-                      plain_row, status_badge)
+from .widgets import (RecordDialog, SplitColumns, clear_box, follow,
+                      heading, plain_row, status_badge)
 
 SAVE_DELAY_MS = 600     # wait for a pause in typing before saving
 EVENING_HOUR = 18       # from then the end of the day is put forward
@@ -98,12 +98,10 @@ class DashboardPage(Gtk.ScrolledWindow):
                              lambda *_a: self.shown())
         cloud = getattr(window.get_application(), 'cloud', None)
         if cloud is not None:
-            handler = cloud.connect('changed',
-                                    lambda *_a: self.evening_soon())
-            window.connect('destroy', lambda _w: cloud.disconnect(handler))
+            follow(window, cloud, 'changed',
+                   lambda *_a: self.evening_soon())
             # The media arriving on the server, counted as they do.
-            copies = cloud.connect('copies-changed', self._sent_more)
-            window.connect('destroy', lambda _w: cloud.disconnect(copies))
+            follow(window, cloud, 'copies-changed', self._sent_more)
         calendar_card = Gtk.Box(css_classes=['card'])
         calendar_card.append(self.calendar)
 
@@ -488,7 +486,8 @@ class DashboardPage(Gtk.ScrolledWindow):
 
     def _located(self, here: tuple[float, float]) -> bool:
         self._here = here
-        self._show_day()
+        if self.window.get_application() is not None:   # still open
+            self._show_day()
         return GLib.SOURCE_REMOVE
 
     def country_at(self, latitude: float, longitude: float) -> str:
@@ -672,9 +671,11 @@ class DashboardPage(Gtk.ScrolledWindow):
                 found = None
             GLib.idle_add(done, found)
 
+        db = self.db        # the window may be closed by then
+
         def done(found) -> bool:
             if found is not None:
-                self.db.set_setting(key, weather.to_json(
+                db.set_setting(key, weather.to_json(
                     found, datetime.now(timezone.utc)))
             if line.get_root() is not None:     # still shown
                 show(found if found is not None else cached)

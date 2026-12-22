@@ -357,7 +357,8 @@ class BudgetPage(Gtk.Stack):
     def _missing_fetched(self, project, reference: str,
                          found: dict) -> bool:
         self._fetching = False
-        if not found or project is not self.window.project or \
+        if not found or self.window.get_application() is None or \
+                project is not self.window.project or \
                 reference != self.reference:
             return GLib.SOURCE_REMOVE
         rates = {**found, **project.exchange_rates}   # never replace
