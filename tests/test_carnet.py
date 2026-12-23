@@ -1294,11 +1294,77 @@ ok(all(len(line.encode()) <= 75 for line in cx.fold('DESCRIPTION:' + 'é' * 100)
 before = found[f'carnet-{ev.uuid}'].digest
 cal_db.save_agenda_item(ev)
 ok(cx.entries(cal_db)[f'carnet-{ev.uuid}'].digest == before, 'calendar: saving again changes nothing to copy')
-present = {f'carnet-{ev.uuid}': before, f'carnet-{allday.uuid}': 'old', 'carnet-gone': 'x', 'other-uid': 'y'}
+present = [cx.Found(f'carnet-{ev.uuid}', before), cx.Found(f'carnet-{allday.uuid}', 'old'), cx.Found('carnet-gone', 'x'), cx.Found('other-uid', 'y')]
 plan_ = cx.plan(found, present)
-ok([e.uid for e in plan_.create] == [f'carnet-{task.uuid}'] and [e.uid for e in plan_.modify] == [f'carnet-{allday.uuid}'] and plan_.remove == ['carnet-gone'], 'calendar: create, modify, remove only Carnet entries')
-ok(not cx.plan(found, {u: e.digest for u, e in found.items()}), 'calendar: nothing to do when in step')
+ok([e.uid for e in plan_.create] == [f'carnet-{task.uuid}'] and [e.uid for _u, e in plan_.modify] == [f'carnet-{allday.uuid}'] and plan_.remove == ['carnet-gone'], 'calendar: create, modify, remove only Carnet entries')
+ok(not cx.plan(found, [cx.Found(u, e.digest) for u, e in found.items()]), 'calendar: nothing to do when in step')
 ok(cx.fingerprint(found) != cx.fingerprint({}), 'calendar: fingerprint')
+# tasks in Google Tasks: UIDs of its own, no category and no hash
+import dataclasses as _dc
+from datetime import datetime as _dt
+_tu = f'carnet-{task.uuid}'; _te = found[_tu]
+_tdesc = [l for l in _te.component('G1').replace('\r\n ', '').split('\r\n') if l.startswith('DESCRIPTION:')][0][12:].replace('\\n', '\n').replace('\\,', ',')
+ok('UID:G1\r\n' in _te.component('G1') and _tu not in _te.component('G1') and _tdesc == f'{_te.description}\n[carnet:{task.uuid[:12]}-{_te.digest[:8]}]', "calendar: a task's description ends with its reference")
+_tw = {_tu: _te}
+def _gt(uid='G1', done=True, desc=_tdesc, stamp='20990101T000000Z', summary=_te.summary):
+    return cx.Found(uid, '', summary, desc, None, done, stamp)
+ok(not cx.plan(_tw, [_gt()]) and cx.changes(_tw, [_gt()]) == [], 'google tasks: a task copied is recognised, not copied again')
+_tp = cx.plan(_tw, [_gt(desc=_te.description), _gt('G0', desc=_te.description, stamp='20260101T000000Z'), _gt('mine', desc='', summary='Pain')])
+ok(not _tp.create and [u for u, _e in _tp.modify] == ['G1'] and _tp.remove == ['G0'], 'google tasks: those copied before the reference are taken over, one of each; the others left alone')
+ok(cx.plan({}, [_gt(), _gt('mine', desc='')]).remove == ['G1'], 'google tasks: a task gone from Carnet is removed')
+_tc = cx.changes(_tw, [_gt(done=False)])
+ok([c.done for c in _tc] == [False] and _tc[0].apply(_dc.replace(task)), 'google tasks: unticked there, unticked here')
+ok(cx.changes(_tw, [_gt(done=False, desc=_tdesc[:-9] + '00000000]')]) == [], 'google tasks: changed in Carnet too, Carnet wins')
+ok(len(cx.changes(_tw, [_gt(done=False, desc=_te.description)])) == 1 and cx.changes(_tw, [_gt(done=False, desc=_te.description, stamp='20200101T000000Z')]) == [], 'google tasks: without a reference, the last change wins')
+# events moved in the calendar
+def _moved(item, start, end, digest=None):
+    made = cx.entry(item, cal_p.title)
+    got = cx.changes({made.uid: made}, [cx.Found(made.uid, digest or made.digest, times=(start, end))])
+    copy = _dc.replace(item)
+    return (got[0].apply(copy), copy.day, copy.start_time, copy.end_time) if got else None
+ok(_moved(ev, *found[f'carnet-{ev.uuid}'].times) is None, 'calendar: an event left alone brings nothing')
+ok(_moved(ev, _dt(2026, 12, 5, 9, 15), _dt(2026, 12, 5, 11)) == (True, '2026-12-05', '09:15', '11:00'), 'calendar: an event moved there is moved here')
+ok(_moved(ev, _dt(2026, 12, 5, 9, 15), _dt(2026, 12, 5, 11), 'other') is None, 'calendar: moved there and changed here, Carnet wins')
+ok(_moved(ev, date(2026, 12, 6), date(2026, 12, 7)) == (True, '2026-12-06', None, None) and _moved(allday, _dt(2026, 12, 4, 8), _dt(2026, 12, 4, 9)) == (True, '2026-12-04', '08:00', None), 'calendar: to a whole day, and from one')
+ok(_moved(ev, date(2026, 12, 6), date(2026, 12, 9)) is None and _moved(ev, _dt(2026, 12, 3, 9), _dt(2026, 12, 5, 9)) is None, 'calendar: over several days, it is left there')
+_noend = AgendaItem(None, 1, EVENT, 'RDV', '2026-12-03', '09:00', uuid='n1')
+ok(_moved(_noend, _dt(2026, 12, 3, 10), _dt(2026, 12, 3, 11)) == (True, '2026-12-03', '10:00', None) and _moved(_noend, _dt(2026, 12, 3, 9), _dt(2026, 12, 3, 11)) == (True, '2026-12-03', '09:00', '11:00'), 'calendar: an event without an end stays so, unless it is made longer')
+# brought back into the database
+from carnet.calendar_service import CalendarService as _CalS
+class _CalApp: db = cal_db
+_cals = _CalS(_CalApp())
+_bw = cx.entries(cal_db); _bt = cx.Change(_bw[_tu], done=False); _be = cx.Change(_bw[f'carnet-{ev.uuid}'], times=(_dt(2026, 12, 5, 9), _dt(2026, 12, 5, 10, 30)))
+allday.title = 'Route longue'; cal_db.save_agenda_item(allday)
+_bs = cx.Change(_bw[f'carnet-{allday.uuid}'], times=(date(2026, 12, 9), date(2026, 12, 10)))
+_bi = _cals.bring_back([_bt, _be, _bs]); _ba = {i.uuid: i for i in cal_db.agenda(cal_p.id)}
+ok({i.uuid for i in _bi} == {task.uuid, ev.uuid} and not _ba[task.uuid].done and (_ba[ev.uuid].day, _ba[ev.uuid].start_time, _ba[ev.uuid].end_time) == ('2026-12-05', '09:00', '10:30') and _ba[ev.uuid].updated_at > ev.updated_at, 'calendar: changes saved, for synchronisation too')
+ok(_ba[allday.uuid].day == '2026-12-04', 'calendar: one changed here meanwhile is left as it is')
+ok(_cals.bring_back([_bt, _be]) == [], 'calendar: brought back once')
+# the whole turn: read, bring back, then copy
+import carnet.calendar_service as _calsm
+from gi.repository import GLib as _CGLib
+_cgc, _csaid = _calsm.gnome_calendar, []
+class _FakeGnome:
+    CalendarError, Report = _cgc.CalendarError, _cgc.Report
+    available = staticmethod(lambda: True)
+    @staticmethod
+    def changes(uid, kind, wanted, refresh):
+        _csaid.append(('look', kind, refresh))
+        return [cx.Change(wanted[_tu], done=True)] if _tu in wanted and not wanted[_tu].done else []
+    @staticmethod
+    def copy(uid, kind, wanted):
+        _csaid.append(('copy', kind, wanted[_tu].done)); return _cgc.Report()
+_CalApp.on_calendar_changes = lambda _self, items: _csaid.append(('shown', [i.uuid for i in items]))
+cal_db.set_setting('gnome_tasks', 'list')
+_calsm.gnome_calendar = _FakeGnome
+try:
+    for _ in range(2):
+        _cals.run(); _cend = time.monotonic() + 10
+        while _cals.running and time.monotonic() < _cend:
+            _CGLib.MainContext.default().iteration(False); time.sleep(0.002)
+finally:
+    _calsm.gnome_calendar = _cgc; cal_db.set_setting('gnome_tasks', '')
+ok(_csaid == [('look', 'tasks', True), ('shown', [task.uuid]), ('copy', 'tasks', True), ('look', 'tasks', False)], f'calendar: read first, brought back and shown, then copied; unchanged, only read {_csaid}')
 # transcription: whisper.cpp's output, the pipeline, sync and backup
 import os, subprocess as _sp, wave
 from carnet import transcription as tr

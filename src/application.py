@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import sys
 from datetime import date
-from gettext import gettext as _
+from gettext import gettext as _, ngettext
 
 import gi
 
@@ -32,7 +32,7 @@ gi.require_version('Adw', '1')
 
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
-from .db import Database, Project, default_db_path  # noqa: E402
+from .db import TASK, Database, Project, default_db_path  # noqa: E402
 from .manager_window import ProjectManagerWindow  # noqa: E402
 from .preferences import PreferencesDialog  # noqa: E402
 from .activity import ActivityCenter  # noqa: E402
@@ -348,6 +348,29 @@ class CarnetApplication(Adw.Application):
                 window.synced(report)
             elif isinstance(window, ProjectManagerWindow):
                 window.refresh()
+
+    def on_calendar_changes(self, items: list) -> None:
+        """Events moved or tasks ticked in GNOME's calendar (on the phone,
+        say) were changed here too: show it."""
+        if len(items) == 1:
+            message = (_('Task changed from the calendar: %s')
+                       if items[0].kind == TASK
+                       else _('Event moved from the calendar: %s')
+                       ) % items[0].title
+        else:
+            message = ngettext(
+                '%d change brought back from the calendar',
+                '%d changes brought back from the calendar',
+                len(items)) % len(items)
+        projects = {item.project_id for item in items}
+        for window in list(self.get_windows()):
+            if isinstance(window, CarnetWindow):
+                if window.project.id in projects:
+                    window.dashboard.refresh()
+                window.toast(message)
+            elif isinstance(window, ProjectManagerWindow):
+                window.refresh()
+                window.toast(message)
 
     def on_about_action(self, *args) -> None:
         about = Adw.AboutDialog(

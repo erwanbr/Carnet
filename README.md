@@ -47,8 +47,9 @@ images.
 ## In the field
 
 - **Dashboard** of the day: agenda of events and tasks, browsed day by day,
-  copied to GNOME Calendar and its task list, with reminders; a **report**
-  of each day past, with its best photos.
+  copied to GNOME Calendar and its task list, with reminders (an event
+  moved or a task ticked there, or on the phone, changes here too); a
+  **report** of each day past, with its best photos.
 - **Map** with categorised pins (meeting points, checkpoints, lodging,
   danger…) and the GPS tracks of the trip.
 - **Budget** in any currency, with receipts attached and an expense report.

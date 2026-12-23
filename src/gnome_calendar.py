@@ -7,19 +7,23 @@
 """GNOME's calendars and task lists (Evolution Data Server).
 
 Lists the calendars and task lists of this session (local ones and those
-of GNOME's online accounts) and copies Carnet's entries into one of them
-(see `calendar_export`). The functions block: Carnet calls them from a
-worker thread. Without the GObject introspection data of Evolution Data
-Server (packages gir1.2-ecal-2.0, gir1.2-edataserver-1.2,
-gir1.2-ical-3.0) `available()` is False and nothing else is called.
+of GNOME's online accounts), copies Carnet's entries into one of them
+and reads what was changed there (see `calendar_export`). The functions
+block: Carnet calls them from a worker thread. Without the GObject
+introspection data of Evolution Data Server (packages gir1.2-ecal-2.0,
+gir1.2-edataserver-1.2, gir1.2-ical-3.0) `available()` is False and
+nothing else is called.
 This module does not import GTK.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, datetime
 
-from .calendar_export import CATEGORY, HASH_PROPERTY, PREFIX, Entry, plan
+from . import calendar_export
+from .calendar_export import (CATEGORY, HASH_PROPERTY, Change, Entry,
+                              Found, Times, plan)
 
 try:
     import gi
@@ -190,31 +194,95 @@ def _hash(component) -> str:
     return ''
 
 
-def _present(client) -> dict[str, str]:
-    """UID → X-CARNET-HASH of the entries Carnet copied there."""
+def _moment(value) -> date | datetime | None:
+    """A start or an end: the time shown by a clock where it takes place
+    (that of its time zone; one in UTC has none, this computer's is
+    taken)."""
+    if value is None or value.is_null_time():
+        return None
+    try:
+        if value.is_date():
+            return date(value.get_year(), value.get_month(),
+                        value.get_day())
+        if value.is_utc():
+            return datetime.fromtimestamp(value.as_timet()).replace(
+                second=0)
+        return datetime(value.get_year(), value.get_month(),
+                        value.get_day(), value.get_hour(),
+                        value.get_minute())
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _times(icalcomp) -> Times | None:
+    for kind in (ICalGLib.PropertyKind.RRULE_PROPERTY,
+                 ICalGLib.PropertyKind.RDATE_PROPERTY,
+                 ICalGLib.PropertyKind.RECURRENCEID_PROPERTY):
+        if icalcomp.get_first_property(kind) is not None:
+            return None         # repeated: Carnet's agenda has no such thing
+    start = _moment(icalcomp.get_dtstart())
+    end = _moment(icalcomp.get_dtend())
+    if start is None or type(start) is not type(end):
+        return None
+    return start, end
+
+
+def _found(component) -> Found:
+    icalcomp = component.get_icalcomponent()
+    changed = icalcomp.get_first_property(
+        ICalGLib.PropertyKind.LASTMODIFIED_PROPERTY)
+    stamp = (changed.get_lastmodified().as_ical_string()
+             if changed is not None else '')
+    return Found(component.get_uid() or '', _hash(component),
+                 icalcomp.get_summary() or '',
+                 icalcomp.get_description() or '', _times(icalcomp),
+                 icalcomp.get_status() == ICalGLib.PropertyStatus.COMPLETED,
+                 stamp or '')
+
+
+def _present(client, kind: str, wanted: dict[str, Entry]) -> list[Found]:
+    """The entries that may be Carnet's: by their category, by their UID
+    should they have lost it, by their description for tasks (Google
+    Tasks keeps neither)."""
+    tests = [f'(has-categories? "{CATEGORY}")']
+    # One UID a test: with several, GNOME finds nothing and says nothing.
+    tests += [f'(uid? "{uid}")' for uid in sorted(wanted)]
+    if kind == TASKS:
+        tests.append(f'(contains? "description" "{CATEGORY}")')
     try:
         result = client.get_object_list_as_comps_sync(
-            f'(has-categories? "{CATEGORY}")', None)
+            f'(or {" ".join(tests)})', None)
     except GLib.Error as error:
         raise CalendarError(error.message) from error
     components = result[1] if isinstance(result, tuple) else result
-    present = {}
-    for component in components or []:
-        uid = component.get_uid() or ''
-        if uid.startswith(PREFIX):
-            present[uid] = _hash(component)
-    return present
+    return [_found(component) for component in components or []]
 
 
-def _icalcomp(made: Entry):
-    icalcomp = ICalGLib.Component.new_from_string(made.component())
+def changes(uid: str, kind: str, wanted: dict[str, Entry],
+            refresh: bool = False) -> list[Change]:
+    """What was changed in the calendar `uid` since Carnet's `wanted`
+    entries were copied there. With `refresh`, an online one is also asked
+    to look at its service: what that brings is seen the next time."""
+    client = _connect(uid, kind)
+    made_there = calendar_export.changes(
+        wanted, _present(client, kind, wanted))
+    if refresh and client.check_refresh_supported():
+        try:
+            client.refresh_sync(None)
+        except GLib.Error:
+            pass                # offline: another time
+    return made_there
+
+
+def _icalcomp(made: Entry, uid: str = ''):
+    icalcomp = ICalGLib.Component.new_from_string(made.component(uid))
     if icalcomp is None:
         raise CalendarError(f'{made.uid} could not be written')
     return icalcomp
 
 
-def _modify(client, made: Entry) -> None:
-    client.modify_object_sync(_icalcomp(made), ECal.ObjModType.ALL,
+def _modify(client, made: Entry, uid: str = '') -> None:
+    client.modify_object_sync(_icalcomp(made, uid), ECal.ObjModType.ALL,
                               ECal.OperationFlags.NONE, None)
 
 
@@ -222,7 +290,7 @@ def copy(uid: str, kind: str, wanted: dict[str, Entry]) -> Report:
     """Make the calendar `uid` hold exactly Carnet's `wanted` entries
     (among those Carnet put there; the others are left alone)."""
     client = _connect(uid, kind)
-    todo = plan(wanted, _present(client))
+    todo = plan(wanted, _present(client, kind, wanted))
     report = Report()
     try:
         for made in todo.create:
@@ -233,8 +301,8 @@ def copy(uid: str, kind: str, wanted: dict[str, Entry]) -> Report:
                 # Already there, without its category: replace it.
                 _modify(client, made)
             report.created += 1
-        for made in todo.modify:
-            _modify(client, made)
+        for there, made in todo.modify:
+            _modify(client, made, there)
             report.modified += 1
         for gone in todo.remove:
             client.remove_object_sync(gone, None, ECal.ObjModType.ALL,
