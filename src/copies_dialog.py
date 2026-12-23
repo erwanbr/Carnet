@@ -215,10 +215,9 @@ class CopiesDialog(Adw.Dialog):
                     css_classes=['suggested-action'])
                 copy.connect('clicked', lambda _b, d=disk: self._copy(d))
                 line.add_suffix(copy)
-            forget = Gtk.Button(icon_name='user-trash-symbolic',
+            forget = Gtk.Button(icon_name='list-remove-symbolic',
                                 valign=Gtk.Align.CENTER,
-                                tooltip_text=_('Not a backup disk any more '
-                                               '(nothing is deleted on it)'),
+                                tooltip_text=_('Remove this backup disk'),
                                 css_classes=['flat'])
             forget.connect('clicked', lambda _b, d=disk: self._forget(d))
             line.add_suffix(forget)

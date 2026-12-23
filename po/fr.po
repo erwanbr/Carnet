@@ -5479,7 +5479,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: src/copies_dialog.py:133
-msgid "Not a backup disk any more (nothing is deleted on it)"
+msgid "Remove this backup disk"
 msgstr ""
 
 #: src/copies_dialog.py:138
