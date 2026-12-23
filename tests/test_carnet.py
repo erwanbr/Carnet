@@ -2037,6 +2037,62 @@ def _hraises(f):
 ok(_hraises(lambda: cl.send_project(_hgd, None, cl.Manifest('ab' * 16, 'X'), [])) and _hraises(lambda: cl.check_project(_hgd, None, 'ab' * 16)) and _hraises(lambda: cl.list_projects(_hgd, None)) and not _hgone.exists(), 'hidden mirror: absent there, never made from here, nothing concluded')
 _hgs = cl.Destination('gs', 'Maison', _hown.as_uri(), False, str(_hgone / 'carnet'))
 ok(_hraises(lambda: cl.require_mirror(_hgs, sync=True)) and not _hgone.exists(), 'hidden mirror: the folder of the synchronisation is never made from here either')
+# the connection lost is not a folder missing: said as such, and a mount
+# that outlived its connection (the computer slept) is let go of
+_lerr = lambda name: GLib.Error.new_literal(Gio.io_error_quark(), name, getattr(Gio.IOErrorEnum, name))
+class _LFile:
+    """A folder of a server whose answer is `error`, or none at all."""
+    def __init__(self, error=None, hangs=False): self.error, self.hangs, self.mounted, self.forced = error, hangs, True, []
+    def get_uri_scheme(self): return 'sftp'
+    def find_enclosing_mount(self, _c):
+        if not self.mounted: raise _lerr('NOT_MOUNTED')
+        return self
+    def query_info(self, _a, _f, c):
+        while self.hangs and not c.is_cancelled(): time.sleep(0.02)
+        raise _lerr('CANCELLED' if self.hangs else self.error)
+    def unmount_with_operation(self, flags, _o, _c, done): self.mounted = False; self.forced.append(flags); done(self, None)
+    def unmount_with_operation_finish(self, _r): return True
+    def mount_enclosing_volume(self, _f, _o, _c, done): self.mounted, self.hangs, self.error = True, False, 'NOT_FOUND'; done(self, None)
+    def mount_enclosing_volume_finish(self, _r): return True
+def _lsaid(name):
+    try:
+        cl.require_mirror(type('_D', (), {'sync': '', 'hidden': True, 'root': _LFile(name)})())
+    except cl.CloudError as e:
+        return type(e).__name__, 'missing' in str(e)
+ok([_lsaid(n) for n in ('NOT_FOUND', 'CLOSED', 'NOT_MOUNTED', 'TIMED_OUT', 'CANCELLED')] == [('CloudError', True)] + [('ConnectionLost', False)] * 3 + [('Cancelled', False)], 'cloud lost: the folder is said missing only when the server says so')
+_lpt = cl.PROBE_TIMEOUT; cl.PROBE_TIMEOUT = 0.3
+_lf1, _lf2, _lf3 = _LFile(hangs=True), _LFile('CLOSED'), _LFile('NOT_FOUND')
+_t0 = time.monotonic(); cl.mount(_lf1); cl.mount(_lf2); cl.mount(_lf3)
+ok(time.monotonic() - _t0 < 3 and [f.forced for f in (_lf1, _lf2, _lf3)] == [[Gio.MountUnmountFlags.FORCE]] * 2 + [[]] and all(f.mounted for f in (_lf1, _lf2, _lf3)), 'cloud lost: a dead mount is let go of and made anew, one that answers is kept')
+cl.PROBE_TIMEOUT = 60; _cn = Gio.Cancellable(); threading.Timer(0.2, _cn.cancel).start(); _lf4 = _LFile(hangs=True); _t0 = time.monotonic()
+try:
+    cl.mount(_lf4, _cn); _how = 'returned'
+except cl.Cancelled:
+    _how = 'cancelled'
+cl.PROBE_TIMEOUT = _lpt
+ok(_how == 'cancelled' and time.monotonic() - _t0 < 3 and not _lf4.forced, 'cloud lost: Stop is not held up by a dead mount')
+_lsrc = Path(tempfile.mkdtemp()); (_lsrc / 'a').write_bytes(b'a'); _lsend = cl.send_file
+def _llost(*_a, **_k): raise cl.ConnectionLost('gone')
+cl.send_file = _llost
+_lrep = cl.send_project(cl.Destination('l', 'L', Path(tempfile.mkdtemp()).as_uri(), False), None, cl.Manifest('ab' * 16, 'X'), [cl.Item(k, _lsrc / 'a', 'a', 'photo', 1, 's') for k in ('k1', 'k2')])
+cl.send_file = _lsend
+ok(_lrep.lost == 'gone' and not _lrep.failed and not _lrep.sent, 'cloud lost: the sending stops there, no file is blamed')
+# tried again once soon after, then at the next tick; the old error is
+# not told of a project being sent again
+_lsvc = CloudService(type('_A', (), {'db': _hdb})()); _lruns = []
+_lsvc.run = lambda *_a: _lruns.append(1); _lsvc._next = lambda _s: False
+_ltask = type('_T', (), {'finish': lambda self: None})()
+_lsvc._sent(_hp, _ltask, [], None, 'gone', None, _lsvc.settings(_hp).destination, lost=True)
+ok(_lsvc._retry and _lsvc.project_stuck(_hp) == 'gone', 'cloud lost: told, and tried again soon')
+GLib.source_remove(_lsvc._retry); _lsvc.running = 'x'; _lkept = _lsvc._retry_now(); _lsvc.running = ''; _ldone = _lsvc._retry_now()
+_lsvc._sent(_hp, _ltask, [], None, 'gone', None, _lsvc.settings(_hp).destination, lost=True)
+ok(_lkept and not _ldone and _lruns == [1] and not _lsvc._retry, 'cloud lost: once only, after the sending under way')
+_lsvc.running = _hp.uuid
+ok(_lsvc.project_stuck(_hp) != 'gone', 'cloud lost: the old error is not told while it is sent again')
+_lsvc.running = ''; _lwoke = []; _lsvc.woke = lambda: _lwoke.append(1)
+for _lb in (True, False):
+    _lsvc._on_sleep(None, None, None, None, None, GLib.Variant('(b)', (_lb,)))
+ok(_lwoke == [1], 'cloud lost: looked at when the computer wakes up, not when it goes to sleep')
 _hnas = Path(tempfile.mkdtemp()) / 'nas'
 ok(not cl.send_project(cl.Destination('n', 'NAS', _hnas.as_uri(), False), None, cl.Manifest('ab' * 16, 'X'), []).sent and (_hnas / 'Carnet' / ('ab' * 16)).is_dir(), 'hidden mirror: a NAS gets its Carnet/ made as ever')
 # never fills the disk there

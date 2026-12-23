@@ -81,6 +81,8 @@ MIRROR = '.carnet-mirror'
 MAGIC = b'CARNETC1'
 CHUNK = 1024 * 1024
 MOUNT_TIMEOUT = 60              # seconds
+PROBE_TIMEOUT = 20              # seconds, for a mounted server to answer
+UNMOUNT_TIMEOUT = 10            # seconds, to let go of one that does not
 MANIFEST_GRACE = 5              # seconds, after Stop
 SSH_TIMEOUT = 10                # seconds, to reach a server over SSH
 N, R, P = 2 ** 15, 8, 1
@@ -102,6 +104,11 @@ class ManifestDamaged(CloudError):
 
 class Cancelled(CloudError):
     """Stopped by the user."""
+
+
+class ConnectionLost(CloudError):
+    """The server does not answer (the computer slept, the network
+    went): nothing is known of what it holds, to be tried again."""
 
 
 class NeedsLogin(CloudError):
@@ -154,20 +161,17 @@ def require_mirror(destination: Destination, cancellable=None,
     """A Carnet's hidden mirror (or, with `sync`, the folder of its
     synchronisation: not on the disk of the media) is never created from
     here: absent, its disk is unplugged or that Carnet has not run yet.
-    Then nothing is written, nothing concluded. Raises CloudError. Other
-    servers create their folder as ever."""
+    Then nothing is written, nothing concluded. Raises CloudError, or
+    ConnectionLost when that computer does not answer (nothing says then
+    that the folder is missing). Other servers create their folder as
+    ever."""
     folders = []
     if sync and destination.sync:
         folders.append(sync_root(destination))
     elif destination.hidden:
         folders.append(destination.root)
     for folder in folders:
-        try:
-            kind = folder.query_file_type(Gio.FileQueryInfoFlags.NONE,
-                                          cancellable)
-        except GLib.Error:
-            kind = Gio.FileType.UNKNOWN
-        if kind != Gio.FileType.DIRECTORY:
+        if not _is_folder(folder, cancellable):
             raise CloudError(_(
                 'The folder of the mirror is missing on that computer '
                 '(its disk unplugged?): nothing is sent there until it '
@@ -481,13 +485,122 @@ class Opener:
 
 # -- GIO, from a worker thread -------------------------------------------
 
+# What GIO says when the server is no longer reached, as opposed to what
+# the server itself answers (not found, refused…).
+_LOST = ('NOT_MOUNTED', 'CLOSED', 'TIMED_OUT', 'HOST_UNREACHABLE',
+         'NETWORK_UNREACHABLE', 'CONNECTION_REFUSED', 'BROKEN_PIPE',
+         'NOT_CONNECTED')
+
+
+def _is_lost(error: GLib.Error) -> bool:
+    return any(error.matches(Gio.io_error_quark(),
+                             getattr(Gio.IOErrorEnum, name))
+               for name in _LOST)
+
+
+def _failure(error: GLib.Error) -> CloudError:
+    """The CloudError to raise for an error of GIO."""
+    if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
+        return Cancelled('stopped')
+    if _is_lost(error):
+        return ConnectionLost(_(
+            'The connection to that computer was lost: Carnet tries '
+            'again by itself.'))
+    return CloudError(error.message)
+
+
 def _gio(call: Callable, *args):
     try:
         return call(*args)
     except GLib.Error as error:
-        if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
-            raise Cancelled('stopped') from error
-        raise CloudError(error.message) from error
+        raise _failure(error) from error
+
+
+# One thread at a time looks at a mount and lets go of it: never the
+# new one that another thread has just made.
+_probing = threading.Lock()
+
+
+def _answers(file: Gio.File, cancellable=None) -> bool:
+    """Whether a mounted server still answers, whatever it says. Never
+    waits for more than PROBE_TIMEOUT."""
+    own = Gio.Cancellable()
+    ended = threading.Event()
+    found = {'answers': False}
+
+    def ask() -> None:
+        try:
+            file.query_info(Gio.FILE_ATTRIBUTE_STANDARD_TYPE,
+                            Gio.FileQueryInfoFlags.NONE, own)
+            found['answers'] = True
+        except GLib.Error as error:
+            found['answers'] = not _is_lost(error) and not error.matches(
+                Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED)
+        finally:
+            ended.set()
+
+    threading.Thread(target=ask, daemon=True).start()
+    until = time.monotonic() + PROBE_TIMEOUT
+    while not ended.wait(0.1):
+        if cancellable is not None and cancellable.is_cancelled():
+            own.cancel()
+            raise Cancelled('stopped')
+        if time.monotonic() > until:
+            own.cancel()
+            return False
+    return found['answers']
+
+
+def _let_go(mounted: Gio.Mount) -> None:
+    """Unmount a server that no longer answers: what still waits for it
+    fails at once, and it can be mounted anew."""
+    context = GLib.MainContext.new()
+    context.push_thread_default()
+    result = {}
+    try:
+        def done(source, outcome) -> None:
+            try:
+                source.unmount_with_operation_finish(outcome)
+            except GLib.Error:
+                pass                # already gone
+            result['done'] = True
+
+        def give_up(*_args) -> bool:
+            result['done'] = True
+            return GLib.SOURCE_REMOVE
+
+        timer = GLib.timeout_source_new(UNMOUNT_TIMEOUT * 1000)
+        timer.set_callback(give_up)
+        timer.attach(context)
+        mounted.unmount_with_operation(Gio.MountUnmountFlags.FORCE, None,
+                                       None, done)
+        try:
+            while 'done' not in result:
+                context.iteration(True)
+        finally:
+            timer.destroy()
+    finally:
+        context.pop_thread_default()
+
+
+def still_mounted(file: Gio.File, cancellable=None) -> bool:
+    """Whether the server of `file` is mounted and answers. A mount that
+    outlived its connection (the computer slept) is let go of: over SSH,
+    everything would wait on it for a quarter of an hour. Blocking."""
+    while not _probing.acquire(timeout=0.2):
+        if cancellable is not None and cancellable.is_cancelled():
+            raise Cancelled('stopped')
+    try:
+        try:
+            mounted = file.find_enclosing_mount(cancellable)
+        except GLib.Error:
+            return False
+        if _answers(file, cancellable):
+            return True
+        _let_go(mounted)
+        return False
+    finally:
+        _probing.release()
 
 
 def mount(file: Gio.File, cancellable: Gio.Cancellable | None = None,
@@ -499,11 +612,8 @@ def mount(file: Gio.File, cancellable: Gio.Cancellable | None = None,
     """
     if file.get_uri_scheme() == 'file':
         return
-    try:
-        file.find_enclosing_mount(cancellable)
+    if still_mounted(file, cancellable):
         return
-    except GLib.Error:
-        pass
     context = GLib.MainContext.new()
     context.push_thread_default()
     result = {}
@@ -553,7 +663,7 @@ def mount(file: Gio.File, cancellable: Gio.Cancellable | None = None,
     if cancellable is not None and cancellable.is_cancelled():
         raise Cancelled('stopped')
     if result.get('given_up'):
-        raise CloudError('the server did not answer')
+        raise ConnectionLost('the server did not answer')
     error = result.get('error')
     if error is not None:
         if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED) \
@@ -561,7 +671,7 @@ def mount(file: Gio.File, cancellable: Gio.Cancellable | None = None,
                                  Gio.IOErrorEnum.FAILED_HANDLED):
             raise NeedsLogin('connect to this server once from the '
                              'preferences, saving its password')
-        raise CloudError(error.message)
+        raise ConnectionLost(error.message)
 
 
 def _refuse(operation: Gio.MountOperation, *_args) -> None:
@@ -572,10 +682,8 @@ def _make_dirs(folder: Gio.File, cancellable) -> None:
     try:
         folder.make_directory_with_parents(cancellable)
     except GLib.Error as error:
-        if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
-            raise Cancelled('stopped') from error
         if not error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
-            raise CloudError(error.message) from error
+            raise _failure(error) from error
 
 
 def _read_all(file: Gio.File, cancellable=None) -> bytes | None:
@@ -585,9 +693,7 @@ def _read_all(file: Gio.File, cancellable=None) -> bytes | None:
     except GLib.Error as error:
         if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
             return None
-        if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
-            raise Cancelled('stopped') from error
-        raise CloudError(error.message) from error
+        raise _failure(error) from error
     return bytes(data)
 
 
@@ -1066,7 +1172,7 @@ def read_placed(folder: Gio.File, cancellable=None) -> dict[str, str]:
     try:
         return _placed_from(_read_all(folder.get_child(PLACED),
                                       cancellable))
-    except Cancelled:
+    except (Cancelled, ConnectionLost):
         raise
     except CloudError:
         return {}
@@ -1205,6 +1311,7 @@ class Report:
     failed: dict[str, str] = field(default_factory=dict)
     bytes: int = 0
     full: bool = False          # stopped: the disk there is nearly full
+    lost: str = ''              # stopped: the connection was lost (says so)
     sums: SumCheck | None = None    # the content checked (over SSH)
 
 
@@ -1267,13 +1374,13 @@ def send_project(destination: Destination, keys: Keys | None,
         if free is not None and item.size + FREE_MARGIN > free:
             report.full = True      # never fills the disk there
             break
-        if item.key in placed and not _is_folder(target.get_parent(),
-                                                 cancellable):
-            # Placed on a disk of that computer that is not there now:
-            # its folders are never made from here.
-            report.failed[item.key] = 'unavailable'
-            continue
         try:
+            if item.key in placed and not _is_folder(target.get_parent(),
+                                                     cancellable):
+                # Placed on a disk of that computer that is not there
+                # now: its folders are never made from here.
+                report.failed[item.key] = 'unavailable'
+                continue
             if item.kind == 'project':
                 _keep_version(folder, manifest, cancellable)
             if keys is None and item.kind == 'sidecar' and \
@@ -1292,6 +1399,9 @@ def send_project(destination: Destination, keys: Keys | None,
             # Our sidecar cannot be read: theirs is never replaced by it.
             report.failed[item.key] = f'not merged: {error}'
             continue
+        except ConnectionLost as error:     # no fault of this file
+            report.lost = str(error)
+            break
         except (CloudError, OSError) as error:
             report.failed[item.key] = str(error)
             failures += 1
@@ -1380,11 +1490,17 @@ def free_space(folder: Gio.File, cancellable=None) -> int | None:
 
 
 def _is_folder(folder: Gio.File, cancellable=None) -> bool:
+    """Whether a folder is there. Raises ConnectionLost (or Cancelled)
+    when the server does not say."""
     try:
-        return folder.query_file_type(Gio.FileQueryInfoFlags.NONE,
-                                      cancellable) == Gio.FileType.DIRECTORY
-    except GLib.Error:
+        info = folder.query_info(Gio.FILE_ATTRIBUTE_STANDARD_TYPE,
+                                 Gio.FileQueryInfoFlags.NONE, cancellable)
+    except GLib.Error as error:
+        failure = _failure(error)
+        if isinstance(failure, (ConnectionLost, Cancelled)):
+            raise failure from error
         return False
+    return info.get_file_type() == Gio.FileType.DIRECTORY
 
 
 def _deadline(seconds: float) -> Gio.Cancellable:
@@ -1482,14 +1598,14 @@ def _sizes(folder: Gio.File,
     except GLib.Error as error:
         if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
             return {}
-        raise CloudError(error.message) from error
+        raise _failure(error) from error
     found = {}
     try:
         for info in listing:
             if info.get_file_type() == Gio.FileType.REGULAR:
                 found[info.get_name()] = info.get_size()
     except GLib.Error as error:
-        raise CloudError(error.message) from error
+        raise _failure(error) from error
     finally:
         listing.close(None)
     return found

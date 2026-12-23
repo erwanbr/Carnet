@@ -469,6 +469,7 @@ PLACE_SECONDS = 60             # media received, placed
 VERIFY_EVERY_HOURS = 24         # what the server holds, looked at again
 SPEED_SAMPLE = 4_000_000       # bytes sent before a speed is believed
 FIRST_DELAY_SECONDS = 20
+RETRY_SECONDS = 30              # after a connection lost, once
 TELL_MS = 1000                  # between two counts during a sending
 SCHEMA = Secret.Schema.new(
     'io.github.erwanbr.Carnet.Cloud', Secret.SchemaFlags.NONE,
@@ -587,6 +588,9 @@ class CloudService(GObject.Object):
         self.waiting: dict[str, int] = {}
         monitor = Gio.NetworkMonitor.get_default()
         monitor.connect('network-changed', self._on_network)
+        self._retry = 0
+        self._retried = False       # since something last went well
+        self._watch_sleep()
 
     @property
     def db(self):
@@ -795,8 +799,10 @@ class CloudService(GObject.Object):
         last sending or daily check failed."""
         state = self.state(project)
         failed = state.get('failed') or {}
-        why = state.get('error') or failed.get('project') or \
-            state.get('verify_error')
+        # Under way again: what the last time said is no longer so.
+        why = '' if self.running == project.uuid else (
+            state.get('error') or failed.get('project') or
+            state.get('verify_error'))
         if why:
             return str(why)
         if not self.settings(project).auto:
@@ -1054,7 +1060,66 @@ class CloudService(GObject.Object):
 
     def _on_network(self, monitor, available: bool) -> None:
         if available:
+            self._retried = False
             self.soon()
+
+    def _watch_sleep(self) -> None:
+        """Be told by the system when the computer wakes up."""
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        except GLib.Error:
+            return                  # no such bus: only the retries
+        bus.signal_subscribe(
+            'org.freedesktop.login1', 'org.freedesktop.login1.Manager',
+            'PrepareForSleep', '/org/freedesktop/login1', None,
+            Gio.DBusSignalFlags.NONE, self._on_sleep)
+
+    def _on_sleep(self, _bus, _sender, _path, _interface, _signal,
+                  parameters) -> None:
+        if not parameters.unpack()[0]:      # True: about to sleep
+            self.woke()
+
+    def woke(self) -> None:
+        """The computer slept: its connections may be dead without
+        anything saying so. Those that no longer answer are let go of (a
+        sending stuck on one fails then, and is taken up again), then
+        what waits is sent."""
+        if self.db is None:
+            return
+        self._retried = False
+        uris = {d.uri for d in self.destinations()
+                if not d.uri.startswith('file:')}
+
+        def work() -> None:
+            for uri in uris:
+                try:
+                    cloud.still_mounted(Gio.File.new_for_uri(uri))
+                except Exception as error:  # noqa: BLE001 - keep Carnet up
+                    print(f'carnet: after a sleep: {error}',
+                          file=sys.stderr)
+            GLib.idle_add(self._woken)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _woken(self) -> bool:
+        self.soon()
+        return GLib.SOURCE_REMOVE
+
+    def _retry_soon(self) -> None:
+        """A connection was lost: tried again in a moment, once; then at
+        the next tick, as ever (a computer that is off)."""
+        if self._retry or self._retried:
+            return
+        self._retried = True
+        self._retry = GLib.timeout_add_seconds(RETRY_SECONDS,
+                                               self._retry_now)
+
+    def _retry_now(self) -> bool:
+        if self.running:
+            return GLib.SOURCE_CONTINUE     # once that one is over
+        self._retry = 0
+        self.run()
+        return GLib.SOURCE_REMOVE
 
     def soon(self) -> None:
         """Something changed (an import…): send in a little while."""
@@ -1225,7 +1290,7 @@ class CloudService(GObject.Object):
             GLib.idle_add(self._arrive, keys)
 
         def work() -> None:
-            report, error = None, ''
+            report, error, lost = None, '', False
             try:
                 self._follow(destination, cancellable)
                 keys = cloud.open_keys(destination, passphrase, create=True)
@@ -1239,11 +1304,12 @@ class CloudService(GObject.Object):
                                   done[0] / elapsed)
             except CloudError as failure:
                 error = str(failure)
+                lost = isinstance(failure, cloud.ConnectionLost)
             except Exception as failure:  # noqa: BLE001 - keep Carnet up
                 error = f'{type(failure).__name__}: {failure}'
                 print(f'carnet: sending failed: {error}', file=sys.stderr)
             GLib.idle_add(self._sent, project, task, items, report, error,
-                          backup, destination.id, gone, listed)
+                          backup, destination.id, gone, listed, lost)
 
         threading.Thread(target=work, daemon=True).start()
         self.emit('changed', project.uuid)
@@ -1303,7 +1369,7 @@ class CloudService(GObject.Object):
             self.stop)
 
         def work() -> None:
-            report, error = None, ''
+            report, error, lost = None, '', False
             try:
                 self._follow(destination, cancellable)
                 keys = cloud.open_keys(destination, passphrase,
@@ -1312,11 +1378,12 @@ class CloudService(GObject.Object):
                                              project.uuid, stop, cancellable)
             except CloudError as failure:
                 error = str(failure)
+                lost = isinstance(failure, cloud.ConnectionLost)
             except Exception as failure:  # noqa: BLE001 - keep Carnet up
                 error = f'{type(failure).__name__}: {failure}'
                 print(f'carnet: checking failed: {error}', file=sys.stderr)
             GLib.idle_add(self._verified, project, task, report, error,
-                          destination.id)
+                          destination.id, lost)
 
         threading.Thread(target=work, daemon=True).start()
         self.emit('changed', project.uuid)
@@ -1324,9 +1391,11 @@ class CloudService(GObject.Object):
 
     def _verified(self, project: Project, task,
                   report: cloud.Check | None, error: str,
-                  destination: str) -> bool:
+                  destination: str, lost: bool = False) -> bool:
         task.finish()
         stopped = self._end()
+        if lost and not stopped:
+            self._retry_soon()
         state = self.state(project)
         if state['destination'] != destination:
             self.emit('changed', project.uuid)
@@ -1417,9 +1486,16 @@ class CloudService(GObject.Object):
               report: cloud.Report | None, error: str,
               backup: Path | None, destination: str,
               gone: set[str] | None = None,
-              listed: set[str] | None = None) -> bool:
+              listed: set[str] | None = None,
+              lost: bool = False) -> bool:
         task.finish()
         stopped = self._end()
+        if report is not None and report.lost:
+            lost, error = True, error or report.lost
+        if lost and not stopped:
+            self._retry_soon()
+        elif report is not None:
+            self._retried = False
         signatures = {i.key: i.signature for i in items}
         sizes = {i.key: i.size for i in items}
         if report is not None and report.full and not error:

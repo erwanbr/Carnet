@@ -303,15 +303,15 @@ class CloudPage(Adw.Bin):
                 waiting = disks.plug_to_send(set(summary.away.values()))
             self.todo_row.set_subtitle(
                 f'{text} — {waiting}' if waiting and todo else text)
-        self._show_verdict(active, running, summary,
-                           state.get('error') or '', waiting)
+        # Under way again: what the last sending said is no longer so.
+        error = '' if running else state.get('error') or ''
+        self._show_verdict(active, running, summary, error, waiting)
         self.last_row.set_subtitle(_when(state.get('at') or '')
                                    or _('Never'))
         checked = _check_text(
             state, summary.sent_files + len(summary.older))
         self.verified_row.set_visible(bool(checked))
         self.verified_row.set_subtitle(checked)
-        error = state.get('error') or ''
         self.error_row.set_visible(bool(error))
         self.error_row.set_subtitle(error)
         for child in self._failed:
