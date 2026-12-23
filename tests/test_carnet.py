@@ -1356,15 +1356,19 @@ class _FakeGnome:
         _csaid.append(('copy', kind, wanted[_tu].done)); return _cgc.Report()
 _CalApp.on_calendar_changes = lambda _self, items: _csaid.append(('shown', [i.uuid for i in items]))
 cal_db.set_setting('gnome_tasks', 'list')
-_calsm.gnome_calendar = _FakeGnome
+_calsm.gnome_calendar, _calsm.ANSWER_SECONDS = _FakeGnome, 1
 try:
     for _ in range(2):
         _cals.run(); _cend = time.monotonic() + 10
         while _cals.running and time.monotonic() < _cend:
             _CGLib.MainContext.default().iteration(False); time.sleep(0.002)
+    _cfirst, _cend = list(_csaid), time.monotonic() + 10
+    while (len(_csaid) == len(_cfirst) or _cals.running) and time.monotonic() < _cend:
+        _CGLib.MainContext.default().iteration(False); time.sleep(0.002)
 finally:
     _calsm.gnome_calendar = _cgc; cal_db.set_setting('gnome_tasks', '')
-ok(_csaid == [('look', 'tasks', True), ('shown', [task.uuid]), ('copy', 'tasks', True), ('look', 'tasks', False)], f'calendar: read first, brought back and shown, then copied; unchanged, only read {_csaid}')
+ok(_csaid[len(_cfirst):] == [('look', 'tasks', False)], 'calendar: read again shortly after the service was asked')
+ok(_cfirst == [('look', 'tasks', True), ('shown', [task.uuid]), ('copy', 'tasks', True), ('look', 'tasks', False)], f'calendar: read first, brought back and shown, then copied; unchanged, only read {_cfirst}')
 # transcription: whisper.cpp's output, the pipeline, sync and backup
 import os, subprocess as _sp, wave
 from carnet import transcription as tr

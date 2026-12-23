@@ -33,6 +33,7 @@ from .gnome_calendar import EVENTS, TASKS, CalendarError
 CHECK_SECONDS = 60
 DELAY_SECONDS = 3
 REFRESH_SECONDS = 300   # online calendars asked to look at their service
+ANSWER_SECONDS = 10     # and read again once they did
 SETTINGS = {EVENTS: 'gnome_calendar', TASKS: 'gnome_tasks'}
 
 
@@ -156,7 +157,8 @@ class CalendarService(GObject.Object):
         self.running = True
 
         def work() -> None:
-            GLib.idle_add(self._looked, self._look(jobs, refresh), force)
+            GLib.idle_add(self._looked, self._look(jobs, refresh), force,
+                          refresh)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -173,8 +175,17 @@ class CalendarService(GObject.Object):
                       file=sys.stderr)
         return found
 
-    def _looked(self, found: list[Change], force: bool) -> bool:
+    def _answered(self) -> bool:
+        self.run()
+        return GLib.SOURCE_REMOVE
+
+    def _looked(self, found: list[Change], force: bool,
+                refreshed: bool) -> bool:
         self.running = False
+        if refreshed:
+            # At once after starting, above all: moved on the phone while
+            # Carnet was closed.
+            GLib.timeout_add_seconds(ANSWER_SECONDS, self._answered)
         items = self.bring_back(found) if found else []
         if items:
             self.app.on_calendar_changes(items)
