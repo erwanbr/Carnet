@@ -102,6 +102,7 @@ class ImportDialog(Adw.Dialog):
         self.sources = Adw.PreferencesGroup(title=_('From'))
         page.add(self.sources)
         self._source_checks: list[Gtk.CheckButton] = []
+        self._folder_checks: dict[Path, Gtk.CheckButton] = {}
         self._library = library_folders(window.db, window.project)
         sources = removable_sources(self._library)
         for name, folder, card in sources:
@@ -158,7 +159,7 @@ class ImportDialog(Adw.Dialog):
             [monitor.disconnect(handler) for handler in handlers]))
 
         if source is not None:
-            self._select_source(source)
+            self._show_source(source)
         elif sources and sources[0][2]:     # a card, never a disk
             self._source_checks[0].set_active(True)
         else:
@@ -182,6 +183,7 @@ class ImportDialog(Adw.Dialog):
         check = self._radio()
         check.connect('toggled', lambda c: c.get_active()
                       and self._select_source(folder))
+        self._folder_checks[folder] = check
         row.add_prefix(check)
         row.set_activatable_widget(check)
         row.add_prefix(Gtk.Image(
@@ -198,9 +200,20 @@ class ImportDialog(Adw.Dialog):
             folder = dialog.select_folder_finish(result)
         except GLib.Error:
             return
+        self._show_other(Path(folder.get_path()))
+
+    def _show_source(self, folder: Path) -> None:
+        """Read this folder, its row being the one chosen under From."""
+        check = self._folder_checks.get(folder)
+        if check is not None:
+            check.set_active(True)      # which reads it
+        else:
+            self._show_other(folder)
+
+    def _show_other(self, folder: Path) -> None:
         self.other_check.set_active(True)
-        self.other_row.set_subtitle(folder.get_path())
-        self._select_source(Path(folder.get_path()))
+        self.other_row.set_subtitle(str(folder))
+        self._select_source(folder)
 
     def _select_source(self, folder: Path) -> None:
         self._source = folder

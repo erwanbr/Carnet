@@ -4816,6 +4816,29 @@ if Gtk.init_check():
     _agd2.start_row.set_value(None)
     ok(not _agd2.validate(), 'event times: an end alone is refused')
     _trw.destroy()
+# import: the card read is the one chosen under From, however it was opened
+if Gtk.init_check():
+    Adw.init()
+    from carnet import import_dialog as _imd
+    _imdb = Database(Path(tempfile.mkdtemp()) / 'import.db')
+    _imwin = types.SimpleNamespace(db=_imdb, project=_imdb.save_project(Project(None, 'Import', '2026-12-01')), toast=print)
+    _imcard, _imssd, _imdir = (Path(tempfile.mkdtemp()) for _n in range(3))
+    _imfound, _imread = _imd.removable_sources, []
+    _imselect = _imd.ImportDialog._select_source
+    _imd.removable_sources = lambda _library: [('card', _imcard, True), ('ssd', _imssd, False)]
+    _imd.ImportDialog._select_source = lambda self, folder: _imread.append(folder) or _imselect(self, folder)
+    try:
+        def _imopen(source):
+            _imread.clear()
+            dialog = _imd.ImportDialog(_imwin, print, source=source)
+            dialog._scan_cancel.set()
+            return [c.get_active() for c in dialog._source_checks], list(_imread), dialog.other_row.get_subtitle()
+        _imnone, _imbanner, _imsecond, _imother = (_imopen(s) for s in (None, _imcard, _imssd, _imdir))
+    finally:
+        _imd.removable_sources, _imd.ImportDialog._select_source = _imfound, _imselect
+    ok(_imnone[:2] == _imbanner[:2] == ([True, False, False], [_imcard]) and _imsecond[:2] == ([False, True, False], [_imssd]),
+       'import: the card of the banner is shown as chosen, and read once')
+    ok(_imother == ([False, False, True], [_imdir], str(_imdir)), 'import: a folder that is no card is shown as the other folder')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
