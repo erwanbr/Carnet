@@ -16,7 +16,7 @@ Export is what leaves Carnet for others:
   `pitch_dialog`).
 
 Actions, above it, is the rest: the facts to check, the copies of the
-media, the backup, the border mode.
+media, the border mode.
 
 The cards have one line per entry; the settings of the exports (which
 photos, where the developed ones are, the PDF's summary and contact)
@@ -42,7 +42,6 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from . import delivery
 from .agency import load_agencies
 from .agency_send import SendDialog
-from .backup import export_backup
 from .dates import format_date, format_month, upper_first
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
@@ -121,8 +120,6 @@ class ExportCard(Gtk.Box):
                     ('copies', 'drive-harddisk-symbolic',
                      _('Copies of the media…'),
                      lambda: self.window.dashboard._open_copies()),
-                    ('backup', 'document-save-symbolic',
-                     _('Backup of this project…'), self._backup),
                     ('border', 'channel-secure-symbolic', _('Border mode…'),
                      lambda: self.window.activate_action('win.border'))))):
             rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
@@ -814,25 +811,6 @@ class ExportCard(Gtk.Box):
     def _facts(self) -> None:
         from .facts_window import FactsWindow
         FactsWindow(self.window).present()
-
-    def _backup(self) -> None:
-        dialog = Gtk.FileDialog(
-            title=_('Backup of this project'),
-            initial_name=_('%s – Carnet backup.zip') % self.project.title)
-        dialog.save(self.window, None, self._on_backup)
-
-    def _on_backup(self, dialog, result) -> None:
-        try:
-            target = dialog.save_finish(result).get_path()
-        except GLib.Error:
-            return
-        self.window.flush()
-        try:
-            export_backup(self.db, target, [self.project.id])
-        except OSError as error:
-            self.window.toast(_('The backup failed: %s') % error)
-            return
-        self.window.toast(_('Project saved'))
 
 
 def _jpeg(path: Path | None) -> Path | None:
