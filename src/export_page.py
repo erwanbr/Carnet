@@ -188,6 +188,7 @@ class ExportCard(Gtk.Box):
             row.remove_css_class('action-waiting')
 
     def open_settings(self) -> None:
+        self.refresh()          # the folder may have changed since
         dialog = Adw.PreferencesDialog(title=_('Delivery settings'),
                                        search_enabled=False)
         dialog.add(self.settings)
@@ -311,6 +312,10 @@ class ExportCard(Gtk.Box):
         group.add(self.folder_row)
         self.found_row = Adw.ExpanderRow(title=_('Developed'))
         group.add(self.found_row)
+        # Delivered too, but nobody worked on them: said apart.
+        self.camera_row = Adw.ExpanderRow(
+            title=_('JPEGs of the camera, not retouched'))
+        group.add(self.camera_row)
         self.missing_row = Adw.ExpanderRow(title=_('Still to develop'))
         group.add(self.missing_row)
         self._expanded: list[tuple[Adw.ExpanderRow, Gtk.Widget]] = []
@@ -427,12 +432,14 @@ class ExportCard(Gtk.Box):
         ready = [(m, p) for m, p in chosen if self._developed_jpegs(m, p)]
         missing = [(m, p) for m, p in chosen
                    if not self._developed_jpegs(m, p)]
-        self.found_row.set_subtitle(ngettext(
-            '%d photo', '%d photos', len(ready)) % len(ready))
-        self.missing_row.set_subtitle(ngettext(
-            '%d photo', '%d photos', len(missing)) % len(missing))
-        for row, items in ((self.found_row, ready),
+        developed = [(m, p) for m, p in ready if self._developed.get(m.uuid)]
+        camera = [(m, p) for m, p in ready if not self._developed.get(m.uuid)]
+        self.camera_row.set_visible(bool(camera))
+        for row, items in ((self.found_row, developed),
+                           (self.camera_row, camera),
                            (self.missing_row, missing)):
+            row.set_subtitle(ngettext('%d photo', '%d photos', len(items))
+                             % len(items))
             row.set_enable_expansion(bool(items))
             for media, path in items[:200]:
                 jpegs = self._developed_jpegs(media, path)
@@ -868,7 +875,7 @@ class PitchDialog(Adw.Dialog):
         count = len({m.uuid for m, _p in card.deliverable()})
         inside.add(Adw.ActionRow(
             title=_('Photos'), css_classes=['property'],
-            subtitle=ngettext('%d developed photo', '%d developed photos',
+            subtitle=ngettext('%d photo', '%d photos',
                               count) % count))
         page.add(inside)
         create = Gtk.Button(label=_('Create the PDF…'),

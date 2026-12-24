@@ -4149,6 +4149,26 @@ _prch = {m.uuid: p for m, p in _PrExport.chosen(_prc)}
 ok(set(_prch) == {_prr.uuid, _prsolo.uuid, _prother.uuid} and _PrExport._developed_jpegs(_prc, _prr, _prch[_prr.uuid]) == [_prroot / 'P.JPG'], 'pair: delivered once, the JPEG of the camera when none is developed')
 _prc._developed = {_prr.uuid: [Path('/dev/P-dev.jpg')]}
 ok(_PrExport._developed_jpegs(_prc, _prr, _prch[_prr.uuid]) == [Path('/dev/P-dev.jpg')], 'pair: the developed JPEG first')
+# the JPEG of the camera is delivered, but never said to be developed
+class _CrRow:
+    def __init__(self): self.sub, self.seen = '', True
+    def set_subtitle(self, text): self.sub = text
+    def set_visible(self, seen): self.seen = seen
+    def __getattr__(self, _name): return lambda *_a: None
+def _crshow(developed, photos):
+    card = types.SimpleNamespace(db=_prdb, project=_prp, _expanded=[], _developed=developed, _camera_jpegs={}, _finding=False, _folder=lambda: Path('/'), chosen=lambda: photos, _selection=lambda: _PrSel(),
+                                 **{n: _CrRow() for n in ('chosen_row', 'found_row', 'camera_row', 'missing_row')}, card_rows={k: _CrRow() for k in ('deliver', 'pitch', 'agency')})
+    card._developed_jpegs = lambda m, p: _PrExport._developed_jpegs(card, m, p)
+    import carnet.export_page as page
+    whole, page.Adw = page.Adw, types.SimpleNamespace(ActionRow=lambda **_k: None)
+    try:
+        _PrExport._show(card)
+    finally:
+        page.Adw = whole
+    return [r.sub.split()[0] for r in (card.found_row, card.camera_row, card.missing_row)], card.camera_row.seen
+_crp = [(_Media(None, _prp.id, 'photo', n, n, 1, n, uuid=n), _prroot / n) for n in ('P.JPG', 'P.NEF')]
+ok(_crshow({}, _crp) == (['0', '1', '1'], True), f'export: a JPEG of the camera is not called developed ({_crshow({}, _crp)})')
+ok(_crshow({'P.JPG': [Path('/dev/P.jpg')]}, _crp) == (['1', '0', '1'], False), 'export: once retouched, it is')
 # an agency can get the RAW files of the photos not developed, untouched
 from carnet import agency as _RwAg, agency_send as _RwSend
 _rwd = Path(tempfile.mkdtemp()); _rwraw, _rwjpg = _rwd / 'DSC_1.NEF', _rwd / 'DSC_2.jpg'
