@@ -75,7 +75,7 @@ images.
 - **Metadata** written as the reporter works: XMP sidecars beside the
   photos imported, RAW or JPEG, which are never modified; IPTC and XMP
   inside the JPEGs delivered. Ratings, labels and keywords set in a RAW
-  developer come back into Carnet.
+  developer come back into Carnet. A photo taken in RAW+JPEG is shown once.
 - **Delivery** of the developed JPEGs chosen by stars and labels,
   numbered, captioned from a template, as a folder or a zip; or sent to
   an agency by FTP or SFTP; or offered to an editor as a PDF with rich

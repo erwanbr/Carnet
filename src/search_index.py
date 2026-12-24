@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from gi.repository import GLib
 
 from .db import Database
+from .media import one_each
 from .richtext import to_plain
 
 KINDS = ('project', 'note', 'agenda', 'transaction', 'file', 'media',
@@ -92,7 +93,7 @@ class SearchIndex:
                 translated = transcript.translated() or ('', [])
                 said[transcript.media_uuid] = ' '.join(
                     [transcript.text, *translated[1]])
-            for item in db.media(project.id):
+            for item in one_each(db.media(project.id)):
                 name = item.rel_path.rpartition('/')[2]
                 rows.append(('media', item.uuid, uuid, name, ' '.join(
                     [item.caption, item.place, item.camera, *item.tags,

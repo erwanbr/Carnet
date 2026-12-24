@@ -237,7 +237,8 @@ class MapPage(Gtk.Box):
         # Those the map cannot show: else its count passes for all the
         # media of the day.
         waiting = sum(1 for item in self.window.media._items
-                      if (self.day is None or item.media.day == self.day)
+                      if item.raw is None
+                      and (self.day is None or item.media.day == self.day)
                       and (item.media.latitude is None
                            or item.media.longitude is None))
         if waiting:
@@ -258,7 +259,8 @@ class MapPage(Gtk.Box):
         self._release_textures()
         self._photo_items = [
             item for item in self.window.media._items
-            if item.media.latitude is not None
+            if item.raw is None         # a RAW+JPEG photo: once
+            and item.media.latitude is not None
             and item.media.longitude is not None
             and (self.day is None or item.media.day == self.day)]
         for item in self._photo_items:

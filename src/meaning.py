@@ -95,6 +95,7 @@ def all_passages(db) -> list[Passage]:
 def passages(db, project) -> list[Passage]:
     """The sentences of a project's transcripts and notes, and the
     captions of its media."""
+    from .media import one_each
     from .richtext import to_plain
     media = {m.uuid: m for m in db.media(project.id)}
     found = []
@@ -122,7 +123,7 @@ def passages(db, project) -> list[Passage]:
                         key_of(project.uuid, 'note', note.uuid, sentence),
                         sentence, 'note', note.uuid, note.title or '', 0,
                         '', note.day or '', project.uuid))
-    for item in media.values():
+    for item in one_each(media.values()):
         caption = ' '.join(item.caption.split())
         if len(caption) <= 3:
             continue

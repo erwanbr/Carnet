@@ -43,7 +43,7 @@ from .backup import export_backup
 from .dates import format_date, format_month, upper_first
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
-from .media import author_name, developed_folder
+from .media import author_name, developed_folder, one_each, pairs
 from .pitch import (FULL, HALF, LANDSCAPE, PAGE, PORTRAIT, UNDER, Photo,
                     Pitch, write_pitch)
 from .richeditor import FormatBar, RichTextView
@@ -258,14 +258,24 @@ class ExportCard(Gtk.Box):
                             '0' if self.anonymous_row.get_active() else '1')
         self._show()
 
+    _camera_jpegs: dict[str, Path] = {}     # of the RAW+JPEG photos, by RAW
+
     def chosen(self) -> list[tuple[Media, Path | None]]:
         """The chosen photos and where their file is on this computer."""
         media = self.db.media(self.project.id)
         root = self.db.kind_roots(self.project.uuid)
         paths = self.db.media_paths(media)
         selection = self._selection()
+        # Taken in RAW+JPEG: one photo, the JPEG kept for its RAW.
+        raw_of = pairs(media)
+        self._camera_jpegs = {}
+        for m in media:
+            path = self.db.locate(m, root, paths) if m.uuid in raw_of \
+                else None
+            if path is not None and path.suffix.lower() in JPEG:
+                self._camera_jpegs[raw_of[m.uuid]] = path
         return [(m, self.db.locate(m, root, paths)) for m in media
-                if m.kind == PHOTO and selection.wants(m)]
+                if m.uuid not in raw_of and m.kind == PHOTO and selection.wants(m)]
 
     # -- developed photos ---------------------------------------------------
 
@@ -346,7 +356,7 @@ class ExportCard(Gtk.Box):
             self._developed = {}
             self._show()
             return
-        raws = [m for m in self.db.media(self.project.id)
+        raws = [m for m in one_each(self.db.media(self.project.id))
                 if m.kind == PHOTO]
         self._finding = True
         task = self.app.activity.add(_('Looking for developed photos'))
@@ -376,10 +386,12 @@ class ExportCard(Gtk.Box):
     def _developed_jpegs(self, media: Media,
                          path: Path | None) -> list[Path]:
         """What is delivered for a photo: its developed JPEGs, or the
-        photo itself when the camera made a JPEG."""
+        photo itself when the camera made a JPEG (alone, or beside its
+        RAW)."""
         developed = self._developed.get(media.uuid)
         if developed:
             return developed
+        path = self._camera_jpegs.get(media.uuid, path)
         if path is not None and path.suffix.lower() in JPEG and \
                 path.is_file():
             return [path]
@@ -392,7 +404,7 @@ class ExportCard(Gtk.Box):
         selection = self._selection()
         if selection.left_out:
             kept = dataclasses.replace(selection, left_out=frozenset())
-            out = sum(1 for m in self.db.media(self.project.id)
+            out = sum(1 for m in one_each(self.db.media(self.project.id))
                       if kept.wants(m) and not selection.wants(m))
             if out:
                 text += ' · ' + ngettext(

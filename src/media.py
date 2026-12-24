@@ -89,6 +89,46 @@ def is_raw(name: str) -> bool:
     return os.path.splitext(name)[1].lower() in RAW_EXTENSIONS
 
 
+# What a camera writes beside its RAW.
+CAMERA_COPIES = frozenset({'.jpg', '.jpeg', '.heic', '.heif', '.hif'})
+
+
+def pairs(media: Iterable[Media]) -> dict[str, str]:
+    """The photos taken in RAW+JPEG, of the media of a project: uuid of
+    the JPEG (or HEIF) -> that of its RAW. The two have the same name on
+    the card, the same time and the same camera; with two RAWs that fit,
+    nothing is said."""
+    groups: dict[tuple[str, str], tuple[list, list]] = {}
+    for item in media:
+        if item.kind != PHOTO or not item.captured_at:
+            continue
+        stem, extension = os.path.splitext(os.path.basename(
+            item.original_name or item.rel_path).lower())
+        raws, copies = groups.setdefault((stem, item.captured_at[:19]),
+                                         ([], []))
+        if extension in RAW_EXTENSIONS:
+            raws.append(item)
+        elif extension in CAMERA_COPIES:
+            copies.append(item)
+    found = {}
+    for raws, copies in groups.values():
+        if len(raws) != 1:
+            continue
+        camera = raws[0].camera.strip().lower()
+        for item in copies:
+            other = item.camera.strip().lower()
+            if not camera or not other or camera == other:
+                found[item.uuid] = raws[0].uuid
+    return found
+
+
+def one_each(media: Iterable[Media]) -> list[Media]:
+    """The media, a photo taken in RAW+JPEG once (its RAW)."""
+    media = list(media)
+    hidden = pairs(media)
+    return [item for item in media if item.uuid not in hidden]
+
+
 def source_key(name: str, size: int) -> str:
     """What identifies a file of a memory card, wherever it is copied.
 

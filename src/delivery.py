@@ -20,8 +20,9 @@ find which JPEG comes from which RAW, Carnet reads in each JPEG:
 A RAW can have several JPEGs (virtual copies, crops): all are kept, the
 most recent first. The delivery copies them, numbered in the order they
 were taken, with their caption, place, people, credit and position
-written in, and a CSV of the captions for the editor. This module does
-not import GTK.
+written in, and a CSV of the captions for the editor. A photo taken in
+RAW+JPEG and not developed is delivered as the camera's JPEG. This module
+does not import GTK.
 """
 
 from __future__ import annotations

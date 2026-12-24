@@ -425,7 +425,7 @@ class MetadataWriter:
                 db.link_person(project.id, person)
                 if person not in media.people:
                     media.people.append(person)
-            db.save_media([media])
+            again |= db.save_media([media])     # and its RAW or JPEG
             projects.add(project.uuid)
             again.add(uuid)
         if again:

@@ -61,6 +61,7 @@ def gather_note(db, project, note, captions: bool = True) -> Document:
     delivery, never the rejected)."""
     from gettext import gettext as _
     from .db import PHOTO
+    from .media import one_each
     from .richtext import load
     blocks = load(note.body, note.body_format)
     title = note.title.strip() or next(
@@ -74,7 +75,7 @@ def gather_note(db, project, note, captions: bool = True) -> Document:
         people = {p['id']: p['name'] for p in db.project_people(project.id)}
         stars = db.get_setting(f'deliver_stars:{project.uuid}', '3')
         least = int(stars) if stars.isdigit() and int(stars) > 0 else 1
-        for media in sorted(db.media(project.id),
+        for media in sorted(one_each(db.media(project.id)),
                             key=lambda m: m.captured_at):
             if media.kind != PHOTO or media.day != note.day or \
                     media.rating < least or not media.caption.strip():

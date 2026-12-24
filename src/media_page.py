@@ -41,8 +41,8 @@ from .media import (CATEGORIES, Cancelled, caption_codes,
                     categories_for, expand_codes,
                     category_label, checksum, developed_folder,
                     duration_text, find_media, follow_preferences,
-                    free_name, is_raw, looks_like_card, project_folder,
-                    source_file)
+                    free_name, is_raw, looks_like_card, pairs,
+                    project_folder, source_file)
 from .transcription import TranscriptionError
 from .opening import kind_of_media, open_media
 from .places import may_name, place_text, world_places
@@ -90,6 +90,40 @@ class MediaItem(GObject.Object):
         self.absence = disks.Absence()  # its disk, if it is the reason
         self.linked = False     # was seen on this computer
         self.requested = False
+        # Taken in RAW+JPEG: one photo, shown by its RAW.
+        self.raw: MediaItem | None = None       # of a JPEG, not shown
+        self.copies: list[MediaItem] = []       # of a RAW, its JPEG
+
+    @property
+    def files(self) -> list[MediaItem]:
+        """All the files of the photo, its RAW first."""
+        shown = self.raw or self
+        return [shown, *shown.copies]
+
+    @property
+    def pair_name(self) -> str:
+        """'RAW+JPG' for a photo of two files, else ''."""
+        if not self.copies:
+            return ''
+        jpeg = any(c.media.rel_path.lower().endswith(('.jpg', '.jpeg'))
+                   for c in self.copies)
+        return 'RAW+JPG' if jpeg else 'RAW+HEIF'
+
+
+def pair_items(items: list[MediaItem]) -> bool:
+    """Put the photos taken in RAW+JPEG together (see `media.pairs`);
+    whether one shown until now no longer is."""
+    by_uuid = {item.media.uuid: item for item in items}
+    raw_of = pairs(item.media for item in items)
+    hidden = False
+    for item in items:
+        item.raw, before = by_uuid.get(raw_of.get(item.media.uuid)), item.raw
+        hidden = hidden or (item.raw is not None and before is None)
+        item.copies = []
+    for item in items:
+        if item.raw is not None:
+            item.raw.copies.append(item)
+    return hidden
 
 
 class ThumbnailLoader:
@@ -468,6 +502,7 @@ class MediaPage(Gtk.Stack):
         self._anonymous = self.db.anonymous_people()
         self._items = [MediaItem(m, self.db.locate(m, root, paths))
                        for m in media]
+        pair_items(self._items)
         self.store.splice(0, self.store.get_n_items(), self._items)
         self.set_visible_child_name('media' if media else 'empty')
         if not self._verified_once:     # once a window, a moment later
@@ -499,7 +534,8 @@ class MediaPage(Gtk.Stack):
         if service is not None and self.window.get_visible():
             service.scan(self.project, [
                 (item.media, item.path) for item in self._items
-                if item.available and item.path is not None])
+                if item.raw is None         # the same faces
+                and item.available and item.path is not None])
         return GLib.SOURCE_REMOVE
 
     def _faces_changed(self, _service, project_uuid: str) -> None:
@@ -960,9 +996,10 @@ class MediaPage(Gtk.Stack):
         self.days.remove_all()
         counts: dict[str, int] = {}
         for item in self._items:
-            counts[item.media.day] = counts.get(item.media.day, 0) + 1
+            if item.raw is None:
+                counts[item.media.day] = counts.get(item.media.day, 0) + 1
         self.days.append(self._day_row(None, _('Whole reportage'),
-                                       len(self._items)))
+                                       sum(counts.values())))
         project = self.project
         for day in sorted(counts):
             label = day_label(day, project.start_date, project.end_date)
@@ -1102,6 +1139,8 @@ class MediaPage(Gtk.Stack):
         self._refilter()        # even when that person was chosen
 
     def _matches(self, item: MediaItem) -> bool:
+        if item.raw is not None:
+            return False                # shown by its RAW
         media = item.media
         if self._day is not None and media.day != self._day:
             return False
@@ -1133,6 +1172,7 @@ class MediaPage(Gtk.Stack):
         if needle:
             haystack = fold(' '.join([
                 media.original_name, Path(media.rel_path).name,
+                *[Path(c.media.rel_path).name for c in item.copies],
                 media.caption, media.place, media.camera, media.lens,
                 category_label(media.category), *media.tags,
                 *[self._people.get(p, '') for p in media.people]]))
@@ -1268,6 +1308,8 @@ class MediaPage(Gtk.Stack):
                 text.append('★' * media.rating)
             elif media.rating < 0:
                 text.append('✕')
+            if item.pair_name:
+                text.append(item.pair_name)
             cell.band.set_visible(bool(media.label))
             cell.band.set_css_classes(['label-band', f'band-{media.label}']
                                       if media.label else ['label-band'])
@@ -1309,6 +1351,9 @@ class MediaPage(Gtk.Stack):
         search), or `on_its_day`, among those of its day (from the
         dashboard, the map)."""
         found = next((i for i in self._items if i.media.uuid == uuid), None)
+        if found is not None and found.raw is not None:
+            found = found.raw           # its JPEG is not shown
+            uuid = found.media.uuid
         self._day = found.media.day or None \
             if on_its_day and found is not None else None
         self._select_day_row()
@@ -1607,6 +1652,17 @@ class MediaPage(Gtk.Stack):
         item = MediaItem(media, self.db.locate(
             media, roots, self.db.media_paths([media])))
         self._items.append(item)
+        # Its RAW, or its JPEG, may be there already.
+        near = [i for i in self._items
+                if media.captured_at
+                and i.media.captured_at == media.captured_at]
+        if len(near) > 1 and media.kind == PHOTO:
+            self.renew(near)            # what one had, the other has now
+            hidden = pair_items(near)
+            for one in near:
+                one.version += 1
+            if hidden:
+                self.filter.changed(Gtk.FilterChange.MORE_STRICT)
         self.store.append(item)
         app = self.window.get_application()
         writer = getattr(app, 'writer', None)
@@ -1761,8 +1817,13 @@ class MediaPage(Gtk.Stack):
 
     def save(self, items: list[MediaItem], write: bool = False) -> None:
         """Save media; `write` also writes their files' metadata (as the
-        light table does for every rating), else only if automatic."""
-        self.db.save_media([item.media for item in items])
+        light table does for every rating), else only if automatic. The
+        other file of a RAW+JPEG photo follows."""
+        followed = self.db.save_media([item.media for item in items])
+        if followed:
+            others = [i for i in self._items if i.media.uuid in followed]
+            self.renew(others)
+            items = [*items, *others]
         service = getattr(self.window.get_application(), 'faces', None)
         if service is not None:         # a lone face is the one named
             service.people_changed(self.project,
@@ -1810,7 +1871,9 @@ class MediaPage(Gtk.Stack):
         `metadata_writer`): gathered for a moment when `quiet`, with the
         values the database has then.
         """
-        items = [item for item in items if written_for(item.media.kind)]
+        # Both files of a RAW+JPEG photo, each once.
+        items = list({id(one): one for item in items for one in item.files
+                      if written_for(one.media.kind)}.values())
         writer = getattr(self.window.get_application(), 'writer', None)
         if not items or writer is None:
             return
@@ -1845,14 +1908,19 @@ class MediaPage(Gtk.Stack):
     def forget(self, items: list[MediaItem]) -> None:
         """Remove media from the project (asked first). Their files stay,
         unless they are moved to the trash; the watched media folder
-        never takes them back."""
+        never takes them back. A RAW+JPEG photo goes with both files."""
+        pair = any(item.copies for item in items)
+        items = list({id(one): one for item in items
+                      for one in item.files}.values())
         trash = Gtk.CheckButton(
             label=_('Also move their files to the trash'))
         dialog = Adw.AlertDialog(
             heading=ngettext('Remove %d media from the project?',
                              'Remove %d media from the project?',
                              len(items)) % len(items),
-            body=_('Their tags, captions and links to people are lost.'),
+            body=_('Their tags, captions and links to people are lost.')
+            + (' ' + _('A RAW+JPG photo counts for two: both its files '
+                       'leave it.') if pair else ''),
             extra_child=trash)
         dialog.add_response('cancel', _('Cancel'))
         dialog.add_response('confirm', _('Remove'))
@@ -2653,6 +2721,9 @@ def _details(media: Media, item: MediaItem) -> list[tuple[str, str]]:
         rows.append((_('Original name'), media.original_name))
     rows.append((_('File'), home_relative(item.path) if item.path
                  else media.rel_path))
+    for copy in item.copies:
+        rows.append((_('Camera JPEG'), home_relative(copy.path)
+                     if copy.path else copy.media.rel_path))
     return rows
 
 

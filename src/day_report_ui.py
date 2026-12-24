@@ -147,7 +147,8 @@ class DayReportCard(Gtk.Box):
             self.day = ''
             return
         db, project = window.db, window.project
-        self.items = {item.media.uuid: item for item in media_page._items}
+        self.items = {item.media.uuid: item for item in media_page._items
+                      if item.raw is None}
         track = [point for _stored, t in
                  getattr(self.dashboard.map, '_tracks', [])
                  for point in t.points]

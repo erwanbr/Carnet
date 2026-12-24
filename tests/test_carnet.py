@@ -3214,7 +3214,7 @@ _ccgui = _CGtk.init_check()
 _ccrow = []
 if _ccgui:
     _ccwin = _CSN(db=_ccdb, project=_ccp, get_application=lambda: _ccapp, dashboard=_CSN(),
-                  media=_CSN(_items=[_CSN(media=m, path=_ccroot / m.rel_path, available=True, linked=True) for m in _ccm]))
+                  media=_CSN(_items=[_CSN(media=m, raw=None, path=_ccroot / m.rel_path, available=True, linked=True) for m in _ccm]))
     _ccdialog = _ccd.CopiesDialog(_ccwin)
     _ccdash = _CSN(window=_ccwin, project=_ccp, copies_dialog=_ccdialog, _looked=_ccd.look_at(_ccwin),
                    exports=_CSN(alone=0, show_alone=lambda: _ccrow.append(_ccdash.exports.alone)))
@@ -3277,7 +3277,7 @@ _cuall = dict(_cust['sent']); _custate({k: v for k, v in _cuall.items() if k not
 _ccdb.set_setting(_cud.SETTING, _js.dumps({'u-cu': {'name': 'media-ssd', 'root': str(_ccroot)}}))
 def _culook(away):
     win = _CSN(db=_ccdb, project=_ccp, get_application=lambda: _ccapp, media=_CSN(_items=[
-        _CSN(media=m, path=_ccroot / m.rel_path, available=not away, linked=True, absence=_CSN(state=_cud.UNPLUGGED if away else _cud.HERE)) for m in _ccm]))
+        _CSN(media=m, raw=None, path=_ccroot / m.rel_path, available=not away, linked=True, absence=_CSN(state=_cud.UNPLUGGED if away else _cud.HERE)) for m in _ccm]))
     f = _cuw.check(win, '2026-12-01'); s = _ccsvc.summary(_ccp)
     return (len(_ccd.look_at(win).count(_ccd.servers_of(win)).alone()), f.alone, f.sending, f.todo_files, f.todo_bytes, s.local_files, s.sent_files, s.todo_bytes), f, s
 _cumount = _cud.os.path.ismount; _cuaway = _ccroot.with_name(_ccroot.name + '-away')
@@ -4024,6 +4024,43 @@ _kpold = kpdb.media_by_uuid(kpe.uuid); _kpold.updated_at = '2000-01-01T00:00:00.
 ok(_xwt.look([(_kpold, kproot / 'E.NEF')], {}, _kpst) == [] and str(_xw.sidecar_path(kproot / 'E.NEF')) in _kpst, 'xmp watch: a sidecar as Carnet wrote it is not another program\'s')
 _kpold.caption = 'Autre chose'
 ok(_xwt.look([(_kpold, kproot / 'E.NEF')], {}, {}) != [], 'xmp watch: without what Carnet wrote, the time still tells')
+# taken in RAW+JPEG: one photo, whose two files say the same
+from carnet.media import pairs as _pairs, one_each as _one_each
+_prdb = Database(tmp / 'pairs' / 'carnet.db'); _prp = _prdb.save_project(Project(None, 'RAW+JPEG'))
+_prroot = Path(tempfile.mkdtemp()); _prdb.set_media_root(_prp.uuid, str(_prroot))
+_prm = lambda name, at='2026-12-02T10:00:00', **kw: _Media(None, _prp.id, 'photo', name, name, 1, name, '', at, camera='NIKON Z 6', **kw)
+_prj = _prm('P.JPG', rating=2, caption='Du JPEG'); _prdb.save_media(_prj)
+_prr = _prm('P.NEF', place='Agadez'); ok(_prdb.save_media(_prr) == {_prj.uuid}, 'pair: the JPEG follows the RAW that joins it')
+_prg = lambda m: _prdb.media_by_uuid(m.uuid)
+ok((_prg(_prr).rating, _prg(_prr).caption, _prg(_prj).place, _prg(_prj).caption) == (2, 'Du JPEG', 'Agadez', 'Du JPEG'), 'pair: joined, each fills what the other lacks')
+_prsolo = _prm('Q.JPG', '2026-12-02T10:00:01'); _prother = _prm('P.JPG', '2026-12-05T10:00:00'); _prother.rel_path = 'b/P.JPG'; _prdb.save_media([_prsolo, _prother])
+_prall = _prdb.media(_prp.id)
+ok(_pairs(_prall) == {_prj.uuid: _prr.uuid} and {m.uuid for m in _one_each(_prall)} == {_prr.uuid, _prsolo.uuid, _prother.uuid}, 'pair: the same name and time; another card, a JPEG alone are not one')
+ok(_pairs([*_prall, _prm('P.DNG', uuid='dng')]) == {}, 'pair: two RAWs that fit, nothing is said')
+_prw = _prdb.save_person(None, 'Aïcha'); _prdb.link_person(_prp.id, _prw)
+_prx = _prg(_prj); _prx.tags = ['seul']; _prdb.save_media([_prx], touch=False)
+_prx = _prg(_prr); _prx.rating = 5; _prx.tags = ['marché']; _prx.people = [_prw]; _prdb.save_media([_prx])
+_pry = _prg(_prj)
+ok((_pry.rating, sorted(_pry.tags), _pry.people, _pry.caption) == (5, ['marché', 'seul'], [_prw], 'Du JPEG'), f'pair: stars, keywords, people of the RAW go to the JPEG, its own stay ({_pry.rating}, {_pry.tags})')
+ok(_prdb.person_media_counts(_prp.id) == {_prw: 1}, 'pair: someone in it is in one photo')
+_pry.rating = 0; _prdb.save_media([_pry]); ok(_prg(_prr).rating == 0, 'pair: and from the JPEG to the RAW')
+_pry = _prg(_prj); _pry.rating = 4; _prdb.save_media([_pry], touch=False); ok(_prg(_prr).rating == 0, 'pair: a synchronisation gives each its own')
+_prdb.save_media([_prg(_prr)]); ok(_prg(_prj).rating == 4, 'pair: nothing changed, nothing follows')
+for _n in ('P.NEF', 'P.JPG'):
+    (_prroot / _n).write_bytes(b'x')
+_prx = _prg(_prr); _prx.rating = 3; _prdb.save_media([_prx]); _prmw = MetadataWriter(_prdb); _prmw.sweep(); _prmw.flush()
+ok([_xw.read_values(_prroot / n).get('rating') for n in ('P.xmp', 'P.NEF.xmp', 'P.JPG.xmp')] == [['3']] * 3, 'pair: the stars are in the XMP of both files')
+# the stars RapidRAW gives to one of the files reach the other
+_prs = _prroot / 'P.JPG.xmp'; _prs.write_text(_prs.read_text().replace('>3<', '>1<')); os.utime(_prs, ns=(time.time_ns() + 5 * 10**9,) * 2)
+_prmw.request([_prj.uuid]); _prmw.flush()
+ok((_prg(_prr).rating, _prg(_prj).rating, _xw.read_values(_prroot / 'P.xmp').get('rating')) == (1, 1, ['1']), 'pair: stars given to the JPEG by another program reach the RAW')
+from carnet.export_page import ExportCard as _PrExport
+from carnet.delivery import Selection as _PrSel, find_developed as _prfind
+_prdb.save_media([_prg(_prr)]); _prc = types.SimpleNamespace(db=_prdb, project=_prp, _selection=lambda: _PrSel(), _developed={}, _camera_jpegs={})
+_prch = {m.uuid: p for m, p in _PrExport.chosen(_prc)}
+ok(set(_prch) == {_prr.uuid, _prsolo.uuid, _prother.uuid} and _PrExport._developed_jpegs(_prc, _prr, _prch[_prr.uuid]) == [_prroot / 'P.JPG'], 'pair: delivered once, the JPEG of the camera when none is developed')
+_prc._developed = {_prr.uuid: [Path('/dev/P-dev.jpg')]}
+ok(_PrExport._developed_jpegs(_prc, _prr, _prch[_prr.uuid]) == [Path('/dev/P-dev.jpg')], 'pair: the developed JPEG first')
 # another program writing the file while Carnet does: its writing stays
 _rcp = Path(tempfile.mkdtemp()) / 'R.NEF'; _rcp.write_bytes(b'r')
 _rcs = _xw.sidecar_path(_rcp); _rcs.write_text(_xw.update_sidecar_text('', _xw.Fields(rating=1)))
@@ -4447,7 +4484,7 @@ ok(_geo.local_time(_dt.fromisoformat('2026-12-22T17:01:06+00:00'), 47.648, -2.91
 if Gtk.init_check():
     from types import SimpleNamespace as _SN
     from carnet import map_page as _mp6
-    _m6 = lambda u, la=None, day='2026-12-22': _SN(media=_SN(uuid=u, day=day, latitude=la, longitude=la))
+    _m6 = lambda u, la=None, day='2026-12-22': _SN(raw=None, media=_SN(uuid=u, day=day, latitude=la, longitude=la))
     def _summary6(items, day='2026-12-22'):
         said = []
         shown = [i for i in items if i.media.latitude is not None and day in (None, i.media.day)]

@@ -43,9 +43,9 @@ def kept_from(db, project_uuid: str) -> int:
 
 
 def sorting(media, day: str, kept_from: int = 3) -> Sorting:
-    from .media import PHOTO
+    from .media import PHOTO, one_each
     found = Sorting(kept_from=kept_from)
-    for item in media:
+    for item in one_each(media):
         if item.kind != PHOTO or item.day != day:
             continue
         found.photos += 1
@@ -64,8 +64,8 @@ def sorting(media, day: str, kept_from: int = 3) -> Sorting:
 def unplaced(media, day: str) -> int:
     """How many photos of the day have no position (none from the camera,
     none from a track yet)."""
-    from .media import PHOTO
-    return sum(1 for item in media if item.kind == PHOTO
+    from .media import PHOTO, one_each
+    return sum(1 for item in one_each(media) if item.kind == PHOTO
                and item.day == day and item.latitude is None)
 
 

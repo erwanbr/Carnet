@@ -1108,6 +1108,14 @@ class Media:
         return self.captured_at[:10]
 
 
+# What the two files of a RAW+JPEG photo have in common (what goes
+# together, by what tells whether it is given).
+SHARED_BY_PAIR = (
+    ('caption',), ('place', 'place_auto'), ('category',), ('rating',),
+    ('label',), ('latitude', 'longitude', 'position_source'), ('tags',),
+    ('people',))
+
+
 def _columns(cls: type) -> list[str]:
     """The table columns of a record class (all but `id` and links)."""
     return [f.name for f in fields(cls)
@@ -2385,10 +2393,71 @@ class Database:
             'INSERT OR IGNORE INTO media_people (media_id, person_id) '
             'VALUES (?, ?)', [(item.id, pid) for pid in item.people])
 
+    def _follow_pairs(self, items: list[Media]) -> list[Media]:
+        """A photo taken in RAW+JPEG is one photo: what is changed in one
+        of its files, about to be saved, is changed in the other. Returns
+        the others to save. A file that joins the other (just imported)
+        only fills what either lacks."""
+        from .media import pairs
+        from .textutils import merge_edit
+        given = {item.uuid for item in items}
+        others: dict[str, Media] = {}
+        for item in items:
+            if item.kind != PHOTO or not item.captured_at:
+                continue
+            near = [item]
+            for row in self.conn.execute(
+                    'SELECT uuid FROM media WHERE project_id = ? AND '
+                    'captured_at = ? AND kind = ? AND uuid != ?',
+                    (item.project_id, item.captured_at, PHOTO, item.uuid)
+                    ).fetchall():
+                near.append(others.get(row['uuid'])
+                            or self.media_by_uuid(row['uuid']))
+            if len(near) == 1:
+                continue
+            raw_of = pairs(near)
+            raw = raw_of.get(item.uuid, item.uuid)
+            before = self.media_by_uuid(item.uuid) if item.uuid else None
+            for other in near[1:]:
+                if other.uuid in given or \
+                        raw_of.get(other.uuid, other.uuid) != raw:
+                    continue
+                changed = False
+                for names in SHARED_BY_PAIR:
+                    mine = [getattr(item, name) for name in names]
+                    theirs = [getattr(other, name) for name in names]
+                    if before is None:
+                        if mine[0] in ('', 0, None, []):
+                            for name, value in zip(names, theirs):
+                                setattr(item, name, list(value) if isinstance(
+                                    value, list) else value)
+                            continue
+                        if theirs[0] not in ('', 0, None, []):
+                            continue
+                    else:
+                        was = [getattr(before, name) for name in names]
+                        if mine == was:
+                            continue
+                        if isinstance(mine[0], list):
+                            mine = [merge_edit(theirs[0], was[0], mine[0],
+                                               key=lambda x: x)]
+                    if mine != theirs:
+                        changed = True
+                        for name, value in zip(names, mine):
+                            setattr(other, name, value)
+                if changed:
+                    others[other.uuid] = other
+        return list(others.values())
+
     def save_media(self, items: Media | Iterable[Media],
-                   touch: bool = True) -> None:
-        """Save one or several media (with tags and people) at once."""
+                   touch: bool = True) -> set[str]:
+        """Save one or several media (with tags and people) at once.
+        Returns the uuids of the other files of a RAW+JPEG photo that
+        followed (not when `touch` is false: a synchronisation, a backup
+        have them both)."""
         items = [items] if isinstance(items, Media) else list(items)
+        followed = self._follow_pairs(items) if touch else []
+        items += followed
         with self.conn:
             for item in items:
                 if not item.imported_at:
@@ -2398,6 +2467,7 @@ class Database:
             if touch:
                 for project_id in {item.project_id for item in items}:
                     self._touch(project_id)
+        return {item.uuid for item in followed}
 
     def forget_media(self, media_ids: Iterable[int],
                      deleted_at: str | None = None) -> None:
@@ -2478,11 +2548,13 @@ class Database:
         return [row['place'] for row in rows]
 
     def person_media_counts(self, project_id: int) -> dict[int, int]:
-        rows = self.conn.execute(
-            'SELECT l.person_id, count(*) AS n FROM media_people l '
-            'JOIN media m ON m.id = l.media_id WHERE m.project_id = ? '
-            'GROUP BY l.person_id', (project_id,))
-        return {row['person_id']: row['n'] for row in rows}
+        """How many media each person is in (a RAW+JPEG photo: one)."""
+        from .media import one_each
+        counts: dict[int, int] = {}
+        for item in one_each(self.media(project_id)):
+            for person in item.people:
+                counts[person] = counts.get(person, 0) + 1
+        return counts
 
     def media_paths(self, items: Iterable[Media]) -> dict[str, str]:
         """This machine's own paths of media found outside the media folder

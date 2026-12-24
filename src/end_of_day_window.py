@@ -385,7 +385,7 @@ def check(window, day: str, scan: bool = False) -> end_of_day.Checked:
     db, project = window.db, window.project
     items = getattr(getattr(window, 'media', None), '_items', [])
     media = [i.media for i in items]
-    today = [i for i in items if i.media.day == day]
+    today = [i for i in items if i.media.day == day and i.raw is None]
     found = end_of_day.Checked(
         today=len(today), sorting=end_of_day.sorting(
             media, day, end_of_day.kept_from(db, project.uuid)),
