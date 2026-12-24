@@ -4235,6 +4235,12 @@ _crcard = []
 _crp = [(_Media(None, _prp.id, 'photo', n, n, 1, n, uuid=n), _prroot / n) for n in ('P.JPG', 'P.NEF')]
 ok(_crshow({}, _crp) == (['0', '1', '1'], True), f'export: a JPEG of the camera is not called developed ({_crshow({}, _crp)})')
 ok(_crshow({'P.JPG': [Path('/dev/P.jpg')]}, _crp) == (['1', '0', '1'], False), 'export: once retouched, it is')
+# the wall shows the retouched photo: told once when it changes
+_rttold = []
+_rtcard = types.SimpleNamespace(_retouched={}, emit=_rttold.append)
+for _rtnow in ({}, {'u': (Path('/dev/P.jpg'), 1)}, {'u': (Path('/dev/P.jpg'), 1)}, {'u': (Path('/dev/P.jpg'), 2)}):
+    _PrExport._know_retouched(_rtcard, _rtnow)
+ok(len(_rttold) == 2 and _PrExport.retouch(_rtcard, 'u') == (Path('/dev/P.jpg'), 2) and _PrExport.retouch(_rtcard, 'v') is None, 'wall: a photo retouched, or exported again, is shown')
 # Notes: a voice memo heard from its note, which is not changed
 from carnet.richeditor import RichTextView as _VpView
 from carnet.memo_player import MemoPlayer as _VpPlayer

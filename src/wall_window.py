@@ -41,6 +41,10 @@ EDGE = 40               # px, from the border: the wall scrolls
 UNDO = 100
 ZOOMS = (0.5, 0.65, 0.8, 1.0, 1.25, 1.5, 2.0)
 LOUPE_SIDE = 2560
+# The retouched photos shown on the wall: their size, how many are kept.
+RETOUCH_SIDE = 800
+RETOUCH_KEEP = 200
+LOOK_AGAIN = 20_000_000     # µs between two looks at the retouch folder
 
 
 class WallWindow(Adw.Window):
@@ -69,6 +73,13 @@ class WallWindow(Adw.Window):
         self._pending = 0
         self._loupe_uuid = ''
         self._full = Pictures(LOUPE_SIDE, 6, 2, self._full_ready)
+        # The photos as developed, when they are (see `ExportCard`).
+        self._retouches = Pictures(RETOUCH_SIDE, RETOUCH_KEEP, 2,
+                                   self._retouch_ready)
+        self._exports = page.window.dashboard.exports
+        self._told = self._exports.connect(
+            'retouched', lambda _e: self._retouched())
+        self._looked_at = GLib.get_monotonic_time()
 
         header = Adw.HeaderBar(css_classes=['lighttable-header'])
         self.window_title = Adw.WindowTitle(title=_('Wall'))
@@ -172,6 +183,8 @@ class WallWindow(Adw.Window):
         self._leaving = page.connect('unrealize', lambda _p: self.close())
         self._fill_chooser(self.db.get_setting(f'wall:{self.project.uuid}'))
         self.canvas.grab_focus()
+        self.connect('notify::is-active', lambda *_a: self._on_active())
+        self._exports.look_again()
 
     def _on_close(self, _window) -> bool:
         if self._pending:
@@ -183,7 +196,11 @@ class WallWindow(Adw.Window):
         if self._leaving:
             self.page.disconnect(self._leaving)
             self._leaving = 0
+        if self._told:
+            self._exports.disconnect(self._told)
+            self._told = 0
         self._full.close()
+        self._retouches.close()
         return False
 
     # -- which wall -------------------------------------------------------
@@ -360,6 +377,47 @@ class WallWindow(Adw.Window):
     def _items(self) -> dict:
         return {item.media.uuid: item for item in self.page._items}
 
+    # -- the retouched photos ----------------------------------------------
+
+    def _on_active(self) -> None:
+        """Back from the RAW editor: another photo may be developed."""
+        now = GLib.get_monotonic_time()
+        if self.is_active() and now - self._looked_at > LOOK_AGAIN:
+            self._looked_at = now
+            self._exports.look_again()
+
+    def _key(self, uuid: str) -> str:
+        """A photo in `Pictures`: exported again, it is read again."""
+        retouch = self._exports.retouch(uuid)
+        return f'{uuid}:{retouch[1]}:{retouch[0]}' if retouch else uuid
+
+    def _texture(self, item) -> Gdk.Texture | None:
+        """A photo as retouched, else as in Media (also until the first
+        is read, and when it cannot be)."""
+        return self._retouches.get(self._key(item.media.uuid)) \
+            or item.texture
+
+    def _want_retouches(self) -> None:
+        """Those of the wall first, then those of the tray."""
+        uuids = [*wall.photos(self.chapters), *self._thumbs]
+        self._retouches.want([
+            (self._key(uuid), retouch[0]) for uuid in uuids
+            if (retouch := self._exports.retouch(uuid)) is not None])
+
+    def _retouched(self) -> None:
+        self._tray_shown = None
+        self._layout_soon()
+        if self._loupe_uuid:
+            self._open_loupe(self._loupe_uuid)
+
+    def _retouch_ready(self, key: str) -> None:
+        uuid = key.partition(':')[0]
+        thumb = self._thumbs.get(uuid)
+        if thumb is not None:
+            thumb.set_paintable(self._retouches.get(key))
+        else:
+            self._layout_soon()
+
     def _layout_soon(self) -> None:
         if not self._pending:
             self._pending = GLib.timeout_add(60, self._layout_now)
@@ -436,6 +494,7 @@ class WallWindow(Adw.Window):
         self.use.set_menu_model(self._use_menu())
         self.use.set_sensitive(bool(photos or quotes))
         self._fill_tray()
+        self._want_retouches()
 
     def _chapter_head(self, index: int, chapter: Chapter) -> Gtk.Widget:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -537,7 +596,8 @@ class WallWindow(Adw.Window):
                 css_classes=['wall-gone']))
             return paper
         picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER,
-                              can_shrink=True, paintable=item.texture)
+                              can_shrink=True,
+                              paintable=self._texture(item))
         paper.set_child(picture)
         hidden = item.media.veiled and not self._unveiled
         veil(picture, hidden)
@@ -568,11 +628,11 @@ class WallWindow(Adw.Window):
                 'notify::texture', lambda *_a: self._layout_soon()))
         self.page.loader.request(item)
 
-    @staticmethod
-    def _ratio(item) -> float:
+    def _ratio(self, item) -> float:
         """Height over width, as the picture is seen."""
-        if item is not None and item.texture is not None:
-            return item.texture.get_height() / item.texture.get_width()
+        texture = self._texture(item) if item is not None else None
+        if texture is not None:
+            return texture.get_height() / texture.get_width()
         media = item.media if item is not None else None
         if media is not None and media.width and media.height:
             return media.height / media.width
@@ -952,16 +1012,18 @@ class WallWindow(Adw.Window):
         hidden = item.media.veiled and not self._unveiled
         veil(self.loupe_picture, hidden)
         self.loupe_veil.set_visible(hidden)
-        self.loupe_picture.set_paintable(self._full.get(uuid)
-                                         or item.texture)
+        key, retouch = self._key(uuid), self._exports.retouch(uuid)
+        self.loupe_picture.set_paintable(self._full.get(key)
+                                         or self._texture(item))
         self.loupe_info.set_label(item.media.caption)
         self.loupe.set_visible(True)
-        if item.path is not None:
-            self._full.want([(uuid, item.path)])
+        path = retouch[0] if retouch is not None else item.path
+        if path is not None:
+            self._full.want([(key, path)])
 
-    def _full_ready(self, uuid: str) -> None:
-        if uuid == self._loupe_uuid:
-            self.loupe_picture.set_paintable(self._full.get(uuid))
+    def _full_ready(self, key: str) -> None:
+        if self._loupe_uuid and key == self._key(self._loupe_uuid):
+            self.loupe_picture.set_paintable(self._full.get(key))
 
     def _turn_loupe(self, step: int) -> None:
         """The next print of the story."""
@@ -982,6 +1044,7 @@ class WallWindow(Adw.Window):
         """What could be pinned, at the foot of the wall."""
         self._tray_kind = PRINT
         self._tray_shown: tuple | None = None
+        self._thumbs: dict[str, SquareThumb] = {}   # of its photos
         self._tray_quotes: list = []
         self.tray_title = Gtk.Label(xalign=0, css_classes=['heading'],
                                     label=_('Not on the wall'))
@@ -1034,8 +1097,10 @@ class WallWindow(Adw.Window):
             return
         self._tray_shown = now
         clear_box(self.tray)
+        self._thumbs = {}
         for item in kept:
-            thumb = SquareThumb(72, item.texture)
+            thumb = SquareThumb(72, self._texture(item))
+            self._thumbs[item.media.uuid] = thumb
             hidden = item.media.veiled and not self._unveiled
             veil(thumb, hidden)
             frame = Gtk.Box(css_classes=['print', 'near-thumb'],
@@ -1044,7 +1109,7 @@ class WallWindow(Adw.Window):
             uuid = item.media.uuid
             self._offer_piece(frame, f'{PRINT}:{uuid}', item.media.caption,
                               lambda u=uuid: self._new_print(u))
-            if item.texture is None:
+            if thumb.paintable is None:
                 self._show_later(item, thumb)
         if not kept:
             self._tray_says(
@@ -1054,7 +1119,7 @@ class WallWindow(Adw.Window):
 
     def _show_later(self, item, thumb: SquareThumb) -> None:
         def came(one, _param) -> None:
-            thumb.set_paintable(one.texture)
+            thumb.set_paintable(self._texture(one))
             one.disconnect(handler)
         handler = item.connect('notify::texture', came)
         self.page.loader.request(item)
@@ -1071,7 +1136,7 @@ class WallWindow(Adw.Window):
         names = self.page.people_names()
         items = self._items()
         self._tray_quotes = list(quotes.values())
-        self._tray_shown = None
+        self._tray_shown, self._thumbs = None, {}
         self.tray_count.set_label(ngettext(
             '%d quote', '%d quotes', len(quotes)) % len(quotes))
         clear_box(self.tray)

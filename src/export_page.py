@@ -37,7 +37,7 @@ from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from . import delivery
 from .agency import load_agencies
@@ -64,7 +64,13 @@ class ExportCard(Gtk.Box):
     """The dashboard's card of exports, and its settings dialog.
 
     `actions` is the card of the other actions, for the dashboard to
-    place: its rows are kept here with those of the exports."""
+    place: its rows are kept here with those of the exports.
+    'retouched' is emitted when the developed photos are no longer the
+    same (one more, or exported again): see `retouch`."""
+
+    __gsignals__ = {
+        'retouched': (GObject.SignalFlags.RUN_FIRST, None, ()),
+    }
 
     def __init__(self, window, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL,
@@ -72,6 +78,8 @@ class ExportCard(Gtk.Box):
                          **kwargs)
         self.window = window
         self._developed: dict[str, list[Path]] = {}
+        # Media uuid → its last developed JPEG, and when it was written.
+        self._retouched: dict[str, tuple[Path, int]] = {}
         self._finding = False
         # The settings, shown in a dialog (kept between openings).
         self.settings = Adw.PreferencesPage(title=_('Delivery'),
@@ -381,6 +389,8 @@ class ExportCard(Gtk.Box):
         self.folder_row.set_subtitle(text)
         if folder is None or self._finding:
             self._developed = {}
+            if folder is None:
+                self._know_retouched({})
             self._show()
             return
         raws = [m for m in one_each(self.db.media(self.project.id))
@@ -391,26 +401,44 @@ class ExportCard(Gtk.Box):
         task = self.app.activity.add(_('Looking for developed photos'))
 
         def work() -> None:
-            found = {}
+            found, retouched = {}, {}
             try:
                 found = delivery.find_developed(
                     raws, folder, lambda n: GLib.idle_add(
                         task.update, -1, ngettext('%d file read',
                                                   '%d files read', n) % n))
+                retouched = {uuid: (paths[0], paths[0].stat().st_mtime_ns)
+                             for uuid, paths in found.items()}
             except OSError as error:
                 print(f'carnet: cannot read {folder}: {error}',
                       file=sys.stderr)
-            GLib.idle_add(self._found, found, task)
+            GLib.idle_add(self._found, found, retouched, task)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _found(self, found: dict, task) -> bool:
+    def _found(self, found: dict, retouched: dict, task) -> bool:
         task.finish()
         self._finding = False
         self._developed = found
         if self.window.get_application() is not None:   # still open
             self._show()
+            self._know_retouched(retouched)
         return GLib.SOURCE_REMOVE
+
+    def _know_retouched(self, retouched: dict) -> None:
+        if retouched != self._retouched:
+            self._retouched = retouched
+            self.emit('retouched')
+
+    def retouch(self, uuid: str) -> tuple[Path, int] | None:
+        """The last developed JPEG of a photo and when it was written, for
+        the wall to show; never the camera's own."""
+        return self._retouched.get(uuid)
+
+    def look_again(self) -> None:
+        """Look for developed photos, unless this is being done."""
+        if not self._finding:
+            self._find()
 
     def _developed_jpegs(self, media: Media,
                          path: Path | None) -> list[Path]:
