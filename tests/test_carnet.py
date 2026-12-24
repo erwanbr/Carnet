@@ -5303,8 +5303,9 @@ _wl.tidy(_wlch[0]); ok([p.x for p in _wlch[0].ordered()] == [180, 398, 646] and 
 _wlw = _wldb.save_wall(_Wall(None, _wlp.id, ' The story ', _wl.dump(_wlch)))
 ok([w.title for w in _wldb.walls(_wlp.id)] == ['The story'], 'wall: kept')
 # notes: what Gemma answers, and what is kept
-_pnn = _pn.names_of('Here it is:\n- Ibrahim Moussa | 34 ans | NO\n**Hadiza A.** | vend du mil | YES\nibrahim moussa | again | NO\nPaul | - |NO\nNONE\n')
-ok([(n.name, n.about, n.anonymous) for n in _pnn] == [('Ibrahim Moussa', '34 ans', False), ('Hadiza A.', 'vend du mil', True), ('Paul', '', False)] and _pn.names_of('NONE') == [] == _pn.names_of('NONE | - | NO'), 'notes: names, what is said, who asked for anonymity')
+_pnn = _pn.names_of('Here it is:\n- Ibrahim Moussa | 34 ans, chauffeur\n**Hadiza A.** | vend du mil, pas de photo de face !!\nibrahim moussa | again\nPaul | -\nAlhassane OUMAROU - Secrétaire général | YES\nNONE\n')
+ok([(n.name, n.about, n.anonymous) for n in _pnn] == [('Ibrahim Moussa', '34 ans, chauffeur', False), ('Hadiza A.', 'vend du mil, pas de photo de face !!', True), ('Paul', '', False), ('Alhassane OUMAROU', 'Secrétaire général', False)] and _pn.names_of('NONE') == [] == _pn.names_of('NONE | -'), f'notes: names, what is said, who asked for anonymity ({_pnn})')
+ok(all(_pn.asks_to_hide(t) for t in ('ne pas nommer', 'veut rester anonyme', 'no name please', 'do not show face', 'sans visage', 'nom changé')) and not any(_pn.asks_to_hide(t) for t in ('photographe, 41 ans', 'no phone', 'pas le temps le lundi', 'Paris Match', 'nommé en 2019')), 'notes: "no photo", "do not name" are seen, not more')
 ok(_pn.clean('{"names": [{"name": 4}, {"name": "A", "photos": ["x", 3]}], "lines": [[0, 0, 2, 1], [0, 0, 1, 1]]}') == '{"names":[{"name":"A","about":"","anonymous":false,"person":"","photos":["x"]}],"lines":[[0.0,0.0,1.0,1.0]]}' and _pn.clean('[') == _pn.dump(_pn.Read()) and _pn.clean('') == '', 'notes: checked when they come from elsewhere')
 ok(not _pn.looks_like_note([(0, 0, .9, .1)]) and not _pn.looks_like_note([(0, 0, .1, .02)] * 3) and _pn.looks_like_note([(0, 0, .4, .1)] * 2), 'notes: a sign or a brand is not a note')
 _pnnear = _pn.around(_wlc, [_wla, _wlb, _wlc, _wlraw])

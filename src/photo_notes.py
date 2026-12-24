@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 import threading
 from dataclasses import dataclass, field
@@ -205,14 +206,26 @@ def writing_only(image, lines: list):
 PROMPT = (
     'This photo was taken by a news reporter to remember names: a page of '
     'a notebook, a badge, a business card or a sign. Read the writing. '
-    'For each person whose name is written, answer with one line made of '
-    'three parts separated by the character |. First the name of the '
-    'person, exactly as it is spelled. Then what is written about that '
-    'person, copied in the same language, or a dash when there is '
-    'nothing. Then YES if the writing asks not to show or not to name '
-    'that person, else NO. Never invent, never translate, never add a '
-    'name that is not written. No other text. If no name of a person is '
-    'written, answer only NONE.')
+    'For each person whose name is written, answer with one line: the '
+    'name alone, exactly as it is spelled, then the character |, then '
+    'what is written about that person (age, job, organisation, remarks), '
+    'copied in the same language. For instance:\n'
+    'Jane Doe | 41, nurse, Red Cross\n'
+    'Never invent, never translate, never add a name that is not '
+    'written. No other text. If no name of a person is written, answer '
+    'only NONE.')
+# What a reporter writes when someone does not want to be shown or named.
+# Asked of Gemma, it said yes for the neighbour too.
+_HIDDEN = re.compile(
+    r'anonym|\b(pas|sans|no|not|never|jamais|ne)\b[^.;,]{0,20}'
+    r'\b(photos?|visages?|faces?|noms?|names?|nommer|montrer|show|publier'
+    r'|publish)\b|nom (changé|modifié|d.emprunt)|name changed', re.I)
+
+
+def asks_to_hide(text: str) -> bool:
+    """Whether what a note says of someone sounds like "no photo", "do
+    not name": the box is then ticked, for the reporter to check."""
+    return _HIDDEN.search(text) is not None
 
 
 def names_of(answer: str) -> list[Name]:
@@ -225,16 +238,19 @@ def names_of(answer: str) -> list[Name]:
                  .split('|')]
         if len(parts) < 2:
             continue                # a comment, or NONE
-        name = _short(parts[0], 80)
+        # The job may come with the name: "Jane Doe - Nurse".
+        name, *more = re.split(r'\s[-–—]\s|[,;(]', parts[0], maxsplit=1)
+        name = _short(name, 80)
         if not any(c.isalpha() for c in name) or \
                 name.casefold() in ('none', 'name', 'names'):
             continue
-        last = parts[-1].casefold() if len(parts) > 2 else ''
-        asked = last.startswith(('yes', 'oui'))
-        about = ' '.join(parts[1:-1] if len(parts) > 2 else parts[1:])
+        about = _short(', '.join(
+            p.strip(' ()') for p in (*more, *parts[1:])
+            if p.casefold() not in ('yes', 'no', 'none')
+            and any(c.isalnum() for c in p)), 300)
         if name.casefold() in (n.name.casefold() for n in found):
             continue
-        found.append(Name(name, _short(about, 300), asked))
+        found.append(Name(name, about, asks_to_hide(about)))
     return found[:MOST_NAMES]
 
 
