@@ -3780,7 +3780,7 @@ if _xw.gexiv2() is not None:
     wj.caption = 'Inside'; wdb.save_media([wj]); old_sum = wj.checksum
     writer_.request([wj.uuid], now=True); writer_.flush()
     wj2 = wdb.media_by_uuid(wj.uuid)
-    ok(wj2.checksum == med.checksum(wroot / 'DSC_0002.JPG') != old_sum and wj2.size == (wroot / 'DSC_0002.JPG').stat().st_size and not [x for x in wroot.iterdir() if x.name.endswith('.part')], 'metadata writer: a JPEG written through a copy, its new checksum noted')
+    ok(wj2.checksum == old_sum == med.checksum(wroot / 'DSC_0002.JPG') and 'Inside' in _xw.sidecar_path(wroot / 'DSC_0002.JPG').read_text() and not [x for x in wroot.iterdir() if x.name.endswith('.part')], 'metadata writer: a JPEG imported is never written into, its caption goes beside')
     wdb.forget_media([wj.id])
     told_.clear(); writer_.request([wj.uuid], now=True, done=told_.append); writer_.flush()
     ok(told_ and told_[0].count == 0 and not told_[0].errors, 'metadata writer: a media removed meanwhile is not written')
@@ -3799,7 +3799,6 @@ if _xw.gexiv2() is not None:
         segment = b'\xff\xeb' + (len(box) + 2).to_bytes(2, 'big') + box
         path.write_bytes(plain[:2] + segment + plain[2:])
     _c2pa_jpeg(wroot / 'DSC_0005.JPG')
-    ok(_xw.signed_inside(wroot / 'DSC_0005.JPG') and not _xw.signed_inside(wroot / 'DSC_0002.JPG') and not _xw.signed_inside(wroot / 'DSC_0001.NEF') and not _xw.signed_inside(wroot / 'none.jpg'), 'signed photos: a C2PA box noticed in a JPEG')
     wsig = _Media(None, wp.id, 'photo', 'DSC_0005.JPG', 'DSC_0005.JPG', 9, 'w5', med.checksum(wroot / 'DSC_0005.JPG'), '2026-12-02T10:00:04')
     wdb.save_media([wsig]); wsig = wdb.media_by_uuid(wsig.uuid); wsig.caption = 'Beside'; wdb.save_media([wsig])
     _whole = (wroot / 'DSC_0005.JPG').read_bytes()
@@ -3809,7 +3808,7 @@ if _xw.gexiv2() is not None:
     writer_.flush()
     _xsw = _xw.sidecar_path(wroot / 'DSC_0005.JPG'); _xsw.write_text(_xsw.read_text().replace('Beside', 'Edited elsewhere'))
     from carnet import xmp_watch as _xwa
-    _said = _xwa.look([(wdb.media_by_uuid(wsig.uuid), wroot / 'DSC_0005.JPG')], {}, True, {str(_xsw): 1})
+    _said = _xwa.look([(wdb.media_by_uuid(wsig.uuid), wroot / 'DSC_0005.JPG')], {}, {str(_xsw): 1})
     ok(_said and _said[0].values.get('caption') == 'Edited elsewhere', 'signed photos: what another program writes beside is read')
 # changed while its file was being written (synchronisation): written again
 wn = wdb.media_by_uuid(wn.uuid); wn.caption = 'Before'; wdb.save_media([wn])
@@ -3861,7 +3860,7 @@ _swa_txt = _xw.sidecar_path(swroot / 'A.NEF').read_text()
 ok(_swfirst == {_A, _B} and _swheld == {_A, _B} and 'Erwan B.' in _swa_txt and 'Mariama' in _swa_txt and 'Rattrapage' in _swa_txt, f'sweep: imported photos get their metadata, without a button ({_swfirst})')
 ok(not _sww.unwritten and _swtold and set(swdb.written_digests()) == {_A, _B}, 'sweep: once written, they are let go to the servers, and remembered')
 if _xw.gexiv2() is not None:
-    ok(swdb.media_by_uuid(_B).checksum == med.checksum(swroot / 'B.JPG') and _xw.holds(swroot / 'B.JPG', _xw.fields_for(swdb.media_by_uuid(_B), 'Rattrapage', {_swp1: 'Mariama'}, 'Erwan B.', '')), 'sweep: a JPEG written inside says it all, its checksum noted')
+    ok(swdb.media_by_uuid(_B).checksum == med.checksum(swroot / 'B.JPG') and _xw.holds(swroot / 'B.JPG', _xw.fields_for(swdb.media_by_uuid(_B), 'Rattrapage', {_swp1: 'Mariama'}, 'Erwan B.', ''), False), 'sweep: the sidecars of a JPEG say it all, the JPEG is as it was')
 _swm = {p: p.stat().st_mtime_ns for p in swroot.iterdir()}
 ok(_sww.sweep() == set() and {p: p.stat().st_mtime_ns for p in swroot.iterdir()} == _swm, 'sweep: nothing written twice')
 # a person renamed (the media itself unchanged): written again
@@ -3910,10 +3909,10 @@ ok(_swagain == {_A, _B} and {p: p.stat().st_mtime_ns for p in swroot.iterdir()} 
 # another computer's file (a mirror): never written here
 swb = swdb.media_by_uuid(_B); swb.caption = 'Du portable'; swdb.save_media([swb])
 _sww.others = lambda uuids: uuids & {_B}
-_swm = (swroot / 'B.JPG').stat().st_mtime_ns
+_swm = _xw.sidecar_path(swroot / 'B.JPG').stat().st_mtime_ns
 ok(_sww.sweep() == set() and not _sww.unwritten, 'sweep: another computer\'s file is left to it')
 _sww.flush()
-ok((swroot / 'B.JPG').stat().st_mtime_ns == _swm and _sww.sweep() == set(), 'sweep: and not looked at again')
+ok(_xw.sidecar_path(swroot / 'B.JPG').stat().st_mtime_ns == _swm and _sww.sweep() == set(), 'sweep: and not looked at again')
 _sww.others = lambda uuids: set()
 ok(_sww.sweep() == {_B}, 'sweep: once the other computer no longer has it, written here')
 _sww.flush()
@@ -3943,6 +3942,10 @@ if _xw.gexiv2() is not None:
     kpf = _Media(None, kpp.id, 'photo', 'F.JPG', 'F.JPG', (kproot / 'F.JPG').stat().st_size, 'kpf', med.checksum(kproot / 'F.JPG'), '2026-12-02T10:00:02')
     kpmedia.append(kpf)
 kpdb.save_media(kpmedia)
+from carnet.metadata_writer import NEW as _NEW
+if len(kpmedia) == 3:
+    kpdb.set_written({kpf.uuid: _NEW})         # as an import does
+    _kpfb = (kproot / 'F.JPG').read_bytes()
 _kpw = MetadataWriter(kpdb); _kptold = []
 _kpw.on_taken.append(lambda projects, people: _kptold.append((projects, people)))
 _kpw.sweep(); _kpw.flush()
@@ -3955,7 +3958,7 @@ if _xw.gexiv2() is not None:
     _kpnames = {r['id']: r['name'] for r in kpdb.project_people(kpp.id)}
     _kpfv = _xwt.file_values(kproot / 'F.JPG')
     ok((kpf.caption, kpf.tags, kpf.rating) == ('Légende du confrère', ['Niamey'], 3) and [_kpnames.get(p) for p in kpf.people] == ['Aïcha'], f'keep: a JPEG\'s caption, keywords, stars and people are taken ({kpf.caption!r}, {kpf.tags}, {kpf.rating}, {kpf.people})')
-    ok(_kpfv.get('caption') == 'Légende du confrère' and _kpfv.get('people') == ['Aïcha'] and _kpfv.get('author') == 'Erwan B.' and kpf.checksum == med.checksum(kproot / 'F.JPG'), f'keep: and written back, signed with the name of the photographer here ({_kpfv})')
+    ok(_kpfv.get('caption') == 'Légende du confrère' and _kpfv.get('people') == ['Aïcha'] and _kpfv.get('author') == 'Erwan B.' and (kproot / 'F.JPG').read_bytes() == _kpfb, f'keep: and written beside, the JPEG as it was, signed with the name of the photographer here ({_kpfv})')
 _kpm = {p: p.stat().st_mtime_ns for p in kproot.iterdir()}
 ok(_kpw.sweep() == set() and {p: p.stat().st_mtime_ns for p in kproot.iterdir()} == _kpm, 'keep: then nothing more to write')
 # darktable changes the stars after Carnet wrote: taken, never lost
@@ -3974,17 +3977,53 @@ if _xw.gexiv2() is not None:
     _xw.write_inside(kproot / 'F.JPG', _lrf); os.utime(kproot / 'F.JPG', ns=(time.time_ns() + 7 * 10**9,) * 2)
     _lrst = {p: m for f in kpdb.written_files().values() for p, m in f.items()}
     _lrseen = {}
-    _lrout = _xwt.look([(kpf, kproot / 'F.JPG')], _lrseen, True, _lrst)
-    ok(len(_lrout) == 1 and _lrout[0].values == {'rating': 5} and _xwt.look([(kpf, kproot / 'F.JPG')], _lrseen, True, _lrst) == [], f'Lightroom: the stars it put inside a JPEG are seen ({[o.values for o in _lrout]})')
+    _lrsaid = kpdb.read_inside()
+    ok(_lrsaid[kpf.uuid].get('rating') == 3, f'JPEG: what it says inside is noted ({_lrsaid})')
+    _lrout = _xwt.look([(kpf, kproot / 'F.JPG')], _lrseen, _lrst, _lrsaid)
+    ok(len(_lrout) == 1 and _lrout[0].values == {'rating': 5} and _xwt.look([(kpf, kproot / 'F.JPG')], _lrseen, _lrst, _lrsaid) == [], f'Lightroom: the stars it put inside a JPEG are seen ({[o.values for o in _lrout]})')
     kpdb.set_setting('copyright', '© Erwan Briand')
     _kpw.sweep(); _kpw.flush()
-    ok(kpdb.media_by_uuid(kpf.uuid).rating == 5 and _xwt.file_values(kproot / 'F.JPG').get('rating') == 5, 'Lightroom: its five stars win over the three of Carnet, then the JPEG is written')
+    ok(kpdb.media_by_uuid(kpf.uuid).rating == 5 and _xwt.file_values(kproot / 'F.JPG').get('rating') == 5, 'Lightroom: its five stars win over the three of Carnet, then the sidecar is written')
+    # changed in Carnet since, the JPEG only touched, moved, or received
+    # by another computer: what it still says inside never comes back
+    kpf = kpdb.media_by_uuid(kpf.uuid); kpf.rating = 0; kpf.caption = 'Corrigée'; kpdb.save_media([kpf])
+    _kpw.sweep(); _kpw.flush()
+    os.utime(kproot / 'F.JPG', ns=(time.time_ns() + 9 * 10**9,) * 2)
+    _lrst = {p: m for f in kpdb.written_files().values() for p, m in f.items()}
+    ok(_xwt.look([(kpdb.media_by_uuid(kpf.uuid), kproot / 'F.JPG')], {}, _lrst, kpdb.read_inside()) == [], 'JPEG: touched only, its old stars are not taken')
+    (kproot / 'sub').mkdir(); shutil.move(kproot / 'F.JPG', kproot / 'sub' / 'F.JPG')
+    kpdb.set_media_paths({kpf.uuid: str(kproot / 'sub' / 'F.JPG')})
+    kpdb.set_setting('copyright', '© E. Briand'); _kpw.sweep(); _kpw.flush()
+    _kpn = kpdb.media_by_uuid(kpf.uuid)
+    ok((_kpn.rating, _kpn.caption) == (0, 'Corrigée') and 'Corrigée' in (kproot / 'sub' / 'F.xmp').read_text(), 'JPEG: moved, its old stars are not taken')
+    kpdb.conn.execute('DELETE FROM metadata_written'); kpdb.conn.commit()
+    (kproot / 'sub' / 'F.xmp').unlink(); _kpw.sweep(); _kpw.flush()
+    _kpn = kpdb.media_by_uuid(kpf.uuid)
+    ok((_kpn.rating, _kpn.caption) == (0, 'Corrigée') and (kproot / 'sub' / 'F.xmp').is_file(), 'JPEG: received from another computer, its old stars are not taken')
+# a RAW and a JPEG of the same name: each its own sidecars
+_twr = Path(tempfile.mkdtemp())
+for _n in ('T.NEF', 'T.JPG', 'solo.JPG', 'clip.MOV', 'clip.HEIC'):
+    (_twr / _n).write_bytes(b'x')
+_twn = lambda n, *style: [p.name for p in _xw.sidecar_paths(_twr / n, *style)]
+ok(_twn('T.NEF') == ['T.xmp', 'T.NEF.xmp'] and _twn('T.JPG') == ['T.JPG.xmp'] and _twn('T.JPG', _xw.ADOBE) == ['T.JPG.xmp'] and _twn('solo.JPG', _xw.ADOBE) == ['solo.xmp'] and _twn('clip.HEIC') == ['clip.HEIC.xmp'], 'RAW+JPEG: T.xmp is the RAW\'s, T.JPG.xmp the JPEG\'s')
+ok(_xw.without_short_name(['a/T.NEF', 'a/T.JPG', 'b/T.JPG']) == {'a/T.JPG'}, 'RAW+JPEG: told from the names in the project too')
+twdb = Database(tmp / 'twins' / 'carnet.db'); twp = twdb.save_project(Project(None, 'Paires'))
+twdb.set_media_root(twp.uuid, str(_twr)); (_twr / 'T.NEF').rename(_twr / 'later')
+twj = _Media(None, twp.id, 'photo', 'T.JPG', 'T.JPG', 1, 'twj', '', '2026-12-02T10:00:00', rating=2)
+twn = _Media(None, twp.id, 'photo', 'T.NEF', 'T.NEF', 1, 'twn', '', '2026-12-02T10:00:00', rating=5)
+twdb.save_media([twj]); _tww = MetadataWriter(twdb); _tww.sweep(); _tww.flush()
+ok((_twr / 'T.xmp').is_file(), 'RAW+JPEG: a JPEG alone has T.xmp')
+(_twr / 'later').rename(_twr / 'T.NEF'); time.sleep(_xw.LISTED + 0.1)
+twdb.save_media([twn]); _tww.sweep(); _tww.flush(); _tww.sweep(); _tww.flush()
+_twv = lambda n: _xw.read_values(_twr / n).get('rating')
+ok((_twv('T.xmp'), _twv('T.NEF.xmp'), _twv('T.JPG.xmp')) == (['5'], ['5'], ['2']) and [twdb.media_by_uuid(m.uuid).rating for m in (twj, twn)] == [2, 5] and _tww.sweep() == set(), f'RAW+JPEG: the RAW come later, each has its own stars ({_twv("T.xmp")}, {_twv("T.JPG.xmp")})')
+ok((_twr / 'T.JPG').read_bytes() == b'x' and sorted(n for _p, n in vault.project_files(twdb, twp)) == ['T.JPG', 'T.JPG.xmp', 'T.NEF', 'T.NEF.xmp', 'T.xmp'], 'RAW+JPEG: each saved with its own, once')
 # the watch of the media page: a sidecar as Carnet wrote it is Carnet's
 _kpst = {p: m for f in kpdb.written_files().values() for p, m in f.items()}
 _kpold = kpdb.media_by_uuid(kpe.uuid); _kpold.updated_at = '2000-01-01T00:00:00.000Z'
-ok(_xwt.look([(_kpold, kproot / 'E.NEF')], {}, True, _kpst) == [] and str(_xw.sidecar_path(kproot / 'E.NEF')) in _kpst, 'xmp watch: a sidecar as Carnet wrote it is not another program\'s')
+ok(_xwt.look([(_kpold, kproot / 'E.NEF')], {}, _kpst) == [] and str(_xw.sidecar_path(kproot / 'E.NEF')) in _kpst, 'xmp watch: a sidecar as Carnet wrote it is not another program\'s')
 _kpold.caption = 'Autre chose'
-ok(_xwt.look([(_kpold, kproot / 'E.NEF')], {}, True, {}) != [], 'xmp watch: without what Carnet wrote, the time still tells')
+ok(_xwt.look([(_kpold, kproot / 'E.NEF')], {}, {}) != [], 'xmp watch: without what Carnet wrote, the time still tells')
 # another program writing the file while Carnet does: its writing stays
 _rcp = Path(tempfile.mkdtemp()) / 'R.NEF'; _rcp.write_bytes(b'r')
 _rcs = _xw.sidecar_path(_rcp); _rcs.write_text(_xw.update_sidecar_text('', _xw.Fields(rating=1)))

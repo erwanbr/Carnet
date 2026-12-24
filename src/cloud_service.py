@@ -758,8 +758,7 @@ class CloudService(GObject.Object):
                 continue
             found.append(Item(item.uuid, path, relative, kind,
                               path.stat().st_size, cloud.signature_of(path)))
-            for sidecar in (path.with_suffix('.xmp'),
-                            path.with_name(path.name + '.xmp')):
+            for sidecar in xmp.sidecar_paths(path):
                 if sidecar.is_file():
                     found.append(Item(
                         f'{item.uuid}:{sidecar.name}', sidecar,

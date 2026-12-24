@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The one writer of the media's metadata into their files (`app.writer`).
+"""The one writer of the media's metadata, beside them (`app.writer`).
 
 Every caption, rating or label changed in Media, the sheet or the light
 table ends up here: the media asked for are gathered for a moment (a
@@ -22,7 +22,13 @@ renamed, a project retitled, the author changed, written before a crash,
 on a disk that was away, a writing that failed. The application sweeps
 when it starts, after an import or a synchronisation, and every few
 minutes: nothing is ever left to a button. A photo with no digest yet
-is first read: if its file already says it all, it is not rewritten.
+is first read: if its sidecars already say it all, they are not
+rewritten.
+
+The photos themselves are never written into, JPEGs no more than RAW
+files (see `xmp`). What a JPEG says inside is read when it was just
+imported (a colleague's caption…), and noted: after that, only what
+another program changes in it is taken.
 This module does not import GTK.
 """
 
@@ -33,7 +39,6 @@ import json
 import queue
 import sys
 import threading
-import weakref
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
@@ -41,19 +46,21 @@ from typing import Callable, Iterable
 from gi.repository import GLib
 
 from .db import Database
-from .media import author_name, checksum
+from .media import author_name
 from .xmp import (BOTH, Fields, fields_for, gexiv2, holds, sidecar_paths,
-                  signed_inside, write as write_xmp, writes_inside,
+                  without_short_name, write_sidecar, writes_inside,
                   written_for)
-from .xmp_watch import file_values
+from .xmp_watch import SYNCED, changed_since, file_values, inside_values
 
 DELAY_MS = 1000         # what is asked meanwhile is written at once
 OTHER = 'other:'        # a digest noted for another computer's file
+NEW = 'new'             # noted for a photo just imported here
 
 
-def digest_of(fields: Fields, inside: bool, style: str) -> str:
-    """What identifies the metadata written into a file."""
-    text = json.dumps([asdict(fields), inside, style], sort_keys=True,
+def digest_of(fields: Fields, style: str, beside: bool = False) -> str:
+    """What identifies the metadata written for a photo; `beside`
+    another of the same name, which has x.xmp."""
+    text = json.dumps([asdict(fields), beside, style], sort_keys=True,
                       ensure_ascii=False)
     return hashlib.blake2b(text.encode(), digest_size=16).hexdigest()
 
@@ -72,19 +79,16 @@ class _Job:
     uuid: str
     path: Path
     fields: Fields
-    inside: bool
     style: str
     stamp: str = ''                 # the media's updated_at then
     digest: str = ''                # of what is written
-    known: bool = True              # something was written here before
+    new: bool = False               # just imported here
     stamps: dict[str, int] = field(default_factory=dict)  # Carnet's files
+    said: dict[str, object] | None = None   # its JPEG inside, before
     take: bool = True               # what the file says may be taken
 
     def targets(self) -> list[Path]:
-        """The files written: the photo itself, or its sidecars."""
-        if self.inside and writes_inside(self.path) and \
-                gexiv2() is not None:
-            return [self.path]
+        """The files written: its sidecars."""
         return sidecar_paths(self.path, self.style)
 
 
@@ -94,10 +98,10 @@ class _Batch:
     waiters: list[tuple[set[str], Callable[[Outcome], None]]]
     absent: set[str]                # not on this computer
     done: threading.Event = field(default_factory=threading.Event)
-    written: dict[str, tuple[str, int]] = field(default_factory=dict)
     failed: dict[str, str] = field(default_factory=dict)
     digests: dict[str, str] = field(default_factory=dict)  # now in files
     files: dict[str, dict[str, int]] = field(default_factory=dict)
+    said: dict[str, dict[str, object]] = field(default_factory=dict)
     # What another program left in a file, to be taken first.
     found: dict[str, dict[str, object]] = field(default_factory=dict)
 
@@ -115,7 +119,6 @@ class MetadataWriter:
         self._finished: list[_Batch] = []
         self._lock = threading.Lock()
         self._last: _Batch | None = None
-        self._listeners: list[weakref.WeakMethod] = []
         # Photos whose file does not say yet what it should: not sent
         # to a server meanwhile (they would go twice).
         self.unwritten: set[str] = set()
@@ -171,14 +174,16 @@ class MetadataWriter:
         wanted: dict[str, str] = {}
         theirs: dict[str, str] = {}     # left to another computer
         for project in db.list_projects():
-            for media in db.media(project.id):
+            items = db.media(project.id)
+            beside = without_short_name(m.rel_path for m in items)
+            for media in items:
                 if not written_for(media.kind):
                     continue
                 fields = self._fields(media, context)
                 if fields is None:
                     continue
-                digest = digest_of(fields, context['inside'],
-                                   context['style'])
+                digest = digest_of(fields, context['style'],
+                                   media.rel_path in beside)
                 if written.get(media.uuid) == OTHER + digest:
                     theirs[media.uuid] = digest
                 elif written.get(media.uuid) != digest:
@@ -195,12 +200,6 @@ class MetadataWriter:
         self.unwritten |= set(wanted)
         self.request(wanted)
         return set(wanted)
-
-    def listen(self, method: Callable[[dict[str, tuple[str, int]]], None]
-               ) -> None:
-        """Tell `method` (a bound method, kept weakly) of the files
-        rewritten: media uuid -> (new checksum, new size)."""
-        self._listeners.append(weakref.WeakMethod(method))
 
     def flush(self, timeout: float = 60) -> None:
         """Write now what waits, and wait for it (main thread)."""
@@ -246,10 +245,10 @@ class MetadataWriter:
 
     def _context(self) -> dict:
         db = self.db
-        return {'inside': db.get_setting('write_inside', '1') == '1',
-                'style': db.get_setting('sidecar_style', BOTH),
+        return {'style': db.get_setting('sidecar_style', BOTH),
                 'author': author_name(db),
-                'rights': db.get_setting('copyright'), 'projects': {}}
+                'rights': db.get_setting('copyright'), 'projects': {},
+                'beside': {}}
 
     def _fields(self, media, context: dict) -> Fields | None:
         """What the file of a media should say (None: no project)."""
@@ -270,7 +269,7 @@ class MetadataWriter:
         db = self.db
         context = self._context()
         written = db.written_digests()
-        stamps = db.written_files()
+        stamps, said = db.written_files(), db.read_inside()
         jobs = []
         for uuid in sorted(uuids):
             media = db.media_by_uuid(uuid)
@@ -283,19 +282,20 @@ class MetadataWriter:
             path = db.locate(media, roots, db.media_paths([media]))
             if path is None:
                 continue
+            if media.project_id not in context['beside']:
+                context['beside'][media.project_id] = without_short_name(
+                    m.rel_path for m in db.media(media.project_id))
             jobs.append(_Job(
-                uuid, path, fields,
-                # Signed by the camera: never touched, a sidecar instead.
-                context['inside'] and not signed_inside(path),
-                context['style'], media.updated_at,
-                digest_of(fields, context['inside'], context['style']),
-                uuid in written, stamps.get(uuid, {}),
-                uuid not in self._no_take))
+                uuid, path, fields, context['style'], media.updated_at,
+                digest_of(fields, context['style'], media.rel_path
+                          in context['beside'][media.project_id]),
+                written.get(uuid) == NEW, stamps.get(uuid, {}),
+                said.get(uuid), uuid not in self._no_take))
             self._no_take.discard(uuid)
         return jobs
 
     def _deliver(self) -> bool:
-        """Note the new checksums, and tell who asked."""
+        """Note what was written, and tell who asked."""
         with self._lock:
             finished, self._finished = self._finished, []
         for batch in finished:
@@ -306,23 +306,9 @@ class MetadataWriter:
                      is not None and media.updated_at != job.stamp}
             if again:
                 self.request(again)
-            if batch.written:
-                changed = []
-                for uuid, (total, size) in batch.written.items():
-                    media = self.db.media_by_uuid(uuid)
-                    if media is not None:
-                        media.checksum, media.size = total, size
-                        changed.append(media)
-                if changed:
-                    self.db.save_media(changed, touch=False)
-                for ref in list(self._listeners):
-                    method = ref()
-                    if method is None:
-                        self._listeners.remove(ref)
-                    else:
-                        method(dict(batch.written))
             if batch.digests:
-                self.db.set_written(batch.digests, batch.files)
+                self.db.set_written(batch.digests, batch.files,
+                                    batch.said)
             if batch.found:
                 self._take(batch.found)
             jobs = {job.uuid for job in batch.jobs}
@@ -360,19 +346,13 @@ class MetadataWriter:
                         # Taken into Carnet first, then written.
                         batch.found[job.uuid] = found
                         continue
-                    if not job.known and holds(job.path, job.fields,
-                                               job.inside, job.style):
-                        # Written before this was remembered: as it is.
-                        batch.digests[job.uuid] = job.digest
-                        batch.files[job.uuid] = _stamps(job)
-                        continue
-                    written = write_xmp(job.path, job.fields, job.inside,
-                                        job.style)
-                    if written == job.path:     # the photo itself
-                        batch.written[job.uuid] = (
-                            checksum(job.path), job.path.stat().st_size)
+                    # Not rewritten when they already say it all.
+                    if not holds(job.path, job.fields, False, job.style):
+                        write_sidecar(job.path, job.fields, job.style)
                     batch.digests[job.uuid] = job.digest
                     batch.files[job.uuid] = _stamps(job)
+                    if job.said is not None:
+                        batch.said[job.uuid] = job.said
                 except Exception as error:  # noqa: BLE001 - go on
                     batch.failed[job.uuid] = f'{job.path.name}: {error}'
                     print(f'carnet: metadata not written: '
@@ -389,6 +369,7 @@ class MetadataWriter:
         another program changed in it (a sidecar, a JPEG) since Carnet
         wrote it wins (see `xmp_watch`); else only what Carnet lacks is
         taken."""
+        inside = _look_inside(job)      # noted, even if not taken
         if not job.take:
             return {}
         changed = []
@@ -399,12 +380,14 @@ class MetadataWriter:
                 continue
             if job.stamps.get(str(target)) != mtime:
                 changed.append(target)
-        if not changed:
-            return {}
-        found = file_values(job.path, job.inside, job.style)
-        # Written here before: another program changed it since.
-        wins = bool(job.stamps)
-        return news(found, job.fields, wins)
+        if changed:
+            found = file_values(job.path, job.style)
+            # Written here before: another program changed it since.
+            wins = any(str(target) in job.stamps for target in changed)
+            taken = news(found, job.fields, wins)
+            if taken:
+                return taken            # then what the JPEG says
+        return news(inside, job.fields, not job.new)
 
     def _take(self, found: dict[str, dict[str, object]]) -> None:
         """Give the media what their files said (main thread); they
@@ -451,9 +434,40 @@ class MetadataWriter:
             told(projects, people_added)
 
 
+def _look_inside(job: _Job) -> dict[str, object]:
+    """What a JPEG says inside that is to be taken: everything when it
+    was just imported, else what another program changed in it since it
+    was last read. What it says now is noted in the job."""
+    path = job.path
+    if not writes_inside(path) or gexiv2() is None:
+        return {}
+    before = job.stamps.get(str(path))
+    try:
+        mtime = path.stat().st_mtime_ns
+        if before == mtime and job.said is not None:
+            return {}                   # as it was
+        values = inside_values(path)
+    except OSError:
+        return {}                       # being written, or damaged
+    said = job.said
+    job.stamps[str(path)] = mtime
+    job.said = {key: value for key, value in values.items()
+                if key in SYNCED}
+    if job.new:
+        return values
+    if before == mtime or (before is None and said is None):
+        # Carnet wrote it so in an earlier version, or the photo came
+        # from another computer: Carnet knows it, maybe better since.
+        return {}
+    return changed_since(values, said)
+
+
 def _stamps(job: _Job) -> dict[str, int]:
-    """When each file of a media was written (as it is now)."""
+    """When each file of a media was written (as it is now), and its
+    JPEG read."""
     found = {}
+    if str(job.path) in job.stamps:
+        found[str(job.path)] = job.stamps[str(job.path)]
     for target in job.targets():
         try:
             found[str(target)] = target.stat().st_mtime_ns

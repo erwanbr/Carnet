@@ -44,6 +44,7 @@ except ImportError:             # Carnet still starts; encryption cannot
         pass
 
 from .guards import UnsafePath, inside
+from .xmp import sidecar_paths
 
 MAGIC = b'CARNETV1'
 CHUNK = 1024 * 1024
@@ -430,8 +431,7 @@ def media_files(root: Path, relative_paths: Iterable[str],
         if not path.is_file():
             continue
         found.append((path, relative))
-        for sidecar in (path.with_suffix('.xmp'),
-                        path.with_name(path.name + '.xmp')):
+        for sidecar in sidecar_paths(path):
             if sidecar.is_file():
                 name = str(Path(relative).parent / sidecar.name)
                 if (sidecar, name) not in found:
@@ -454,10 +454,9 @@ def project_files(db, project) -> list[tuple[Path, str]]:
             continue
         relative = item.rel_path
         named = [(path, relative)]
-        for sidecar, name in (
-                (path.with_suffix('.xmp'),
-                 str(Path(relative).with_suffix('.xmp'))),
-                (path.with_name(path.name + '.xmp'), relative + '.xmp')):
+        for sidecar in sidecar_paths(path):
+            name = relative + '.xmp' if sidecar.name == path.name + '.xmp' \
+                else str(Path(relative).with_suffix('.xmp'))
             if sidecar.is_file():
                 named.append((sidecar, name))
         found += [entry for entry in named if entry not in found]

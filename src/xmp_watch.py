@@ -10,7 +10,9 @@ darktable, Lightroom, RapidRAW… write the rating, the colour label, the
 keywords and sometimes the caption into the XMP file beside a photo
 (`xmp`). A sidecar modified after the media last changed in Carnet was
 changed by another program: what it says then becomes the media's, and
-Carnet writes it back into the other style of sidecar.
+Carnet writes it back into the other style of sidecar. Lightroom writes
+inside the JPEGs instead: what it changed there since Carnet last read
+them is taken too, though Carnet never writes there.
 
 Only what a file holds is taken (a property it lacks changes nothing),
 darktable's own tags (darktable|…) are left out. This module does not
@@ -25,8 +27,8 @@ from pathlib import Path
 
 from .db import Media
 from .xmp import (BOTH, DARKTABLE_LABELS, LABEL_NAMES,
-                  darktable_sidecar_path, gexiv2, read_values, sidecar_path,
-                  sidecar_paths, signed_inside, written_by_darktable,
+                  darktable_sidecar_path, gexiv2, read_values,
+                  sidecar_paths, written_by_darktable,
                   writes_inside)
 
 MARGIN = 2.0            # seconds: Carnet's own writing just after a change
@@ -130,23 +132,25 @@ def _differs(item: Media, values: dict[str, object]) -> dict[str, object]:
 
 
 def look(items: list[tuple[Media, Path]], seen: dict[Path, float],
-         inside: bool = True,
-         stamps: dict[str, int] | None = None) -> list[Outside]:
+         stamps: dict[str, int] | None = None,
+         said: dict[str, dict[str, object]] | None = None
+         ) -> list[Outside]:
     """The media whose sidecars another program changed since Carnet
     last changed them. `seen` (sidecar -> mtime) spares reading files
-    already read, and is updated. With `inside`, JPEGs have their fields
-    inside them, not in a sidecar. `stamps` (file -> mtime_ns when
-    Carnet wrote it) tells Carnet's own writing for sure."""
-    stamps = stamps or {}
+    already read, and is updated. `stamps` (file -> mtime_ns when
+    Carnet wrote it, or read a JPEG) tells Carnet's own writing for sure;
+    `said` (media uuid -> values) is what the JPEGs said inside then."""
+    stamps, said = stamps or {}, said or {}
     found = []
     for item, path in items:
-        if inside and writes_inside(path) and not signed_inside(path):
-            change = _changed_inside(item, path, seen, stamps)
+        if writes_inside(path):
+            change = _changed_inside(item, path, seen, stamps,
+                                     said.get(item.uuid))
             if change is not None:
                 found.append(change)
-            continue
+                continue
         newest = None
-        for sidecar in (sidecar_path(path), darktable_sidecar_path(path)):
+        for sidecar in sidecar_paths(path):
             try:
                 status = sidecar.stat()
             except OSError:
@@ -178,12 +182,14 @@ def look(items: list[tuple[Media, Path]], seen: dict[Path, float],
 
 
 def _changed_inside(item: Media, path: Path, seen: dict[Path, float],
-                    stamps: dict[str, int]) -> Outside | None:
-    """A JPEG Carnet wrote into that another program (Lightroom…) wrote
-    into since: its rating, label, keywords and caption."""
+                    stamps: dict[str, int],
+                    said: dict[str, object] | None) -> Outside | None:
+    """A JPEG that another program (Lightroom…) wrote into since Carnet
+    last read it (it said `said`): the rating, label, keywords and
+    caption changed there."""
     written = stamps.get(str(path))
     if written is None or gexiv2() is None:
-        return None             # never written here: taken when it is
+        return None             # never read here: the writer does it
     try:
         status = path.stat()
     except OSError:
@@ -192,10 +198,9 @@ def _changed_inside(item: Media, path: Path, seen: dict[Path, float],
         return None
     seen[path] = status.st_mtime
     if status.st_mtime_ns == written:
-        return None             # as Carnet wrote it
+        return None             # as it was
     try:
-        values = {key: value for key, value in _inside_values(path).items()
-                  if key in SYNCED}
+        values = changed_since(inside_values(path), said)
     except OSError:
         return None             # being written: read again next time
     changed = _differs(item, values)
@@ -217,13 +222,17 @@ def apply(item: Media, outside: Outside) -> None:
 
 # -- what a file holds before Carnet writes into it ------------------------
 
-def file_values(path: Path, inside: bool = True, style: str = BOTH
-                ) -> dict[str, object]:
-    """What the file of a media (or its sidecars) already says, where
-    Carnet would write: caption, tags, place, people, rating, label,
+def changed_since(values: dict[str, object],
+                  said: dict[str, object] | None) -> dict[str, object]:
+    """Of what a JPEG says inside, what is no longer as it said before
+    (everything if that is not known: Carnet itself wrote it then)."""
+    return {key: value for key, value in values.items()
+            if key in SYNCED and (said is None or said.get(key) != value)}
+
+
+def file_values(path: Path, style: str = BOTH) -> dict[str, object]:
+    """What the sidecars of a media already say: caption, tags, place, people, rating, label,
     author, rights (only those it has). Raises OSError if unreadable."""
-    if inside and writes_inside(path) and gexiv2() is not None:
-        return _inside_values(path)
     found: dict[str, object] = {}
     sidecars = []
     for sidecar in sidecar_paths(path, style):
@@ -275,7 +284,8 @@ def _coordinate(text: str) -> float | None:
     return round(value, 6) if abs(value) <= 180 else None
 
 
-def _inside_values(path: Path) -> dict[str, object]:
+def inside_values(path: Path) -> dict[str, object]:
+    """The same, inside a JPEG. Raises OSError if unreadable."""
     from gi.repository import GLib
     metadata = gexiv2().Metadata()
     try:

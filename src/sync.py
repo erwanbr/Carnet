@@ -94,12 +94,12 @@ class Device:
     written_at: str
 
 
-# What Carnet writes into the media files (xmp.fields_for): a change of
-# one of them from another computer is written into the files here.
+# What Carnet writes beside the media files (xmp.fields_for): a change of
+# one of them from another computer is written into the sidecars here.
 WRITTEN_FIELDS = ('caption', 'tags', 'place', 'people', 'rating', 'label',
                   'latitude', 'longitude', 'captured_at')
-# Of a media, what belongs to this computer's copy of its file: each
-# Carnet writes the metadata into its own copy, so the checksum and size
+# Of a media, what belongs to this computer's copy of its file: another
+# program (or an earlier Carnet) may write into it, so the checksum and size
 # of another computer's copy are never taken (they would make this one
 # look damaged or rewritten, see integrity). A new media takes them.
 OWN_FIELDS = ('checksum', 'size')

@@ -207,21 +207,20 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(author)
         files = Adw.PreferencesGroup(
             title=_('IPTC/XMP'),
-            description=_('Photos only. RAW files are never modified: '
-                          'their metadata go into a small XMP file beside '
-                          'them. Videos and sounds keep theirs in Carnet.'))
-        for key, title, subtitle, default in (
-                ('write_metadata_auto', _('Write it with the media'),
-                 _('As soon as you change a caption, tags, place, people '
-                   'or a rating'), '1'),
-                ('write_inside', _('Inside JPEG files'),
-                 _('As agencies expect. Off: in an XMP file beside the '
-                   'JPEG, which stays as it was'), '1')):
-            row = Adw.SwitchRow(title=title, subtitle=subtitle)
-            row.set_active(self.db.get_setting(key, default) == '1')
-            row.connect('notify::active', lambda r, _p, k=key: (
-                self.db.set_setting(k, '1' if r.get_active() else '0')))
-            files.add(row)
+            description=_('Photos only. The files imported, RAW or JPEG, '
+                          'are never modified: their metadata go into a '
+                          'small XMP file beside them, and into the JPEGs '
+                          'delivered. Videos and sounds keep theirs in '
+                          'Carnet.'))
+        row = Adw.SwitchRow(
+            title=_('Write it with the media'),
+            subtitle=_('As soon as you change a caption, tags, place, '
+                       'people or a rating'))
+        row.set_active(self.db.get_setting('write_metadata_auto',
+                                           '1') == '1')
+        row.connect('notify::active', lambda r, _p: self.db.set_setting(
+            'write_metadata_auto', '1' if r.get_active() else '0'))
+        files.add(row)
         styles = (BOTH, ADOBE, DARKTABLE)
         style_row = Adw.ComboRow(
             title=_('XMP files'),

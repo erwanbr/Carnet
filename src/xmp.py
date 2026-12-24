@@ -19,8 +19,15 @@ changed; their metadata stays in Carnet (`written_for`).
   digiKam) and darktable's `DSC_0001.NEF.xmp`, or one of them (see
   SIDECAR_STYLES). An existing sidecar is updated: what other software
   wrote in it (develop settings…) is kept;
-* JPEG, TIFF, PNG, WebP and HEIF files get the fields inside them, as
-  agencies expect, when GExiv2 is installed (else a sidecar).
+* the JPEG, TIFF, PNG, WebP and HEIF files imported get a sidecar just
+  the same: nothing is ever written into an original;
+* the copies made for a delivery or an agency get the fields inside
+  them, as editors expect, when GExiv2 is installed (else a sidecar).
+
+A RAW and a JPEG of the same name (DSC_0001.NEF, DSC_0001.JPG) would
+share `DSC_0001.xmp`: it is the RAW's, and the JPEG only has
+`DSC_0001.JPG.xmp`, whatever the style. RapidRAW sorts them the same way
+(see `owns_short_name`).
 
 The rating is xmp:Rating (-1: rejected, as Bridge and darktable do); the
 colour label is xmp:Label (Lightroom's names) and darktable:colorlabels.
@@ -37,6 +44,7 @@ import copy
 import io
 import os
 import shutil
+import time
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -44,7 +52,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .geo import xmp_coordinate
-from .media import is_raw
+from .media import PHOTO, VIDEO, is_raw, kind_of
 
 NS = {
     'x': 'adobe:ns:meta/',
@@ -142,7 +150,71 @@ def darktable_sidecar_path(path: Path) -> Path:
     return path.with_name(path.name + '.xmp')
 
 
+def _rank(name: str) -> tuple[int, str]:
+    """Who comes first among files of the same name: the RAW, then the
+    video, then the other pictures (as RapidRAW sorts them)."""
+    return (0 if is_raw(name) else 1 if kind_of(name) == VIDEO else 2,
+            name.lower())
+
+
+def _stem(name: str) -> str:
+    return os.path.splitext(name)[0].lower()
+
+
+def _firsts(names: Iterable[str]) -> dict[str, str]:
+    """Of the files of a folder: stem -> the photo or video that has
+    `<stem>.xmp`."""
+    firsts: dict[str, str] = {}
+    for name in names:
+        if kind_of(name) in (PHOTO, VIDEO):
+            stem = _stem(name)
+            if stem not in firsts or _rank(name) < _rank(firsts[stem]):
+                firsts[stem] = name
+    return firsts
+
+
+def without_short_name(relatives: Iterable[str]) -> set[str]:
+    """Of the media of a project (their paths), those whose `x.xmp` is
+    another's: a JPEG beside its RAW."""
+    folders: dict[str, list[str]] = {}
+    for relative in relatives:
+        folder, name = os.path.split(relative)
+        folders.setdefault(folder, []).append(name)
+    found = set()
+    for folder, names in folders.items():
+        firsts = _firsts(names)
+        found |= {os.path.join(folder, name) for name in names
+                  if firsts.get(_stem(name), name) != name}
+    return found
+
+
+LISTED = 2.0            # seconds a folder's list is used again
+_listed: dict[Path, tuple[float, int | None, dict[str, str]]] = {}
+
+
+def owns_short_name(path: Path) -> bool:
+    """Whether `x.xmp` is the sidecar of this file, rather than of
+    another file of the same name beside it (its RAW)."""
+    folder = path.parent
+    now, mtime = time.monotonic(), _mtime(folder)
+    known = _listed.get(folder)
+    if known is None or known[1] != mtime or now - known[0] > LISTED:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            names = []
+        if len(_listed) > 64:
+            _listed.clear()
+        known = _listed[folder] = (now, mtime, _firsts(names))
+    first = known[2].get(_stem(path.name), path.name)
+    return first == path.name or _rank(path.name) < _rank(first)
+
+
 def sidecar_paths(path: Path, style: str = BOTH) -> list[Path]:
+    """The sidecars of a media file, in this style; never another
+    file's."""
+    if not owns_short_name(path):
+        return [darktable_sidecar_path(path)]
     paths = []
     if style in (BOTH, ADOBE):
         paths.append(sidecar_path(path))
@@ -154,32 +226,6 @@ def sidecar_paths(path: Path, style: str = BOTH) -> list[Path]:
 def writes_inside(path: Path) -> bool:
     """Whether the fields go inside the file rather than in a sidecar."""
     return path.suffix.lower() in EMBEDDED and not is_raw(path.name)
-
-
-def signed_inside(path: Path) -> bool:
-    """Whether a JPEG carries content credentials (C2PA): anything
-    written into it afterwards breaks the camera's signature for good.
-    Only the segments before the picture are looked at."""
-    if path.suffix.lower() not in ('.jpg', '.jpeg'):
-        return False
-    try:
-        with open(path, 'rb') as handle:
-            if handle.read(2) != b'\xff\xd8':
-                return False
-            while True:
-                head = handle.read(4)
-                if len(head) < 4 or head[0] != 0xff or head[1] == 0xda:
-                    return False
-                size = int.from_bytes(head[2:], 'big') - 2
-                if size < 0:
-                    return False
-                if head[1] == 0xeb and \
-                        b'jumdc2pa' in handle.read(min(size, 256)):
-                    return True
-                handle.seek(size - (min(size, 256) if head[1] == 0xeb
-                                    else 0), os.SEEK_CUR)
-    except OSError:
-        return False
 
 
 def _values(fields: Fields, attribute: str) -> list[str]:

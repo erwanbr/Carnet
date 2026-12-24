@@ -550,6 +550,13 @@ MIGRATIONS = [
     ALTER TABLE media ADD COLUMN position_source TEXT NOT NULL DEFAULT '';
     ALTER TABLE media ADD COLUMN place_auto INTEGER NOT NULL DEFAULT 0;
     """,
+    # What a JPEG says inside (JSON: its rating, label, keywords and
+    # caption when last read): Carnet no longer writes there, so only
+    # what another program changes in it since is taken.
+    """
+    ALTER TABLE metadata_written ADD COLUMN inside TEXT NOT NULL
+        DEFAULT '';
+    """,
 ]
 
 
@@ -1792,17 +1799,35 @@ class Database:
                                       if isinstance(v, int)}
         return found
 
+    def read_inside(self) -> dict[str, dict[str, object]]:
+        """Media uuid -> what its JPEG said inside when last read (only
+        those read)."""
+        found = {}
+        for row in self.conn.execute(
+                "SELECT uuid, inside FROM metadata_written "
+                "WHERE inside != ''"):
+            try:
+                values = json.loads(row['inside'])
+            except ValueError:
+                continue
+            if isinstance(values, dict):
+                found[row['uuid']] = values
+        return found
+
     def set_written(self, digests: dict[str, str],
-                    files: dict[str, dict[str, int]] | None = None
+                    files: dict[str, dict[str, int]] | None = None,
+                    inside: dict[str, dict[str, object]] | None = None
                     ) -> None:
         """Note what was written into the files of these media (and
         when each file was written, if known)."""
         files = files or {}
+        inside = inside or {}
         with self.conn:
             self.conn.executemany(
                 'INSERT OR REPLACE INTO metadata_written '
-                '(uuid, digest, files) VALUES (?, ?, ?)',
-                [(uuid, digest, json.dumps(files.get(uuid, {})))
+                '(uuid, digest, files, inside) VALUES (?, ?, ?, ?)',
+                [(uuid, digest, json.dumps(files.get(uuid, {})),
+                  json.dumps(inside[uuid]) if uuid in inside else '')
                  for uuid, digest in digests.items()])
 
     def forget_merge(self, uuid: str) -> None:

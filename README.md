@@ -72,9 +72,10 @@ images.
 - **Light table**: a dark, full-screen culling view with Lightroom-style
   keyboard shortcuts for stars, rejects and colour labels; bursts are
   stacked as one image, and blurry photos are flagged.
-- **Metadata** written as the reporter works: XMP sidecars beside RAW
-  files, IPTC and XMP inside JPEG files. Ratings, labels and keywords set in
-  a RAW developer come back into Carnet.
+- **Metadata** written as the reporter works: XMP sidecars beside the
+  photos imported, RAW or JPEG, which are never modified; IPTC and XMP
+  inside the JPEGs delivered. Ratings, labels and keywords set in a RAW
+  developer come back into Carnet.
 - **Delivery** of the developed JPEGs chosen by stars and labels,
   numbered, captioned from a template, as a folder or a zip; or sent to
   an agency by FTP or SFTP; or offered to an editor as a PDF with rich

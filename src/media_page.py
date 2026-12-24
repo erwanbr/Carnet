@@ -14,7 +14,6 @@ machine only; the project itself is not modified.
 
 from __future__ import annotations
 
-import glob
 import math
 import queue
 import sys
@@ -56,6 +55,7 @@ from .transcript_window import open_transcript
 from .widgets import (anonymity_banner, anonymity_mark, anonymity_sign,
                       clear_box, follow)
 from .lighttable import LightTable, label_name, table_items
+from .metadata_writer import NEW
 from .xmp import written_for
 from .xmp import sidecar_paths as xmp_sidecars
 from . import (caption_suggest, exif, faces, geonames, images, integrity,
@@ -211,7 +211,6 @@ class MediaPage(Gtk.Stack):
         self._looking = False
         self._look_again = False
         self._xmp_seen: dict[Path, float] = {}  # sidecar -> mtime read
-        self._listening = False         # to the metadata writer
         self._importing = False
         self._import_roots: dict[str, Path] = {}
         self._looked_at = GLib.get_monotonic_time()
@@ -554,11 +553,11 @@ class MediaPage(Gtk.Stack):
         # What RAW editors changed in the XMP files.
         sidecars = [(item.media, item.path) for item in items
                     if item.path is not None]
-        inside = self.db.get_setting('write_inside', '1') == '1'
         seen = self._xmp_seen
         # As Carnet wrote them: never taken for another program's.
         stamps = {path: mtime for files in self.db.written_files().values()
                   for path, mtime in files.items()}
+        said = self.db.read_inside()
         thumbs = self.window.thumbnails_dir
 
         names = {m.rel_path for m in media}
@@ -590,7 +589,7 @@ class MediaPage(Gtk.Stack):
                       file=sys.stderr)
             outside = []
             try:
-                outside = xmp_watch.look(sidecars, seen, inside, stamps)
+                outside = xmp_watch.look(sidecars, seen, stamps, said)
             except OSError as error:
                 print(f'carnet: reading the XMP files: {error}',
                       file=sys.stderr)
@@ -1592,6 +1591,8 @@ class MediaPage(Gtk.Stack):
     def _on_imported(self, media: Media, path: str | None = None) -> None:
         self.fill_places([media])
         self.db.save_media(media)
+        if written_for(media.kind):     # what it says inside: read once
+            self.db.set_written({media.uuid: NEW})
         # Where it was stored, whatever the Preferences say later.
         if path is None and media.kind in self._import_roots:
             path = str(Path(self._import_roots[media.kind])
@@ -1800,12 +1801,12 @@ class MediaPage(Gtk.Stack):
 
     def write_metadata(self, items: list[MediaItem],
                        quiet: bool = False) -> None:
-        """Write caption, tags, place, people… into the media files.
+        """Write caption, tags, place, people… beside the media files.
 
-        Photos only: inside JPEG files, in XMP sidecars for RAW files
-        (see `xmp`); videos and sounds keep theirs in Carnet. A file
-        changed inside gets its new checksum. Media not on this computer
-        are skipped. The application's one writer does it (see
+        Photos only, RAW and JPEG alike, in XMP sidecars (see `xmp`):
+        the files themselves are never written into; videos and sounds
+        keep theirs in Carnet. Media not on this computer are skipped.
+        The application's one writer does it (see
         `metadata_writer`): gathered for a moment when `quiet`, with the
         values the database has then.
         """
@@ -1819,20 +1820,9 @@ class MediaPage(Gtk.Stack):
                 self.window.toast(_('None of these media is on this '
                                     'computer'))
             return
-        if not self._listening:
-            self._listening = True
-            writer.listen(self._files_rewritten)
         writer.request([item.media.uuid for item in items], now=not quiet,
                        done=lambda outcome: self._metadata_written(
                            outcome, quiet))
-
-    def _files_rewritten(self, changed: dict[str, tuple[str, int]]) -> None:
-        """Photos written inside: their new checksum and size (already
-        saved by the writer) in the media shown here."""
-        for item in self._items:
-            if item.media.uuid in changed:
-                item.media.checksum, item.media.size = \
-                    changed[item.media.uuid]
 
     def _metadata_written(self, outcome, quiet: bool) -> None:
         if self.window.get_application() is None:
@@ -1897,14 +1887,8 @@ def _to_trash(paths: list[Path]) -> int:
     user can bring them back); returns how many could not be moved."""
     failed = 0
     for path in paths:
-        # x.xmp is also the sidecar of x.JPG next to x.NEF: kept then.
-        twins = [p for p in path.parent.glob(f'{glob.escape(path.stem)}.*')
-                 if p != path and p.suffix.lower() != '.xmp'] \
-            if path.parent.is_dir() else []
-        sidecars = [x for x in xmp_sidecars(path)
-                    if x.name.lower() != f'{path.stem}.xmp'.lower()
-                    or not twins]
-        for one in [path, *sidecars]:
+        # Its own only: x.xmp stays with x.NEF when x.JPG goes.
+        for one in [path, *xmp_sidecars(path)]:
             if not one.exists():
                 continue
             try:
