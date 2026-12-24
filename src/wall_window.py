@@ -103,7 +103,6 @@ class WallWindow(Adw.Window):
             label=_('Use this order'), css_classes=['suggested-action'],
             tooltip_text=_('From the top chapter to the last, and from '
                            'left to right'))
-        header.pack_end(self.use)
         help_button = Gtk.MenuButton(
             icon_name='help-about-symbolic', tooltip_text=_('Keys'),
             popover=Gtk.Popover(child=Gtk.Label(
@@ -112,16 +111,23 @@ class WallWindow(Adw.Window):
                         'Space or double click: see a print large\n'
                         'Delete: take off the wall\n'
                         'Ctrl+Z undo · Ctrl+Shift+Z redo\n'
-                        '+ − nearer, farther'),
+                        '+ − nearer, farther · F full screen\n'
+                        'Esc leave'),
                 margin_top=12, margin_bottom=12, margin_start=12,
                 margin_end=12)))
-        header.pack_end(help_button)
+        # From the right, as on the light table.
+        fullscreen = Gtk.Button(icon_name='view-fullscreen-symbolic',
+                                tooltip_text=_('Full screen (F)'))
+        fullscreen.connect('clicked', lambda _b: self._toggle_fullscreen())
+        header.pack_end(fullscreen)
         for icon, tip, step in (
                 ('zoom-in-symbolic', _('Nearer (+)'), 1),
                 ('zoom-out-symbolic', _('Farther (-)'), -1)):
             button = Gtk.Button(icon_name=icon, tooltip_text=tip)
             button.connect('clicked', lambda _b, s=step: self._on_zoom(s))
             header.pack_end(button)
+        header.pack_end(help_button)
+        header.pack_end(self.use)
 
         self.canvas = Gtk.Fixed(focusable=True, css_classes=['wall'])
         self.scroll = Gtk.ScrolledWindow(child=self.canvas, vexpand=True,
@@ -159,7 +165,8 @@ class WallWindow(Adw.Window):
         keys.connect('key-pressed', self._on_key)
         self.add_controller(keys)
         self.connect('close-request', self._on_close)
-        for signal in ('notify::default-width', 'map'):
+        for signal in ('notify::default-width', 'notify::fullscreened',
+                       'map'):
             self.connect(signal, lambda *_a: self._layout_soon())
         # The project's window closed: its walls too.
         self._leaving = page.connect('unrealize', lambda _p: self.close())
@@ -876,6 +883,12 @@ class WallWindow(Adw.Window):
         self._zoom = max(0, min(len(ZOOMS) - 1, self._zoom + step))
         self._layout()
 
+    def _toggle_fullscreen(self) -> None:
+        if self.is_fullscreen():
+            self.unfullscreen()
+        else:
+            self.fullscreen()
+
     def _on_key(self, _controller, keyval: int, _keycode: int,
                 state: Gdk.ModifierType) -> bool:
         if self.get_visible_dialog() is not None:
@@ -889,6 +902,9 @@ class WallWindow(Adw.Window):
                     self._step(self._undo, self._redo)
                 return True
             return False
+        if keyval in (Gdk.KEY_f, Gdk.KEY_F, Gdk.KEY_F11):
+            self._toggle_fullscreen()
+            return True
         if self._loupe_uuid:
             if keyval in (Gdk.KEY_Left, Gdk.KEY_Right):
                 self._turn_loupe(-1 if keyval == Gdk.KEY_Left else 1)
@@ -912,6 +928,8 @@ class WallWindow(Adw.Window):
         elif keyval == Gdk.KEY_Escape:
             if self._selected:
                 self._select([])
+            elif self.is_fullscreen():
+                self.unfullscreen()
             else:
                 self.close()
         else:
