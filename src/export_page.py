@@ -30,6 +30,7 @@ import dataclasses
 import json
 import sys
 import threading
+from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
 from gettext import ngettext
@@ -38,12 +39,13 @@ from pathlib import Path
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import delivery, locator_map
+from .agency import load_agencies
 from .agency_send import SendDialog
 from .backup import export_backup
 from .dates import format_date, format_month, upper_first
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
-from .media import author_name, developed_folder, one_each, pairs
+from .media import author_name, developed_folder, is_raw, one_each, pairs
 from .pitch import (FULL, HALF, LANDSCAPE, PAGE, PORTRAIT, UNDER, Photo,
                     Pitch, write_pitch)
 from .richeditor import FormatBar, RichTextView
@@ -106,13 +108,15 @@ class ExportCard(Gtk.Box):
         for card, entries in (
                 (self, (
                     ('deliver', 'document-send-symbolic',
-                     _('Deliver the photos…'), self._deliver),
-                    ('agency', 'network-transmit-symbolic',
-                     _('Send to an agency…'),
-                     lambda: SendDialog(self).present(self.window)),
+                     _('Deliver the photos…'),
+                     lambda: self._warn_missing(self._deliver)),
                     ('pitch', 'x-office-document-symbolic',
                      _('Offer to an editor…'),
-                     lambda: PitchDialog(self).present(self.window)))),
+                     lambda: self._warn_missing(
+                         lambda: PitchDialog(self).present(self.window))),
+                    ('agency', 'network-transmit-symbolic',
+                     _('Send to an agency…'),
+                     lambda: SendDialog(self).present(self.window)))),
                 (self.actions, (
                     ('facts', 'object-select-symbolic',
                      _('Facts to check…'), self._facts),
@@ -359,6 +363,8 @@ class ExportCard(Gtk.Box):
         raws = [m for m in one_each(self.db.media(self.project.id))
                 if m.kind == PHOTO]
         self._finding = True
+        if not self._developed:     # what is developed is not known yet
+            self.card_rows['agency'].set_sensitive(False)
         task = self.app.activity.add(_('Looking for developed photos'))
 
         def work() -> None:
@@ -432,8 +438,13 @@ class ExportCard(Gtk.Box):
                     or media.caption)
                 row.add_row(child)
                 self._expanded.append((row, child))
-        for key in ('deliver', 'agency', 'pitch'):
+        for key in ('deliver', 'pitch'):
             self.card_rows[key].set_sensitive(bool(ready))
+        # An agency may get the RAW files, straight from the camera (not
+        # while the developed photos are looked for: see SendDialog).
+        agency = bool(ready) or (not self._finding
+                                 and bool(load_agencies(self.db)))
+        self.card_rows['agency'].set_sensitive(agency)
         # What each action makes; why it cannot, when it cannot.
         if ready:
             deliver = _('Developed photos, captioned, in a folder, '
@@ -448,13 +459,72 @@ class ExportCard(Gtk.Box):
             deliver = pitch = _('None of the chosen photos is developed '
                                 'yet')
         # No subtitle (the column is narrow): why it cannot, as a tip.
-        for key, why in (('deliver', deliver), ('agency', deliver),
-                         ('pitch', pitch)):
-            self.card_rows[key].set_tooltip_text(None if ready else why)
+        for key, usable, why in (
+                ('deliver', ready, deliver), ('pitch', ready, pitch),
+                ('agency', agency, _('Add the FTP server of your agency in '
+                                     'Preferences › Cloud › Agencies.'))):
+            self.card_rows[key].set_tooltip_text(None if usable else why)
+
+    def show_agencies(self) -> None:
+        """An agency was added or removed in the preferences."""
+        self._show()
 
     def deliverable(self) -> list[tuple[Media, Path]]:
         return [(media, jpeg) for media, path in self.chosen()
                 for jpeg in self._developed_jpegs(media, path)]
+
+    @property
+    def looking(self) -> bool:
+        """Whether the developed photos are still looked for."""
+        return self._finding
+
+    def undeveloped_raws(self) -> list[tuple[Media, Path]]:
+        """The RAW files of the chosen photos that have no JPEG at all,
+        neither developed nor of the camera: an agency can get them."""
+        return [(media, path) for media, path in self.chosen()
+                if path is not None and is_raw(path.name)
+                and not self._developed_jpegs(media, path)
+                and path.is_file()]
+
+    def _warn_missing(self, then: Callable[[], None]) -> None:
+        """Say which chosen photos stay behind, not being developed, and
+        go on with the others if the user agrees."""
+        chosen = self.chosen()
+        missing = [Path(m.rel_path).name for m, p in chosen
+                   if not self._developed_jpegs(m, p)]
+        if not missing:
+            then()
+            return
+        ready = len(chosen) - len(missing)
+        names, more = ', '.join(missing[:4]), len(missing) - 4
+        if more > 0:
+            names = ngettext('%(names)s and %(count)d other',
+                             '%(names)s and %(count)d others', more) \
+                % {'names': names, 'count': more}
+        dialog = Adw.AlertDialog(
+            heading=ngettext('%d chosen photo is not developed',
+                             '%d chosen photos are not developed',
+                             len(missing)) % len(missing),
+            body=ngettext('It will be left out: %s.',
+                          'They will be left out: %s.',
+                          len(missing)) % names)
+        dialog.add_response('cancel', _('Cancel'))
+        dialog.add_response('list', _('See the list'))
+        dialog.add_response('go', ngettext(
+            'Go on with %d photo', 'Go on with %d photos', ready) % ready)
+        dialog.set_response_appearance('go',
+                                       Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('go')
+        dialog.set_close_response('cancel')
+
+        def answered(_dialog, response: str) -> None:
+            if response == 'go':
+                then()
+            elif response == 'list':
+                self.missing_row.set_expanded(True)
+                self.open_settings()
+        dialog.connect('response', answered)
+        dialog.present(self.window)
 
     # -- delivery ---------------------------------------------------------
 

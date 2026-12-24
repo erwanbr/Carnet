@@ -244,7 +244,13 @@ class CarnetApplication(Adw.Application):
             self.props.active_window)
 
     def on_preferences_action(self, *args) -> None:
-        PreferencesDialog(self).present(self.props.active_window)
+        window = self.props.active_window
+        dialog = PreferencesDialog(self)
+        dashboard = getattr(window, 'dashboard', None)
+        if dashboard is not None:
+            dialog.connect('closed',
+                           lambda _d: dashboard.exports.show_agencies())
+        dialog.present(window)
 
     def flush_windows(self) -> None:
         """Save what is being typed, before synchronising or quitting."""

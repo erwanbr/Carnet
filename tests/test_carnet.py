@@ -4061,6 +4061,31 @@ _prch = {m.uuid: p for m, p in _PrExport.chosen(_prc)}
 ok(set(_prch) == {_prr.uuid, _prsolo.uuid, _prother.uuid} and _PrExport._developed_jpegs(_prc, _prr, _prch[_prr.uuid]) == [_prroot / 'P.JPG'], 'pair: delivered once, the JPEG of the camera when none is developed')
 _prc._developed = {_prr.uuid: [Path('/dev/P-dev.jpg')]}
 ok(_PrExport._developed_jpegs(_prc, _prr, _prch[_prr.uuid]) == [Path('/dev/P-dev.jpg')], 'pair: the developed JPEG first')
+# an agency can get the RAW files of the photos not developed, untouched
+from carnet import agency as _RwAg, agency_send as _RwSend
+_rwd = Path(tempfile.mkdtemp()); _rwraw, _rwjpg = _rwd / 'DSC_1.NEF', _rwd / 'DSC_2.jpg'
+_rwraw.write_bytes(b'RAW' * 900); _rwjpg.write_bytes((big_.read_bytes()))
+_rwm = [_Media(None, _prp.id, 'photo', p.name, p.name, 1, p.name, uuid=p.name, captured_at=f'2026-12-24T10:00:0{i}', rating=5, caption='Une légende') for i, p in enumerate((_rwraw, _rwjpg))]
+_rwc = types.SimpleNamespace(chosen=lambda: [(_rwm[0], _rwraw), (_rwm[1], _rwjpg), (_rwm[0], _rwd / 'gone.NEF')], _developed={}, _camera_jpegs={})
+_rwc._developed_jpegs = lambda m, p: _PrExport._developed_jpegs(_rwc, m, p)
+ok(_PrExport.undeveloped_raws(_rwc) == [(_rwm[0], _rwraw)], 'agency: the RAW files not developed, those on this computer')
+_rwc._developed = {'DSC_1.NEF': [_rwjpg]}
+ok(_PrExport.undeveloped_raws(_rwc) == [], 'agency: never the RAW of a developed photo')
+ok(_RwAg.signature('u', _rwraw, 0) == _RwAg.signature('u', _rwraw, 1600) and _RwAg.signature('u', _rwjpg, 0) != _RwAg.signature('u', _rwjpg, 1600), 'agency: another size never sends a RAW again')
+_rwftp = Path(tempfile.mkdtemp()) / 'in'; _rwa = _RwAg.Agency('rw', 'Agence', _rwftp.as_uri(), 1600)
+_rwitems = _RwAg.agency_names(list(zip(_rwm, (_rwraw, _rwjpg))), 'Sahel'); _rwtoasts, _rwbefore = [], _rwraw.stat().st_mtime_ns
+_rwcard = types.SimpleNamespace(db=_prdb, project=_prp, app=types.SimpleNamespace(activity=types.SimpleNamespace(add=lambda *_a: types.SimpleNamespace(update=lambda *_a: None, finish=lambda: None))),
+                                window=types.SimpleNamespace(toast=_rwtoasts.append), prepare=lambda items: (items, '', {i.name: _xw.fields_for(_dc.replace(i.media, rating=0), 'Sahel', {}) for i in items}))
+_RwSend.send(_rwcard, _rwa, _rwitems, 1600)
+_rwend = time.time() + 30
+while not _rwtoasts and time.time() < _rwend:
+    GLib.MainContext.default().iteration(False); time.sleep(.01)
+_rwthere = sorted(p.name for p in _rwftp.iterdir())
+ok(_rwthere == ['sahel_DSC_1.nef', 'sahel_DSC_1.xmp', 'sahel_DSC_2.jpg'] and (_rwftp / 'sahel_DSC_1.nef').read_bytes() == _rwraw.read_bytes(), f'agency: the RAW arrives whole, with its sidecar ({_rwthere}, {_rwtoasts})')
+_rwside = (_rwftp / 'sahel_DSC_1.xmp').read_text()
+ok('Une légende' in _rwside and 'Rating' not in _rwside, 'agency: the caption in the sidecar, never the stars')
+ok(_rwraw.stat().st_mtime_ns == _rwbefore and sorted(p.name for p in _rwd.iterdir()) == ['DSC_1.NEF', 'DSC_2.jpg'], 'agency: the RAW of the photographer untouched, nothing beside it')
+ok(set(_RwAg.sent(_prdb, _rwa, _prp.uuid)) == {'sahel_DSC_1.nef', 'sahel_DSC_2.jpg'} and '2 photos' in _rwtoasts[0], f'agency: photos counted and remembered, not the sidecars ({_rwtoasts})')
 # another program writing the file while Carnet does: its writing stays
 _rcp = Path(tempfile.mkdtemp()) / 'R.NEF'; _rcp.write_bytes(b'r')
 _rcs = _xw.sidecar_path(_rcp); _rcs.write_text(_xw.update_sidecar_text('', _xw.Fields(rating=1)))

@@ -78,7 +78,8 @@ images.
   developer come back into Carnet. A photo taken in RAW+JPEG is shown once.
 - **Delivery** of the developed JPEGs chosen by stars and labels,
   numbered, captioned from a template, as a folder or a zip; or sent to
-  an agency by FTP or SFTP; or offered to an editor as a PDF with rich
+  an agency by FTP or SFTP (even the RAW files, when nothing is developed
+  yet); or offered to an editor as a PDF with rich
   text, the photos and a map of where they were taken.
 
 ## Videography
