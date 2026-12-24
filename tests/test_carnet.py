@@ -5195,6 +5195,28 @@ if Gtk.init_check():
     _lkhere = _lkdisks.Absence()
     ok(not _lkstorage([_lkhere, _lkhere]) and _lkstorage([_lkhere, _lkaway]) and not _lkstorage([_lkaway], asked='SSD') and _lkstorage([]), 'link again: the disk of the Preferences is no longer asked for once no media is on it')
     ok(_lkstorage([_lkhere], _lkdisks.Absence(_lkdisks.GONE, path='/x')), 'link again: a folder of the Preferences that is gone is still told')
+# border mode: the fields of the decoy never vanish while typing
+if _ccgui:
+    from carnet import border as _bd
+    _bddb = Database(Path(tempfile.mkdtemp()) / 'carnet.db')
+    _bdp = _bddb.save_project(Project(None, 'Real'))
+    _bdwin = types.SimpleNamespace(db=_bddb, project=_bdp)
+    ok(not _bd.BorderDialog(_bdwin).decoy_row.get_sensitive(), 'border mode: no decoy without another project')
+    _bddb.save_project(Project(None, 'Harmless'))
+    _bdd = _bd.BorderDialog(_bdwin)
+    _bdrows = (_bdd.decoy_first, _bdd.decoy_again)
+    def _bdstate():
+        return [(r.get_visible(), r.get_sensitive()) for r in _bdrows]
+    _bdbefore = _bdstate()
+    _bdd.first.set_text('a long passphrase'); _bdd.again.set_text('a long passphrase')
+    ok(_bdbefore == _bdstate() == [(True, False)] * 2 and _bdd.go.get_sensitive(), f'border mode: the decoy passphrase stays there, greyed until a project is chosen ({_bdbefore}, {_bdstate()})')
+    _bdd.decoy_row.set_selected(1)
+    ok(_bdstate() == [(True, True)] * 2 and not _bdd.go.get_sensitive(), 'border mode: a project chosen, its passphrase is asked for')
+    for _r in _bdrows:
+        _r.set_text('the decoy passphrase')
+    ok(_bdd.go.get_sensitive() and _bdd._decoy().title == 'Harmless', 'border mode: ready with its decoy')
+    _bdd.decoy_row.set_selected(0)
+    ok(_bdstate() == [(True, False)] * 2 and _bdd._decoy() is None, 'border mode: no project, no decoy')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

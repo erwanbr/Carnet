@@ -139,7 +139,10 @@ class BorderDialog(Adw.Dialog):
                           'project instead (without its media). Every '
                           'vault looks the same, with or without a decoy.'))
         self.decoy_row = Adw.ComboRow(
-            title=_('Project it opens'), model=Gtk.StringList.new(
+            title=_('Project it opens'),
+            subtitle=_('Choose one to set the decoy passphrase')
+            if self._decoys else _('There is no other project to show'),
+            model=Gtk.StringList.new(
                 [_('None')] + [p.title for p in self._decoys]),
             sensitive=bool(self._decoys))
         self.decoy_first = Adw.PasswordEntryRow(title=_('Decoy passphrase'))
@@ -179,6 +182,7 @@ class BorderDialog(Adw.Dialog):
         toolbar.add_top_bar(header)
         self.set_child(toolbar)
         self.set_focus(self.first)
+        self._validate()
 
     def _decoy(self):
         index = self.decoy_row.get_selected()
@@ -190,7 +194,7 @@ class BorderDialog(Adw.Dialog):
             first == self.again.get_text()
         decoy = self._decoy() is not None
         for row in (self.decoy_first, self.decoy_again):
-            row.set_visible(decoy)
+            row.set_sensitive(decoy)
         problem = ''
         if decoy:
             other = self.decoy_first.get_text()
