@@ -3106,6 +3106,12 @@ _vlines = ['14:32 · voice memo, 0:42', '', 'We left at 14:32 · or so.', '14:32
 _vfound = {k: v.name for k, v in _vm.sounds(_vlines, '2026-12-04', _vfiles).items()}
 ok(_vfound == {0: 'Memo 2026-12-04 14.32.05.ogg', 3: 'Memo 2026-12-04 14.32.50.ogg', 5: 'Mémo 2026-12-05 00.01.10.ogg'}, f'memo: its sound found by its day and time ({_vfound})')
 ok(_vm.sounds(_vlines[:1], None, _vfiles) == {}, 'memo: no sound rather than one of another day')
+_vcparts = [(0, 2000, 'We leave at six.'), (2000, 3000, ' Too early? '), (3000, 4000, 'Seven.'), (4000, 5000, 'Seven, *then*.')]
+_vctext = _vm.conversation(_vcparts, [0, 1, -1, 0])
+ok(_vctext == '**Speaker 1**: We leave at six.\n**Speaker 2**: Too early? Seven.\n**Speaker 1**: Seven, \\*then\\*.', f'memo: a line each time another one speaks ({_vctext!r})')
+ok(_vm.conversation(_vcparts, [0, 0, -1, 0]) == '' and _vm.conversation(_vcparts, [-1] * 4) == '', 'memo: one voice, written down as before')
+from carnet.richtext import load as _vcload
+ok([_vm.speaker(b) for b in _vcload(_vm.entry(_vw, 5, _vctext) + '\nA **word**: here', 'markdown')] == ['', '', 'Speaker 1', 'Speaker 2', 'Speaker 1', ''], 'memo: who speaks found again in the note')
 _vm.SOURCE = 'audiotestsrc is-live=true wave=sine volume=0.5'
 _vf = tmp / 'memo.ogg'
 _vr = _vm.Recorder(_vf, lambda level: _vlevels.append(level))
@@ -4258,6 +4264,22 @@ _vpbutton.emit('clicked'); _vpplay.show(Note(None, 1, '2026-12-04', 'Mine', _vpb
 ok(_vpturn(lambda: not _vpview.line_widgets) and not _vpbutton.get_visible() and _vpplay.stream is None, 'memo: silent, and no button, in another note')
 _vpplay.show(_vpnote)
 ok(_vpturn(lambda: list(_vpview.line_widgets) == [1]) and _vpview.line_widgets[1] is _vpbutton and _vpbutton.get_visible() and len(_vpview._widget_places) == 1, 'memo: back in its note, one button, not one more over the others')
+# Notes: who speaks in a memo, named in one go, in that memo only
+from carnet.memo_voices import MemoVoices as _VcVoices
+_vcview = _VpView(); _vcvoices = _VcVoices(_vcview, lambda: ['Amadou'])
+_vcbody = _vm.add_to_body(_vm.entry(_vw, 5, _vctext), _vm.entry(_vw, 5, _vctext))
+_vcedits = []; _vcview.connect('edited', lambda _v: _vcedits.append(1))
+_vcview.set_blocks(_vpload(_vcbody, 'markdown')); _vcvoices.show(_vpnote)
+ok(_vpturn(lambda: list(_vcvoices.names) == [2, 3, 4, 8, 9, 10]) and _vpmd(_vcview.get_blocks()) == _vcbody and not _vcedits, 'memo: its voices found and coloured, the note the same')
+_vcvoices.rename(4, ' Amadou: ')
+_vcwant = _vcbody.replace('Speaker 1', 'Amadou', 2)
+ok(_vpmd(_vcview.get_blocks()) == _vcwant and _vcedits, 'memo: a voice named everywhere in its memo, not in the next one')
+_vpturn(lambda: _vcvoices.names[2] == 'Amadou'); _vcvoices.rename(3, 'Amadou', False)
+ok(_vpmd(_vcview.get_blocks()) == _vcwant.replace('Speaker 2', 'Amadou', 1), 'memo: one line given to another voice')
+_vcview.buffer.undo()
+ok(''.join(_vcview.lines()) == ''.join(b.text for b in _vpload(_vcwant, 'markdown')), 'memo: undone, the names back')
+_vcvoices.show(Note(None, 1, '2026-12-04', 'Mine', _vcbody, body_format='markdown'))
+ok(_vpturn(lambda: not _vcvoices.names), 'memo: no voices in another note')
 # Offer to an editor: a change is saved, drawn again, and its page shown
 from carnet.pitch_dialog import PitchDialog as _OfDialog
 _ofset = {'pitch_email': 'a@example.org'}

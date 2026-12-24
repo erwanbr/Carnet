@@ -18,6 +18,7 @@ from .dates import day_number, default_day, format_date
 from .db import Note
 from . import notes_export, roles
 from .memo_player import MemoPlayer
+from .memo_voices import MemoVoices
 from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, load, to_markdown, to_plain
 from .textutils import fold
@@ -117,6 +118,9 @@ class NotesPage(Gtk.Stack):
         self.format_bar = FormatBar(self.body)
         self.memos = MemoPlayer(self.body, self.db,
                                 lambda text: self.window.toast(text))
+        self.voices = MemoVoices(self.body, lambda: sorted(
+            person['name']
+            for person in self.db.project_people(self.project.id)))
         editor = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                          margin_top=18, margin_bottom=6,
                          margin_start=24, margin_end=24)
@@ -261,6 +265,7 @@ class NotesPage(Gtk.Stack):
         self.body.set_blocks(load(note.body, note.body_format)
                              if note else [])
         self.memos.show(note)
+        self.voices.show(note)
         self._dirty = False
         self.day_button.set_value(
             date.fromisoformat(note.day) if note and note.day else None)

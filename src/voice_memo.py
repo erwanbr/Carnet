@@ -10,7 +10,9 @@ The sound is recorded by GStreamer (the default microphone, Opus in an
 Ogg file), kept in the project's Files (folder "Voice memos"), then
 transcribed on this computer by whisper.cpp (see `transcription`); what
 was said goes into the day's note "Voice memos", after the time and
-length of the memo. This module does not import GTK.
+length of the memo. When several people speak (see `speakers`), each
+turn has its line, after the name of who speaks. This module does not
+import GTK.
 """
 
 from __future__ import annotations
@@ -25,6 +27,8 @@ import gi
 
 gi.require_version('Gst', '1.0')
 from gi.repository import GLib, Gst  # noqa: E402
+
+from .richtext import BOLD, PARAGRAPH, Block, to_markdown  # noqa: E402
 
 SOURCE = 'autoaudiosrc'          # the default microphone
 PIPELINE = ('{source} ! audioconvert ! audioresample ! '
@@ -64,6 +68,42 @@ def entry(when: datetime, seconds: float, text: str,
     if problem:
         return f'{head}\n\n_{_("Not written down: %s") % problem}_'
     return f'{head}\n\n_{_("Nothing was heard.")}_'
+
+
+def conversation(parts: list[tuple[int, int, str]],
+                 voices: list[int]) -> str:
+    """What several people said (Markdown), a line each time another one
+    speaks; '' when one voice only was heard. A sentence of nobody
+    (-1) goes with the one before."""
+    if len({v for v in voices if v >= 0}) < 2:
+        return ''
+    turns: list[tuple[int, list[str]]] = []
+    last = next(v for v in voices if v >= 0)
+    for (_start, _end, text), voice in zip(parts, voices):
+        last = voice if voice >= 0 else last
+        if not turns or turns[-1][0] != last:
+            turns.append((last, []))
+        turns[-1][1].append(text.strip())
+    return to_markdown(
+        Block(PARAGRAPH, [(_('Speaker %d') % (voice + 1),
+                           frozenset({BOLD})),
+                          (': ' + ' '.join(said), frozenset())])
+        for voice, said in turns)
+
+
+def is_head(line: str) -> bool:
+    """Whether a line of a note (its text) starts a memo."""
+    return _HEAD.match(line) is not None
+
+
+def speaker(block: Block) -> str:
+    """Who speaks on a line of a memo: the bold text before its colon
+    ('' when there is none)."""
+    if block.kind != PARAGRAPH or len(block.runs) < 2:
+        return ''
+    (name, styles), (after, _styles) = block.runs[:2]
+    return name if BOLD in styles and name.strip() and \
+        after.lstrip().startswith(':') else ''
 
 
 def add_to_body(body: str, memo: str) -> str:

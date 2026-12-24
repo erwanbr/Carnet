@@ -49,6 +49,7 @@ src/media.py
 src/media_page.py
 src/memo_dialog.py
 src/memo_player.py
+src/memo_voices.py
 src/notes_export.py
 src/notes_page.py
 src/opening.py

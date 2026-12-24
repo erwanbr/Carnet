@@ -195,6 +195,25 @@ class RichTextView(Gtk.TextView):
             blocks.append(Block(kind, runs, checked))
         return blocks
 
+    def replace_starts(self, lengths: dict[int, int], text: str,
+                       style: str) -> None:
+        """`text`, in this style, instead of the first characters of
+        some lines ({line: how many}). Undone in one go, but GTK gives
+        text back without its styles."""
+        self.buffer.begin_user_action()
+        self._internal += 1
+        for line, length in lengths.items():
+            start = self._line_start(line)
+            end = start.copy()
+            end.forward_chars(length)
+            self.buffer.delete(start, end)
+            self.buffer.insert_with_tags_by_name(self._line_start(line),
+                                                 text, style)
+        self._internal -= 1
+        self.buffer.end_user_action()
+        self._update_typing()
+        self.emit('edited')
+
     # -- widgets after the lines -------------------------------------------
 
     def lines(self) -> list[str]:

@@ -18,10 +18,15 @@ from pathlib import Path
 
 from gi.repository import Adw, GLib, Gtk
 
-from . import roles, transcription, voice_memo
+from . import roles, speakers, transcription, voice_memo
 from .db import Note
 from .files_store import add_file
 from .richtext import MARKDOWN
+
+
+# How many people speak: the choices, and what `speakers` is told (0: it
+# counts them; 1: nobody to tell apart).
+VOICES = (('1', 1), ('2', 2), ('3', 3), ('4+', 0))
 
 
 class MemoDialog(Adw.Dialog):
@@ -40,6 +45,18 @@ class MemoDialog(Adw.Dialog):
                                   halign=Gtk.Align.CENTER)
         self.state = Gtk.Label(label=_('Recording…'),
                                css_classes=['dim-label'])
+        self.voices = Adw.ToggleGroup(halign=Gtk.Align.CENTER)
+        for label, _count in VOICES:
+            self.voices.add(Adw.Toggle(name=label, label=label))
+        self.voices.set_active_name('1')
+        people = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin_top=6)
+        people.append(Gtk.Label(label=_('People speaking')))
+        people.append(self.voices)
+        missing = window.get_application().transcriber.speakers_ready()
+        people.set_sensitive(not missing)
+        hint = Gtk.Label(label=missing, visible=bool(missing), wrap=True,
+                         justify=Gtk.Justification.CENTER,
+                         css_classes=['dim-label', 'caption'])
         keep = Gtk.Button(label=_('Stop and keep'),
                           css_classes=['suggested-action', 'pill'])
         keep.connect('clicked', lambda _b: self._stop())
@@ -55,7 +72,8 @@ class MemoDialog(Adw.Dialog):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                       margin_top=18, margin_bottom=24, margin_start=24,
                       margin_end=24)
-        for widget in (dot, self.time, self.level, self.state, buttons):
+        for widget in (dot, self.time, self.level, self.state, people, hint,
+                       buttons):
             box.append(widget)
         view = Adw.ToolbarView(content=box)
         view.add_top_bar(Adw.HeaderBar(show_end_title_buttons=False))
@@ -114,16 +132,29 @@ class MemoDialog(Adw.Dialog):
                 self.window.toast(_('The memo could not be recorded: %s')
                                   % error)
             else:
-                keep_memo(self.window, self.temp, self.started, seconds)
+                keep_memo(self.window, self.temp, self.started, seconds,
+                          dict(VOICES)[self.voices.get_active_name()])
             self.force_close()
 
         recorder.stop(finished)
 
 
+def who_speaks(path: Path, models: Path, voices: int, parts: list,
+               stop: threading.Event, work_dir: Path) -> str:
+    """The memo with its speakers; '' if they cannot be told apart: what
+    was said is kept all the same."""
+    try:
+        turns = speakers.diarize(path, models, voices, stop, work_dir)
+    except transcription.TranscriptionError:
+        return ''
+    return voice_memo.conversation(parts, speakers.assign(parts, turns))
+
+
 def keep_memo(window, sound: Path, started: datetime,
-              seconds: float) -> None:
+              seconds: float, voices: int = 1) -> None:
     """Into Files, then written down in the day's note (in the
-    background)."""
+    background), a line for each turn when several people speak
+    (`voices`: how many, 0 when unknown)."""
     db, project = window.db, window.project
     app = window.get_application()
     try:
@@ -141,6 +172,7 @@ def keep_memo(window, sound: Path, started: datetime,
     # Read here: the database stays in this thread.
     model, language, work_dir = (service.model(), service.language,
                                  service.data_dir)
+    models = service.models_folder
 
     def work() -> None:
         text, error = '', problem
@@ -151,6 +183,11 @@ def keep_memo(window, sound: Path, started: datetime,
                     lambda f: GLib.idle_add(task.update, f), stop,
                     work_dir)
                 text = ' '.join(t.strip() for _s, _e, t in parts).strip()
+                if voices != 1 and text:
+                    GLib.idle_add(task.update, 1.0,
+                                  _('Recognising the speakers…'))
+                    text = who_speaks(path, models, voices, parts, stop,
+                                      work_dir) or text
             except transcription.TranscriptionError as failure:
                 error = str(failure)
             except Exception as failure:  # noqa: BLE001 - always finish

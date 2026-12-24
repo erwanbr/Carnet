@@ -100,6 +100,7 @@ carnet_sources = [
   'metadata_writer.py',
   'memo_dialog.py',
   'memo_player.py',
+  'memo_voices.py',
   'notes_export.py',
   'notes_page.py',
   'opening.py',
