@@ -43,6 +43,8 @@ INK = (0.12, 0.12, 0.12)
 GREY = (0.45, 0.45, 0.45)
 ACCENT = (0.78, 0.27, 0.0)
 WHITE = (1.0, 1.0, 1.0)
+LINE_GAP = 2.0                          # points between two lines typed
+BLANK_LINE = 14.0                       # an empty one
 PORTRAIT, LANDSCAPE = 'portrait', 'landscape'
 FULL, HALF = 'full', 'half'             # cover photo
 UNDER, PAGE = 'under', 'page'           # captions
@@ -422,7 +424,7 @@ def _fits(w: _Writer, paragraphs: list[str], room: float) -> bool:
     for index, markup in enumerate(paragraphs):
         style = _paragraph_style(index)
         total += _height(w.cr, markup, style.pop('size'), w.inner,
-                         **style) + 8
+                         **style) + LINE_GAP if markup else BLANK_LINE
     return total <= room
 
 
@@ -431,7 +433,7 @@ def _paragraphs(w: _Writer, paragraphs: list[str], x: float, y: float,
     for index, markup in enumerate(paragraphs):
         style = _paragraph_style(index)
         y += _text(w.cr, x, y, markup, style.pop('size'), width,
-                   **style) + 8
+                   **style) + LINE_GAP if markup else BLANK_LINE
 
 
 def _long_text(w: _Writer) -> None:
@@ -456,6 +458,9 @@ def _long_text(w: _Writer) -> None:
     column, y = 0, top
     w.cr.set_source_rgb(*INK)
     for index, markup in enumerate(w.rest):
+        if not markup:          # never at the head of a column
+            y += BLANK_LINE if y > top else 0
+            continue
         style = _paragraph_style(index)
         layout = _layout(w.cr, markup, style.pop('size'), width,
                          justify=index > 0, **style)
@@ -480,11 +485,12 @@ def _long_text(w: _Writer) -> None:
             PangoCairo.show_layout_line(w.cr, line)
             y += (lines[number + 1][1] - line_top) \
                 if number + 1 < len(lines) else height
-        y += 8
+        y += LINE_GAP
 
 
 def text_markup(markdown: str) -> list[str]:
-    """Pango markup of Carnet's rich text, one string per paragraph."""
+    """Pango markup of Carnet's rich text, one string per line typed,
+    empty for an empty one."""
     from .richtext import (BOLD, BULLET, CHECK, HEADING, HIGHLIGHT, ITALIC,
                            NUMBER, QUOTE, STRIKE, UNDERLINE, parse_markdown)
     tags = ((BOLD, '<b>', '</b>'), (ITALIC, '<i>', '</i>'),
@@ -503,7 +509,8 @@ def text_markup(markdown: str) -> list[str]:
             inline += piece
         number = number + 1 if block.kind == NUMBER else 0
         if not inline.strip() and block.kind not in (BULLET, NUMBER):
-            continue                    # blank lines: paragraph spacing
+            found.append('')
+            continue
         if block.kind == HEADING:
             inline = f'<span size="larger" weight="bold">{inline}</span>'
         elif block.kind == BULLET:

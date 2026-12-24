@@ -1536,7 +1536,7 @@ pages_ = pt.write_pitch(pdf_, pt.Pitch('Sahel', 'Niger · Décembre 2026', 'Rés
 ok(pages_ == 5 and pdf_.read_bytes()[:5] == b'%PDF-' and b'/DCTDecode' in pdf_.read_bytes(), f'pitch: full page cover, the text on pages of its own (line by line), photos (two lengthwise on a page, unreadable ones left out); photos kept as JPEG ({pages_})')
 pages_ = pt.write_pitch(out_dir / 'pitch2.pdf', pt.Pitch('Sahel', '', 'Court.', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', 'Légende'), pt.Photo(dev / 'lr' / 'Reportage-007.jpg')], page=pt.LANDSCAPE, cover_style=pt.HALF, captions=pt.PAGE, contact_sheet=True))
 ok(pages_ == 6, f'pitch: landscape, text page, one photo a page, captions page, contact sheet ({pages_})')
-ok(pt.text_markup('## Titre\n\nUn **mot** & _autre_ ==clé==\n- un\n- deux\n1. a\n2. b\n> cité') == ['<span size="larger" weight="bold">Titre</span>', 'Un <b>mot</b> &amp; <i>autre</i> <span background="#fbe9a6">clé</span>', '•  un', '•  deux', '1.  a', '2.  b', '<i>    cité</i>'], 'pitch: rich text as Pango markup')
+ok(pt.text_markup('## Titre\n\nUn **mot** & _autre_ ==clé==\n- un\n- deux\n1. a\n2. b\n> cité') == ['<span size="larger" weight="bold">Titre</span>', '', 'Un <b>mot</b> &amp; <i>autre</i> <span background="#fbe9a6">clé</span>', '•  un', '•  deux', '1.  a', '2.  b', '<i>    cité</i>'], 'pitch: rich text as Pango markup')
 ok(pt.write_pitch(out_dir / 'short.pdf', pt.Pitch('Court', '', '**Bref.**', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg')], cover_style=pt.HALF)) == 2, 'pitch: a short text stays on a half page cover')
 # its preview: the very pages of the file, small
 _pvland, _pvup = out_dir / 'land.jpg', out_dir / 'up.jpg'
@@ -1556,6 +1556,15 @@ ok(_pvkinds[0] == (pt.COVER, ()) and [n for k, n in _pvkinds if k == pt.PHOTOS] 
 _pvsheets = [[p.kind for p in pt.preview(pt.Pitch('Sahel', photos=[pt.Photo(_pvland)] * n, page=pt.LANDSCAPE, contact_sheet=True), {}, 300)].count(pt.SHEET) for n in (20, 21, 40, 41)]
 ok(_pvsheets == [1, 2, 2, 3], f'pitch: four rows of five photos on each lengthwise contact sheet ({_pvsheets})')
 ok(pt.preview(_pvpitch, {}, 300, lambda: True) == [], 'pitch preview: stopped when its window is closed')
+# the lines of the text as typed: a return, then empty lines
+def _pvlines(text, page, cover):
+    p = pt.preview(pt.Pitch('Sahel', summary=text, photos=[pt.Photo(_pvland)], page=page, cover_style=cover), {}, 842)
+    p = p[0] if cover == pt.HALF and page == pt.PORTRAIT else p[1]
+    rows = [any(p.pixels[y * p.stride + x * 4] < 128 for x in range(p.width)) for y in range(p.height - 60)]
+    return max(y for y, dark in enumerate(rows) if dark)
+for _pvpage, _pvcover in ((pt.PORTRAIT, pt.FULL), (pt.LANDSCAPE, pt.FULL), (pt.PORTRAIT, pt.HALF)):
+    _pvends = [_pvlines(t, _pvpage, _pvcover) for t in ('Un Deux', 'Un\nDeux', 'Un\n\nDeux', 'Un\n\n\nDeux')]
+    ok(_pvends[0] + 8 < _pvends[1] and abs(_pvends[2] - _pvends[1] - pt.BLANK_LINE) < 2 and abs(_pvends[3] - _pvends[2] - pt.BLANK_LINE) < 2, f'pitch: returns and empty lines are kept, {_pvpage}, {_pvcover} ({_pvends})')
 # delivered copies lose the photographer's stars and colour labels
 from carnet import xmp as _xmp
 _gx = _xmp.gexiv2()
