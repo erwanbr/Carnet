@@ -2816,6 +2816,11 @@ ok(_dl2.unknown_fields('{CITY} {lieu}') == ['lieu'] and not any(_dl2.unknown_fie
 _tdb = Database(tmp / 'captpl' / 'carnet.db')
 ok(_dl2.caption_template(_tdb) == _dl2.SCENE_FIRST, 'captions: a press caption until another is chosen')
 _tdb.set_setting('caption_template', ''); ok(_dl2.caption_template(_tdb) == '', 'captions: an emptied template stays empty'); _tdb.close()
+from datetime import date as _ldate
+from carnet import dates as _ld, translation as _ldtr
+_ldsaid = {c: _ld.caption_date(_ldate(2026, 12, 3), c) for c in ('fr', 'en', 'es', 'de', 'ar', 'ja', 'ca')}
+ok(_ldsaid == {'fr': '3 déc. 2026', 'en': '3 Dec 2026', 'es': '3 dic 2026', 'de': '3. Dez. 2026', 'ar': '3 ديسمبر 2026', 'ja': '2026年12月3日', 'ca': '3 de des. 2026'} and _ld.caption_date(_ldate(2026, 5, 1), 'fr') == '1er mai 2026' and _ld.caption_date(_ldate(2026, 5, 1), 'ha') == _ld.format_date(_ldate(2026, 5, 1)), f'captions: the date in their language, without its locale ({_ldsaid})')
+ok(all(len(m.split(',')) == 12 and all(m.split(',')) for m in _ld._MONTHS.values()) and set(_ldtr.NAMES) == set(_ld._MONTHS) | set(_ld._DAYS), 'captions: every language offered has its months')
 cdb_ = Database(tmp / 'codes' / 'carnet.db'); set_caption_codes(cdb_, {'PM': 'Prime Minister', 'x': ''})
 ok(caption_codes(cdb_) == {'pm': 'Prime Minister'} and expand_codes('The =pm= and =Pm= said =unknown=', caption_codes(cdb_)) == 'The Prime Minister and Prime Minister said =unknown=', 'captions: shortcuts typed between = signs')
 import gi as _gi; _gi.require_version('GdkPixbuf', '2.0'); from gi.repository import GdkPixbuf as _Pb
@@ -4214,7 +4219,7 @@ ok(set(_prch) == {_prr.uuid, _prsolo.uuid, _prother.uuid} and _PrExport._develop
 # the caption of the PDF is the one delivered, whatever the format
 import dataclasses as _dc
 from carnet import delivery as _wldel0
-_prset, _prcapt = {'author_name': 'Eva'}, []
+_prset, _prcapt = {'author_name': 'Eva', 'caption_language': 'es'}, []
 _prm = _dc.replace(_prr, caption='The market opens.', place='Agadez, Niger', captured_at='2026-12-03T07:52:00', people=[7])
 _prx2 = types.SimpleNamespace(db=types.SimpleNamespace(get_setting=lambda k, d='': _prset.get(k, d)), project=types.SimpleNamespace(title='Sahel'), window=types.SimpleNamespace(media=types.SimpleNamespace(people_names=lambda: {7: 'Ibrahim'})), deliverable=lambda story=None: [(_prm, _prroot / 'P.JPG')])
 _prx2._captioned = types.MethodType(_PrExport._captioned, _prx2)
@@ -4222,7 +4227,7 @@ for _prform in (None, '{CITY}: {caption} ({people})', '{caption}'):
     if _prform: _prset['caption_template'] = _prform
     _pritems, _prcsv, _prfields = _PrExport.prepare(_prx2, _wldel0.delivery_names(_prx2.deliverable()))
     _prcapt.append(([p.caption for p in _PrExport.pitch_photos(_prx2)], [i.media.caption for i in _pritems], [f.caption for f in _prfields.values()]))
-ok(all(a == b == c for a, b, c in _prcapt) and _prcapt[0][0][0].startswith('The market opens. — Agadez, Niger, ') and _prcapt[1][0] == ['AGADEZ: The market opens. (Ibrahim)'] and _prcapt[2][0] == ['The market opens.'] and _prm.caption == 'The market opens.', f'captions: the same in the PDF and in the photos delivered, in the format of the Preferences ({_prcapt})')
+ok(all(a == b == c for a, b, c in _prcapt) and _prcapt[0][0][0] == 'The market opens. — Agadez, Niger, 3 dic 2026 (Eva)' and _prcapt[1][0] == ['AGADEZ: The market opens. (Ibrahim)'] and _prcapt[2][0] == ['The market opens.'] and _prm.caption == 'The market opens.', f'captions: the same in the PDF and in the photos delivered, in the format of the Preferences ({_prcapt})')
 _prc._developed = {_prr.uuid: [Path('/dev/P-dev.jpg')]}
 ok(_PrExport._developed_jpegs(_prc, _prr, _prch[_prr.uuid]) == [Path('/dev/P-dev.jpg')], 'pair: the developed JPEG first')
 # the JPEG of the camera is delivered, but never said to be developed

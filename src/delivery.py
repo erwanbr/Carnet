@@ -326,6 +326,13 @@ def caption_template(db) -> str:
     return db.get_setting('caption_template', SCENE_FIRST)
 
 
+def caption_language(db) -> str:
+    """The language the reporter writes captions in (Preferences ›
+    Metadata), a two letter code; that of Carnet until one is chosen."""
+    from .translation import user_language
+    return db.get_setting('caption_language') or user_language()
+
+
 def unknown_fields(template: str) -> list[str]:
     """The {fields} of a template that do not exist, as typed."""
     return [name for name in _FIELD.findall(template)

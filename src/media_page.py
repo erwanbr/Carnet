@@ -34,6 +34,7 @@ from .dates import (day_label, day_number, format_date, format_day,
                     upper_first)
 from .db import (AUDIO, FOUND, HAND, LABELS, NOTE, PHOTO, REJECTED,
                  VIDEO, Media, now_iso)
+from .delivery import caption_language
 from . import disks
 from .copies import load_disks
 from .cloud_service import disk_moved
@@ -2521,7 +2522,7 @@ class MediaPanel(Gtk.ScrolledWindow):
             service.models_folder, caption_suggest.MMPROJ.name,
             caption_suggest.MMPROJ.magic)
         facts = self._caption_facts(item)
-        language = service.reader_language
+        language = caption_language(page.db)
         work_dir = service.data_dir
         path = item.path if item.available else None
         kind = item.media.kind

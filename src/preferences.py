@@ -25,10 +25,11 @@ from .gnome_calendar import EVENTS, TASKS, CalendarError
 from . import (caption_suggest, faces, geonames, locator_map, meaning,
                photo_notes, speakers, transcription, translation)
 from .transcript_window import language_name
-from .dates import format_date
+from .dates import caption_date
 from .db import AUDIO, PHOTO, VIDEO, Media
-from .delivery import (CAPTION_ALONE, DATELINE, SCENE_FIRST, caption_template,
-                       caption_text, credit_line, unknown_fields)
+from .delivery import (CAPTION_ALONE, DATELINE, SCENE_FIRST,
+                       caption_language, caption_template, caption_text,
+                       credit_line, unknown_fields)
 from .disks import storage_problem, storage_text
 from .documents_ui import PersonalDocumentsGroup
 from .media import (TemplateError, base_directory,
@@ -382,6 +383,23 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 _('Caption alone'), _('Custom')]))
         self.template_row = Adw.EntryRow(title=_('Template'),
                                          show_apply_button=True)
+        # The words are the reporter's: only what Carnet adds follows.
+        languages = sorted(translation.NAMES,
+                           key=lambda c: language_name(c).casefold())
+        self.caption_language_row = Adw.ComboRow(
+            title=_('Language of the captions'),
+            subtitle=_('The one you write in: used for the date and for '
+                       'the captions Carnet suggests'),
+            model=Gtk.StringList.new([language_name(c)
+                                      for c in languages]))
+        current = caption_language(self.db)
+        self.caption_language_row.set_selected(
+            languages.index(current if current in languages else 'en'))
+        self.caption_language_row.connect(
+            'notify::selected', lambda r, _p: (
+                self.db.set_setting('caption_language',
+                                    languages[r.get_selected()]),
+                self._show_example()))
         self.example_row = Adw.ActionRow(
             title=_('Example'), use_markup=False, subtitle_lines=0,
             css_classes=['property'])
@@ -393,7 +411,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.template_row.connect('apply', lambda _r: self._keep_template())
         for row in (self.author_row, self.agency_row, self.rights_row):
             row.connect('changed', lambda _r: self._show_example())
-        for row in (self.form_row, self.template_row, self.example_row):
+        for row in (self.form_row, self.template_row,
+                    self.caption_language_row, self.example_row):
             group.add(row)
         self.codes_row = Adw.ExpanderRow(title=_('Shortcuts'))
         add = Gtk.Button(icon_name='list-add-symbolic',
@@ -444,7 +463,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
             text, Media(None, 0, PHOTO, '', '', 0, '', caption=caption), {
                 'caption': caption, 'place': place,
                 'city': city, 'country': country,
-                'date': format_date(date.today()),
+                'date': caption_date(date.today(),
+                                     caption_language(self.db)),
                 'people': _('Jean Martin'), 'title': _('Reportage'),
                 'author': author, 'agency': agency,
                 'credit': credit_line(author, agency,

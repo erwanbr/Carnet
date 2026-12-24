@@ -42,7 +42,7 @@ from gi.repository import Adw, Gio, GLib, GObject, Gtk
 from . import delivery
 from .agency import load_agencies
 from .agency_send import SendDialog
-from .dates import format_date, format_month, upper_first
+from .dates import caption_date, format_month, upper_first
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
 from .media import author_name, developed_folder, is_raw, one_each, pairs
@@ -700,6 +700,7 @@ class ExportCard(Gtk.Box):
         credit = delivery.credit_line(author, agency,
                                       self.db.get_setting('copyright'))
         template = delivery.caption_template(self.db)
+        language = delivery.caption_language(self.db)
         captioned = []
         for item in items:
             media = item.media
@@ -708,7 +709,7 @@ class ExportCard(Gtk.Box):
             values = {
                 'caption': media.caption, 'place': media.place,
                 'city': city, 'country': country,
-                'date': format_date(date.fromisoformat(day))
+                'date': caption_date(date.fromisoformat(day), language)
                 if len(day) == 10 else '',
                 'people': ', '.join(people[p] for p in media.people
                                     if p in people),
