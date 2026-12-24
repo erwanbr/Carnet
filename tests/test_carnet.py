@@ -5338,6 +5338,48 @@ _wlw = _wldb.save_wall(_Wall(None, _wlp.id, 'Again', _wl.dump(_wlch)))
 _wlzip = _wltmp / 'b.zip'; _wlbk.export_backup(_wldb, _wlzip); _wlr = Database(_wltmp / 'c' / 'carnet.db'); _wlbk.import_backup(_wlr, _wlzip)
 _wlrp = _wlr.list_projects()[0]
 ok([(w.title, w.content, w.uuid) for w in _wlr.walls(_wlrp.id)] == [('Again', _wl.dump(_wlch), _wlw.uuid)] and _wlr.media_by_uuid(_wlc.uuid).note_read == _wlc.note_read and _wlr.media_by_uuid(_wlb.uuid).veiled, 'backup: walls, veils and notes come back')
+if Gtk.init_check():
+    # the wall in full screen: F11 or F, Escape goes back before closing
+    from gi.repository import Gdk as _wfGdk
+    from carnet.wall_window import WallWindow as _WfWall
+    _wfsaid = []
+    _wffake = types.SimpleNamespace(
+        full=False, _loupe_uuid='', _selected=[], get_visible_dialog=lambda: None,
+        is_fullscreen=lambda: _wffake.full, close=lambda: _wfsaid.append('close'),
+        _close_loupe=lambda: (_wfsaid.append('loupe'), setattr(_wffake, '_loupe_uuid', '')),
+        fullscreen=lambda: setattr(_wffake, 'full', True),
+        unfullscreen=lambda: setattr(_wffake, 'full', False))
+    _wffake._toggle_fullscreen = lambda: _WfWall._toggle_fullscreen(_wffake)
+    def _wfkey(key):
+        _WfWall._on_key(_wffake, None, key, 0, _wfGdk.ModifierType(0))
+        return _wffake.full
+    _wfstates = [_wfkey(k) for k in (_wfGdk.KEY_F11, _wfGdk.KEY_F11, _wfGdk.KEY_f)]
+    _wffake._loupe_uuid = 'x'
+    _wfstates += [_wfkey(k) for k in (_wfGdk.KEY_F11, _wfGdk.KEY_F11, _wfGdk.KEY_Escape, _wfGdk.KEY_Escape, _wfGdk.KEY_Escape)]
+    ok(_wfstates == [True, False, True, False, True, True, False, False] and _wfsaid == ['loupe', 'close'], f'wall: full screen with F11, left by Escape ({_wfstates}, {_wfsaid})')
+    # opened from Media, the wall and the light table are in full screen
+    # (never shown here: `present` only says how they would be)
+    from carnet import media_page as _wfmp
+    _wfapp = Adw.Application(application_id='org.example.CarnetWalls', flags=Gio.ApplicationFlags.NON_UNIQUE)
+    _wfapp.register(None)
+    _wfapp.guard = types.SimpleNamespace(watch=lambda _w: None)
+    _wfpage = Gtk.Box()
+    _wfpage.db, _wfpage.project, _wfpage._items, _wfpage._day = _wldb, _wlp, [], None
+    _wfpage.window = Adw.ApplicationWindow(application=_wfapp)
+    _wfpage.people_names = dict
+    _wfpage.protected_names = lambda *_a: set()
+    _wfopen = []
+    def _wfpresent(window): _wfopen.append((type(window).__name__, window.is_fullscreen())); window.close()
+    _wftable, _wfitems = _wfmp.LightTable, _wfmp.table_items
+    _WfWall.present = _wftable.present = _wfpresent
+    _wfmp.table_items = lambda _items: True
+    try:
+        _wfmp.MediaPage.open_wall(_wfpage); _wfmp.MediaPage.open_light_table(_wfpage)
+    finally:
+        del _WfWall.present, _wftable.present
+        _wfmp.table_items = _wfitems
+    _wfpage.window.destroy()
+    ok(_wfopen == [('WallWindow', True), ('LightTable', True)], f'wall, light table: opened in full screen ({_wfopen})')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
