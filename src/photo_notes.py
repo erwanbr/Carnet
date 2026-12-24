@@ -204,18 +204,29 @@ def writing_only(image, lines: list):
 # -- reading it ----------------------------------------------------------
 
 # On one line: llama-cli repeats the request, and only its first line is
-# known from the answer. The name of the example is never taken for one.
-EXAMPLE = 'Jane Doe'
+# known from the answer. No example: Gemma gave its name back. What each
+# text is comes first: asked only for people, it made some out of a price
+# list, or of nothing.
 PROMPT = (
-    'This photo was taken by a news reporter to remember names: a page of '
-    'a notebook, a badge, a business card or a sign. Read the writing. '
-    'For each person whose name is written, answer with one line: the '
-    'name alone, exactly as it is spelled, then the character |, then '
-    'what is written about that person (age, job, organisation, remarks), '
-    f'copied in the same language. For instance: {EXAMPLE} | 41, nurse, '
-    'Red Cross. Never invent, never translate, never add a name that is '
-    'not written. No other text. If no name of a person is written, '
-    'answer only NONE.')
+    'This photo was taken by a news reporter. Read the writing in it. '
+    'List each name written, one per line, in three parts separated by '
+    'the character |: first what it is, one of PERSON, PLACE, '
+    'ORGANISATION, PRODUCT or OTHER; then the name exactly as it is '
+    'spelled, with the same capitals; then everything written about it '
+    '(age, job, organisation, remarks), copied in the same language, or '
+    'nothing. PERSON is only for someone the reporter met, or whose badge '
+    'or card this is. A town, a region, a country, a street, a square, a '
+    'school or a shop is a PLACE, even when it bears the name of someone. '
+    'Goods and prices are not a PERSON. On a sign or a shop front there '
+    'is usually no PERSON at all: when in doubt, write OTHER. '
+    'Never invent, never translate, never add a name that is not written. '
+    'No other text. If there is no writing, answer only NONE.')
+# A street or a school named after someone, which Gemma takes for them.
+_PLACE = re.compile(
+    r'(rue|avenue|av\.|boulevard|bd|place|quai|route|impasse|allées?|pont'
+    r'|école|ecole|lycée|lycee|collège|hôpital|hopital|stade|street|road'
+    r'|square|school|hospital)\s|.*\s(street|road|avenue|boulevard|square'
+    r'|school|hospital)$', re.I)
 # What a reporter writes when someone does not want to be shown or named.
 # Asked of Gemma, it said yes for the neighbour too. Wide on purpose: a
 # request missed costs more than a box to untick.
@@ -246,14 +257,15 @@ def names_of(answer: str) -> list[Name]:
             line = line.replace(mark, '')
         parts = [p.strip(' \t-–—•*"“”«»') for p in line.strip().strip('|')
                  .split('|')]
-        if len(parts) < 2:
-            continue                # a comment, or NONE
+        if len(parts) < 2 or not parts[0].casefold().startswith('person'):
+            continue                # a comment, a place, goods, or NONE
+        parts = parts[1:]
         # The job may come with the name: "Jane Doe - Nurse".
         name, *more = re.split(r'\s[-–—]\s|[,;(]', parts[0], maxsplit=1)
         name = _short(name, 80)
         if not any(c.isalpha() for c in name) or \
-                name.casefold() in ('none', 'name', 'names',
-                                    EXAMPLE.casefold()):
+                name.casefold() in ('none', 'name', 'names') or \
+                _PLACE.match(name):
             continue
         about = _short(', '.join(
             p.strip(' ()') for p in (*more, *parts[1:])

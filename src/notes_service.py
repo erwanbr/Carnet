@@ -170,7 +170,9 @@ class NotesService(GObject.Object):
                     if faces.available() else None
                 if image is not None and can_find:
                     read.lines = photo_notes.Finder(folder).lines(image)
-                if image is not None and can_read:
+                # No writing found: Gemma would make names up.
+                if image is not None and can_read and \
+                        (read.lines or not can_find):
                     read.names = photo_notes.read_names(
                         image, read.lines, *reader, stop, work_dir)
             except Cancelled:
