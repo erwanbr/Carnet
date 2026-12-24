@@ -559,12 +559,14 @@ class ExportCard(Gtk.Box):
 
     def offer(self, story: list[str] | None = None,
               over: Adw.Window | None = None, chapters: list = (),
-              keep: Callable[[list[str]], None] | None = None) -> None:
+              keep: Callable[[list[str]], None] | None = None,
+              whole: bool = True) -> None:
         """The PDF of the chosen photos, or of a `story`, whose `chapters`
-        (of a wall) can have their texts, given to `keep` when written."""
+        (of a wall, the `whole` of it or one) can have their texts, given
+        to `keep` when written."""
         self._warn_missing(
-            lambda: PitchDialog(self, story, chapters, keep).present(
-                over or self.window), story, over)
+            lambda: PitchDialog(self, story, chapters, keep, whole)
+            .present(over or self.window), story, over)
 
     def _tell(self, toast: Adw.Toast, over: Adw.Window | None) -> None:
         """On the window where it was asked, if it is still there."""
@@ -762,7 +764,6 @@ class ExportCard(Gtk.Box):
         """How the PDF is laid out (this computer's setting, by project).
         """
         layout = {'page': PORTRAIT, 'cover': FULL, 'captions': UNDER,
-                  'text': '',       # which one, from a wall
                   'sheet': False, 'month': True, 'cover_file': '',
                   'map': False}
         try:

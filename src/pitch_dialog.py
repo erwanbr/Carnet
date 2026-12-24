@@ -580,10 +580,12 @@ class MakingBar(Gtk.Stack):
 
 class PitchDialog(Adw.Dialog):
     """`story`: the photos of a wall (uuids), in their order; `chapters`:
-    those of the wall, and `keep` what saves their texts."""
+    those of the wall, or the only one exported (not `whole`), and `keep`
+    what saves their texts."""
 
     def __init__(self, card, story: list[str] | None = None,
-                 chapters: list[wall.Chapter] = (), keep=None):
+                 chapters: list[wall.Chapter] = (), keep=None,
+                 whole: bool = True):
         super().__init__(title=_('Offer to an editor'), content_width=1120,
                          content_height=820)
         self.card = card
@@ -595,8 +597,9 @@ class PitchDialog(Adw.Dialog):
         self.texts = [chapter.text for chapter in chapters]
         self.keep = keep
         self.part = 0               # the chapter whose text is shown
-        if self.layout['text'] not in (PROJECT, CHAPTERS):
-            self.layout['text'] = CHAPTERS if any(self.texts) else PROJECT
+        # Chosen each time: a chapter alone comes with its own text.
+        self.whole = whole
+        self.layout['text'] = PROJECT if whole else CHAPTERS
         self._pending = 0
         page = Adw.PreferencesPage()
         page.add(self._format_group())
@@ -717,7 +720,10 @@ class PitchDialog(Adw.Dialog):
                 ((PROJECT, _('One text'),
                   _('For the whole project, before the photos')),
                  (CHAPTERS, _('One per chapter'),
-                  _('With its title, before the photos of the chapter'))))
+                  _('With its title, before the photos of the chapter'))
+                 if self.whole else
+                 (CHAPTERS, _('Text of the chapter'),
+                  _('With its title, before the photos'))))
             self.whose.set_margin_bottom(12)
             group.add(self.whose)
         self.view = RichTextView(top_margin=10, bottom_margin=10,

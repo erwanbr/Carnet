@@ -413,7 +413,8 @@ class WallWindow(Adw.Window):
             self._save()
         self._write(chapter.title or _('Untitled chapter'),
                     _('In the PDF offered to editors, before the photos of '
-                      'this chapter, if you choose one text per chapter.'),
+                      'this chapter, if you choose one text per chapter or '
+                      'export this chapter alone.'),
                     chapter.text, done)
 
     # -- drawing the wall -------------------------------------------------
@@ -1314,7 +1315,8 @@ class WallWindow(Adw.Window):
             else:
                 undone = True
                 self._save()
-        self._exports.offer(story, self, chapters, keep)
+        self._exports.offer(story, self, chapters, keep,
+                            chapters is self.chapters)
 
     def _deliver(self, chapters: list[Chapter]) -> None:
         story = self._story(chapters)
