@@ -203,23 +203,33 @@ def writing_only(image, lines: list):
 
 # -- reading it ----------------------------------------------------------
 
+# On one line: llama-cli repeats the request, and only its first line is
+# known from the answer. The name of the example is never taken for one.
+EXAMPLE = 'Jane Doe'
 PROMPT = (
     'This photo was taken by a news reporter to remember names: a page of '
     'a notebook, a badge, a business card or a sign. Read the writing. '
     'For each person whose name is written, answer with one line: the '
     'name alone, exactly as it is spelled, then the character |, then '
     'what is written about that person (age, job, organisation, remarks), '
-    'copied in the same language. For instance:\n'
-    'Jane Doe | 41, nurse, Red Cross\n'
-    'Never invent, never translate, never add a name that is not '
-    'written. No other text. If no name of a person is written, answer '
-    'only NONE.')
+    f'copied in the same language. For instance: {EXAMPLE} | 41, nurse, '
+    'Red Cross. Never invent, never translate, never add a name that is '
+    'not written. No other text. If no name of a person is written, '
+    'answer only NONE.')
 # What a reporter writes when someone does not want to be shown or named.
-# Asked of Gemma, it said yes for the neighbour too.
+# Asked of Gemma, it said yes for the neighbour too. Wide on purpose: a
+# request missed costs more than a box to untick.
 _HIDDEN = re.compile(
-    r'anonym|\b(pas|sans|no|not|never|jamais|ne)\b[^.;,]{0,20}'
-    r'\b(photos?|visages?|faces?|noms?|names?|nommer|montrer|show|publier'
-    r'|publish)\b|nom (changé|modifié|d.emprunt)|name changed', re.I)
+    r'anonym|flout|blur|off the record'
+    r"|\b(pas|sans|no|not|never|jamais|ne|don['’]t)\b[^.;,]{0,30}"
+    r'\b(photos?|images?|visages?|faces?|noms?|prénoms?|names?|named|nommer'
+    r'|nommée?|montrer|show|shown|publier|publiée?|publish|published|citer'
+    r'|quote|quoted|filmer|filmée?|film|reconn\w+|recogni\w+|identif\w+'
+    r'|photographi\w+|photographed)\b'
+    r'|\b(refus\w*|cacher|masquer|hide)\b[^.;,]{0,30}'
+    r'\b(photo\w*|images?|visages?|faces?|noms?|prénoms?|names?|film\w*)\b'
+    r'|\b(photos?|images?|noms?|names?)\b[^.;,]{0,15}\brefus'
+    r'|nom (changé|modifié|d.emprunt)|name changed', re.I)
 
 
 def asks_to_hide(text: str) -> bool:
@@ -242,7 +252,8 @@ def names_of(answer: str) -> list[Name]:
         name, *more = re.split(r'\s[-–—]\s|[,;(]', parts[0], maxsplit=1)
         name = _short(name, 80)
         if not any(c.isalpha() for c in name) or \
-                name.casefold() in ('none', 'name', 'names'):
+                name.casefold() in ('none', 'name', 'names',
+                                    EXAMPLE.casefold()):
             continue
         about = _short(', '.join(
             p.strip(' ()') for p in (*more, *parts[1:])
