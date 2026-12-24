@@ -407,7 +407,7 @@ class MediaPage(Gtk.Stack):
         self.title = Gtk.Label(xalign=0, css_classes=['title-3'],
                                hexpand=True, ellipsize=Pango.EllipsizeMode.END)
         self.count = Gtk.Label(css_classes=['dim-label', 'numeric'])
-        title_bar = Gtk.Box(spacing=12, margin_top=6, margin_bottom=12,
+        title_bar = Gtk.Box(spacing=12, margin_top=8, margin_bottom=2,
                             margin_start=18, margin_end=18)
         title_bar.append(self.title)
         title_bar.append(self.count)
