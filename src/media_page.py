@@ -2068,6 +2068,7 @@ class MediaPage(Gtk.Stack):
         window = getattr(self, '_wall_window', None)
         if window is None or not window.get_visible():
             window = self._wall_window = WallWindow(self)
+            window.fullscreen()     # the whole screen for the prints
         window.present()
 
     def _follow_wall(self) -> None:
@@ -2099,6 +2100,7 @@ class MediaPage(Gtk.Stack):
             self.window.toast(_('No photos to edit here'))
             return
         self._table = LightTable(self, self._items, self._day)
+        self._table.fullscreen()    # the whole screen for the prints
         self._table.present()
 
     # -- metadata in the files --------------------------------------------
