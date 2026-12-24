@@ -263,8 +263,12 @@ class ExportCard(Gtk.Box):
                             str(self.label_row.get_selected()))
         self.db.set_setting(self._key('deliver_anonymous'),
                             '0' if self.anonymous_row.get_active() else '1')
+        self.with_camera = self.camera_check.get_active()
+        self.db.set_setting(self._key('deliver_camera'),
+                            '1' if self.with_camera else '0')
         self._show()
 
+    with_camera = True      # the JPEGs of the camera are exported too
     _camera_jpegs: dict[str, Path] = {}     # of the RAW+JPEG photos, by RAW
 
     def chosen(self) -> list[tuple[Media, Path | None]]:
@@ -313,6 +317,11 @@ class ExportCard(Gtk.Box):
         # Delivered too, but nobody worked on them: said apart.
         self.camera_row = Adw.ExpanderRow(
             title=_('JPEGs of the camera, not retouched'))
+        self.camera_check = Gtk.CheckButton(
+            active=True, valign=Gtk.Align.CENTER,
+            tooltip_text=_('Export them too'))
+        self.camera_check.connect('toggled', lambda *_a: self._on_choice())
+        self.camera_row.add_prefix(self.camera_check)
         group.add(self.camera_row)
         self.missing_row = Adw.ExpanderRow(title=_('Still to develop'))
         group.add(self.missing_row)
@@ -352,6 +361,9 @@ class ExportCard(Gtk.Box):
         self.label_row.set_selected(int(label) if label.isdigit() else 0)
         self.anonymous_row.set_active(
             self.db.get_setting(self._key('deliver_anonymous'), '0') != '1')
+        self.with_camera = self.db.get_setting(
+            self._key('deliver_camera'), '1') != '0'
+        self.camera_check.set_active(self.with_camera)
         self._loading = False
         self._find()
 
@@ -400,15 +412,12 @@ class ExportCard(Gtk.Box):
                          path: Path | None) -> list[Path]:
         """What is delivered for a photo: its developed JPEGs, or the
         photo itself when the camera made a JPEG (alone, or beside its
-        RAW)."""
+        RAW), unless these are not wanted."""
         developed = self._developed.get(media.uuid)
         if developed:
             return developed
-        path = self._camera_jpegs.get(media.uuid, path)
-        if path is not None and path.suffix.lower() in JPEG and \
-                path.is_file():
-            return [path]
-        return []
+        jpeg = _jpeg(self._camera_jpegs.get(media.uuid, path))
+        return [jpeg] if jpeg is not None and self.with_camera else []
 
     def _show(self) -> None:
         chosen = self.chosen()
@@ -428,19 +437,26 @@ class ExportCard(Gtk.Box):
             row.remove(child)
         self._expanded = []
         ready = [(m, p) for m, p in chosen if self._developed_jpegs(m, p)]
-        missing = [(m, p) for m, p in chosen
-                   if not self._developed_jpegs(m, p)]
         developed = [(m, p) for m, p in ready if self._developed.get(m.uuid)]
-        camera = [(m, p) for m, p in ready if not self._developed.get(m.uuid)]
+        # Listed even when left out, to be taken back.
+        camera = [(m, _jpeg(self._camera_jpegs.get(m.uuid, p)))
+                  for m, p in chosen if not self._developed.get(m.uuid)]
+        camera = [(m, p) for m, p in camera if p is not None]
+        others = {m.uuid for m, _p in developed + camera}
+        missing = [(m, p) for m, p in chosen if m.uuid not in others]
         self.camera_row.set_visible(bool(camera))
         for row, items in ((self.found_row, developed),
                            (self.camera_row, camera),
                            (self.missing_row, missing)):
-            row.set_subtitle(ngettext('%d photo', '%d photos', len(items))
-                             % len(items))
+            text = ngettext('%d photo', '%d photos', len(items)) % len(items)
+            if row is self.camera_row and not self.with_camera:
+                # Translators: such as "3 photos · not exported".
+                text = _('%s · not exported') % text
+            row.set_subtitle(text)
             row.set_enable_expansion(bool(items))
             for media, path in items[:200]:
-                jpegs = self._developed_jpegs(media, path)
+                jpegs = [path] if row is self.camera_row \
+                    else self._developed_jpegs(media, path)
                 child = Adw.ActionRow(
                     title=Path(media.rel_path).name, use_markup=False,
                     subtitle=' · '.join(j.name for j in jpegs)
@@ -464,6 +480,9 @@ class ExportCard(Gtk.Box):
         elif self._folder() is None:
             deliver = pitch = _('Choose the folder of developed photos '
                                 '(settings)')
+        elif camera:
+            deliver = pitch = _('Only JPEGs of the camera, which are not '
+                                'exported (settings)')
         else:
             deliver = pitch = _('None of the chosen photos is developed '
                                 'yet')
@@ -488,8 +507,9 @@ class ExportCard(Gtk.Box):
         return self._finding
 
     def undeveloped_raws(self) -> list[tuple[Media, Path]]:
-        """The RAW files of the chosen photos that have no JPEG at all,
-        neither developed nor of the camera: an agency can get them."""
+        """The RAW files of the chosen photos that have no JPEG to
+        export, neither developed nor of the camera (when wanted): an
+        agency can get them."""
         return [(media, path) for media, path in self.chosen()
                 if path is not None and is_raw(path.name)
                 and not self._developed_jpegs(media, path)
@@ -730,19 +750,25 @@ class ExportCard(Gtk.Box):
             map_folder=self.app.transcriber.models_folder
             if layout['map'] else None)
 
-    def pitch(self, title: str) -> None:
-        """Ask where, then make the PDF (title and text: PitchDialog)."""
+    def pitch(self, title: str, follower) -> None:
+        """Ask where, then make the PDF (title and text: PitchDialog).
+
+        `follower` is told how it goes: `making()`, `progress(f)`, then
+        `made(target, pages, error)`, which says whether it was still
+        there to show it; if not, a toast does."""
         self._pitch_title = title.strip() or self.project.title
-        dialog = Gtk.FileDialog(title=_('Offer to an editor'),
+        dialog = Gtk.FileDialog(title=_('Save the PDF'),
+                                accept_label=_('Create the PDF'),
                                 initial_name=f'{title or self.project.title}'
                                 '.pdf'.replace('/', '-'))
-        dialog.save(self.window, None, self._on_pitch_target)
+        dialog.save(self.window, None, self._on_pitch_target, follower)
 
-    def _on_pitch_target(self, dialog, result) -> None:
+    def _on_pitch_target(self, dialog, result, follower) -> None:
         try:
             target = Path(dialog.save_finish(result).get_path())
         except GLib.Error:
             return
+        follower.making()
         project = self.project
         pitch = self.make_pitch(
             self.pitch_photos(), getattr(self, '_pitch_title', ''),
@@ -751,19 +777,28 @@ class ExportCard(Gtk.Box):
         task = self.app.activity.add(_('Making the PDF of %s')
                                      % project.title)
 
+        def advance(fraction: float) -> bool:
+            task.update(fraction)
+            follower.progress(fraction)
+            return GLib.SOURCE_REMOVE
+
         def work() -> None:
             pages, error = 0, ''
             try:
                 pages = write_pitch(target, pitch, lambda f: GLib.idle_add(
-                    task.update, f))
+                    advance, f))
             except Exception as failure:  # noqa: BLE001 - cairo errors too
                 error = str(failure)
-            GLib.idle_add(self._pitched, task, target, pages, error)
+            GLib.idle_add(self._pitched, task, target, pages, error,
+                          follower)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _pitched(self, task, target: Path, pages: int, error: str) -> bool:
+    def _pitched(self, task, target: Path, pages: int, error: str,
+                 follower) -> bool:
         task.finish()
+        if follower.made(target, pages, error):
+            return GLib.SOURCE_REMOVE
         if error:
             self.window.toast(_('The PDF could not be made: %s') % error)
             return GLib.SOURCE_REMOVE
@@ -798,6 +833,13 @@ class ExportCard(Gtk.Box):
             self.window.toast(_('The backup failed: %s') % error)
             return
         self.window.toast(_('Project saved'))
+
+
+def _jpeg(path: Path | None) -> Path | None:
+    """The path of a JPEG that is there."""
+    if path is not None and path.suffix.lower() in JPEG and path.is_file():
+        return path
+    return None
 
 
 def _same_file(a: Path, b: Path) -> bool:

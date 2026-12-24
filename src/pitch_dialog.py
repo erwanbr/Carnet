@@ -13,6 +13,9 @@ chosen. On the right are the very pages of the PDF, drawn small by the
 code that writes it (see `pitch.preview`), with the project's photos;
 they follow each change, and show the page it is about.
 
+The dialog stays while the file is made: its foot says how far it is,
+then opens the file or its folder.
+
 The title and text belong to the project (synchronised, backed up), and
 are saved as they are typed: they are found again whatever happens. The
 layout is a setting of this computer.
@@ -27,7 +30,7 @@ from gettext import ngettext
 from pathlib import Path
 
 import cairo
-from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango
 
 from . import locator_map, pitch
 from .pitch import FULL, HALF, LANDSCAPE, PAGE, PORTRAIT, UNDER
@@ -126,7 +129,7 @@ class Pictogram(Gtk.DrawingArea):
             self._lines(cr, left, top + inner_h - 6, inner_w,
                         (1.0, 0.6), 1.8)
         elif name == 'sheet':
-            columns, rows = (4, 3) if landscape else (3, 4)
+            columns, rows = (5, 4) if landscape else (4, 5)
             step = 2.0
             cell_w = (inner_w - step * (columns - 1)) / columns
             cell_h = (inner_h - step * (rows - 1)) / rows
@@ -446,6 +449,107 @@ class Preview(Gtk.Box):
             view.picture.remove_css_class('shown')
 
 
+# -- making the file ------------------------------------------------------------
+
+class MakingBar(Gtk.Stack):
+    """The foot of the dialog: the button that makes the PDF, how far it
+    is, then the file made, to open or to find."""
+
+    def __init__(self, create):
+        super().__init__(transition_type=Gtk.StackTransitionType.CROSSFADE,
+                         vhomogeneous=True, hhomogeneous=False)
+        self.target: Path | None = None
+        ready = self._page('ready', Gtk.Orientation.VERTICAL)
+        ready.append(self._create_button(create))
+        ready.append(Gtk.Label(
+            label=_('You will be asked where to save it'), wrap=True,
+            css_classes=['caption', 'dim-label']))
+        making = self._page('making', Gtk.Orientation.VERTICAL)
+        making.append(Gtk.Label(label=_('Making the PDF…'),
+                                css_classes=['heading']))
+        self.progress = Gtk.ProgressBar(width_request=320,
+                                        halign=Gtk.Align.CENTER)
+        making.append(self.progress)
+        made = self._page('made', Gtk.Orientation.HORIZONTAL)
+        self.sign = Gtk.Image(pixel_size=24)
+        made.append(self.sign)
+        said = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True,
+                       valign=Gtk.Align.CENTER)
+        self.title = Gtk.Label(xalign=0, css_classes=['heading'],
+                               ellipsize=Pango.EllipsizeMode.MIDDLE)
+        self.detail = Gtk.Label(xalign=0,
+                                ellipsize=Pango.EllipsizeMode.MIDDLE,
+                                css_classes=['caption', 'dim-label'])
+        said.append(self.title)
+        said.append(self.detail)
+        made.append(said)
+        self.again = Gtk.Button(label=_('Create again…'),
+                                valign=Gtk.Align.CENTER)
+        self.again.connect('clicked', lambda _b: create())
+        self.folder = Gtk.Button(label=_('Show in the folder'),
+                                 valign=Gtk.Align.CENTER)
+        self.folder.connect('clicked', lambda _b: self._launcher()
+                            .open_containing_folder(self.get_root(), None,
+                                                    None))
+        self.open = Gtk.Button(label=_('Open the PDF'),
+                               valign=Gtk.Align.CENTER,
+                               css_classes=['suggested-action'])
+        self.open.connect('clicked', lambda _b: self._launcher().launch(
+            self.get_root(), None, None))
+        # On several lines when the window is narrow.
+        buttons = Adw.WrapBox(child_spacing=8, line_spacing=8, align=1,
+                              valign=Gtk.Align.CENTER)
+        for button in (self.again, self.folder, self.open):
+            buttons.append(button)
+        made.append(buttons)
+
+    def _page(self, name: str, orientation: Gtk.Orientation) -> Gtk.Box:
+        box = Gtk.Box(orientation=orientation, spacing=8, margin_top=10,
+                      margin_bottom=10, margin_start=18, margin_end=18,
+                      valign=Gtk.Align.CENTER)
+        self.add_named(box, name)
+        return box
+
+    @staticmethod
+    def _create_button(create) -> Gtk.Button:
+        button = Gtk.Button(label=_('Create the PDF…'),
+                            halign=Gtk.Align.CENTER,
+                            css_classes=['suggested-action', 'pill'])
+        button.connect('clicked', lambda _b: create())
+        return button
+
+    def _launcher(self) -> Gtk.FileLauncher:
+        return Gtk.FileLauncher.new(Gio.File.new_for_path(str(self.target)))
+
+    def start(self) -> None:
+        self.progress.set_fraction(0)
+        self.set_visible_child_name('making')
+
+    def changed(self) -> None:
+        """The file made is no longer what the dialog shows."""
+        if self.get_visible_child_name() == 'made':
+            self.set_visible_child_name('ready')
+
+    def done(self, target: Path, pages: int, error: str) -> None:
+        self.target = target
+        self.sign.set_from_icon_name(
+            'dialog-error-symbolic' if error else 'object-select-symbolic')
+        self.sign.set_css_classes(['error' if error else 'success'])
+        if error:
+            self.title.set_label(_('The PDF could not be made'))
+            self.detail.set_label(error)
+        else:
+            self.title.set_label(_('%s is ready') % target.name)
+            self.detail.set_label(' · '.join((
+                ngettext('%d page', '%d pages', pages) % pages,
+                GLib.format_size(target.stat().st_size),
+                str(target.parent))))
+        self.detail.set_tooltip_text(error or str(target))
+        self.open.set_visible(not error)
+        self.folder.set_visible(not error)
+        self.set_visible_child_name('made')
+
+
 # -- the dialog ---------------------------------------------------------------
 
 class PitchDialog(Adw.Dialog):
@@ -474,15 +578,11 @@ class PitchDialog(Adw.Dialog):
         line = Gtk.Separator()
         body.append(line)
         body.append(self.preview)
-        create = Gtk.Button(label=_('Create the PDF…'),
-                            halign=Gtk.Align.CENTER, margin_top=8,
-                            margin_bottom=10,
-                            css_classes=['suggested-action', 'pill'])
-        create.connect('clicked', lambda _b: self._create())
+        self.bar = MakingBar(self._create)
         view = Adw.ToolbarView(content=body,
                                bottom_bar_style=Adw.ToolbarStyle.RAISED)
         view.add_top_bar(Adw.HeaderBar())
-        view.add_bottom_bar(create)
+        view.add_bottom_bar(self.bar)
         self.set_child(view)
         # A narrow window: the pages under the choices.
         narrow = Adw.Breakpoint.new(
@@ -505,6 +605,7 @@ class PitchDialog(Adw.Dialog):
         def chosen(value: str) -> None:
             self.layout[key] = value
             self.card.set_pitch_layout(self.layout)
+            self.bar.changed()
             if key == 'page':
                 self._turn()
             self.preview.ask(about[value])
@@ -624,6 +725,7 @@ class PitchDialog(Adw.Dialog):
 
         def switched(row: Adw.SwitchRow, _param) -> None:
             self.layout[key] = row.get_active()
+            self.bar.changed()
             self.card.set_pitch_layout(self.layout)
             self.preview.ask(about)
         row.connect('notify::active', switched)
@@ -655,6 +757,7 @@ class PitchDialog(Adw.Dialog):
         self.layout['cover_file'] = path
         self.card.set_pitch_layout(self.layout)
         self._show_cover()
+        self.bar.changed()
         self.preview.ask(pitch.COVER)
 
     def _choose_cover(self) -> None:
@@ -690,6 +793,7 @@ class PitchDialog(Adw.Dialog):
 
     def _typed(self, about: str = '') -> None:
         """Save, and draw the pages again, a moment after typing stops."""
+        self.bar.changed()
         self.preview.ask(about, 500)
         if self._pending:
             GLib.source_remove(self._pending)
@@ -717,8 +821,21 @@ class PitchDialog(Adw.Dialog):
         self.preview.close()
         self._save()
 
+    # -- the file -----------------------------------------------------------
+
     def _create(self) -> None:
         self._save()
-        title = self.title_row.get_text()
-        self.close()
-        self.card.pitch(title)
+        self.card.pitch(self.title_row.get_text(), self)
+
+    def making(self) -> None:
+        self.bar.start()
+
+    def progress(self, fraction: float) -> None:
+        self.bar.progress.set_fraction(fraction)
+
+    def made(self, target: Path, pages: int, error: str) -> bool:
+        """Show the file made; False when the dialog was closed."""
+        if self.preview.closed:
+            return False
+        self.bar.done(target, pages, error)
+        return True

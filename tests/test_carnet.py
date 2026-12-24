@@ -1553,6 +1553,8 @@ for _pvpage in (pt.PORTRAIT, pt.LANDSCAPE):
 ok(not _pvwrong, f'pitch preview: as many pages as the file, for every layout ({_pvwrong})')
 _pvkinds = [(p.kind, p.numbers) for p in _pvpages]
 ok(_pvkinds[0] == (pt.COVER, ()) and [n for k, n in _pvkinds if k == pt.PHOTOS] == [(1,), (2,), (3, 4), (5,)] and [k for k, _n in _pvkinds[-2:]] == [pt.CAPTIONS, pt.SHEET], f'pitch preview: each page says what it is, upright photos share a lengthwise page ({_pvkinds})')
+_pvsheets = [[p.kind for p in pt.preview(pt.Pitch('Sahel', photos=[pt.Photo(_pvland)] * n, page=pt.LANDSCAPE, contact_sheet=True), {}, 300)].count(pt.SHEET) for n in (20, 21, 40, 41)]
+ok(_pvsheets == [1, 2, 2, 3], f'pitch: four rows of five photos on each lengthwise contact sheet ({_pvsheets})')
 ok(pt.preview(_pvpitch, {}, 300, lambda: True) == [], 'pitch preview: stopped when its window is closed')
 # delivered copies lose the photographer's stars and colour labels
 from carnet import xmp as _xmp
@@ -4160,7 +4162,7 @@ _prmw.sweep(); _prmw.flush(); _prgone.rename(_prroot); _prmw.sweep(); _prmw.flus
 ok(_prsw == [()] and _xw.read_values(_prroot / 'P.JPG.xmp').get('rating') == ['2'], 'XMP: a disk plugged in is looked at, what was sorted without it is written')
 from carnet.export_page import ExportCard as _PrExport
 from carnet.delivery import Selection as _PrSel, find_developed as _prfind
-_prdb.save_media([_prg(_prr)]); _prc = types.SimpleNamespace(db=_prdb, project=_prp, _selection=lambda: _PrSel(), _developed={}, _camera_jpegs={})
+_prdb.save_media([_prg(_prr)]); _prc = types.SimpleNamespace(db=_prdb, project=_prp, _selection=lambda: _PrSel(), _developed={}, _camera_jpegs={}, with_camera=True)
 _prch = {m.uuid: p for m, p in _PrExport.chosen(_prc)}
 ok(set(_prch) == {_prr.uuid, _prsolo.uuid, _prother.uuid} and _PrExport._developed_jpegs(_prc, _prr, _prch[_prr.uuid]) == [_prroot / 'P.JPG'], 'pair: delivered once, the JPEG of the camera when none is developed')
 _prc._developed = {_prr.uuid: [Path('/dev/P-dev.jpg')]}
@@ -4171,8 +4173,8 @@ class _CrRow:
     def set_subtitle(self, text): self.sub = text
     def set_visible(self, seen): self.seen = seen
     def __getattr__(self, _name): return lambda *_a: None
-def _crshow(developed, photos):
-    card = types.SimpleNamespace(db=_prdb, project=_prp, _expanded=[], _developed=developed, _camera_jpegs={}, _finding=False, _folder=lambda: Path('/'), chosen=lambda: photos, _selection=lambda: _PrSel(),
+def _crshow(developed, photos, wanted=True):
+    card = types.SimpleNamespace(db=_prdb, project=_prp, _expanded=[], _developed=developed, _camera_jpegs={}, with_camera=wanted, _finding=False, _folder=lambda: Path('/'), chosen=lambda: photos, _selection=lambda: _PrSel(),
                                  **{n: _CrRow() for n in ('chosen_row', 'found_row', 'camera_row', 'missing_row')}, card_rows={k: _CrRow() for k in ('deliver', 'pitch', 'agency')})
     card._developed_jpegs = lambda m, p: _PrExport._developed_jpegs(card, m, p)
     import carnet.export_page as page
@@ -4181,7 +4183,9 @@ def _crshow(developed, photos):
         _PrExport._show(card)
     finally:
         page.Adw = whole
+    _crcard.append(card)
     return [r.sub.split()[0] for r in (card.found_row, card.camera_row, card.missing_row)], card.camera_row.seen
+_crcard = []
 _crp = [(_Media(None, _prp.id, 'photo', n, n, 1, n, uuid=n), _prroot / n) for n in ('P.JPG', 'P.NEF')]
 ok(_crshow({}, _crp) == (['0', '1', '1'], True), f'export: a JPEG of the camera is not called developed ({_crshow({}, _crp)})')
 ok(_crshow({'P.JPG': [Path('/dev/P.jpg')]}, _crp) == (['1', '0', '1'], False), 'export: once retouched, it is')
@@ -4206,14 +4210,38 @@ _ofd.format.buttons[pt.LANDSCAPE].set_active(True); _ofseen.append(_ofpages())
 _ofd.captions.buttons[pt.PAGE].set_active(True); _ofseen.append(_ofpages())
 ok([len(x) for x in _ofseen] == [4, 5, 6] and _ofseen[2][-1] == 'Captions', f'offer: the preview follows the layout chosen ({_ofseen})')
 ok(json.loads(_ofset['pitch_layout:of'])['page'] == pt.LANDSCAPE and all(p.landscape for p in _ofd.cover.pictograms), 'offer: the layout is kept, the pictograms turn with the pages')
-_ofd.title_row.set_text('Agadez'); _ofd.emit('closed')
+# the file: how far it is, then the file made, in the dialog
+_offile = out_dir / 'offer.pdf'; _oftoasts = []
+_ofcard.app.activity = types.SimpleNamespace(add=lambda *_a: types.SimpleNamespace(update=lambda *_a: None, finish=lambda: None))
+_ofcard.window = types.SimpleNamespace(toast=_oftoasts.append, toast_overlay=types.SimpleNamespace(add_toast=lambda t: _oftoasts.append(t.get_title())))
+_ofcard._pitched = types.MethodType(_PrExport._pitched, _ofcard)
+def _ofsave(target, done):
+    _PrExport._on_pitch_target(_ofcard, types.SimpleNamespace(save_finish=lambda _r: types.SimpleNamespace(get_path=lambda: str(target))), None, _ofd)
+    _state = _ofd.bar.get_visible_child_name(); _end = time.time() + 20
+    while not done() and time.time() < _end:
+        GLib.MainContext.default().iteration(False); time.sleep(.005)
+    return _state, _ofd.bar.get_visible_child_name()
+_ofbar = _ofd.bar
+ok(_ofsave(_offile, lambda: _ofbar.get_visible_child_name() == 'made') == ('making', 'made') and _offile.is_file() and _ofbar.open.get_visible() and 'offer.pdf' in _ofbar.title.get_label() and '6 page' in _ofbar.detail.get_label() and not _oftoasts, f'offer: the dialog stays, says how far the PDF is, then offers to open it ({_ofbar.detail.get_label()}, {_oftoasts})')
+_ofd.title_row.set_text('Agadez')
+ok(_ofbar.get_visible_child_name() == 'ready', 'offer: once something is changed, the PDF is to be made again')
+_ofsave(out_dir / 'nowhere' / 'offer.pdf', lambda: _ofbar.get_visible_child_name() == 'made')
+ok(not _ofbar.open.get_visible() and _ofbar.detail.get_label(), f'offer: a failure is told in the dialog ({_ofbar.detail.get_label()})')
+_ofd.emit('closed')
+_ofsave(_offile, lambda: _oftoasts)
+ok(len(_oftoasts) == 1, f'offer: a toast once the dialog is closed ({_oftoasts})')
 ok(_ofset['pitch'][1:] == ('Agadez', 'Bref.') and _ofd.preview.closed, 'offer: the title typed is saved when the window closes')
+# or left out altogether: said, listed still, and nothing to export
+_crout = _crshow({}, _crp, False); _crc = _crcard[-1]
+ok(_crout == (['0', '1', '1'], True) and 'not exported' in _crc.camera_row.sub and _PrExport.deliverable(_crc) == [], f'export: the JPEGs of the camera can be left out ({_crout}, {_crc.camera_row.sub})')
+_crshow({'P.JPG': [Path('/dev/P.jpg')]}, _crp, False)
+ok(_PrExport.deliverable(_crcard[-1]) == [(_crp[0][0], Path('/dev/P.jpg'))], 'export: the developed ones still go')
 # an agency can get the RAW files of the photos not developed, untouched
 from carnet import agency as _RwAg, agency_send as _RwSend
 _rwd = Path(tempfile.mkdtemp()); _rwraw, _rwjpg = _rwd / 'DSC_1.NEF', _rwd / 'DSC_2.jpg'
 _rwraw.write_bytes(b'RAW' * 900); _rwjpg.write_bytes((big_.read_bytes()))
 _rwm = [_Media(None, _prp.id, 'photo', p.name, p.name, 1, p.name, uuid=p.name, captured_at=f'2026-12-24T10:00:0{i}', rating=5, caption='Une légende') for i, p in enumerate((_rwraw, _rwjpg))]
-_rwc = types.SimpleNamespace(chosen=lambda: [(_rwm[0], _rwraw), (_rwm[1], _rwjpg), (_rwm[0], _rwd / 'gone.NEF')], _developed={}, _camera_jpegs={})
+_rwc = types.SimpleNamespace(chosen=lambda: [(_rwm[0], _rwraw), (_rwm[1], _rwjpg), (_rwm[0], _rwd / 'gone.NEF')], _developed={}, _camera_jpegs={}, with_camera=True)
 _rwc._developed_jpegs = lambda m, p: _PrExport._developed_jpegs(_rwc, m, p)
 ok(_PrExport.undeveloped_raws(_rwc) == [(_rwm[0], _rwraw)], 'agency: the RAW files not developed, those on this computer')
 _rwc._developed = {'DSC_1.NEF': [_rwjpg]}

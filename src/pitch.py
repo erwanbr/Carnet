@@ -648,6 +648,8 @@ def _contact_sheet(w: _Writer, images: list[tuple[_Image, Photo]]) -> None:
     box = cell * 2 / 3 if w.landscape else cell
     w.next_page(SHEET)
     y = w.heading(w.pitch.label('Contact Sheet'))
+    if w.landscape:     # four rows, under the heading too
+        box = min(box, (w.bottom - y - 3 * 22 - 14) / 4)
     for index, (image, _photo) in enumerate(images):
         column = index % columns
         if column == 0 and index:
