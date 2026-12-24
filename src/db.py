@@ -2590,7 +2590,9 @@ class Database:
             for row in self.conn.execute(
                     'SELECT key, value FROM local_settings').fetchall():
                 key, value = row['key'], row['value'] or ''
-                if (key in ('default_media_base', 'developed_folder',
+                if key == 'backup_disks':
+                    self._move_backup_disks(value, old, new)
+                elif (key in ('default_media_base', 'developed_folder',
                             'mirror_at') or key.startswith((
                                 'default_folder_', 'developed_folder:',
                                 'cloud_local:'))) and \
@@ -2598,6 +2600,20 @@ class Database:
                     self.conn.execute(
                         'UPDATE local_settings SET value = ? WHERE key = ?',
                         (new + value[len(old):], key))
+
+    def _move_backup_disks(self, value: str, old: str, new: str) -> None:
+        """The backup disks (see `copies`) that were in `old`."""
+        try:
+            declared = json.loads(value)
+            for disk in declared:
+                path = disk['path']
+                if path == old or path.startswith(old + '/'):
+                    disk['path'] = new + path[len(old):]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return
+        self.conn.execute(
+            "UPDATE local_settings SET value = ? WHERE key = 'backup_disks'",
+            (json.dumps(declared),))
 
     def forget_media_path(self, media_uuid: str, path: str) -> None:
         """Forget where a media was on this machine, if it was `path`."""

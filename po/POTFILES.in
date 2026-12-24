@@ -19,6 +19,8 @@ src/cloud_restore.py
 src/cloud_service.py
 src/cloud_sync.py
 src/contacts.py
+src/backup_service.py
+src/copies.py
 src/copies_dialog.py
 src/dashboard.py
 src/day_report_ui.py

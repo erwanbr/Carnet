@@ -34,6 +34,7 @@ from .dates import (day_label, day_number, format_date, format_day,
 from .db import (AUDIO, HAND, LABELS, PHOTO, REJECTED, VIDEO, Media,
                  now_iso)
 from . import disks
+from .copies import load_disks
 from .cloud_service import disk_moved
 from .import_dialog import ImportDialog, ProgressDialog
 from .folder_watch import Changes, look, others_files, places
@@ -983,6 +984,7 @@ class MediaPage(Gtk.Stack):
             self.db.set_media_paths(seen)
         disks.remember(self.db, [
             *disks.chosen_folders(self.db), *seen.values(),
+            *(disk.path for disk in load_disks(self.db)),
             *(linked[item.media.uuid] for item in checked
               if id(item) not in absent and item.media.uuid in linked)])
         now = disks.Disks(self.db)

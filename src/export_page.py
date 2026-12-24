@@ -142,8 +142,12 @@ class ExportCard(Gtk.Box):
             _('Encrypt and hide it before a checkpoint'))
 
     alone = 0               # media in one place only (dashboard)
+    copying = ''            # a backup disk being filled (dashboard)
 
     def show_alone(self) -> None:
+        if self.copying:
+            self._row_note('copies', self.copying, False)
+            return
         self._row_note('copies', ngettext(
             '%d media in one place only', '%d media in one place only',
             self.alone) % self.alone if self.alone else '', self.alone > 0)

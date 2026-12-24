@@ -3136,7 +3136,7 @@ _cpm = [_cp.Media(f'u{_i}', f'Photos/P{_i}.NEF', _f.stat().st_size, _f, [_cproot
 _cpm.append(_cp.Media('gone', 'Photos/P9.NEF', 10, None))
 _have, _errs = _cp.copy_missing(_disk, _cpproj, _cpm[:2], {})
 _cdir = _disk.folder(_cpproj)
-ok(_errs == [] and set(_have) == {'u0', 'u1'} and (_cdir / 'Photos' / 'P0.NEF').read_bytes() == _cpf[0].read_bytes() and (_cdir / 'Photos' / 'P0.xmp').exists() and _cdir.name == 'Agadez market', f'copies: copied onto the disk, verified, with the XMP ({_cdir})')
+ok(not _errs and set(_have) == {'u0', 'u1'} and (_cdir / 'Photos' / 'P0.NEF').read_bytes() == _cpf[0].read_bytes() and (_cdir / 'Photos' / 'P0.xmp').exists() and _cdir.name == 'Agadez market', f'copies: copied onto the disk, verified, with the XMP ({_cdir})')
 ok(_cp.scan(_disk, _cpproj, _cpm) == _have, 'copies: a disk looked at again finds what it holds (by size)')
 _cp.set_seen(_cpdb, _disk, _cpproj, _have)
 _cnt = _cp.count(_cpm, {'Server': {'u1', 'gone'}}, {'SSD': _cp.seen(_cpdb, _disk, _cpproj)}, 'Here')
@@ -3149,6 +3149,83 @@ ok(_cin == _cout and _cout.places == {'u0': 2} and _cout.by_disk == {'/run/media
 ok(_cp.count([_cp.Media('u0', 'P0.NEF', 5, None)], {}, {}, 'Here').places == {'u0': 0}, 'copies: a file deleted counts nowhere')
 _have2, _ = _cp.copy_missing(_disk, _cpproj, _cpm, _have)
 ok(set(_have2) == {'u0', 'u1', 'u2'}, 'copies: only the missing ones copied, never one not on this computer')
+# the backup disks are filled by themselves (backup_service)
+from carnet import backup_service as _bk, disks as _bkd
+from types import SimpleNamespace as _BSN
+from gi.repository import GLib as _BGL, Gtk as _BGtk
+_bkdb = Database(tmp / 'bk' / 'carnet.db'); _bkroot = Path(tempfile.mkdtemp()); _bkd1 = Path(tempfile.mkdtemp())
+_bkp = _bkdb.save_project(Project(None, 'Auto'))
+_bkm = [_Media(None, _bkp.id, 'photo', f'B{_i}.NEF', f'B{_i}.NEF', 5, f'bk{_i}', '', f'2026-12-0{_i + 1}T10:00:00') for _i in range(4)]
+for _m in _bkm:
+    (_bkroot / _m.rel_path).write_bytes(b'photo')
+(_bkroot / 'B0.xmp').write_text('<one/>')
+_bkdb.save_media(_bkm)
+_bkdisk = _cp.new_disk(str(_bkd1)); _cp.save_disks(_bkdb, [_bkdisk]); _bkto = _bkdisk.folder(_bkp)
+from carnet.activity import ActivityCenter as _BAC
+_bktold = []; _bkshown = []
+_bkapp = _BSN(db=_bkdb, activity=_BAC(), cloud=None, get_windows=lambda: [_bkwin])
+_bkapp.backup = _bks = _bk.BackupService(_bkapp)
+_bkitems = [_BSN(media=m, raw=None, path=_bkroot / m.rel_path, available=True, linked=True) for m in _bkm]
+_bkwin = _BSN(db=_bkdb, project=_bkp, get_application=lambda: _bkapp, toast=_bktold.append,
+              media=_BSN(_items=_bkitems[:3]), dashboard=_BSN(show_copies=lambda: _bkshown.append(1)))
+_bkdelay, _bk.DELAY, _bk.TELL_EVERY = _bk.DELAY, 0, 0
+_bkreal = _cp.copy_verified
+def _bkwait(what, seconds=20):
+    end = time.monotonic() + seconds
+    while not what() and time.monotonic() < end:
+        _BGL.MainContext.default().iteration(False); time.sleep(0.002)
+    return what()
+_bkidle = lambda: not _bks._jobs and not _bks._timer
+_bkhas = lambda: sorted(p.name for p in _bkto.iterdir()) if _bkto.is_dir() else []
+_bkgate = threading.Event(); _bkgate.set(); _bkcopied = []
+def _bkcopy(source, target, *a, **k):
+    if source.suffix == '.NEF':
+        _bkcopied.append(source.name)
+        if len(_bkcopied) == 2:
+            _bkgate.wait(20)
+    return _bkreal(source, target, *a, **k)
+try:
+    _cp.copy_verified = _bkcopy; _bkgate.clear()
+    _bkgui = _BGtk.init_check()
+    if _bkgui:
+        from carnet.copies_dialog import CopiesDialog as _BCD
+        _bkdialog = _BCD(_bkwin)
+    _bks.soon(_bkwin)
+    ok(_bkwait(lambda: (_j := _bks.job(_bkp.uuid)) is not None and _j.copied == 1 and _bkapp.activity.tasks[0].detail == '1 of 3'), f'backup: starts by itself, says how far it is ({_bkcopied})')
+    if _bkgui:
+        _bkl = _bkdialog._copying[_bkdisk.id]
+        ok('1 of 3' in _bkl.get_subtitle() and _bkl.held.get_label() == '1 of 3' and _bkl.bar.get_fraction() > 0.3, f'backup: the copy under way is shown in the dialog ({_bkl.get_subtitle()})')
+    _bkgate.set()
+    ok(_bkwait(_bkidle) and _bkhas() == ['B0.NEF', 'B0.xmp', 'B1.NEF', 'B2.NEF'] and len(_cp.seen(_bkdb, _bkdisk, _bkp)) == 3 and _bkapp.activity.tasks == [] and len(_bktold) == 1 and _bkshown, f'backup: all copied, told once ({_bkhas()}, {_bktold})')
+    if _bkgui:
+        ok(_bkdialog._copying == {} and _bkdialog._disk_state(_bkdisk, None)[1] == '' and _bkdialog._disk_state(_bkdisk, None)[0].startswith('Up to date'), 'backup: then the disk is up to date')
+    _bks.soon(_bkwin)
+    ok(_bkwait(_bkidle) and len(_bkcopied) == 3 and len(_bktold) == 1, 'backup: nothing new, nothing copied nor told')
+    # an import, and a caption written later
+    _bkwin.media._items = _bkitems
+    (_bkroot / 'B0.xmp').write_text('<two/>'); os.utime(_bkroot / 'B0.xmp', (time.time() + 9, time.time() + 9))
+    _bks.written()
+    ok(_bkwait(_bkidle) and _bkcopied[3:] == ['B3.NEF'] and (_bkto / 'B0.xmp').read_text() == '<two/>', 'backup: only the media imported since, the XMP written since follow')
+    # stopped by hand: left alone until asked for
+    (_bkto / 'B1.NEF').unlink(); _bks.stop(_bkdisk.id); _bks._looked.clear(); _bks.soon(_bkwin)
+    ok(_bkwait(_bkidle) and 'B1.NEF' not in _bkhas(), 'backup: stopped, it does not start again by itself')
+    _bks.retry(_bkdisk, _bkwin)
+    ok(_bkwait(_bkidle) and 'B1.NEF' in _bkhas(), 'backup: asked for, it goes on')
+    # another file of the name: never replaced, told, not tried for ever
+    (_bkto / 'B2.NEF').write_bytes(b'other file'); _bks.written(); _bkwait(_bkidle); _bkn = len(_bktold); _bks.written()
+    ok(_bkwait(_bkidle) and (_bkto / 'B2.NEF').read_bytes() == b'other file' and list(_bks.failed(_bkdisk.id, _bkp.uuid)) == [_bkm[2].uuid] and len(_bktold) == _bkn, 'backup: a different file on the disk is kept, the failure told once')
+    # the empty folder where a disk was mounted is not the disk
+    _bkd._keep(_bkdb, [_bkd.Disk('id', 'T7', str(_bkd1))])
+    (_bkto / 'B1.NEF').unlink(); _bks.written()
+    ok(not _cp.load_disks(_bkdb)[0].here and _bkwait(_bkidle) and 'B1.NEF' not in _bkhas(), 'backup: nothing written where the disk is not mounted')
+    ok(_bks.failed(_bkdisk.id, _bkp.uuid) == {}, 'backup: all is tried anew once the disk is back')
+    _bkelse = str(_bkd1) + 'x'
+    _bkd.follow(_bkdb, [_bkd.Volume('id', 'T7', _bkelse)])
+    ok(_cp.load_disks(_bkdb)[0].path == _bkelse, 'backup: a disk mounted elsewhere is followed')
+    ok(_cp.elsewhere([_cp.Media('a', 'a', 1, None, disk='/d'), _cp.Media('b', 'b', 1, None)], _bkd.Disk('i', 'n', '/d'))[0].uuid == 'b', 'backup: not onto the very disk of the media')
+    _bks.close()
+finally:
+    _cp.copy_verified = _bkreal; _bkgate.set(); _bk.DELAY = _bkdelay
 # tasks of the dashboard: those to come are put away under a line
 from carnet import dashboard as _tda
 _tdt = [AgendaItem(None, 1, dbm.TASK, *x) for x in (('late', '2026-12-10'), ('today', '2026-12-22'), ('soon', '2026-12-24'), ('far', '2027-02-01'), ('undated', None))]

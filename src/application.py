@@ -36,6 +36,7 @@ from .db import TASK, Database, Project, default_db_path  # noqa: E402
 from .manager_window import ProjectManagerWindow  # noqa: E402
 from .preferences import PreferencesDialog  # noqa: E402
 from .activity import ActivityCenter  # noqa: E402
+from .backup_service import BackupService  # noqa: E402
 from .calendar_service import CalendarService  # noqa: E402
 from .cloud_service import CloudService  # noqa: E402
 from .lock_window import LockGuard, LockWindow  # noqa: E402
@@ -68,6 +69,7 @@ class CarnetApplication(Adw.Application):
         self.transcriber: TranscriptionService | None = None
         self.activity = ActivityCenter()
         self.cloud: CloudService | None = None
+        self.backup: BackupService | None = None
         self.writer = None              # MetadataWriter
         self.settings: Gio.Settings | None = None
         self.add_main_option('project', ord('p'), GLib.OptionFlags.NONE,
@@ -107,6 +109,7 @@ class CarnetApplication(Adw.Application):
         self.faces = FacesService(self)
         self.cloud = CloudService(self)
         self.cloud.start()
+        self.backup = BackupService(self)
         from .metadata_writer import MetadataWriter
         self.writer = MetadataWriter(self.db)
         # Every photo's file says what Carnet knows of it: looked at once
@@ -114,6 +117,7 @@ class CarnetApplication(Adw.Application):
         # renamed…), and written alone.
         self.writer.others = self.cloud.others_files
         self.writer.on_written.append(self.cloud.soon)
+        self.writer.on_written.append(self.backup.written)
         self.writer.on_taken.append(self._taken_from_files)
         self.writer.sweep_soon(SWEEP_FIRST)
         GLib.timeout_add_seconds(SWEEP_EVERY, self._sweep)
@@ -140,6 +144,8 @@ class CarnetApplication(Adw.Application):
                 self.writer.flush()     # the files as described
             if self.calendar is not None:
                 self.calendar.run_before_quitting()
+            if self.backup is not None:
+                self.backup.close()
             self.db.close()
         Adw.Application.do_shutdown(self)
         # Its last window closed, GApplication still runs once whatever is

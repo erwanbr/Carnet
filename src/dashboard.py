@@ -102,6 +102,10 @@ class DashboardPage(Gtk.ScrolledWindow):
                    lambda *_a: self.evening_soon())
             # The media arriving on the server, counted as they do.
             follow(window, cloud, 'copies-changed', self._sent_more)
+        backup = getattr(window.get_application(), 'backup', None)
+        if backup is not None:
+            for signal in ('changed', 'progress'):
+                follow(window, backup, signal, self._copying)
         calendar_card = Gtk.Box(css_classes=['card'])
         calendar_card.append(self.calendar)
 
@@ -193,6 +197,19 @@ class DashboardPage(Gtk.ScrolledWindow):
         dialog = getattr(self, 'copies_dialog', None)
         if dialog is not None:
             dialog.look()
+        backup = getattr(self.window.get_application(), 'backup', None)
+        if backup is not None:
+            backup.soon(self.window)    # onto the disks, if any lacks
+
+    def _copying(self, backup, uuid: str) -> None:
+        """A backup disk is being filled: said on the action's row."""
+        if uuid != self.project.uuid:
+            return
+        job = backup.job(uuid)
+        self.exports.copying = '' if job is None else \
+            _('Copying onto %(disk)s: %(count)s') % {
+                'disk': job.disk.name, 'count': backup.count_text(job)}
+        self.exports.show_alone()
 
     def _count_alone(self) -> None:
         from .copies_dialog import servers_of

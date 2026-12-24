@@ -50,6 +50,7 @@ carnet_sources = [
   'cloud_sync.py',
   'colours.py',
   'contacts.py',
+  'backup_service.py',
   'copies.py',
   'copies_dialog.py',
   'covers.py',
