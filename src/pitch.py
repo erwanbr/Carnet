@@ -7,15 +7,16 @@
 """A PDF to offer a reportage to an editor.
 
 A cover (a photo over the whole page or its top half, the title and,
-at most, the months), the text (its first paragraph as a lead),
-then the photos, numbered: one a page, two lengthwise one above the other
-on an upright page, two upright side by side on a lengthwise page. Their
-captions are under them or gathered on a page of their own; a map of
-where they were taken can come before them, a contact sheet can close
-the file. Photos are embedded as JPEG, scaled down to a
-size fit for a screen or a print at home, so that the file can be sent
-by e-mail. The same pages can be drawn small, for a preview (see
-`preview`). Drawn with Cairo and Pango; this module does not import GTK.
+at most, the months), the text (its first paragraph as a lead; or one for
+each chapter of a wall, before its photos), then the photos, numbered: one
+a page, two lengthwise one above the other on an upright page, two upright
+side by side on a lengthwise page. Their captions are under them or
+gathered on a page of their own; a map of where they were taken can come
+before them, a contact sheet can close the file. Photos are embedded as
+JPEG, scaled down to a size fit for a screen or a print at home, so that
+the file can be sent by e-mail. The same pages can be drawn small, for a
+preview (see `preview`). Drawn with Cairo and Pango; this module does not
+import GTK.
 """
 
 from __future__ import annotations
@@ -49,8 +50,8 @@ PORTRAIT, LANDSCAPE = 'portrait', 'landscape'
 FULL, HALF = 'full', 'half'             # cover photo
 UNDER, PAGE = 'under', 'page'           # captions
 # What a page of the PDF is (see `Page`).
-COVER, TEXT, MAP, PHOTOS, CAPTIONS, SHEET = (
-    'cover', 'text', 'map', 'photos', 'captions', 'sheet')
+COVER, TEXT, CHAPTER, MAP, PHOTOS, CAPTIONS, SHEET = (
+    'cover', 'text', 'chapter', 'map', 'photos', 'captions', 'sheet')
 
 
 @dataclass
@@ -59,6 +60,7 @@ class Photo:
     caption: str = ''
     details: str = ''           # place, people, credit
     position: tuple[float, float] | None = None     # longitude, latitude
+    chapter: int = 0            # among those of the `Pitch`, if any
 
 
 @dataclass
@@ -77,6 +79,8 @@ class Pitch:
     cover_style: str = FULL
     captions: str = UNDER
     contact_sheet: bool = False
+    # Title and text (Markdown) of each chapter, before its photos.
+    chapters: list[tuple[str, str]] = field(default_factory=list)
     map_folder: Path | None = None  # the AI models' folder: draw a map
 
     def label(self, key: str) -> str:
@@ -88,7 +92,7 @@ class Page:
     """A page drawn for the preview (Cairo's RGB24 pixels)."""
 
     kind: str
-    numbers: tuple[int, ...]    # of the photos, on a page of photos
+    numbers: tuple[int, ...]    # of its photos, or of its chapter
     width: int
     height: int
     stride: int
@@ -271,15 +275,16 @@ class _Writer:
         _text(cr, self.margin, y, str(self.page), 7.5, self.inner, GREY,
               align=Pango.Alignment.RIGHT)
 
-    def heading(self, text: str) -> float:
+    def heading(self, text: str, left: float | None = None) -> float:
         """A page's heading; returns where what follows starts."""
         cr = self.cr
+        x = self.margin if left is None else left
         y = self.margin
         cr.set_source_rgb(*ACCENT)
-        cr.rectangle(self.margin, y, 28, 2.5)
+        cr.rectangle(x, y, 28, 2.5)
         cr.fill()
         y += 12
-        y += _text(cr, self.margin, y, text, 17, self.inner,
+        y += _text(cr, x, y, text, 17, self.width - self.margin - x,
                    weight=Pango.Weight.BOLD, family='Serif')
         return y + 22
 
@@ -436,12 +441,11 @@ def _paragraphs(w: _Writer, paragraphs: list[str], x: float, y: float,
                    **style) + LINE_GAP if markup else BLANK_LINE
 
 
-def _long_text(w: _Writer) -> None:
-    """The text that did not fit on the cover, on pages of its own: one
+def _long_text(w: _Writer, paragraphs: list[str], kind: str = TEXT,
+               numbers: tuple[int, ...] = (), title: str = '') -> None:
+    """A text on pages of its own, under its title if it has one: one
     comfortable column, or two on a lengthwise page. Paragraphs flow
     from a column (and a page) to the next, line by line."""
-    if not w.rest:
-        return
     columns = 2 if w.landscape else 1
     gap = 28.0
     width = (w.inner - gap * (columns - 1)) / columns
@@ -454,10 +458,12 @@ def _long_text(w: _Writer) -> None:
             return (w.width - width) / 2
         return w.margin + column * (width + gap)
 
-    w.next_page(TEXT)
+    w.next_page(kind, numbers)
+    if title:
+        top = w.heading(title, left(0))
     column, y = 0, top
     w.cr.set_source_rgb(*INK)
-    for index, markup in enumerate(w.rest):
+    for index, markup in enumerate(paragraphs):
         if not markup:          # never at the head of a column
             y += BLANK_LINE if y > top else 0
             continue
@@ -477,9 +483,9 @@ def _long_text(w: _Writer) -> None:
             if y + height > w.bottom and y > top:
                 column += 1
                 if column == columns:
-                    w.next_page(TEXT)
+                    w.next_page(kind, numbers)
                     w.cr.set_source_rgb(*INK)
-                    column = 0
+                    column, top = 0, w.margin + 10
                 y = top
             w.cr.move_to(left(column), y + baseline - line_top)
             PangoCairo.show_layout_line(w.cr, line)
@@ -587,16 +593,35 @@ def _photo_beside(w: _Writer, image: _Image, photo: Photo,
           spacing=1.2)
 
 
+def _open_chapters(w: _Writer, start: int, end: int,
+                   used: set[int]) -> int:
+    """The title and text of the chapters from `start` to `end`: not of
+    one without text nor photos. Returns the next one to open."""
+    for index in range(start, end):
+        title, text = w.pitch.chapters[index]
+        paragraphs = text_markup(text)
+        if paragraphs or (title.strip() and index in used):
+            _long_text(w, paragraphs, CHAPTER, (index + 1,), title.strip())
+    return max(start, end)
+
+
 def _photos(w: _Writer, images: list[tuple[_Image, Photo]]) -> None:
     """One photo a page; two lengthwise ones above each other on an
-    upright page, two upright ones side by side on a lengthwise page."""
+    upright page, two upright ones side by side on a lengthwise page.
+    Those of a chapter follow its text."""
+    chapters = len(w.pitch.chapters)
+    used = {photo.chapter for _image, photo in images}
+    opened = 0
     index = 0
     top, bottom = w.margin, w.bottom
     while index < len(images):
         image, photo = images[index]
         number = index + 1
+        opened = _open_chapters(w, opened, min(chapters, photo.chapter + 1),
+                                used)
         following = images[index + 1][0] if index + 1 < len(images) \
-            else None
+            and (not chapters or images[index + 1][1].chapter
+                 == photo.chapter) else None
         # Two that lie across the page share it.
         pair = following is not None and \
             image.upright == following.upright == w.landscape
@@ -623,6 +648,7 @@ def _photos(w: _Writer, images: list[tuple[_Image, Photo]]) -> None:
             _photo(w, image, photo, number, w.margin, top, w.inner,
                    bottom - top)
             index += 1
+    _open_chapters(w, opened, chapters, used)
 
 
 def _captions_page(w: _Writer, photos: list[Photo]) -> None:
@@ -710,7 +736,8 @@ def _compose(writer: _Writer, cover: _Image | None,
         writer.rest = text_markup(pitch.summary)
     else:
         _cover_half(writer, cover)
-    _long_text(writer)
+    if writer.rest:
+        _long_text(writer, writer.rest)
     if pitch.map_folder is not None:
         _map_page(writer, images)
     _photos(writer, images)

@@ -321,16 +321,6 @@ class MediaPage(Gtk.Stack):
             margin_start=12, margin_end=12)
         light_table.connect('clicked', lambda _btn: self.open_light_table())
         sidebar.append(light_table)
-        # The sentences of the interviews, in the order of the story.
-        paper = Gtk.Button(
-            child=Adw.ButtonContent(icon_name='carnet-quote-symbolic',
-                                    label=_('Paper edit')),
-            tooltip_text=_('Sentences of the interviews in the order of '
-                           'the story, for DaVinci Resolve or Premiere'),
-            css_classes=['pill'], margin_top=6, margin_start=12,
-            margin_end=12)
-        paper.connect('clicked', lambda _btn: self.open_paper_edit())
-        sidebar.append(paper)
         # The prints pinned in chapters: the order of the story.
         wall = Gtk.Button(
             child=Adw.ButtonContent(icon_name='view-paged-symbolic',
@@ -342,6 +332,16 @@ class MediaPage(Gtk.Stack):
             margin_end=12)
         wall.connect('clicked', lambda _btn: self.open_wall())
         sidebar.append(wall)
+        # The sentences of the interviews, in the order of the story.
+        paper = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='carnet-quote-symbolic',
+                                    label=_('Paper edit')),
+            tooltip_text=_('Sentences of the interviews in the order of '
+                           'the story, for DaVinci Resolve or Premiere'),
+            css_classes=['pill'], margin_top=6, margin_start=12,
+            margin_end=12)
+        paper.connect('clicked', lambda _btn: self.open_paper_edit())
+        sidebar.append(paper)
         sidebar.append(self.calendar)
         sidebar.append(Gtk.Separator())
         sidebar.append(Gtk.ScrolledWindow(

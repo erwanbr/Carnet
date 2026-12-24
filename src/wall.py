@@ -11,8 +11,9 @@ The order of the story is read from their places: the chapters from the
 top, and in each its pieces from the left. This module does not import
 GTK (see `wall_window`).
 
-A wall is kept as JSON (`db.Wall.content`): [{"title", "items": [{"kind",
-"x", "y", "w", …}]}, …], in pixels at the normal size.
+A wall is kept as JSON (`db.Wall.content`): [{"title", "text", "items":
+[{"kind", "x", "y", "w", …}]}, …], in pixels at the normal size; the text
+of a chapter, in Markdown, is for the PDF offered to editors.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ LEFT = 180              # its title, on the left
 GAP = 18
 WIDEST, NARROWEST = 480, 70
 FARTHEST = 20_000
+LONGEST_TEXT = 20_000
 WIDTHS = {PRINT: 210, QUOTE: 230, SLIP: 180}
 
 
@@ -62,6 +64,7 @@ class Piece:
 class Chapter:
     title: str = ''
     pieces: list[Piece] = field(default_factory=list)
+    text: str = ''              # Markdown of Carnet's rich text
 
     def ordered(self) -> list[Piece]:
         """As one reads: from the left (then from the top)."""
@@ -91,6 +94,8 @@ def parse(text: str) -> list[Chapter]:
             continue
         title = entry.get('title')
         chapter = Chapter(title[:200] if isinstance(title, str) else '')
+        text = entry.get('text')
+        chapter.text = text[:LONGEST_TEXT] if isinstance(text, str) else ''
         items = entry.get('items')
         for item in items if isinstance(items, list) else []:
             piece = _piece(item)
@@ -124,6 +129,7 @@ def _piece(item) -> Piece | None:
 
 def dump(chapters: list[Chapter]) -> str:
     return json.dumps([{'title': c.title,
+                        **({'text': c.text} if c.text else {}),
                         'items': [p.as_dict() for p in c.pieces]}
                        for c in chapters], ensure_ascii=False)
 
@@ -137,6 +143,15 @@ def photos(chapters: list[Chapter]) -> list[str]:
     """The photos (uuids) in the order of the story, each once."""
     return list(dict.fromkeys(p.media for p in story(chapters)
                               if p.kind == PRINT))
+
+
+def places(chapters: list[Chapter]) -> dict[str, int]:
+    """Photo (uuid) → the index of its chapter, the first it is in."""
+    found: dict[str, int] = {}
+    for index, chapter in enumerate(chapters):
+        for uuid in photos([chapter]):
+            found.setdefault(uuid, index)
+    return found
 
 
 def clips(chapters: list[Chapter]) -> list[Clip]:

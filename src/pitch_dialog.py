@@ -17,8 +17,9 @@ The dialog stays while the file is made: its foot says how far it is,
 then opens the file or its folder.
 
 The title and text belong to the project (synchronised, backed up), and
-are saved as they are typed: they are found again whatever happens. The
-layout is a setting of this computer.
+are saved as they are typed: they are found again whatever happens. From
+a wall, there can be a text for each chapter instead, kept on the wall.
+The layout is a setting of this computer.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from pathlib import Path
 import cairo
 from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango
 
-from . import locator_map, pitch
+from . import locator_map, pitch, wall
 from .pitch import FULL, HALF, LANDSCAPE, PAGE, PORTRAIT, UNDER
 from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, to_markdown
@@ -42,6 +43,7 @@ PAGE_SIDE = 300                 # the longest side of a page shown,
 LANDSCAPE_SIDE = 250            # smaller lengthwise: two fit side by side
 FIRST = 4                       # photos read before the first preview
 A4_RATIO = 210 / 297
+PROJECT, CHAPTERS = 'project', 'chapters'       # whose text
 
 
 # -- pictograms ---------------------------------------------------------------
@@ -128,6 +130,23 @@ class Pictogram(Gtk.DrawingArea):
             self._set(cr, 0.75)
             self._lines(cr, left, top + inner_h - 6, inner_w,
                         (1.0, 0.6), 1.8)
+        elif name == PROJECT:
+            self._set(cr, 0.75)
+            self._lines(cr, left, top + 2, inner_w, (0.6,), 2.8)
+            self._set(cr, 0.45)
+            self._lines(cr, left, top + 12, inner_w,
+                        (1, 0.92, 1, 0.6), 2)
+            self._photo(cr, left, top + inner_h * 0.62, inner_w,
+                        inner_h * 0.38)
+        elif name == CHAPTERS:
+            for start in (0, 0.54):
+                y = top + inner_h * start
+                self._set(cr, 1, True)
+                self._lines(cr, left, y, inner_w, (0.5,), 2.6)
+                self._set(cr, 0.45)
+                self._lines(cr, left, y + 6, inner_w, (1, 0.7), 1.8)
+                self._photo(cr, left, y + 15, inner_w,
+                            max(4, inner_h * 0.46 - 15))
         elif name == 'sheet':
             columns, rows = (5, 4) if landscape else (4, 5)
             step = 2.0
@@ -259,6 +278,8 @@ def page_name(page: pitch.Page) -> str:
             return _('Photo %d') % page.numbers[0]
         # Translators: two photos on a page, such as "Photos 3 and 4".
         return _('Photos %d and %d') % page.numbers
+    if page.kind == pitch.CHAPTER:
+        return _('Chapter %d') % page.numbers[0]
     return {pitch.COVER: _('Cover'), pitch.TEXT: _('Text'),
             pitch.MAP: _('Map'), pitch.CAPTIONS: _('Captions'),
             pitch.SHEET: _('Contact sheet')}[page.kind]
@@ -278,7 +299,7 @@ class _PageView(Gtk.Box):
         self.append(self.label)
 
     def show_page(self, page: pitch.Page) -> None:
-        self.kind = page.kind
+        self.kind, self.numbers = page.kind, page.numbers
         side = LANDSCAPE_SIDE if page.width > page.height else PAGE_SIDE
         scale = side / max(page.width, page.height)
         # Cairo's RGB24: the fourth byte says nothing.
@@ -313,7 +334,8 @@ class Preview(Gtk.Box):
         self._waiting = 0
         self._working = False
         self._again = False
-        self._about = ''            # the kind of page to show
+        self._about = ''            # the kind of page to show,
+        self._number = 0            # and which chapter
         self._light = 0
         head = Gtk.Box(spacing=8, margin_start=18, margin_end=18,
                        margin_top=12, margin_bottom=4)
@@ -332,10 +354,12 @@ class Preview(Gtk.Box):
             hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.append(self.scrolled)
 
-    def ask(self, about: str = '', delay: int = 60) -> None:
-        """Draw again soon, then show the page `about` which it is."""
+    def ask(self, about: str = '', delay: int = 60,
+            number: int = 0) -> None:
+        """Draw again soon, then show the page `about` which it is (that
+        of the chapter `number`)."""
         if about:
-            self._about = about
+            self._about, self._number = about, number
         if self._waiting:
             GLib.source_remove(self._waiting)
         self._waiting = GLib.timeout_add(delay, self._start)
@@ -414,7 +438,9 @@ class Preview(Gtk.Box):
             self.views[index].show_page(page)
         if whole and self._about:
             about, self._about = self._about, ''
-            view = next((v for v in self.views if v.kind == about), None)
+            view = next((v for v in self.views if v.kind == about and
+                         (not self._number or self._number in v.numbers)),
+                        None)
             if view is not None:
                 # Once the pages have their new places.
                 GLib.timeout_add(60, self._point_at, view)
@@ -553,15 +579,24 @@ class MakingBar(Gtk.Stack):
 # -- the dialog ---------------------------------------------------------------
 
 class PitchDialog(Adw.Dialog):
-    """`story`: the photos of a wall (uuids), in their order."""
+    """`story`: the photos of a wall (uuids), in their order; `chapters`:
+    those of the wall, and `keep` what saves their texts."""
 
-    def __init__(self, card, story: list[str] | None = None):
+    def __init__(self, card, story: list[str] | None = None,
+                 chapters: list[wall.Chapter] = (), keep=None):
         super().__init__(title=_('Offer to an editor'), content_width=1120,
                          content_height=820)
         self.card = card
         self.story = story
-        self.photos = card.pitch_photos(story)
+        self.places = wall.places(chapters)
+        self.photos = card.pitch_photos(story, self.places)
         self.layout = card.pitch_layout()
+        self.titles = [chapter.title for chapter in chapters]
+        self.texts = [chapter.text for chapter in chapters]
+        self.keep = keep
+        self.part = 0               # the chapter whose text is shown
+        if self.layout['text'] not in (PROJECT, CHAPTERS):
+            self.layout['text'] = CHAPTERS if any(self.texts) else PROJECT
         self._pending = 0
         page = Adw.PreferencesPage()
         page.add(self._format_group())
@@ -611,6 +646,8 @@ class PitchDialog(Adw.Dialog):
             self.bar.changed()
             if key == 'page':
                 self._turn()
+            elif key == 'text':
+                self._show_text()
             self.preview.ask(about[value])
         return Choices(options, self.layout[key],
                        self.layout['page'] == LANDSCAPE, chosen)
@@ -666,11 +703,27 @@ class PitchDialog(Adw.Dialog):
 
     def _text_group(self, project) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(title=_('Text'))
+        self.summary = project.summary.strip()
+        self.whose = None
+        self.chapter = Gtk.DropDown(
+            model=Gtk.StringList.new([title or _('Untitled chapter')
+                                      for title in self.titles]),
+            tooltip_text=_('The chapter this text is about'),
+            margin_bottom=6)
+        self.chapter.connect('notify::selected', self._on_chapter)
+        if self.titles:
+            self.whose = self._choices(
+                'text', {PROJECT: pitch.TEXT, CHAPTERS: pitch.CHAPTER},
+                ((PROJECT, _('One text'),
+                  _('For the whole project, before the photos')),
+                 (CHAPTERS, _('One per chapter'),
+                  _('With its title, before the photos of the chapter'))))
+            self.whose.set_margin_bottom(12)
+            group.add(self.whose)
         self.view = RichTextView(top_margin=10, bottom_margin=10,
                                  left_margin=12, right_margin=12,
                                  vexpand=True)
-        self.view.set_blocks(load_blocks(project.summary, MARKDOWN))
-        self.view.connect('edited', lambda _v: self._typed())
+        self.view.connect('edited', lambda _v: self._wrote())
         frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                         css_classes=['card'], overflow=Gtk.Overflow.HIDDEN)
         frame.append(Gtk.ScrolledWindow(
@@ -679,8 +732,10 @@ class PitchDialog(Adw.Dialog):
         bar = FormatBar(self.view, margin_bottom=6)
         bar.set_spacing(4)      # the column is narrow
         bar.add_css_class('pitch-format')
+        group.add(self.chapter)
         group.add(bar)
         group.add(frame)
+        self._show_text()
         return group
 
     def _photos_group(self) -> Adw.PreferencesGroup:
@@ -737,8 +792,9 @@ class PitchDialog(Adw.Dialog):
     def _turn(self) -> None:
         """The pictograms follow the direction of the pages."""
         landscape = self.layout['page'] == LANDSCAPE
-        for choices in (self.cover, self.captions):
-            choices.turn(landscape)
+        for choices in (self.cover, self.captions, self.whose):
+            if choices is not None:
+                choices.turn(landscape)
         for picture in self.small:
             picture.turn(landscape)
         self.cover.notes[HALF].set_label(
@@ -785,14 +841,45 @@ class PitchDialog(Adw.Dialog):
 
     # -- the title and the text ---------------------------------------------
 
-    def _text(self) -> str:
-        return to_markdown(self.view.get_blocks()).strip()
+    @property
+    def by_chapter(self) -> bool:
+        """A text for each chapter, not one for the project."""
+        return bool(self.titles) and self.layout['text'] == CHAPTERS
+
+    def _show_text(self) -> None:
+        """The text chosen: the project's, or that of a chapter."""
+        self.chapter.set_visible(self.by_chapter and len(self.titles) > 1)
+        self.view.set_blocks(load_blocks(
+            self.texts[self.part] if self.by_chapter else self.summary,
+            MARKDOWN))
+
+    def _on_chapter(self, _menu, _param) -> None:
+        part = self.chapter.get_selected()
+        if part < len(self.texts) and part != self.part:
+            self.part = part
+            self._show_text()
+            self.preview.ask(pitch.CHAPTER, number=part + 1)
+
+    def _wrote(self) -> None:
+        text = to_markdown(self.view.get_blocks()).strip()
+        if self.by_chapter:
+            self.texts[self.part] = text
+        else:
+            self.summary = text
+        self._typed()
 
     def _pitch(self) -> pitch.Pitch:
         """The PDF as it is now in the dialog."""
         return self.card.make_pitch(
-            self.photos, self.title_row.get_text(), self._text(),
-            self.email_row.get_text(), self.layout)
+            self.photos, self.title_row.get_text(),
+            '' if self.by_chapter else self.summary,
+            self.email_row.get_text(), self.layout,
+            list(zip(self.titles, self.texts)) if self.by_chapter else [])
+
+    def content(self) -> pitch.Pitch:
+        """The PDF to write, with the photos as they are now."""
+        self.photos = self.card.pitch_photos(self.story, self.places)
+        return self._pitch()
 
     def _typed(self, about: str = '') -> None:
         """Save, and draw the pages again, a moment after typing stops."""
@@ -815,10 +902,12 @@ class PitchDialog(Adw.Dialog):
         db.set_setting('pitch_email', self.email_row.get_text().strip())
         title = self.title_row.get_text().strip()
         title = '' if title == project.title else title
-        text = self._text()
+        text = self.summary
         if (title, text) != (project.pitch_title, project.summary):
             db.set_pitch(project.id, title, text)
             project.pitch_title, project.summary = title, text
+        if self.keep is not None:
+            self.keep(self.texts)
 
     def _on_closed(self, _dialog) -> None:
         self.preview.close()

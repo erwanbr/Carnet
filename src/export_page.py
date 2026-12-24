@@ -190,7 +190,7 @@ class ExportCard(Gtk.Box):
         else:
             row.remove_css_class('action-waiting')
 
-    def open_settings(self) -> None:
+    def open_settings(self, over: Adw.Window | None = None) -> None:
         self.refresh()          # the folder may have changed since
         dialog = Adw.PreferencesDialog(title=_('Delivery settings'),
                                        search_enabled=False)
@@ -198,7 +198,7 @@ class ExportCard(Gtk.Box):
         # The page outlives the dialog: it is taken back when it closes.
         dialog.connect('closed', lambda d: (self.flush(),
                                             d.remove(self.settings)))
-        dialog.present(self.window)
+        dialog.present(over or self.window)
 
     @property
     def db(self):
@@ -548,18 +548,33 @@ class ExportCard(Gtk.Box):
                 and not self._developed_jpegs(media, path)
                 and path.is_file()]
 
-    def deliver(self, story: list[str] | None = None) -> None:
+    # `over`: the window (a wall) the dialogs are shown on, when it is not
+    # the project's: they would be hidden behind it.
+
+    def deliver(self, story: list[str] | None = None,
+                over: Adw.Window | None = None) -> None:
         """Deliver the chosen photos, or those of a `story`, in its
         order."""
-        self._warn_missing(lambda: self._deliver(story), story)
+        self._warn_missing(lambda: self._deliver(story, over), story, over)
 
-    def offer(self, story: list[str] | None = None) -> None:
-        """The PDF of the chosen photos, or of a `story`."""
-        self._warn_missing(lambda: PitchDialog(self, story).present(
-            self.window), story)
+    def offer(self, story: list[str] | None = None,
+              over: Adw.Window | None = None, chapters: list = (),
+              keep: Callable[[list[str]], None] | None = None) -> None:
+        """The PDF of the chosen photos, or of a `story`, whose `chapters`
+        (of a wall) can have their texts, given to `keep` when written."""
+        self._warn_missing(
+            lambda: PitchDialog(self, story, chapters, keep).present(
+                over or self.window), story, over)
+
+    def _tell(self, toast: Adw.Toast, over: Adw.Window | None) -> None:
+        """On the window where it was asked, if it is still there."""
+        overlay = over.toasts if over is not None and over.get_visible() \
+            else self.window.toast_overlay
+        overlay.add_toast(toast)
 
     def warn_veiled(self, then: Callable[[], None],
-                    story: list[str] | None = None) -> None:
+                    story: list[str] | None = None,
+                    over: Adw.Window | None = None) -> None:
         """A veil is only for the screen of Carnet: say that hard photos
         leave as they are."""
         count = sum(1 for media, _path in self.chosen(story)
@@ -581,17 +596,18 @@ class ExportCard(Gtk.Box):
         dialog.set_close_response('cancel')
         dialog.connect('response', lambda _d, answer: then()
                        if answer == 'go' else None)
-        dialog.present(self.window)
+        dialog.present(over or self.window)
 
     def _warn_missing(self, then: Callable[[], None],
-                      story: list[str] | None = None) -> None:
+                      story: list[str] | None = None,
+                      over: Adw.Window | None = None) -> None:
         """Say which chosen photos stay behind, not being developed, and
         go on with the others if the user agrees."""
         chosen = self.chosen(story)
         missing = [Path(m.rel_path).name for m, p in chosen
                    if not self._developed_jpegs(m, p)]
         if not missing:
-            self.warn_veiled(then, story)
+            self.warn_veiled(then, story, over)
             return
         ready = len(chosen) - len(missing)
         names, more = ', '.join(missing[:4]), len(missing) - 4
@@ -618,21 +634,23 @@ class ExportCard(Gtk.Box):
 
         def answered(_dialog, response: str) -> None:
             if response == 'go':
-                self.warn_veiled(then, story)
+                self.warn_veiled(then, story, over)
             elif response == 'list':
                 self.missing_row.set_expanded(True)
-                self.open_settings()
+                self.open_settings(over)
         dialog.connect('response', answered)
-        dialog.present(self.window)
+        dialog.present(over or self.window)
 
     # -- delivery ---------------------------------------------------------
 
-    def _deliver(self, story: list[str] | None = None) -> None:
+    def _deliver(self, story: list[str] | None = None,
+                 over: Adw.Window | None = None) -> None:
         dialog = Gtk.FileDialog(title=_('Folder to deliver into'))
-        dialog.select_folder(self.window, None, self._on_target, story)
+        dialog.select_folder(over or self.window, None, self._on_target,
+                             story, over)
 
-    def _on_target(self, dialog, result,
-                   story: list[str] | None = None) -> None:
+    def _on_target(self, dialog, result, story: list[str] | None = None,
+                   over: Adw.Window | None = None) -> None:
         try:
             chosen = dialog.select_folder_finish(result)
         except GLib.Error:
@@ -665,7 +683,8 @@ class ExportCard(Gtk.Box):
                 error = _('Stopped')
             except OSError as failure:
                 error = str(failure)
-            GLib.idle_add(self._delivered, task, made, len(items), error)
+            GLib.idle_add(self._delivered, task, made, len(items), error,
+                          over)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -719,18 +738,19 @@ class ExportCard(Gtk.Box):
             value.city, value.country = split_place(item.media.place)
         return captioned, text, fields
 
-    def _delivered(self, task, made: Path | None, count: int,
-                   error: str) -> bool:
+    def _delivered(self, task, made: Path | None, count: int, error: str,
+                   over: Adw.Window | None = None) -> bool:
         task.finish()
         if made is None:
-            self.window.toast(_('The delivery failed: %s') % error)
+            self._tell(Adw.Toast(title=GLib.markup_escape_text(
+                _('The delivery failed: %s') % error)), over)
             return GLib.SOURCE_REMOVE
         toast = Adw.Toast(title=ngettext('%d photo delivered',
                                          '%d photos delivered', count)
                           % count, button_label=_('Show'))
         toast.connect('button-clicked', lambda _t: _open(
             self, made if made.is_dir() else made.parent))
-        self.window.toast_overlay.add_toast(toast)
+        self._tell(toast, over)
         return GLib.SOURCE_REMOVE
 
     # -- pitch ------------------------------------------------------------
@@ -742,6 +762,7 @@ class ExportCard(Gtk.Box):
         """How the PDF is laid out (this computer's setting, by project).
         """
         layout = {'page': PORTRAIT, 'cover': FULL, 'captions': UNDER,
+                  'text': '',       # which one, from a wall
                   'sheet': False, 'month': True, 'cover_file': '',
                   'map': False}
         try:
@@ -774,8 +795,10 @@ class ExportCard(Gtk.Box):
                 when = f'{start} – {format_month(last)}'
         return when
 
-    def pitch_photos(self, story: list[str] | None = None) -> list[Photo]:
-        """The photos of the PDF, with what is written about them."""
+    def pitch_photos(self, story: list[str] | None = None,
+                     places: dict[str, int] | None = None) -> list[Photo]:
+        """The photos of the PDF, with what is written about them; `places`
+        says the chapter of each (its index)."""
         people = self.window.media.people_names()
         credit = self.db.get_setting('copyright') or author_name(self.db)
         photos, seen = [], set()
@@ -790,14 +813,16 @@ class ExportCard(Gtk.Box):
             details += [', '.join(names)] if names else []
             details += [f'© {credit}'] if credit and \
                 not credit.startswith('©') else [credit] if credit else []
-            photo = Photo(item.source, media.caption, ' · '.join(details))
+            photo = Photo(item.source, media.caption, ' · '.join(details),
+                          chapter=(places or {}).get(media.uuid, 0))
             if media.latitude is not None and media.longitude is not None:
                 photo.position = (media.longitude, media.latitude)
             photos.append(photo)
         return photos
 
     def make_pitch(self, photos: list[Photo], title: str, summary: str,
-                   email: str, layout: dict) -> Pitch:
+                   email: str, layout: dict,
+                   chapters: list[tuple[str, str]] = ()) -> Pitch:
         """What goes into the PDF, for the file and for its preview."""
         # The cover photo chosen on the disk, not among the pages; else
         # the first photo of the selection.
@@ -819,36 +844,35 @@ class ExportCard(Gtk.Box):
              'byline': _('Photographs and text by %s')},
             page=layout['page'], cover_style=layout['cover'],
             captions=layout['captions'], contact_sheet=layout['sheet'],
+            chapters=list(chapters),
             map_folder=self.app.transcriber.models_folder
             if layout['map'] else None)
 
     def pitch(self, title: str, follower) -> None:
         """Ask where, then make the PDF (title and text: PitchDialog).
 
-        `follower` is told how it goes: `making()`, `progress(f)`, then
+        `follower`, the dialog, gives the `content()` of the PDF and is
+        told how it goes: `making()`, `progress(f)`, then
         `made(target, pages, error)`, which says whether it was still
         there to show it; if not, a toast does."""
-        self._pitch_title = title.strip() or self.project.title
         dialog = Gtk.FileDialog(title=_('Save the PDF'),
                                 accept_label=_('Create the PDF'),
                                 initial_name=f'{title or self.project.title}'
                                 '.pdf'.replace('/', '-'))
-        dialog.save(self.window, None, self._on_pitch_target, follower)
+        over = follower.get_root()
+        dialog.save(over, None, self._on_pitch_target, follower,
+                    over if over is not self.window else None)
 
-    def _on_pitch_target(self, dialog, result, follower) -> None:
+    def _on_pitch_target(self, dialog, result, follower,
+                         over: Adw.Window | None = None) -> None:
         try:
             target = Path(dialog.save_finish(result).get_path())
         except GLib.Error:
             return
         follower.making()
-        project = self.project
-        pitch = self.make_pitch(
-            self.pitch_photos(follower.story),
-            getattr(self, '_pitch_title', ''),
-            project.summary, self.db.get_setting('pitch_email'),
-            self.pitch_layout())
+        pitch = follower.content()
         task = self.app.activity.add(_('Making the PDF of %s')
-                                     % project.title)
+                                     % self.project.title)
 
         def advance(fraction: float) -> bool:
             task.update(fraction)
@@ -863,23 +887,24 @@ class ExportCard(Gtk.Box):
             except Exception as failure:  # noqa: BLE001 - cairo errors too
                 error = str(failure)
             GLib.idle_add(self._pitched, task, target, pages, error,
-                          follower)
+                          follower, over)
 
         threading.Thread(target=work, daemon=True).start()
 
     def _pitched(self, task, target: Path, pages: int, error: str,
-                 follower) -> bool:
+                 follower, over: Adw.Window | None = None) -> bool:
         task.finish()
         if follower.made(target, pages, error):
             return GLib.SOURCE_REMOVE
         if error:
-            self.window.toast(_('The PDF could not be made: %s') % error)
+            self._tell(Adw.Toast(title=GLib.markup_escape_text(
+                _('The PDF could not be made: %s') % error)), over)
             return GLib.SOURCE_REMOVE
         toast = Adw.Toast(title=ngettext('PDF of %d page made',
                                          'PDF of %d pages made', pages)
                           % pages, button_label=_('Open'))
         toast.connect('button-clicked', lambda _t: _open(self, target))
-        self.window.toast_overlay.add_toast(toast)
+        self._tell(toast, over)
         return GLib.SOURCE_REMOVE
 
     # -- other exports ----------------------------------------------------

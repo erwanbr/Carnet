@@ -4292,7 +4292,7 @@ _ofset = {'pitch_email': 'a@example.org'}
 _ofcard = types.SimpleNamespace(project=types.SimpleNamespace(id=_prp.id, uuid='of', title='Sahel', pitch_title='', summary='Bref.', start_date='2026-12-02', end_date=''),
                                 db=types.SimpleNamespace(get_setting=lambda k, d='': _ofset.get(k, d), set_setting=_ofset.__setitem__, set_pitch=lambda *a: _ofset.__setitem__('pitch', a)),
                                 app=types.SimpleNamespace(transcriber=types.SimpleNamespace(models_folder=Path('/nowhere'))), pitch_photos=lambda *_a: [pt.Photo(p) for p in (_pvland, _pvland, _pvup)])
-for _ofn in ('make_pitch', 'pitch_layout', 'set_pitch_layout', '_subtitle'):
+for _ofn in ('make_pitch', 'pitch_layout', 'set_pitch_layout', '_subtitle', '_tell'):
     setattr(_ofcard, _ofn, types.MethodType(getattr(_PrExport, _ofn), _ofcard))
 _ofd = _OfDialog(_ofcard)
 def _ofpages():
@@ -4324,6 +4324,21 @@ _ofd.title_row.set_text('Agadez')
 ok(_ofbar.get_visible_child_name() == 'ready', 'offer: once something is changed, the PDF is to be made again')
 _ofsave(out_dir / 'nowhere' / 'offer.pdf', lambda: _ofbar.get_visible_child_name() == 'made')
 ok(not _ofbar.open.get_visible() and _ofbar.detail.get_label(), f'offer: a failure is told in the dialog ({_ofbar.detail.get_label()})')
+# from a wall: a text for each chapter, or one for the project
+from carnet import wall as _tcwall
+_tcch = [_tcwall.Chapter('The town', [_tcwall.Piece('photo', media='a')]), _tcwall.Chapter('Empty'), _tcwall.Chapter('Dawn', [_tcwall.Piece('photo', media='b')], text='The **market** opens.')]
+ok(_tcwall.parse(_tcwall.dump(_tcch)) == _tcch and 'text' not in json.loads(_tcwall.dump(_tcch))[0] and _tcwall.parse('[{"title": "x", "text": 3}]')[0].text == '' and _tcwall.places(_tcch) == {'a': 0, 'b': 2}, 'wall: the text of a chapter is kept')
+_tcpages = pt.preview(pt.Pitch('T', photos=[pt.Photo(_pvland), pt.Photo(_pvland, chapter=2), pt.Photo(_pvland, chapter=2)], chapters=[(c.title, c.text) for c in _tcch] + [('Words', 'Only words.')]), {})
+ok([(p.kind, p.numbers) for p in _tcpages] == [('cover', ()), ('chapter', (1,)), ('photos', (1,)), ('chapter', (3,)), ('photos', (2, 3)), ('chapter', (4,))], f'PDF: each chapter opens with its title and text, photos never share a page across chapters ({[(p.kind, p.numbers) for p in _tcpages]})')
+ok(len(pt.preview(pt.Pitch('T', photos=[pt.Photo(_pvland, chapter=n) for n in (0, 1)]), {})) == 2, 'PDF: without texts of chapters, the pages are as before')
+_tcset = dict(_ofset); _ofset.pop('pitch_layout:of'); _tckept = []
+_tcd = _OfDialog(_ofcard, ['a', 'b'], _tcch, lambda texts: _tckept.append(list(texts)))
+ok(_tcd.by_chapter and _tcd.content().summary == '' and _tcd.content().chapters[2] == ('Dawn', 'The **market** opens.'), 'offer: the texts of the chapters, once there is one')
+_tcd.chapter.set_selected(2); _tcwas = _tcd.view.get_blocks()[0].runs[0][0]; _tcd.chapter.set_selected(1); _tcd.view.set_blocks(_vpload('Nothing yet', 'markdown')); _tcd.view.emit('edited')
+_tcd.whose.buttons['project'].set_active(True)
+ok(_tcwas == 'The ' and _tcd.texts[1:] == ['Nothing yet', 'The **market** opens.'] and _tcd.content().chapters == [] and _tcd.content().summary == 'Bref.', 'offer: each chapter keeps its own text, the project keeps its')
+_tcd.emit('closed'); ok(_tckept[-1] == _tcd.texts and _ofcard.project.summary == 'Bref.', 'offer: the texts are given back to the wall')
+_ofset.clear(); _ofset.update(_tcset); _ofcard.project.pitch_title = ''
 _ofd.emit('closed')
 _ofsave(_offile, lambda: _oftoasts)
 ok(len(_oftoasts) == 1, f'offer: a toast once the dialog is closed ({_oftoasts})')

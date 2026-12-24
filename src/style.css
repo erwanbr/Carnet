@@ -782,6 +782,10 @@ button.pitch-choice:checked {
   margin-left: 6px;
   color: #a8a8a8;
 }
+.wall-words {
+  color: #a8a8a8;
+  font-weight: normal;
+}
 .wall .print {
   padding: 5px;
 }

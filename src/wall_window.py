@@ -28,6 +28,9 @@ from .db import PHOTO, REJECTED, Sequence, Wall
 from .end_of_day import kept_from
 from .map_page import SquareThumb
 from .pictures import Pictures
+from .richeditor import FormatBar, RichTextView
+from .richtext import MARKDOWN, to_markdown, to_plain
+from .richtext import load as load_blocks
 from .wall import BAND, GAP, LEFT, PRINT, QUOTE, SLIP, Chapter, Piece
 from .widgets import anonymity_mark, clear_box, veil, veil_mark
 
@@ -93,6 +96,7 @@ class WallWindow(Adw.Window):
         for label, action in ((_('New wall…'), 'new'),
                               (_('Duplicate this wall…'), 'duplicate'),
                               (_('Rename this wall…'), 'rename'),
+                              (_('Text of the project…'), 'text'),
                               (_('Delete this wall…'), 'delete')):
             walls.append(label, f'wall.{action}')
         header.pack_start(Gtk.MenuButton(
@@ -289,6 +293,7 @@ class WallWindow(Adw.Window):
                         title, self.wall.content).uuid))),
                 ('rename', lambda: self._ask(
                     _('Rename this wall'), self.wall.title, self._rename)),
+                ('text', self._write_project),
                 ('delete', self._delete_wall),
                 ('undo', lambda: self._step(self._undo, self._redo)),
                 ('redo', lambda: self._step(self._redo, self._undo))):
@@ -363,6 +368,53 @@ class WallWindow(Adw.Window):
                        if answer == 'ok' and said().strip() else None)
         dialog.present(self)
         field.grab_focus()
+
+    def _write(self, heading: str, body: str, text: str, done) -> None:
+        """A longer text, with its styles (Markdown)."""
+        dialog = Adw.AlertDialog(heading=heading, body=body,
+                                 prefer_wide_layout=True)
+        view = RichTextView(top_margin=10, bottom_margin=10,
+                            left_margin=12, right_margin=12, vexpand=True)
+        view.set_blocks(load_blocks(text, MARKDOWN))
+        bar = FormatBar(view)
+        bar.set_spacing(4)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                      width_request=480)
+        box.append(bar)
+        box.append(Gtk.ScrolledWindow(
+            child=view, min_content_height=260, css_classes=['card'],
+            hscrollbar_policy=Gtk.PolicyType.NEVER))
+        dialog.set_extra_child(box)
+        dialog.add_response('cancel', _('Cancel'))
+        dialog.add_response('ok', _('OK'))
+        dialog.set_response_appearance('ok',
+                                       Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_close_response('cancel')
+        dialog.connect('response', lambda _d, answer: done(
+            to_markdown(view.get_blocks()).strip())
+            if answer == 'ok' else None)
+        dialog.present(self)
+        view.grab_focus()
+
+    def _write_project(self) -> None:
+        project = self.page.window.project
+
+        def done(text: str) -> None:
+            if text != project.summary:
+                self.db.set_pitch(project.id, project.pitch_title, text)
+                project.summary = text
+        self._write(_('Text of the project'),
+                    _('In the PDF offered to editors, before the photos.'),
+                    project.summary, done)
+
+    def _write_chapter(self, chapter: Chapter) -> None:
+        def done(text: str) -> None:
+            chapter.text = text
+            self._save()
+        self._write(chapter.title or _('Untitled chapter'),
+                    _('In the PDF offered to editors, before the photos of '
+                      'this chapter, if you choose one text per chapter.'),
+                    chapter.text, done)
 
     # -- drawing the wall -------------------------------------------------
 
@@ -522,6 +574,18 @@ class WallWindow(Adw.Window):
                           max_width_chars=1, css_classes=['wall-count'])
         _sized(count, 0.85 * self._scale)
         box.append(count)
+        words = Gtk.Label(
+            label=' '.join(to_plain(chapter.text, MARKDOWN).split())
+            or _('Add a text…'), xalign=0, wrap=True, lines=3,
+            max_width_chars=1, hexpand=True,
+            ellipsize=Pango.EllipsizeMode.END,
+            wrap_mode=Pango.WrapMode.WORD_CHAR, css_classes=['wall-words'])
+        _sized(words, 0.85 * self._scale)
+        write = Gtk.Button(child=words, css_classes=['flat', 'wall-title'],
+                           tooltip_text=_('The text of this chapter, for '
+                                          'the PDF'))
+        write.connect('clicked', lambda _b: self._write_chapter(chapter))
+        box.append(write)
         menu = Gio.Menu()
         group = Gio.SimpleActionGroup()
         last = len(self.chapters) - 1
@@ -1217,27 +1281,45 @@ class WallWindow(Adw.Window):
         """The photos to export, in order; says when some stay out."""
         story = wall.photos(chapters)
         chosen = {m.uuid for m, _p in
-                  self.page.window.dashboard.exports.chosen(story)}
+                  self._exports.chosen(story)}
         out = sum(1 for uuid in story if uuid not in chosen)
         if out:
-            self.page.window.toast(ngettext(
+            self.toasts.add_toast(Adw.Toast(title=ngettext(
                 '%d photo of the wall stays out: rejected, removed, or '
                 'showing someone who asked for anonymity',
                 '%d photos of the wall stay out: rejected, removed, or '
-                'showing someone who asked for anonymity', out) % out)
+                'showing someone who asked for anonymity', out) % out))
         return story if chosen else []
 
     def _offer(self, chapters: list[Chapter]) -> None:
         story = self._story(chapters)
-        self.page.window.present()      # where the dialogs are shown
-        if story:
-            self.page.window.dashboard.exports.offer(story)
+        if not story:
+            return
+        places = [i for i, c in enumerate(self.chapters)
+                  if any(c is one for one in chapters)]
+        undone = False
+
+        def keep(texts: list[str]) -> None:
+            """Written in the dialog, as it is typed: undone at once."""
+            nonlocal undone
+            for index, text in zip(places, texts):
+                if index < len(self.chapters):
+                    self.chapters[index].text = text
+            content = wall.dump(self.chapters)
+            if content == self.wall.content:
+                return
+            if undone:
+                self._keep(content)
+                self._layout()
+            else:
+                undone = True
+                self._save()
+        self._exports.offer(story, self, chapters, keep)
 
     def _deliver(self, chapters: list[Chapter]) -> None:
         story = self._story(chapters)
-        self.page.window.present()
         if story:
-            self.page.window.dashboard.exports.deliver(story)
+            self._exports.deliver(story, self)
 
     def _send_quotes(self, chapters: list[Chapter]) -> None:
         """A new paper edit, in the order of the wall: the others stay
