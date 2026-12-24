@@ -690,24 +690,19 @@ class ExportCard(Gtk.Box):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def prepare(self, items: list[delivery.Delivered]
-                ) -> tuple[list[delivery.Delivered], str, dict]:
-        """The photos with their caption as delivered (Preferences ›
-        Metadata › Captions), the CSV of the captions, and the fields
-        written into each copy (by name)."""
+    def _captioned(self, items: list[delivery.Delivered]
+                   ) -> list[delivery.Delivered]:
+        """The photos with their caption as it leaves Carnet (Preferences ›
+        Metadata › Captions): the same delivered, sent and in the PDF."""
         people = self.window.media.people_names()
         author = author_name(self.db)
-        rights = self.db.get_setting('copyright')
         agency = self.db.get_setting('agency_name')
-        credit = delivery.credit_line(author, agency, rights)
-        title = self.project.title
+        credit = delivery.credit_line(author, agency,
+                                      self.db.get_setting('copyright'))
         template = delivery.caption_template(self.db)
-        headlines = {}
         captioned = []
         for item in items:
             media = item.media
-            headlines[item.name] = media.caption.split('.')[0][:120] \
-                if media.caption else title
             city, country = split_place(media.place)
             day = media.captured_at[:10]
             values = {
@@ -718,11 +713,27 @@ class ExportCard(Gtk.Box):
                 'people': ', '.join(people[p] for p in media.people
                                     if p in people),
                 'author': author, 'agency': agency, 'credit': credit,
-                'title': title}
+                'title': self.project.title}
             media = dataclasses.replace(
                 media, caption=delivery.caption_text(template, media,
                                                      values))
             captioned.append(dataclasses.replace(item, media=media))
+        return captioned
+
+    def prepare(self, items: list[delivery.Delivered]
+                ) -> tuple[list[delivery.Delivered], str, dict]:
+        """The photos with their caption as delivered, the CSV of the
+        captions, and the fields written into each copy (by name)."""
+        people = self.window.media.people_names()
+        author = author_name(self.db)
+        rights = self.db.get_setting('copyright')
+        agency = self.db.get_setting('agency_name')
+        credit = delivery.credit_line(author, agency, rights)
+        title = self.project.title
+        headlines = {
+            item.name: item.media.caption.split('.')[0][:120]
+            if item.media.caption else title for item in items}
+        captioned = self._captioned(items)
         headers = {'file': _('File'), 'caption': _('Caption'),
                    'date': _('Date'), 'place': _('Place'),
                    'people': _('People'), 'credit': _('Credit'),
@@ -800,21 +811,14 @@ class ExportCard(Gtk.Box):
                      places: dict[str, int] | None = None) -> list[Photo]:
         """The photos of the PDF, with what is written about them; `places`
         says the chapter of each (its index)."""
-        people = self.window.media.people_names()
-        credit = self.db.get_setting('copyright') or author_name(self.db)
         photos, seen = [], set()
-        for item in delivery.delivery_names(self.deliverable(story),
-                                            story=story):
+        for item in self._captioned(delivery.delivery_names(
+                self.deliverable(story), story=story)):
             media = item.media
             if media.uuid in seen:
                 continue            # one version of each photo
             seen.add(media.uuid)
-            details = [media.place] if media.place else []
-            names = [people[p] for p in media.people if p in people]
-            details += [', '.join(names)] if names else []
-            details += [f'© {credit}'] if credit and \
-                not credit.startswith('©') else [credit] if credit else []
-            photo = Photo(item.source, media.caption, ' · '.join(details),
+            photo = Photo(item.source, media.caption,
                           chapter=(places or {}).get(media.uuid, 0))
             if media.latitude is not None and media.longitude is not None:
                 photo.position = (media.longitude, media.latitude)

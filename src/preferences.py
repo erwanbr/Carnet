@@ -366,16 +366,17 @@ class PreferencesDialog(Adw.PreferencesDialog):
         group = Adw.PreferencesGroup(
             title=_('Captions'),
             description=_('Written into the copies delivered or sent to an '
-                          'agency; your own captions stay as you wrote '
-                          'them. Fields: {caption} {place} {city} {country} '
-                          '{date} {people} {author} {agency} {credit} '
+                          'agency, and in the PDF offered to editors; your '
+                          'own captions stay as you wrote them. Fields: '
+                          '{caption} {place} {city} {country} {date} '
+                          '{people} {author} {agency} {credit} '
                           '{title}; in capitals ({CITY}) for capitals. '
                           'Shortcuts are typed between = signs: =pm=.'))
         # Usual forms to start from; the last is one's own.
         self._following = False
         self._forms = (SCENE_FIRST, DATELINE, CAPTION_ALONE)
         self.form_row = Adw.ComboRow(
-            title=_('Caption of the delivered photos'),
+            title=_('Caption of the photos that leave Carnet'),
             model=Gtk.StringList.new([
                 _('Place and date last'), _('Place and date first'),
                 _('Caption alone'), _('Custom')]))

@@ -58,7 +58,6 @@ COVER, TEXT, CHAPTER, MAP, PHOTOS, CAPTIONS, SHEET = (
 class Photo:
     path: Path
     caption: str = ''
-    details: str = ''           # place, people, credit
     position: tuple[float, float] | None = None     # longitude, latitude
     chapter: int = 0            # among those of the `Pitch`, if any
 
@@ -538,15 +537,12 @@ def number_text(number: int) -> str:
 
 
 def _caption_markup(photo: Photo, number: int, numbered: bool) -> str:
-    """The number (in the accent colour), the caption, then details."""
+    """The number (in the accent colour), then the caption."""
     parts = []
     if numbered:
         parts.append(f'<span foreground="#c74500" weight="bold">'
                      f'{number_text(number)}</span>  ')
     parts.append(GLib.markup_escape_text(photo.caption))
-    if photo.details:
-        parts.append(f'  <span foreground="#737373" size="small">'
-                     f'{GLib.markup_escape_text(photo.details)}</span>')
     return ''.join(parts)
 
 

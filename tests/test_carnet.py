@@ -1558,7 +1558,7 @@ ok((dev / 'dt' / 'DSC_0042.jpg').read_bytes()[:2] == b'\xff\xd8', 'delivery: the
 from carnet import pitch as pt
 from carnet.richtext import load as _load
 pdf_ = out_dir / 'pitch.pdf'
-pages_ = pt.write_pitch(pdf_, pt.Pitch('Sahel', 'Niger · Décembre 2026', 'Résumé ' * 300, None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', 'Légende', 'Agadez'), pt.Photo(dev / 'lr' / 'Reportage-007.jpg'), pt.Photo(dev / 'missing.jpg')], 'E. B.', 'eb@example.org', {'byline': 'Par %s'}))
+pages_ = pt.write_pitch(pdf_, pt.Pitch('Sahel', 'Niger · Décembre 2026', 'Résumé ' * 300, None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', 'Légende'), pt.Photo(dev / 'lr' / 'Reportage-007.jpg'), pt.Photo(dev / 'missing.jpg')], 'E. B.', 'eb@example.org', {'byline': 'Par %s'}))
 ok(pages_ == 5 and pdf_.read_bytes()[:5] == b'%PDF-' and b'/DCTDecode' in pdf_.read_bytes(), f'pitch: full page cover, the text on pages of its own (line by line), photos (two lengthwise on a page, unreadable ones left out); photos kept as JPEG ({pages_})')
 pages_ = pt.write_pitch(out_dir / 'pitch2.pdf', pt.Pitch('Sahel', '', 'Court.', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', 'Légende'), pt.Photo(dev / 'lr' / 'Reportage-007.jpg')], page=pt.LANDSCAPE, cover_style=pt.HALF, captions=pt.PAGE, contact_sheet=True))
 ok(pages_ == 6, f'pitch: landscape, text page, one photo a page, captions page, contact sheet ({pages_})')
@@ -4211,6 +4211,18 @@ from carnet.delivery import Selection as _PrSel, find_developed as _prfind
 _prdb.save_media([_prg(_prr)]); _prc = types.SimpleNamespace(db=_prdb, project=_prp, _selection=lambda: _PrSel(), _developed={}, _camera_jpegs={}, with_camera=True)
 _prch = {m.uuid: p for m, p in _PrExport.chosen(_prc)}
 ok(set(_prch) == {_prr.uuid, _prsolo.uuid, _prother.uuid} and _PrExport._developed_jpegs(_prc, _prr, _prch[_prr.uuid]) == [_prroot / 'P.JPG'], 'pair: delivered once, the JPEG of the camera when none is developed')
+# the caption of the PDF is the one delivered, whatever the format
+import dataclasses as _dc
+from carnet import delivery as _wldel0
+_prset, _prcapt = {'author_name': 'Eva'}, []
+_prm = _dc.replace(_prr, caption='The market opens.', place='Agadez, Niger', captured_at='2026-12-03T07:52:00', people=[7])
+_prx2 = types.SimpleNamespace(db=types.SimpleNamespace(get_setting=lambda k, d='': _prset.get(k, d)), project=types.SimpleNamespace(title='Sahel'), window=types.SimpleNamespace(media=types.SimpleNamespace(people_names=lambda: {7: 'Ibrahim'})), deliverable=lambda story=None: [(_prm, _prroot / 'P.JPG')])
+_prx2._captioned = types.MethodType(_PrExport._captioned, _prx2)
+for _prform in (None, '{CITY}: {caption} ({people})', '{caption}'):
+    if _prform: _prset['caption_template'] = _prform
+    _pritems, _prcsv, _prfields = _PrExport.prepare(_prx2, _wldel0.delivery_names(_prx2.deliverable()))
+    _prcapt.append(([p.caption for p in _PrExport.pitch_photos(_prx2)], [i.media.caption for i in _pritems], [f.caption for f in _prfields.values()]))
+ok(all(a == b == c for a, b, c in _prcapt) and _prcapt[0][0][0].startswith('The market opens. — Agadez, Niger, ') and _prcapt[1][0] == ['AGADEZ: The market opens. (Ibrahim)'] and _prcapt[2][0] == ['The market opens.'] and _prm.caption == 'The market opens.', f'captions: the same in the PDF and in the photos delivered, in the format of the Preferences ({_prcapt})')
 _prc._developed = {_prr.uuid: [Path('/dev/P-dev.jpg')]}
 ok(_PrExport._developed_jpegs(_prc, _prr, _prch[_prr.uuid]) == [Path('/dev/P-dev.jpg')], 'pair: the developed JPEG first')
 # the JPEG of the camera is delivered, but never said to be developed
