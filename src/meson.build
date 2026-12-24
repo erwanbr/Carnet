@@ -107,6 +107,7 @@ carnet_sources = [
   'people_page.py',
   'pictures.py',
   'pitch.py',
+  'pitch_dialog.py',
   'places.py',
   'preferences.py',
   'project_dialog.py',

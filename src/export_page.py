@@ -12,7 +12,8 @@ Export is what leaves Carnet for others:
   `delivery`): which photos, where the editor exports them, which are
   developed and which are still to develop, then a folder with
   their captions written in and a CSV.
-- A PDF to offer the reportage to an editor (see `pitch`).
+- A PDF to offer the reportage to an editor (see `pitch` and
+  `pitch_dialog`).
 
 Actions, above it, is the rest: the facts to check, the copies of the
 media, the backup, the border mode.
@@ -38,7 +39,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from . import delivery, locator_map
+from . import delivery
 from .agency import load_agencies
 from .agency_send import SendDialog
 from .backup import export_backup
@@ -46,11 +47,8 @@ from .dates import format_date, format_month, upper_first
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
 from .media import author_name, developed_folder, is_raw, one_each, pairs
-from .pitch import (FULL, HALF, LANDSCAPE, PAGE, PORTRAIT, UNDER, Photo,
-                    Pitch, write_pitch)
-from .richeditor import FormatBar, RichTextView
-from .richtext import MARKDOWN, to_markdown
-from .richtext import load as load_blocks
+from .pitch import FULL, PORTRAIT, UNDER, Photo, Pitch, write_pitch
+from .pitch_dialog import PitchDialog
 from .xmp import fields_for, split_place, strip_sorting
 from .widgets import anonymity_sign
 from .xmp import write as write_xmp
@@ -685,6 +683,53 @@ class ExportCard(Gtk.Box):
                 when = f'{start} – {format_month(last)}'
         return when
 
+    def pitch_photos(self) -> list[Photo]:
+        """The photos of the PDF, with what is written about them."""
+        people = self.window.media.people_names()
+        credit = self.db.get_setting('copyright') or author_name(self.db)
+        photos, seen = [], set()
+        for item in delivery.delivery_names(self.deliverable()):
+            media = item.media
+            if media.uuid in seen:
+                continue            # one version of each photo
+            seen.add(media.uuid)
+            details = [media.place] if media.place else []
+            names = [people[p] for p in media.people if p in people]
+            details += [', '.join(names)] if names else []
+            details += [f'© {credit}'] if credit and \
+                not credit.startswith('©') else [credit] if credit else []
+            photo = Photo(item.source, media.caption, ' · '.join(details))
+            if media.latitude is not None and media.longitude is not None:
+                photo.position = (media.longitude, media.latitude)
+            photos.append(photo)
+        return photos
+
+    def make_pitch(self, photos: list[Photo], title: str, summary: str,
+                   email: str, layout: dict) -> Pitch:
+        """What goes into the PDF, for the file and for its preview."""
+        # The cover photo chosen on the disk, not among the pages; else
+        # the first photo of the selection.
+        cover = Path(layout['cover_file']) if layout['cover_file'] \
+            else None
+        if cover is not None and cover.is_file():
+            photos = [p for p in photos if not _same_file(p.path, cover)]
+        else:
+            cover = None
+        return Pitch(
+            title.strip() or self.project.title,
+            self._subtitle(layout['month']), summary, cover, photos,
+            author_name(self.db), email.strip(),
+            {'Captions': _('Captions'), 'Contact Sheet': _('Contact sheet'),
+             'Map': _('Map'),
+             # Translators: under the map of the PDF.
+             'located': _('%d of the %d photos are located on the map.'),
+             # Translators: under the title of the PDF; %s is the author.
+             'byline': _('Photographs and text by %s')},
+            page=layout['page'], cover_style=layout['cover'],
+            captions=layout['captions'], contact_sheet=layout['sheet'],
+            map_folder=self.app.transcriber.models_folder
+            if layout['map'] else None)
+
     def pitch(self, title: str) -> None:
         """Ask where, then make the PDF (title and text: PitchDialog)."""
         self._pitch_title = title.strip() or self.project.title
@@ -699,48 +744,10 @@ class ExportCard(Gtk.Box):
         except GLib.Error:
             return
         project = self.project
-        people = self.window.media.people_names()
-        author = author_name(self.db)
-        credit = self.db.get_setting('copyright') or author
-        photos = []
-        for item in delivery.delivery_names(self.deliverable()):
-            media = item.media
-            if any(p.media.uuid == media.uuid for p in photos):
-                continue            # one version of each photo
-            details = [media.place] if media.place else []
-            names = [people[p] for p in media.people if p in people]
-            details += [', '.join(names)] if names else []
-            details += [f'© {credit}'] if credit and \
-                not credit.startswith('©') else [credit] if credit else []
-            photo = Photo(item.source, media.caption, ' · '.join(details))
-            if media.latitude is not None and media.longitude is not None:
-                photo.position = (media.longitude, media.latitude)
-            photo.media = media
-            photos.append(photo)
-        title = getattr(self, '_pitch_title', project.title)
-        layout = self.pitch_layout()
-        # The cover photo chosen on the disk, not among the pages; else
-        # the first photo of the selection.
-        cover = Path(layout['cover_file']) if layout['cover_file'] \
-            else None
-        if cover is not None and cover.is_file():
-            photos = [p for p in photos if not _same_file(p.path, cover)]
-        else:
-            cover = None
-        pitch = Pitch(
-            title, self._subtitle(layout['month']), project.summary,
-            cover, photos, author,
-            self.db.get_setting('pitch_email').strip(),
-            {'Captions': _('Captions'), 'Contact Sheet': _('Contact sheet'),
-             'Map': _('Map'),
-             # Translators: under the map of the PDF.
-             'located': _('%d of the %d photos are located on the map.'),
-             # Translators: under the title of the PDF; %s is the author.
-             'byline': _('Photographs and text by %s')},
-            page=layout['page'], cover_style=layout['cover'],
-            captions=layout['captions'], contact_sheet=layout['sheet'],
-            map_folder=self.app.transcriber.models_folder
-            if layout['map'] else None)
+        pitch = self.make_pitch(
+            self.pitch_photos(), getattr(self, '_pitch_title', ''),
+            project.summary, self.db.get_setting('pitch_email'),
+            self.pitch_layout())
         task = self.app.activity.add(_('Making the PDF of %s')
                                      % project.title)
 
@@ -798,198 +805,3 @@ def _same_file(a: Path, b: Path) -> bool:
         return a.samefile(b)
     except OSError:
         return False
-
-
-class PitchDialog(Adw.Dialog):
-    """Offer to an Editor: the title and text of the PDF, then make it.
-
-    The title and text belong to the project (synchronised, backed up),
-    and are saved as they are typed: they are found again whatever
-    happens. The layout is a setting of this computer.
-    """
-
-    def __init__(self, card: ExportCard):
-        super().__init__(title=_('Offer to an editor'), content_width=640,
-                         content_height=720)
-        self.card = card
-        project = card.project
-        page = Adw.PreferencesPage()
-        head = Adw.PreferencesGroup()
-        self.title_row = Adw.EntryRow(title=_('Title'))
-        self.title_row.set_text(project.pitch_title or project.title)
-        self._pending = 0
-        self.title_row.connect('changed', lambda _r: self._later())
-        head.add(self.title_row)
-        self.email_row = Adw.EntryRow(title=_('Email'))
-        self.email_row.set_input_purpose(Gtk.InputPurpose.EMAIL)
-        self.email_row.set_text(card.db.get_setting('pitch_email'))
-        head.add(self.email_row)
-        page.add(head)
-        text = Adw.PreferencesGroup(title=_('Text'))
-        self.view = RichTextView(top_margin=10, bottom_margin=10,
-                                 left_margin=12, right_margin=12,
-                                 vexpand=True)
-        self.view.set_blocks(load_blocks(project.summary, MARKDOWN))
-        self.view.connect('edited', lambda _v: self._later())
-        bar = FormatBar(self.view, margin_bottom=6)
-        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                        css_classes=['card'], overflow=Gtk.Overflow.HIDDEN)
-        frame.append(Gtk.ScrolledWindow(
-            child=self.view, min_content_height=260,
-            hscrollbar_policy=Gtk.PolicyType.NEVER))
-        text.add(bar)
-        text.add(frame)
-        page.add(text)
-        layout = card.pitch_layout()
-        self.layout = layout
-        front = Adw.PreferencesGroup(title=_('Cover'))
-        self.cover_row = Adw.ActionRow(title=_('Photo'))
-        self.cover_clear = Gtk.Button(
-            icon_name='edit-clear-symbolic', valign=Gtk.Align.CENTER,
-            css_classes=['flat'],
-            tooltip_text=_('One of the chosen photos'))
-        self.cover_clear.connect('clicked', lambda _b: self._set_cover(''))
-        choose = Gtk.Button(icon_name='folder-open-symbolic',
-                            valign=Gtk.Align.CENTER, css_classes=['flat'],
-                            tooltip_text=_('Choose a photo'))
-        choose.connect('clicked', lambda _b: self._choose_cover())
-        self.cover_row.add_suffix(self.cover_clear)
-        self.cover_row.add_suffix(choose)
-        front.add(self.cover_row)
-        front.add(self._combo('cover', _('Size'), (
-            (FULL, _('Whole page')), (HALF, _('Top half')))))
-        front.add(self._switch('month', _('Month on the cover'),
-                               _('Never the days nor the places')))
-        page.add(front)
-        self._show_cover()
-        inside = Adw.PreferencesGroup(title=_('Pages'))
-        inside.add(self._combo('page', _('Orientation'), (
-            (PORTRAIT, _('Portrait')), (LANDSCAPE, _('Landscape')))))
-        inside.add(self._combo('captions', _('Captions'), (
-            (UNDER, _('Under the photos')),
-            (PAGE, _('On a page at the end')))))
-        inside.add(self._switch(
-            'sheet', _('Contact sheet'),
-            _('Every photo, small and numbered, at the end')))
-        inside.add(self._map_row())
-        count = len({m.uuid for m, _p in card.deliverable()})
-        inside.add(Adw.ActionRow(
-            title=_('Photos'), css_classes=['property'],
-            subtitle=ngettext('%d photo', '%d photos',
-                              count) % count))
-        page.add(inside)
-        create = Gtk.Button(label=_('Create the PDF…'),
-                            halign=Gtk.Align.CENTER, margin_top=6,
-                            margin_bottom=18,
-                            css_classes=['suggested-action', 'pill'])
-        create.connect('clicked', lambda _b: self._create())
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        box.append(page)
-        box.append(create)
-        view = Adw.ToolbarView(content=box)
-        view.add_top_bar(Adw.HeaderBar())
-        self.set_child(view)
-        self.connect('closed', lambda _d: self._save())
-
-    def _combo(self, key: str, title: str,
-               options: tuple[tuple[str, str], ...]) -> Adw.ComboRow:
-        row = Adw.ComboRow(title=title, model=Gtk.StringList.new(
-            [label for _v, label in options]))
-        values = [value for value, _l in options]
-        row.set_selected(values.index(self.layout[key])
-                         if self.layout[key] in values else 0)
-        row.connect('notify::selected', self._on_choice, key, values)
-        return row
-
-    def _switch(self, key: str, title: str,
-                subtitle: str) -> Adw.SwitchRow:
-        row = Adw.SwitchRow(title=title, subtitle=subtitle,
-                            active=bool(self.layout[key]))
-        row.connect('notify::active', self._on_switch, key)
-        return row
-
-    def _map_row(self) -> Adw.SwitchRow:
-        """A map of where the photos were taken, before them: drawn
-        from data downloaded once into the folder of the AI models
-        (Preferences › AI models)."""
-        here = locator_map.available(self.card.app.transcriber.models_folder)
-        row = self._switch(
-            'map', _('Map'),
-            _('Where the photos were taken, numbered, before them')
-            if here else _('Download the map data first, in Preferences '
-                           '› AI models'))
-        row.set_sensitive(here)
-        if not here:
-            row.set_active(False)
-        return row
-
-    def _show_cover(self) -> None:
-        path = self.layout['cover_file']
-        here = bool(path) and Path(path).is_file()
-        self.cover_row.set_subtitle(
-            Path(path).name if here else _('One of the chosen photos'))
-        self.cover_clear.set_visible(bool(path))
-
-    def _set_cover(self, path: str) -> None:
-        self.layout['cover_file'] = path
-        self.card.set_pitch_layout(self.layout)
-        self._show_cover()
-
-    def _choose_cover(self) -> None:
-        images = Gtk.FileFilter(name=_('Images'))
-        images.add_mime_type('image/jpeg')
-        images.add_mime_type('image/png')
-        images.add_mime_type('image/tiff')
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(images)
-        dialog = Gtk.FileDialog(title=_('Cover photo'), filters=filters)
-        current = self.layout['cover_file']
-        if current and Path(current).parent.is_dir():
-            dialog.set_initial_folder(
-                Gio.File.new_for_path(str(Path(current).parent)))
-
-        def chosen(source, result) -> None:
-            try:
-                self._set_cover(source.open_finish(result).get_path())
-            except GLib.Error:
-                return
-        dialog.open(self.get_root(), None, chosen)
-
-    def _on_choice(self, row: Adw.ComboRow, _param, key: str,
-                   values: list[str]) -> None:
-        self.layout[key] = values[row.get_selected()]
-        self.card.set_pitch_layout(self.layout)
-
-    def _on_switch(self, row: Adw.SwitchRow, _param, key: str) -> None:
-        self.layout[key] = row.get_active()
-        self.card.set_pitch_layout(self.layout)
-
-    def _later(self) -> None:
-        """Save a moment after typing stops."""
-        if self._pending:
-            GLib.source_remove(self._pending)
-        self._pending = GLib.timeout_add(800, self._save_now)
-
-    def _save_now(self) -> bool:
-        self._pending = 0
-        self._save()
-        return GLib.SOURCE_REMOVE
-
-    def _save(self) -> None:
-        if self._pending:
-            GLib.source_remove(self._pending)
-            self._pending = 0
-        db, project = self.card.db, self.card.project
-        db.set_setting('pitch_email', self.email_row.get_text().strip())
-        title = self.title_row.get_text().strip()
-        title = '' if title == project.title else title
-        text = to_markdown(self.view.get_blocks()).strip()
-        if (title, text) != (project.pitch_title, project.summary):
-            db.set_pitch(project.id, title, text)
-            project.pitch_title, project.summary = title, text
-
-    def _create(self) -> None:
-        self._save()
-        title = self.title_row.get_text()
-        self.close()
-        self.card.pitch(title)

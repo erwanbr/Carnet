@@ -14,14 +14,15 @@ captions are under them or gathered on a page of their own; a map of
 where they were taken can come before them, a contact sheet can close
 the file. Photos are embedded as JPEG, scaled down to a
 size fit for a screen or a print at home, so that the file can be sent
-by e-mail. Drawn with Cairo and Pango; this module does not import GTK.
+by e-mail. The same pages can be drawn small, for a preview (see
+`preview`). Drawn with Cairo and Pango; this module does not import GTK.
 """
 
 from __future__ import annotations
 
 import io
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import cairo
@@ -37,6 +38,7 @@ from . import locator_map  # noqa: E402
 A4 = (595.276, 841.89)                  # points
 LONGEST_SIDE = 1800                     # pixels of the embedded photos
 QUALITY = '85'
+PREVIEW_SIDE = 480                      # pixels, photos of the preview
 INK = (0.12, 0.12, 0.12)
 GREY = (0.45, 0.45, 0.45)
 ACCENT = (0.78, 0.27, 0.0)
@@ -44,6 +46,9 @@ WHITE = (1.0, 1.0, 1.0)
 PORTRAIT, LANDSCAPE = 'portrait', 'landscape'
 FULL, HALF = 'full', 'half'             # cover photo
 UNDER, PAGE = 'under', 'page'           # captions
+# What a page of the PDF is (see `Page`).
+COVER, TEXT, MAP, PHOTOS, CAPTIONS, SHEET = (
+    'cover', 'text', 'map', 'photos', 'captions', 'sheet')
 
 
 @dataclass
@@ -76,13 +81,34 @@ class Pitch:
         return self.labels.get(key, key)
 
 
-class _Image:
-    """A photo ready to be drawn: a Cairo surface carrying its JPEG."""
+@dataclass
+class Page:
+    """A page drawn for the preview (Cairo's RGB24 pixels)."""
 
-    def __init__(self, path: Path):
-        pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(path))
+    kind: str
+    numbers: tuple[int, ...]    # of the photos, on a page of photos
+    width: int
+    height: int
+    stride: int
+    pixels: bytes
+
+
+class _Image:
+    """A photo ready to be drawn: a Cairo surface carrying its JPEG
+    (not for a `small` one, of the preview)."""
+
+    def __init__(self, path: Path, small: bool = False):
+        longest = PREVIEW_SIDE if small else LONGEST_SIDE
+        if small:       # far quicker: the JPEG is not wholly decoded
+            _format, width, height = GdkPixbuf.Pixbuf.get_file_info(
+                str(path))
+            side = min(longest, max(width, height)) or longest
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                str(path), side, side, True)
+        else:
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(path))
         pixbuf = pixbuf.apply_embedded_orientation() or pixbuf
-        scale = min(1.0, LONGEST_SIDE / max(pixbuf.get_width(),
+        scale = min(1.0, longest / max(pixbuf.get_width(),
                                             pixbuf.get_height()))
         if scale < 1.0:
             pixbuf = pixbuf.scale_simple(
@@ -94,15 +120,17 @@ class _Image:
                 pixbuf.get_width(), pixbuf.get_height(),
                 GdkPixbuf.InterpType.NEAREST, 255, 8, 0xFFFFFF, 0xFFFFFF)
         _ok, png = pixbuf.save_to_bufferv('png', [], [])
-        _ok, jpeg = pixbuf.save_to_bufferv('jpeg', ['quality'], [QUALITY])
         self.surface = cairo.ImageSurface.create_from_png(io.BytesIO(png))
+        self.width = pixbuf.get_width()
+        self.height = pixbuf.get_height()
+        if small:
+            return
         # The PDF keeps the JPEG itself, not the decoded pixels (once,
         # however many times it is drawn).
+        _ok, jpeg = pixbuf.save_to_bufferv('jpeg', ['quality'], [QUALITY])
         self.surface.set_mime_data(cairo.MIME_TYPE_JPEG, bytes(jpeg))
         self.surface.set_mime_data(cairo.MIME_TYPE_UNIQUE_ID,
                                    str(path).encode())
-        self.width = pixbuf.get_width()
-        self.height = pixbuf.get_height()
 
     @property
     def upright(self) -> bool:
@@ -196,21 +224,20 @@ def _height(cr: cairo.Context, text: str, size: float, width: float,
 
 
 class _Writer:
-    def __init__(self, target: Path, pitch: Pitch):
+    """The pages, one after the other; where they go is a subclass's.
+    `cr` can be another one after `next_page`."""
+
+    cr: cairo.Context
+
+    def __init__(self, pitch: Pitch):
         self.pitch = pitch
         self.width, self.height = A4 if pitch.page != LANDSCAPE \
             else A4[::-1]
         self.landscape = pitch.page == LANDSCAPE
         self.margin = 40.0 if self.landscape else 48.0
-        self.surface = cairo.PDFSurface(str(target), self.width,
-                                        self.height)
-        self.surface.set_metadata(cairo.PDFMetadata.TITLE, pitch.title)
-        if pitch.author:
-            self.surface.set_metadata(cairo.PDFMetadata.AUTHOR,
-                                      pitch.author)
-        self.surface.set_metadata(cairo.PDFMetadata.CREATOR, 'Carnet')
-        self.cr = cairo.Context(self.surface)
         self.page = 1
+        self.kind = COVER
+        self.numbers: tuple[int, ...] = ()
         self.rest: list[str] = []       # text that did not fit the cover
 
     @property
@@ -222,10 +249,14 @@ class _Writer:
         """Where the page's content ends (the footer is below)."""
         return self.height - self.margin
 
-    def next_page(self) -> None:
+    def next_page(self, kind: str, numbers: tuple[int, ...] = ()) -> None:
         self.footer()
-        self.cr.show_page()
+        self.end_page()
         self.page += 1
+        self.kind, self.numbers = kind, numbers
+
+    def end_page(self) -> None:
+        raise NotImplementedError
 
     def footer(self) -> None:
         if self.page == 1:
@@ -250,9 +281,63 @@ class _Writer:
                    weight=Pango.Weight.BOLD, family='Serif')
         return y + 22
 
+
+class _PdfWriter(_Writer):
+    def __init__(self, target: Path, pitch: Pitch):
+        super().__init__(pitch)
+        self.surface = cairo.PDFSurface(str(target), self.width,
+                                        self.height)
+        self.surface.set_metadata(cairo.PDFMetadata.TITLE, pitch.title)
+        if pitch.author:
+            self.surface.set_metadata(cairo.PDFMetadata.AUTHOR,
+                                      pitch.author)
+        self.surface.set_metadata(cairo.PDFMetadata.CREATOR, 'Carnet')
+        self.cr = cairo.Context(self.surface)
+
+    def end_page(self) -> None:
+        self.cr.show_page()
+
     def finish(self) -> None:
         self.footer()
         self.surface.finish()
+
+
+class _PreviewWriter(_Writer):
+    """The same pages as pictures. Each is recorded first: the text is
+    measured as in a PDF (not fitted to the pixels), so that the lines
+    and the pages break at the same places."""
+
+    def __init__(self, pitch: Pitch, longest: int):
+        super().__init__(pitch)
+        self.scale = longest / max(self.width, self.height)
+        self.pages: list[Page] = []
+        self._blank()
+
+    def _blank(self) -> None:
+        self.surface = cairo.RecordingSurface(
+            cairo.CONTENT_COLOR_ALPHA,
+            cairo.Rectangle(0, 0, self.width, self.height))
+        self.cr = cairo.Context(self.surface)
+
+    def end_page(self) -> None:
+        width = round(self.width * self.scale)
+        height = round(self.height * self.scale)
+        picture = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
+        cr = cairo.Context(picture)
+        cr.set_source_rgb(*WHITE)
+        cr.paint()
+        cr.scale(self.scale, self.scale)
+        cr.set_source_surface(self.surface, 0, 0)
+        cr.paint()
+        picture.flush()
+        self.pages.append(Page(self.kind, self.numbers, width, height,
+                               picture.get_stride(),
+                               bytes(picture.get_data())))
+        self._blank()
+
+    def finish(self) -> None:
+        self.footer()
+        self.end_page()
 
 
 # -- the cover and the text -------------------------------------------------
@@ -355,7 +440,6 @@ def _long_text(w: _Writer) -> None:
     from a column (and a page) to the next, line by line."""
     if not w.rest:
         return
-    cr = w.cr
     columns = 2 if w.landscape else 1
     gap = 28.0
     width = (w.inner - gap * (columns - 1)) / columns
@@ -368,12 +452,12 @@ def _long_text(w: _Writer) -> None:
             return (w.width - width) / 2
         return w.margin + column * (width + gap)
 
-    w.next_page()
+    w.next_page(TEXT)
     column, y = 0, top
-    cr.set_source_rgb(*INK)
+    w.cr.set_source_rgb(*INK)
     for index, markup in enumerate(w.rest):
         style = _paragraph_style(index)
-        layout = _layout(cr, markup, style.pop('size'), width,
+        layout = _layout(w.cr, markup, style.pop('size'), width,
                          justify=index > 0, **style)
         lines = []
         it = layout.get_iter()
@@ -388,12 +472,12 @@ def _long_text(w: _Writer) -> None:
             if y + height > w.bottom and y > top:
                 column += 1
                 if column == columns:
-                    w.next_page()
-                    cr.set_source_rgb(*INK)
+                    w.next_page(TEXT)
+                    w.cr.set_source_rgb(*INK)
                     column = 0
                 y = top
-            cr.move_to(left(column), y + baseline - line_top)
-            PangoCairo.show_layout_line(cr, line)
+            w.cr.move_to(left(column), y + baseline - line_top)
+            PangoCairo.show_layout_line(w.cr, line)
             y += (lines[number + 1][1] - line_top) \
                 if number + 1 < len(lines) else height
         y += 8
@@ -504,19 +588,20 @@ def _photos(w: _Writer, images: list[tuple[_Image, Photo]]) -> None:
     while index < len(images):
         image, photo = images[index]
         number = index + 1
-        w.next_page()
         following = images[index + 1][0] if index + 1 < len(images) \
             else None
-        if not w.landscape and not image.upright and following \
-                and not following.upright:
+        # Two that lie across the page share it.
+        pair = following is not None and \
+            image.upright == following.upright == w.landscape
+        w.next_page(PHOTOS, (number, number + 1) if pair else (number,))
+        if pair and not w.landscape:
             middle = (top + bottom) / 2
             _photo(w, image, photo, number, w.margin, top, w.inner,
                    middle - top - 10, valign=1.0)
             _photo(w, *images[index + 1], number + 1, w.margin,
                    middle + 10, w.inner, bottom - middle - 10, valign=0.0)
             index += 2
-        elif w.landscape and image.upright and following \
-                and following.upright:
+        elif pair:
             half = (w.inner - 24) / 2
             _photo(w, image, photo, number, w.margin, top, half,
                    bottom - top)
@@ -535,43 +620,42 @@ def _photos(w: _Writer, images: list[tuple[_Image, Photo]]) -> None:
 
 def _captions_page(w: _Writer, photos: list[Photo]) -> None:
     """Every caption, numbered, on pages of their own."""
-    cr = w.cr
     columns = 2 if w.landscape else 1
     gap = 28.0
     width = (w.inner - gap * (columns - 1)) / columns
-    w.next_page()
+    w.next_page(CAPTIONS)
     start = w.heading(w.pitch.label('Captions'))
     column, y = 0, start
     for number, photo in enumerate(photos, start=1):
         markup = _caption_markup(photo, number, True)
-        height = _height(cr, markup, 9, width, markup=True, spacing=1.2)
+        height = _height(w.cr, markup, 9, width, markup=True, spacing=1.2)
         if y + height > w.bottom and y > start:
             column += 1
             y = start
             if column == columns:
-                w.next_page()
+                w.next_page(CAPTIONS)
                 column, y, start = 0, w.margin, w.margin
         x = w.margin + column * (width + gap)
-        y += _text(cr, x, y, markup, 9, width, markup=True,
+        y += _text(w.cr, x, y, markup, 9, width, markup=True,
                    spacing=1.2) + 12
 
 
 def _contact_sheet(w: _Writer, images: list[tuple[_Image, Photo]]) -> None:
     """Every photo small, numbered: what an editor picks from."""
-    cr = w.cr
     columns = 5 if w.landscape else 4
     gap = 10.0
     cell = (w.inner - gap * (columns - 1)) / columns
     box = cell * 2 / 3 if w.landscape else cell
-    w.next_page()
+    w.next_page(SHEET)
     y = w.heading(w.pitch.label('Contact Sheet'))
     for index, (image, _photo) in enumerate(images):
         column = index % columns
         if column == 0 and index:
             y += box + 22
         if column == 0 and y + box + 14 > w.bottom:
-            w.next_page()
+            w.next_page(SHEET)
             y = w.margin
+        cr = w.cr
         x = w.margin + column * (cell + gap)
         cr.set_source_rgb(0.95, 0.95, 0.95)
         cr.rectangle(x, y, cell, box)
@@ -588,7 +672,7 @@ def _map_page(w: _Writer, images: list[tuple[_Image, Photo]]) -> None:
               if photo.position is not None]
     if not points or not locator_map.available(w.pitch.map_folder):
         return
-    w.next_page()
+    w.next_page(MAP)
     top = w.heading(w.pitch.label('Map'))
     height = w.bottom - top
     if not w.landscape:
@@ -606,6 +690,37 @@ def _map_page(w: _Writer, images: list[tuple[_Image, Photo]]) -> None:
               w.inner, GREY)
 
 
+def _compose(writer: _Writer, cover: _Image | None,
+             images: list[tuple[_Image, Photo]]) -> None:
+    """Every page, in order."""
+    pitch = writer.pitch
+    if cover is None and images:
+        cover = images[0][0]
+    if cover is not None and pitch.cover_style == FULL:
+        _cover_full(writer, cover)
+        writer.rest = text_markup(pitch.summary)
+    else:
+        _cover_half(writer, cover)
+    _long_text(writer)
+    if pitch.map_folder is not None:
+        _map_page(writer, images)
+    _photos(writer, images)
+    if pitch.captions == PAGE and images:
+        _captions_page(writer, [photo for _i, photo in images])
+    if pitch.contact_sheet and images:
+        _contact_sheet(writer, images)
+
+
+def _read(path: Path | None, small: bool = False) -> _Image | None:
+    """The photo, or None when it cannot be read."""
+    if path is None:
+        return None
+    try:
+        return _Image(path, small)
+    except (GLib.Error, cairo.Error):
+        return None
+
+
 def write_pitch(target: Path, pitch: Pitch,
                 progress: Callable[[float], None] = lambda _f: None,
                 ) -> int:
@@ -613,35 +728,15 @@ def write_pitch(target: Path, pitch: Pitch,
     be read are left out. Raises OSError (or cairo.Error)."""
     images = []
     for done, photo in enumerate(pitch.photos, start=1):
-        try:
-            images.append((_Image(photo.path), photo))
-        except (GLib.Error, cairo.Error):
-            pass
+        image = _read(photo.path)
+        if image is not None:
+            images.append((image, photo))
         progress(0.8 * done / max(1, len(pitch.photos)))
-    cover = None
-    if pitch.cover is not None:
-        try:
-            cover = _Image(pitch.cover)
-        except (GLib.Error, cairo.Error):
-            cover = None
-    if cover is None and images:
-        cover = images[0][0]
+    cover = _read(pitch.cover)
     partial = target.with_name(f'.{target.name}.part')
     try:
-        writer = _Writer(partial, pitch)
-        if cover is not None and pitch.cover_style == FULL:
-            _cover_full(writer, cover)
-            writer.rest = text_markup(pitch.summary)
-        else:
-            _cover_half(writer, cover)
-        _long_text(writer)
-        if pitch.map_folder is not None:
-            _map_page(writer, images)
-        _photos(writer, images)
-        if pitch.captions == PAGE and images:
-            _captions_page(writer, [photo for _i, photo in images])
-        if pitch.contact_sheet and images:
-            _contact_sheet(writer, images)
+        writer = _PdfWriter(partial, pitch)
+        _compose(writer, cover, images)
         pages = writer.page
         writer.finish()
         partial.replace(target)
@@ -650,3 +745,27 @@ def write_pitch(target: Path, pitch: Pitch,
         raise
     progress(1.0)
     return pages
+
+
+def first(pitch: Pitch, count: int) -> Pitch:
+    """The same with the first photos only."""
+    return replace(pitch, photos=pitch.photos[:count])
+
+
+def preview(pitch: Pitch, cache: dict[Path, _Image | None],
+            longest: int = 640,
+            stopped: Callable[[], bool] = lambda: False) -> list[Page]:
+    """The pages of the PDF as small pictures, `longest` pixels on their
+    longest side. The photos read are kept in `cache`: the next preview
+    is made at once. Nothing when `stopped` says so meanwhile."""
+    for path in [pitch.cover] + [photo.path for photo in pitch.photos]:
+        if stopped():
+            return []
+        if path is not None and path not in cache:
+            cache[path] = _read(path, small=True)
+    images = [(image, photo) for photo in pitch.photos
+              if (image := cache[photo.path]) is not None]
+    writer = _PreviewWriter(pitch, longest)
+    _compose(writer, cache[pitch.cover] if pitch.cover else None, images)
+    writer.finish()
+    return writer.pages

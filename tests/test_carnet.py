@@ -1538,6 +1538,22 @@ pages_ = pt.write_pitch(out_dir / 'pitch2.pdf', pt.Pitch('Sahel', '', 'Court.', 
 ok(pages_ == 6, f'pitch: landscape, text page, one photo a page, captions page, contact sheet ({pages_})')
 ok(pt.text_markup('## Titre\n\nUn **mot** & _autre_ ==clé==\n- un\n- deux\n1. a\n2. b\n> cité') == ['<span size="larger" weight="bold">Titre</span>', 'Un <b>mot</b> &amp; <i>autre</i> <span background="#fbe9a6">clé</span>', '•  un', '•  deux', '1.  a', '2.  b', '<i>    cité</i>'], 'pitch: rich text as Pango markup')
 ok(pt.write_pitch(out_dir / 'short.pdf', pt.Pitch('Court', '', '**Bref.**', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg')], cover_style=pt.HALF)) == 2, 'pitch: a short text stays on a half page cover')
+# its preview: the very pages of the file, small
+_pvland, _pvup = out_dir / 'land.jpg', out_dir / 'up.jpg'
+for _pvp, _pvs in ((_pvland, '900x600'), (_pvup, '600x900')):
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color=c=orange:s={_pvs}', '-frames:v', '1', str(_pvp)], check=True)
+_pvwrong = []
+for _pvpage in (pt.PORTRAIT, pt.LANDSCAPE):
+    for _pvcover in (pt.FULL, pt.HALF):
+        for _pvcap in (pt.UNDER, pt.PAGE):
+            _pvpitch = pt.Pitch('Sahel', 'Décembre 2026', '**Lead** ' * 40 + '\n\n' + 'Un texte assez long. ' * 250, None, [pt.Photo(p, 'Une légende un peu longue ' * 9) for p in (_pvland, _pvland, _pvup, _pvup, _pvland)] + [pt.Photo(dev / 'missing.jpg')], page=_pvpage, cover_style=_pvcover, captions=_pvcap, contact_sheet=True)
+            _pvpages = pt.preview(_pvpitch, {}, 300)
+            if len(_pvpages) != pt.write_pitch(out_dir / 'same.pdf', _pvpitch) or {max(p.width, p.height) for p in _pvpages} != {300}:
+                _pvwrong.append((_pvpage, _pvcover, _pvcap))
+ok(not _pvwrong, f'pitch preview: as many pages as the file, for every layout ({_pvwrong})')
+_pvkinds = [(p.kind, p.numbers) for p in _pvpages]
+ok(_pvkinds[0] == (pt.COVER, ()) and [n for k, n in _pvkinds if k == pt.PHOTOS] == [(1,), (2,), (3, 4), (5,)] and [k for k, _n in _pvkinds[-2:]] == [pt.CAPTIONS, pt.SHEET], f'pitch preview: each page says what it is, upright photos share a lengthwise page ({_pvkinds})')
+ok(pt.preview(_pvpitch, {}, 300, lambda: True) == [], 'pitch preview: stopped when its window is closed')
 # delivered copies lose the photographer's stars and colour labels
 from carnet import xmp as _xmp
 _gx = _xmp.gexiv2()
@@ -4169,6 +4185,29 @@ def _crshow(developed, photos):
 _crp = [(_Media(None, _prp.id, 'photo', n, n, 1, n, uuid=n), _prroot / n) for n in ('P.JPG', 'P.NEF')]
 ok(_crshow({}, _crp) == (['0', '1', '1'], True), f'export: a JPEG of the camera is not called developed ({_crshow({}, _crp)})')
 ok(_crshow({'P.JPG': [Path('/dev/P.jpg')]}, _crp) == (['1', '0', '1'], False), 'export: once retouched, it is')
+# Offer to an editor: a change is saved, drawn again, and its page shown
+from carnet.pitch_dialog import PitchDialog as _OfDialog
+_ofset = {'pitch_email': 'a@example.org'}
+_ofcard = types.SimpleNamespace(project=types.SimpleNamespace(id=_prp.id, uuid='of', title='Sahel', pitch_title='', summary='Bref.', start_date='2026-12-02', end_date=''),
+                                db=types.SimpleNamespace(get_setting=lambda k, d='': _ofset.get(k, d), set_setting=_ofset.__setitem__, set_pitch=lambda *a: _ofset.__setitem__('pitch', a)),
+                                app=types.SimpleNamespace(transcriber=types.SimpleNamespace(models_folder=Path('/nowhere'))), pitch_photos=lambda: [pt.Photo(p) for p in (_pvland, _pvland, _pvup)])
+for _ofn in ('make_pitch', 'pitch_layout', 'set_pitch_layout', '_subtitle'):
+    setattr(_ofcard, _ofn, types.MethodType(getattr(_PrExport, _ofn), _ofcard))
+_ofd = _OfDialog(_ofcard)
+def _ofpages():
+    _end = time.time() + 20
+    while time.time() < _end:
+        GLib.MainContext.default().iteration(False); time.sleep(.005)
+        if not (_ofd.preview._waiting or _ofd.preview._working):
+            break
+    return [v.label.get_label() for v in _ofd.preview.views]
+_ofseen = [_ofpages()]
+_ofd.format.buttons[pt.LANDSCAPE].set_active(True); _ofseen.append(_ofpages())
+_ofd.captions.buttons[pt.PAGE].set_active(True); _ofseen.append(_ofpages())
+ok([len(x) for x in _ofseen] == [4, 5, 6] and _ofseen[2][-1] == 'Captions', f'offer: the preview follows the layout chosen ({_ofseen})')
+ok(json.loads(_ofset['pitch_layout:of'])['page'] == pt.LANDSCAPE and all(p.landscape for p in _ofd.cover.pictograms), 'offer: the layout is kept, the pictograms turn with the pages')
+_ofd.title_row.set_text('Agadez'); _ofd.emit('closed')
+ok(_ofset['pitch'][1:] == ('Agadez', 'Bref.') and _ofd.preview.closed, 'offer: the title typed is saved when the window closes')
 # an agency can get the RAW files of the photos not developed, untouched
 from carnet import agency as _RwAg, agency_send as _RwSend
 _rwd = Path(tempfile.mkdtemp()); _rwraw, _rwjpg = _rwd / 'DSC_1.NEF', _rwd / 'DSC_2.jpg'

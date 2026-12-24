@@ -53,6 +53,7 @@ src/notes_page.py
 src/opening.py
 src/paper_edit_window.py
 src/people_page.py
+src/pitch_dialog.py
 src/places.py
 src/preferences.py
 src/project_dialog.py
