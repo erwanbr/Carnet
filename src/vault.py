@@ -240,6 +240,9 @@ def _manifest(content: VaultContent) -> dict:
         'project': content.project_uuid, 'media_root': content.media_root,
         'kind_roots': content.kind_roots,
         'files': {name: _digest(path) for path, name in content.files},
+        # To the nanosecond: the tar keeps them as a float.
+        'times': {name: path.stat().st_mtime_ns
+                  for path, name in content.files},
         'backup': _digest(content.backup),
     }
 
@@ -379,7 +382,9 @@ def open_vault(source: Path, passphrase: str, backup_target: Path,
     """Decrypt a vault: the project's backup to `backup_target`, its
     media where `media_target(manifest)` says: under a folder, or where
     a function of their relative path puts each (nowhere if None).
-    Returns the manifest. Existing files are never overwritten.
+    Returns the manifest. Existing files are never overwritten; those
+    written have the time they had when put away (what is sent to a
+    server is recognised by it: nothing is sent again).
     """
     manifest = None
     place = None
@@ -400,7 +405,7 @@ def open_vault(source: Path, passphrase: str, backup_target: Path,
             if destination.exists():
                 continue
             destination.parent.mkdir(parents=True, exist_ok=True)
-            _copy(handle, destination)
+            _copy(handle, destination, _time_of(member, manifest))
             progress(member.size)
     if manifest is None:
         raise VaultError('not a Carnet vault')
@@ -414,11 +419,26 @@ def placing(target: Target) -> Callable[[str], Path] | None:
     return lambda relative: inside(target, relative)
 
 
-def _copy(handle, destination: Path) -> None:
+def _time_of(member: tarfile.TarInfo, manifest: dict) -> int:
+    """When a media was last written (ns): as the manifest says, else
+    (an earlier vault) as the tar does, some hundred ns off."""
+    times = manifest.get('times')
+    noted = times.get(member.name[6:]) if isinstance(times, dict) else None
+    if isinstance(noted, int) and not isinstance(noted, bool):
+        return noted
+    return round(member.mtime * 1_000_000_000)
+
+
+def _copy(handle, destination: Path, time_ns: int | None = None) -> None:
     partial = destination.with_name(f'.{destination.name}.part')
     with open(partial, 'wb') as out:
         while chunk := handle.read(CHUNK):
             out.write(chunk)
+    if time_ns is not None:
+        try:
+            os.utime(partial, ns=(time_ns, time_ns))
+        except (OSError, OverflowError):
+            pass                    # only sent again
     os.replace(partial, destination)
 
 

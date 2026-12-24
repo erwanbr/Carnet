@@ -1261,6 +1261,32 @@ restored_dir = vdir / 'back'
 got_manifest = vault.open_vault(vfile, 'a long passphrase', vdir / 'p.zip', lambda m: restored_dir)
 ok(got_manifest['project'] == 'puuid' and (vdir / 'p.zip').read_bytes() == b'PK backup of the project' and (restored_dir / 'Photos' / 'a.NEF').read_bytes() == (vdir / 'm' / 'Photos' / 'a.NEF').read_bytes() and (restored_dir / 'Photos' / 'a.xmp').exists(), 'the vault gives everything back')
 
+# media back from a vault keep their time: the server has them already
+from carnet import cloud as vcl_
+vt_ = vdir / 'times'; (vt_ / 'm').mkdir(parents=True); (vt_ / 'srv').mkdir()
+for n_, name_ in enumerate(('a.NEF', 'b.MOV', 'a.xmp')):
+    (vt_ / 'm' / name_).write_bytes(os.urandom(3000 + n_)); os.utime(vt_ / 'm' / name_, ns=(1766583765123456789 + n_,) * 2)
+vt_dest = vcl_.Destination(id='d' * 32, name='S', uri=(vt_ / 'srv').as_uri())
+def vt_send(folder_):
+    return vcl_.send_project(vt_dest, None, vcl_.Manifest('e' * 32, 'T'), [vcl_.Item(p_.name, p_, f'media/{p_.name}', 'photo', p_.stat().st_size, vcl_.signature_of(p_)) for p_ in sorted(folder_.iterdir())])
+vt_files = [(p_, p_.name) for p_ in sorted((vt_ / 'm').iterdir())]
+vt_c = vault.VaultContent('e' * 32, vdir / 'backup.zip', '', vt_files)
+ok(len(vt_send(vt_ / 'm').sent) == 3, 'vault times: sent once')
+vault.write_vault(vt_ / 'v.carnetvault', 'a long passphrase', vt_c)
+vault.open_vault(vt_ / 'v.carnetvault', 'a long passphrase', vt_ / 'p.zip', lambda m: vt_ / 'new')
+ok([(vt_ / 'new' / n_).stat().st_mtime_ns for _p, n_ in vt_files] == [p_.stat().st_mtime_ns for p_, _n in vt_files], 'vault times: back to the nanosecond')
+ok(not vt_send(vt_ / 'new').sent, 'vault times: nothing is sent again')
+vt_made = vault._manifest
+vault._manifest = lambda c_: {k_: v_ for k_, v_ in vt_made(c_).items() if k_ != 'times'}
+try:
+    vault.write_vault(vt_ / 'old.carnetvault', 'a long passphrase', vt_c)
+finally:
+    vault._manifest = vt_made
+vault.open_vault(vt_ / 'old.carnetvault', 'a long passphrase', vt_ / 'p2.zip', lambda m: vt_ / 'old')
+ok(not vt_send(vt_ / 'old').sent, 'vault times: nor from a vault of an earlier version')
+(vt_ / 'old' / 'a.NEF').write_bytes(os.urandom(3000))
+ok(vt_send(vt_ / 'old').sent == ['a.NEF'], 'vault times: what changed since is sent')
+
 # a project put away is removed here only, and synchronisation leaves it
 hide_a = Database(tmp / 'hide_a' / 'carnet.db'); hide_b = Database(tmp / 'hide_b' / 'carnet.db')
 hp_ = hide_a.save_project(Project(None, 'Sources sensibles'))

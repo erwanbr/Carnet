@@ -977,16 +977,20 @@ def same_signature(noted, current: str) -> bool:
     """Whether a file is as it was noted. Earlier versions noted the
     time to the second: such a note still stands for the same file, to
     the nanosecond now (two writes of one size in one second were taken
-    for one)."""
+    for one). Less than a microsecond apart is the same time: a file back
+    from a border vault made by an earlier version."""
     if not isinstance(noted, str):
         return False
     if noted == current:
         return True
     old, _sep, seconds = noted.partition(':')
     size, _sep, nanoseconds = current.partition(':')
-    return old == size and seconds.isdigit() and nanoseconds.isdigit() \
-        and len(seconds) < 13 and len(nanoseconds) > 15 and \
-        int(nanoseconds) // 1_000_000_000 == int(seconds)
+    if old != size or not seconds.isdigit() or not nanoseconds.isdigit() \
+            or len(nanoseconds) <= 15:
+        return False
+    if len(seconds) < 13:
+        return int(nanoseconds) // 1_000_000_000 == int(seconds)
+    return len(seconds) > 15 and abs(int(nanoseconds) - int(seconds)) < 1000
 
 
 @dataclass
