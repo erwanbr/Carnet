@@ -553,11 +553,14 @@ class MakingBar(Gtk.Stack):
 # -- the dialog ---------------------------------------------------------------
 
 class PitchDialog(Adw.Dialog):
-    def __init__(self, card):
+    """`story`: the photos of a wall (uuids), in their order."""
+
+    def __init__(self, card, story: list[str] | None = None):
         super().__init__(title=_('Offer to an editor'), content_width=1120,
                          content_height=820)
         self.card = card
-        self.photos = card.pitch_photos()
+        self.story = story
+        self.photos = card.pitch_photos(story)
         self.layout = card.pitch_layout()
         self._pending = 0
         page = Adw.PreferencesPage()

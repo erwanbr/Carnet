@@ -76,7 +76,8 @@ class Selection:
     left_out: frozenset[int] = frozenset()
 
     def wants(self, media: Media) -> bool:
-        if media.kind != PHOTO or media.rating == REJECTED:
+        if media.kind != PHOTO or media.rating == REJECTED or \
+                media.is_note:
             return False
         if self.left_out.intersection(media.people):
             return False
@@ -221,11 +222,14 @@ class Delivered:
 
 
 def delivery_names(items: list[tuple[Media, Path]], prefix: str = '',
-                   ) -> list[Delivered]:
-    """Numbered names in the order the photos were taken:
+                   story: list[str] | None = None) -> list[Delivered]:
+    """Numbered names in the order the photos were taken, or that of the
+    `story` (uuids, from a wall):
     '<prefix>01_DSC_0042.jpg' (several JPEGs of a RAW: 01a, 01b…)."""
-    order = sorted(items, key=lambda pair: (pair[0].captured_at,
-                                            pair[0].rel_path))
+    places = {uuid: n for n, uuid in enumerate(story or [])}
+    order = sorted(items, key=lambda pair: (
+        places.get(pair[0].uuid, len(places)), pair[0].captured_at,
+        pair[0].rel_path))
     numbers: dict[str, int] = {}
     for media, _path in order:
         numbers.setdefault(media.uuid, len(numbers) + 1)

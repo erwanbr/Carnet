@@ -46,9 +46,9 @@ from .contacts import contact_entry, read_contact
 from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS,
                  POSITION_SOURCES, TASK,
                  AgendaItem, Database, Document, FactCheck, Folder, Media,
-                 MediaFaces, Note,
+                 MediaFaces, NOTE_STATES, Note,
                  PersonalDocument, Pin, Project, Sequence, StoredFile,
-                 Transcript, transcript_uuid, faces_uuid,
+                 Transcript, Wall, transcript_uuid, faces_uuid,
                  Transaction, now_iso, observe_time, safe_filename)
 from .guards import clean_records, valid_id, valid_stamp
 from .richtext import MARKDOWN, PLAIN
@@ -76,6 +76,7 @@ RECORDS = {
     'sequence': (Sequence, 'sequences'),
     'fact_check': (FactCheck, 'fact_checks'),
     'faces': (MediaFaces, 'media_faces'),
+    'wall': (Wall, 'walls'),
 }
 # Fields that belong to this machine only, never sent.
 LOCAL_FIELDS = {'id', 'project_id', 'stored_name', 'parent_id', 'folder_id'}
@@ -302,6 +303,7 @@ def build_state(db: Database) -> tuple[dict, list, list]:
             'sequence': db.sequences(project.id),
             'fact_check': db.fact_checks(project.id),
             'faces': db.all_faces(project.id),
+            'wall': db.walls(project.id),
         }
         for kind, records in lists.items():
             for record in records:
@@ -439,6 +441,19 @@ def _flag(data: dict, key: str) -> bool | None:
     return bool(data[key]) if key in data else None
 
 
+def _marks(data: dict, local: Media | None) -> tuple[bool, str, str]:
+    """The veil of a media and what makes it a note: ours kept when an
+    older Carnet, which does not know them, sends it."""
+    from . import photo_notes
+    ours = local or Media(None, 0, '', '', '', 0, '')
+    veiled = data['veiled'] is True if 'veiled' in data else ours.veiled
+    if 'note' not in data:
+        return veiled, ours.note, ours.note_read
+    note = data.get('note')
+    return (veiled, note if note in NOTE_STATES else '',
+            photo_notes.clean(_text(data.get('note_read'))))
+
+
 def _dicts(value) -> list[dict]:
     return [item for item in value if isinstance(item, dict)] \
         if isinstance(value, list) else []
@@ -521,7 +536,7 @@ class _Merger:
         self._personal_documents()
         for kind in ('agenda', 'transaction', 'note', 'file', 'media',
                      'pin', 'transcript', 'document', 'sequence',
-                     'fact_check', 'faces'):
+                     'fact_check', 'faces', 'wall'):
             for data in _dicts(records.get(kind)):
                 try:
                     self._record(kind, data)
@@ -805,7 +820,8 @@ class _Merger:
                 'document': self.db.save_document,
                 'sequence': self.db.save_sequence,
                 'fact_check': self.db.save_fact_check,
-                'faces': self.db.save_faces}.get(kind)
+                'faces': self.db.save_faces,
+                'wall': self.db.save_wall}.get(kind)
         if kind == 'media':
             if local is None or any(
                     getattr(local, name) != getattr(record, name)
@@ -895,6 +911,11 @@ class _Merger:
             sequence.clips = _text(data.get('clips')) or '[]'
             sequence.set_parts(sequence.parts())    # only well formed
             return sequence
+        if kind == 'wall':
+            from . import wall
+            return Wall(record_id, pid, _text(data.get('title')),
+                        wall.dump(wall.parse(_text(data.get('content')))),
+                        uuid, updated)
         if kind == 'faces':
             media_uuid = _text(data.get('media_uuid'))
             if uuid != faces_uuid(media_uuid) or \
@@ -923,7 +944,8 @@ class _Merger:
             if said.speaker_labels() is None:
                 said.speakers = ''
             return said
-        return self._build_media(data, pid, record_id, updated)
+        return self._build_media(data, pid, record_id, updated,
+                                 local)
 
     def _build_file(self, data: dict, project: Project, local,
                     updated: str) -> StoredFile | None:
@@ -953,7 +975,8 @@ class _Merger:
             updated)
 
     def _build_media(self, data: dict, pid: int, record_id: int | None,
-                     updated: str) -> Media | None:
+                     updated: str, local: Media | None = None
+                     ) -> Media | None:
         rel_path = _text(data.get('rel_path')).strip()
         kind = data.get('kind')
         if not rel_path or kind not in MEDIA_KINDS or \
@@ -983,7 +1006,7 @@ class _Merger:
             # Unknown to an older Carnet: what it sends says nothing.
             data.get('position_source')
             if data.get('position_source') in POSITION_SOURCES else '',
-            data.get('place_auto') is True)
+            data.get('place_auto') is True, *_marks(data, local))
 
     # notes changed on both sides
 
@@ -1080,7 +1103,8 @@ class _Merger:
                       'document': self.db.delete_document,
                       'sequence': self.db.delete_sequence,
                       'fact_check': self.db.delete_fact_check,
-                      'faces': self.db.delete_faces}.get(kind)
+                      'faces': self.db.delete_faces,
+                      'wall': self.db.delete_wall}.get(kind)
             if kind == 'media':
                 self.db.forget_media([local.id], when)
             else:

@@ -38,7 +38,8 @@ from .db import PHOTO, TRACK, Pin  # noqa: E402
 from .files_store import add_file  # noqa: E402
 from .places import country_names  # noqa: E402
 from .widgets import (RecordDialog, clear_box, heading,  # noqa: E402
-                      plain_row, section_separators, sectioned_model)
+                      plain_row, section_separators, sectioned_model,
+                      veil)
 
 USER_AGENT = 'Carnet/0.1 (GNOME; reportage notebook)'
 TRACK_COLOURS = ('#e01b24', '#3584e4', '#2ec27e', '#e66100', '#9141ac')
@@ -265,7 +266,9 @@ class MapPage(Gtk.Box):
             and (self.day is None or item.media.day == self.day)]
         for item in self._photo_items:
             picture = SquareThumb(44, item.texture)
+            veil(picture, item.media.veiled)
             frame = Gtk.Box(css_classes=['map-photo'],
+                            overflow=Gtk.Overflow.HIDDEN,
                             tooltip_text=Path(item.media.rel_path).name)
             frame.append(picture)
             self._texture_handlers.append((item, item.connect(

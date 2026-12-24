@@ -569,6 +569,12 @@ class DashboardPage(Gtk.ScrolledWindow):
         stack = getattr(self.window, 'stack', None)
         return stack is not None and stack.get_visible_child() is self
 
+    def veiled_changed(self) -> None:
+        """A photo was veiled or shown: the report of the day and the
+        map draw theirs again."""
+        self.report.show_day(self.calendar.selected.isoformat())
+        self.map.refresh()
+
     def evening_changed(self, todo: list[str] | None = None) -> None:
         """Tonight's state shown on the button (and highlighted in the
         evening while something is left). `todo`: as the list of the end

@@ -124,6 +124,9 @@ class DayReportCard(Gtk.Box):
         top.append(line)
         self.strip = Gtk.Box(spacing=6, homogeneous=True)
         top.append(self.strip)
+        self.veiled = Gtk.Label(xalign=0, wrap=True, visible=False,
+                                css_classes=['caption', 'dim-label'])
+        top.append(self.veiled)
         self.summary.set_child(top)
         self.card.append(self.summary)
 
@@ -168,6 +171,11 @@ class DayReportCard(Gtk.Box):
         self._built_for = ''
         self.sentence.set_markup(self._sentence(said))
         self._fill_strip(said)
+        self.veiled.set_label(ngettext(
+            '%d veiled photo of this day is not shown here',
+            '%d veiled photos of this day are not shown here',
+            said.veiled) % said.veiled)
+        self.veiled.set_visible(said.veiled > 0)
         self._show_fold()
         self.set_visible(True)
         if another:

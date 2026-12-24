@@ -55,7 +55,7 @@ from .thumbnails import (has_old_colours, make_thumbnail, mark_colours,
 from .tokenentry import TokenEntryRow
 from .transcript_window import open_transcript
 from .widgets import (anonymity_banner, anonymity_mark, anonymity_sign,
-                      clear_box, follow)
+                      clear_box, follow, veil, veil_mark)
 from .lighttable import LightTable, label_name, table_items
 from .metadata_writer import NEW
 from .xmp import written_for
@@ -1270,7 +1270,9 @@ class MediaPage(Gtk.Stack):
                        visible=False, css_classes=['label-band'])
         # Someone in it asked for anonymity: a danger sign.
         danger = anonymity_mark()
-        for widget in (icon, band, badge, badge_icon, missing, danger):
+        veiled = veil_mark()
+        for widget in (veiled, icon, band, badge, badge_icon, missing,
+                       danger):
             overlay.add_overlay(widget)
         name = Gtk.Label(ellipsize=Pango.EllipsizeMode.MIDDLE,
                          max_width_chars=18,
@@ -1284,6 +1286,7 @@ class MediaPage(Gtk.Stack):
                       name, overlay)
         cell.band = band
         cell.danger = danger
+        cell.veiled = veiled
         cell.handlers = []
         # A right click (or a long press): what can be done with it.
         click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
@@ -1343,6 +1346,9 @@ class MediaPage(Gtk.Stack):
             badge.set_visible(bool(text))
             missing.set_visible(not item.available)
             cell.danger.set_visible(bool(self.protected_names(media)))
+            veil(picture, media.veiled)
+            cell.veiled.set_visible(media.veiled
+                                    and item.texture is not None)
             if item.available:
                 overlay.remove_css_class('unavailable')
             else:
@@ -1437,6 +1443,11 @@ class MediaPage(Gtk.Stack):
         sorting = Gio.Menu()
         sorting.append_submenu(_('Rating'), rating)
         sorting.append_submenu(_('Colour label'), colours)
+        pictures = [i for i in items if i.media.kind != AUDIO]
+        hide = not all(i.media.veiled for i in pictures)
+        if pictures:
+            sorting.append(_('Veil (blurred on screen)') if hide
+                           else _('Unveil'), 'item.veil')
         menu.append_section(None, sorting)
         files = Gio.Menu()
         if any(written_for(i.media.kind) for i in here):
@@ -1470,6 +1481,7 @@ class MediaPage(Gtk.Stack):
         add('table', lambda _v: self.open_light_table())
         add('rate', lambda value: self._sort(items, rating=value), 'i')
         add('label', lambda value: self._sort(items, label=value), 's')
+        add('veil', lambda _v: self.veil(pictures, hide))
         add('write', lambda _v: self.write_metadata(here))
         add('accept', lambda _v: [self._accept_quietly(i) for i in here
                                   if i.media.uuid in problems])
@@ -1503,6 +1515,16 @@ class MediaPage(Gtk.Stack):
             if label is not None:
                 item.media.label = label
         self.save(items, write=True)
+
+    def veil(self, items: list[MediaItem], on: bool) -> None:
+        """Blur hard photos and videos on the screen, or show them."""
+        self.renew(items)
+        for item in items:
+            item.media.veiled = on
+        self.save(items)
+        dashboard = getattr(self.window, 'dashboard', None)
+        if dashboard is not None:
+            dashboard.veiled_changed()
 
     def place_on_map(self, items: list[MediaItem]) -> None:
         """Place media by hand on a map (no GPS, no track)."""
@@ -1581,6 +1603,21 @@ class MediaPage(Gtk.Stack):
         if item.path is None or not item.path.exists():
             self.window.toast(self.absence_text(item))
             return
+        if item.media.veiled:
+            dialog = Adw.AlertDialog(
+                heading=_('Open this veiled media?'),
+                body=_('It will be shown as it is, not blurred, and with '
+                       'its sound if it is a video.'))
+            dialog.add_response('cancel', _('Cancel'))
+            dialog.add_response('open', _('Open'))
+            dialog.set_close_response('cancel')
+            dialog.connect('response', lambda _d, answer: self._open(item)
+                           if answer == 'open' else None)
+            dialog.present(self.window)
+            return
+        self._open(item)
+
+    def _open(self, item: MediaItem) -> None:
         kind = kind_of_media(item.media)
         open_media(self.window, item.path, kind,
                    self.db.get_setting(f'open_with_{kind}'))
@@ -2071,6 +2108,7 @@ class MediaPanel(Gtk.ScrolledWindow):
         self._save_source = 0
         self._watch: tuple[MediaItem, int] | None = None
         self._shown_transcript: tuple | None = None
+        self._shown_veiled: MediaItem | None = None     # its veil lifted
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                            margin_top=12, margin_bottom=18,
                            margin_start=12, margin_end=12)
@@ -2112,6 +2150,8 @@ class MediaPanel(Gtk.ScrolledWindow):
             self._watch[0].disconnect(self._watch[1])
             self._watch = None
         self._items = items
+        if self._shown_veiled not in items:
+            self._shown_veiled = None
         clear_box(self.box)
         if not items:
             return
@@ -2136,7 +2176,10 @@ class MediaPanel(Gtk.ScrolledWindow):
                 picture.remove_css_class('letterbox')
         show_preview()
         self._watch = (item, item.connect('notify::texture', show_preview))
-        self.box.append(picture)
+        frame = Gtk.Overlay(child=picture, overflow=Gtk.Overflow.HIDDEN)
+        self.box.append(frame)
+        if media.veiled:
+            self._veil_preview(item, picture, frame)
         self.box.append(Gtk.Label(label=Path(media.rel_path).name, xalign=0,
                                   wrap=True, selectable=True,
                                   wrap_mode=Pango.WrapMode.WORD_CHAR,
@@ -2203,6 +2246,26 @@ class MediaPanel(Gtk.ScrolledWindow):
             info.add(row)
         self.box.append(info)
         self._add_forget_button()
+
+    def _veil_preview(self, item: MediaItem, picture: Gtk.Picture,
+                      frame: Gtk.Overlay) -> None:
+        """Blurred; a button shows it while it stays selected."""
+        veil(picture, self._shown_veiled is not item)
+        button = Gtk.Button(
+            halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
+            css_classes=['pill', 'osd'],
+            child=Adw.ButtonContent(icon_name='view-reveal-symbolic',
+                                    label=_('Show it')),
+            visible=self._shown_veiled is not item)
+
+        def reveal(_button) -> None:
+            self._shown_veiled = item
+            veil(picture, False)
+            button.set_visible(False)
+            self._fill_faces(item)
+
+        button.connect('clicked', reveal)
+        frame.add_overlay(button)
 
     def _caption_facts(self, item: MediaItem) -> caption_suggest.Facts:
         """What Carnet knows of a media (read here, in the main thread).
@@ -2404,7 +2467,11 @@ class MediaPanel(Gtk.ScrolledWindow):
                               width_request=40, height_request=40,
                               valign=Gtk.Align.CENTER,
                               css_classes=['face-crop'])
-        row.add_prefix(picture)
+        veil(picture, media.veiled and self._shown_veiled is not item)
+        holder = Gtk.Box(valign=Gtk.Align.CENTER,
+                         overflow=Gtk.Overflow.HIDDEN)
+        holder.append(picture)
+        row.add_prefix(holder)
         self._load_face(item, index, face, picture)
 
         def flat(icon: str, tip: str, action) -> Gtk.Button:
@@ -2565,12 +2632,26 @@ class MediaPanel(Gtk.ScrolledWindow):
         for row in (self.caption, self.place, self.tags, self.people,
                     self.category, self.label_row, stars):
             group.add(row)
+        if single and self._items and self._items[0].media.kind != AUDIO:
+            shown = self._items[0]
+            veiled = Adw.SwitchRow(
+                title=_('Veiled'), active=shown.media.veiled,
+                subtitle=_('Blurred on screen, never in the files'))
+            veiled.connect('notify::active', lambda row, _p: self._on_veiled(
+                shown, row.get_active()))
+            group.add(veiled)
         self.box.append(group)
         if single:
             for row in (self.caption, self.place, self.tags, self.people):
                 row.connect('changed', self._on_changed)
             self.category.connect('notify::selected', self._on_changed)
             self.label_row.connect('notify::selected', self._on_changed)
+
+    def _on_veiled(self, item: MediaItem, on: bool) -> None:
+        self.flush()
+        self._shown_veiled = None
+        # Once GTK is done with the switch: the panel is made again.
+        GLib.idle_add(lambda: self.page.veil([item], on) and False)
 
     def _set_stars(self, rating: int) -> None:
         self._rating = rating

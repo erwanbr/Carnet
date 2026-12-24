@@ -106,14 +106,14 @@ class ExportCard(Gtk.Box):
                 (self, (
                     ('deliver', 'document-send-symbolic',
                      _('Deliver the photos…'),
-                     lambda: self._warn_missing(self._deliver)),
+                     lambda: self.deliver()),
                     ('pitch', 'x-office-document-symbolic',
                      _('Offer to an editor…'),
-                     lambda: self._warn_missing(
-                         lambda: PitchDialog(self).present(self.window))),
+                     lambda: self.offer()),
                     ('agency', 'network-transmit-symbolic',
                      _('Send to an agency…'),
-                     lambda: SendDialog(self).present(self.window)))),
+                     lambda: self.warn_veiled(lambda: SendDialog(
+                         self).present(self.window))))),
                 (self.actions, (
                     ('facts', 'object-select-symbolic',
                      _('Facts to check…'), self._facts),
@@ -268,12 +268,17 @@ class ExportCard(Gtk.Box):
     with_camera = True      # the JPEGs of the camera are exported too
     _camera_jpegs: dict[str, Path] = {}     # of the RAW+JPEG photos, by RAW
 
-    def chosen(self) -> list[tuple[Media, Path | None]]:
-        """The chosen photos and where their file is on this computer."""
+    def chosen(self, story: list[str] | None = None
+               ) -> list[tuple[Media, Path | None]]:
+        """The chosen photos and where their file is on this computer.
+        A `story` (uuids, from a wall) is a choice of its own: neither
+        stars nor colours count, only what must never leave."""
         media = self.db.media(self.project.id)
         root = self.db.kind_roots(self.project.uuid)
         paths = self.db.media_paths(media)
         selection = self._selection()
+        if story is not None:
+            selection = delivery.Selection(0, (), selection.left_out)
         # Taken in RAW+JPEG: one photo, the JPEG kept for its RAW.
         raw_of = pairs(media)
         self._camera_jpegs = {}
@@ -283,7 +288,9 @@ class ExportCard(Gtk.Box):
             if path is not None and path.suffix.lower() in JPEG:
                 self._camera_jpegs[raw_of[m.uuid]] = path
         return [(m, self.db.locate(m, root, paths)) for m in media
-                if m.uuid not in raw_of and m.kind == PHOTO and selection.wants(m)]
+                if m.uuid not in raw_of and m.kind == PHOTO
+                and (story is None or m.uuid in story)
+                and selection.wants(m)]
 
     # -- developed photos ---------------------------------------------------
 
@@ -494,8 +501,9 @@ class ExportCard(Gtk.Box):
         """An agency was added or removed in the preferences."""
         self._show()
 
-    def deliverable(self) -> list[tuple[Media, Path]]:
-        return [(media, jpeg) for media, path in self.chosen()
+    def deliverable(self, story: list[str] | None = None
+                    ) -> list[tuple[Media, Path]]:
+        return [(media, jpeg) for media, path in self.chosen(story)
                 for jpeg in self._developed_jpegs(media, path)]
 
     @property
@@ -512,14 +520,50 @@ class ExportCard(Gtk.Box):
                 and not self._developed_jpegs(media, path)
                 and path.is_file()]
 
-    def _warn_missing(self, then: Callable[[], None]) -> None:
+    def deliver(self, story: list[str] | None = None) -> None:
+        """Deliver the chosen photos, or those of a `story`, in its
+        order."""
+        self._warn_missing(lambda: self._deliver(story), story)
+
+    def offer(self, story: list[str] | None = None) -> None:
+        """The PDF of the chosen photos, or of a `story`."""
+        self._warn_missing(lambda: PitchDialog(self, story).present(
+            self.window), story)
+
+    def warn_veiled(self, then: Callable[[], None],
+                    story: list[str] | None = None) -> None:
+        """A veil is only for the screen of Carnet: say that hard photos
+        leave as they are."""
+        count = sum(1 for media, _path in self.chosen(story)
+                    if media.veiled)
+        if not count:
+            then()
+            return
+        dialog = Adw.AlertDialog(
+            heading=ngettext('%d of the chosen photos is veiled',
+                             '%d of the chosen photos are veiled',
+                             count) % count,
+            body=_('The veil is only on your screen: whoever receives '
+                   'them sees them as they are. You may want to warn '
+                   'them first.'))
+        dialog.add_response('cancel', _('Cancel'))
+        dialog.add_response('go', _('Go on'))
+        dialog.set_response_appearance('go',
+                                       Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_close_response('cancel')
+        dialog.connect('response', lambda _d, answer: then()
+                       if answer == 'go' else None)
+        dialog.present(self.window)
+
+    def _warn_missing(self, then: Callable[[], None],
+                      story: list[str] | None = None) -> None:
         """Say which chosen photos stay behind, not being developed, and
         go on with the others if the user agrees."""
-        chosen = self.chosen()
+        chosen = self.chosen(story)
         missing = [Path(m.rel_path).name for m, p in chosen
                    if not self._developed_jpegs(m, p)]
         if not missing:
-            then()
+            self.warn_veiled(then, story)
             return
         ready = len(chosen) - len(missing)
         names, more = ', '.join(missing[:4]), len(missing) - 4
@@ -538,6 +582,7 @@ class ExportCard(Gtk.Box):
         dialog.add_response('list', _('See the list'))
         dialog.add_response('go', ngettext(
             'Go on with %d photo', 'Go on with %d photos', ready) % ready)
+        dialog.set_response_enabled('go', ready > 0)
         dialog.set_response_appearance('go',
                                        Adw.ResponseAppearance.SUGGESTED)
         dialog.set_default_response('go')
@@ -545,7 +590,7 @@ class ExportCard(Gtk.Box):
 
         def answered(_dialog, response: str) -> None:
             if response == 'go':
-                then()
+                self.warn_veiled(then, story)
             elif response == 'list':
                 self.missing_row.set_expanded(True)
                 self.open_settings()
@@ -554,11 +599,12 @@ class ExportCard(Gtk.Box):
 
     # -- delivery ---------------------------------------------------------
 
-    def _deliver(self) -> None:
+    def _deliver(self, story: list[str] | None = None) -> None:
         dialog = Gtk.FileDialog(title=_('Folder to deliver into'))
-        dialog.select_folder(self.window, None, self._on_target)
+        dialog.select_folder(self.window, None, self._on_target, story)
 
-    def _on_target(self, dialog, result) -> None:
+    def _on_target(self, dialog, result,
+                   story: list[str] | None = None) -> None:
         try:
             chosen = dialog.select_folder_finish(result)
         except GLib.Error:
@@ -566,7 +612,7 @@ class ExportCard(Gtk.Box):
         name = _('%s – photos') % self.project.title
         target = Path(chosen.get_path()) / name
         items, text, fields = self.prepare(
-            delivery.delivery_names(self.deliverable()))
+            delivery.delivery_names(self.deliverable(story), story=story))
         title = self.project.title
         stop = threading.Event()
         task = self.app.activity.add(_('Delivering %s') % title, stop.set)
@@ -700,12 +746,13 @@ class ExportCard(Gtk.Box):
                 when = f'{start} – {format_month(last)}'
         return when
 
-    def pitch_photos(self) -> list[Photo]:
+    def pitch_photos(self, story: list[str] | None = None) -> list[Photo]:
         """The photos of the PDF, with what is written about them."""
         people = self.window.media.people_names()
         credit = self.db.get_setting('copyright') or author_name(self.db)
         photos, seen = [], set()
-        for item in delivery.delivery_names(self.deliverable()):
+        for item in delivery.delivery_names(self.deliverable(story),
+                                            story=story):
             media = item.media
             if media.uuid in seen:
                 continue            # one version of each photo
@@ -768,7 +815,8 @@ class ExportCard(Gtk.Box):
         follower.making()
         project = self.project
         pitch = self.make_pitch(
-            self.pitch_photos(), getattr(self, '_pitch_title', ''),
+            self.pitch_photos(follower.story),
+            getattr(self, '_pitch_title', ''),
             project.summary, self.db.get_setting('pitch_email'),
             self.pitch_layout())
         task = self.app.activity.add(_('Making the PDF of %s')

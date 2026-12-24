@@ -530,6 +530,25 @@ def anonymity_mark() -> Gtk.Image:
                      tooltip_text=_('Someone in it asked for anonymity'))
 
 
+def veil(widget: Gtk.Widget, on: bool) -> None:
+    """Blur what a widget shows, or show it again (the screen only:
+    the file and its exports stay as they are)."""
+    if on:
+        widget.add_css_class('veiled')
+    else:
+        widget.remove_css_class('veiled')
+
+
+def veil_mark() -> Gtk.Box:
+    """Says why a picture is blurred (hidden until shown)."""
+    box = Gtk.Box(spacing=4, halign=Gtk.Align.CENTER,
+                  valign=Gtk.Align.CENTER, visible=False,
+                  can_target=False, css_classes=['veil-mark'])
+    box.append(Gtk.Image(icon_name='view-conceal-symbolic', pixel_size=14))
+    box.append(Gtk.Label(label=_('Veiled')))
+    return box
+
+
 def anonymity_banner(text: str) -> Gtk.Box:
     """A red panel saying who asked for anonymity."""
     box = Gtk.Box(spacing=10, css_classes=['anonymity-banner'])

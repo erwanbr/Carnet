@@ -22,6 +22,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 from . import meaning, transcription
 from .search_index import Hit, SearchIndex, snippet_markup
 from .transcription import timestamp
+from .widgets import veil
 
 ICONS = {'project': 'folder-documents-symbolic',
          'note': 'document-edit-symbolic',
@@ -276,8 +277,13 @@ class SearchDialog(Adw.Dialog):
                         break
                     thumb = SquareThumb(48, texture)
                     thumb.set_valign(Gtk.Align.CENTER)
-                    thumb.add_css_class('near-thumb')
-                    return thumb
+                    media = self.app.db.media_by_uuid(passage.ref)
+                    veil(thumb, media is not None and media.veiled)
+                    box = Gtk.Box(valign=Gtk.Align.CENTER,
+                                  overflow=Gtk.Overflow.HIDDEN,
+                                  css_classes=['near-thumb'])
+                    box.append(thumb)
+                    return box
         return Gtk.Image(icon_name=ICONS[passage.source])
 
     def _on_near_row(self, _list, row) -> None:

@@ -60,7 +60,7 @@ KINDS = {'agenda': 'agenda', 'transactions': 'transaction', 'notes': 'note',
          'pins': 'pin', 'transcripts': 'transcript',
          'documents': 'document', 'sequences': 'sequence',
          'fact_checks': 'fact_check',
-         'media_faces': 'faces'}
+         'media_faces': 'faces', 'walls': 'wall'}
 
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
@@ -557,6 +557,27 @@ MIGRATIONS = [
     ALTER TABLE metadata_written ADD COLUMN inside TEXT NOT NULL
         DEFAULT '';
     """,
+    # A hard picture, blurred on the screen until asked for (never in its
+    # file, nor in an export); a photo that is a note (a badge, a page),
+    # and what was read in it (see `photo_notes`). Synchronised.
+    """
+    ALTER TABLE media ADD COLUMN veiled INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE media ADD COLUMN note TEXT NOT NULL DEFAULT '';
+    ALTER TABLE media ADD COLUMN note_read TEXT NOT NULL DEFAULT '';
+    """,
+    # Walls: prints, sentences and slips of paper laid out in chapters
+    # (JSON, see `wall`), whose places give the order of the story.
+    """
+    CREATE TABLE walls (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        title TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    """,
 ]
 
 
@@ -892,6 +913,18 @@ class Sequence:
 
 
 @dataclass
+class Wall:
+    """A wall of prints: `content` is JSON, read by `wall.parse`."""
+
+    id: int | None
+    project_id: int
+    title: str = ''
+    content: str = '[]'
+    uuid: str = ''
+    updated_at: str = ''
+
+
+@dataclass
 class Transcript:
     """What is said in a sound or video, in timed segments.
 
@@ -1009,6 +1042,12 @@ class Transcript:
 TRACK, HAND = 'track', 'hand'
 POSITION_SOURCES = ('', TRACK, HAND)
 
+# A photo that is a note (`Media.note`): '' it is not known to be one,
+# FOUND Carnet read names in it (to be checked), NOTE the reporter said
+# so, NOT_NOTE they said it is not.
+FOUND, NOTE, NOT_NOTE = 'found', 'note', 'no'
+NOTE_STATES = ('', FOUND, NOTE, NOT_NOTE)
+
 
 @dataclass
 class MediaFaces:
@@ -1098,9 +1137,19 @@ class Media:
     label: str = ''                 # colour label ('' or LABELS)
     position_source: str = ''       # '' (file, GPS), TRACK or HAND
     place_auto: bool = False        # Place named by Carnet (GeoNames)
+    veiled: bool = False            # blurred on the screen
+    note: str = ''                  # one of NOTE_STATES
+    note_read: str = ''             # what was read (see `photo_notes`)
 
     def __post_init__(self) -> None:
         self.place_auto = bool(self.place_auto)     # 0/1 in SQLite
+        self.veiled = bool(self.veiled)
+
+    @property
+    def is_note(self) -> bool:
+        """A note, not a picture: never sorted nor exported. One only
+        found by Carnet stays a photo until the reporter says so."""
+        return self.note == NOTE
 
     @property
     def day(self) -> str:
@@ -1113,7 +1162,7 @@ class Media:
 SHARED_BY_PAIR = (
     ('caption',), ('place', 'place_auto'), ('category',), ('rating',),
     ('label',), ('latitude', 'longitude', 'position_source'), ('tags',),
-    ('people',))
+    ('people',), ('veiled',), ('note', 'note_read'))
 
 
 def _columns(cls: type) -> list[str]:
@@ -2285,7 +2334,7 @@ class Database:
         with self.conn:
             tables = ['agenda', 'transactions', 'notes', 'files', 'folders',
                       'pins', 'transcripts', 'documents', 'sequences',
-                      'fact_checks', 'media_faces']
+                      'fact_checks', 'media_faces', 'walls']
             if with_media:
                 tables.append('media')
             for table in tables:
@@ -2720,6 +2769,21 @@ class Database:
     def sequences(self, project_id: int) -> list[Sequence]:
         return self._records(Sequence, 'sequences', project_id,
                              'title, id')
+
+    # -- walls -------------------------------------------------------------
+
+    def save_wall(self, wall: Wall, touch: bool = True) -> Wall:
+        wall.title = wall.title.strip()
+        with self.conn:
+            self._save_record('walls', wall, touch)
+        return wall
+
+    def delete_wall(self, wall_id: int,
+                    deleted_at: str | None = None) -> None:
+        self._delete_record('walls', wall_id, deleted_at)
+
+    def walls(self, project_id: int) -> list[Wall]:
+        return self._records(Wall, 'walls', project_id, 'title, id')
 
     # -- travel documents -------------------------------------------------
 

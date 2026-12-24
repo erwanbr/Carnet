@@ -720,6 +720,7 @@ class CloudService(GObject.Object):
             if item.kind == PHOTO:
                 if settings.photos == 'none' or (
                         settings.photos == 'chosen'
+                        and not item.is_note    # its names are needed
                         and not chosen.wants(item)):
                     continue
                 kind = 'chosen' if chosen.wants(item) else 'photo'

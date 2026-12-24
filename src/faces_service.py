@@ -213,14 +213,16 @@ class FacesService(GObject.Object):
 
     def faces_of_person(self, person_uuid: str) -> list[tuple]:
         """(media, face) of every photo where the person's face is known,
-        the best rated first, then the largest face."""
+        the best rated first, then the largest face; never a veiled
+        photo, shown nowhere unasked."""
         db = self.app.db
         found = []
         for record in db.all_faces():
             for face in faces.parse(record.faces):
                 if face.person == person_uuid:
                     media = db.media_by_uuid(record.media_uuid)
-                    if media is not None and media.rating >= 0:
+                    if media is not None and media.rating >= 0 and \
+                            not media.veiled and not media.is_note:
                         found.append((media, face))
                     break
         found.sort(key=lambda pair: (-pair[0].rating, -pair[1].px))

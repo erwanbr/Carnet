@@ -1,0 +1,304 @@
+# photo_notes.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Photos that are notes: a page of a notebook, a badge, a business card,
+photographed to remember the names of the people around it.
+
+Two steps, both on this computer. OpenCV first says how much writing a
+photo holds (fast: every photo). The few that hold enough are then read
+by Gemma, which sees the writing alone, enlarged, and gives the names.
+The reporter checks them before anything is written (see
+`notes_dialog`). This module does not import GTK.
+
+What was read is kept with the media (`Media.note_read`, JSON):
+{"names": [{"name", "about", "anonymous", "person", "photos"}, …],
+ "lines": [[x, y, width, height], …]}, the lines from 0 to 1.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import threading
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from . import faces
+from .transcription import Model, TranscriptionError, _run
+
+DETECTOR = Model(
+    'text_detection_en_ppocrv3_2023may.onnx', 'PP-OCRv3', 2_423_490,
+    'https://media.githubusercontent.com/media/opencv/opencv_zoo/main/'
+    'models/text_detection_ppocr/text_detection_en_ppocrv3_2023may.onnx',
+    b'')
+SIDE = 736              # what the detector looks at (a multiple of 32)
+MIN_COVER = 0.012       # of the photo, covered by writing: worth reading
+MIN_LINES = 2
+READ_SIDE = 1600        # the writing, as Gemma gets it
+MOST_NAMES = 12
+NEAR_SECONDS = 3 * 3600     # photos offered around a note
+
+
+@dataclass
+class Name:
+    """Someone named in a note."""
+
+    name: str
+    about: str = ''             # what the note says of them
+    anonymous: bool = False     # it asks not to show or name them
+    person: str = ''            # uuid, once accepted
+    photos: list[str] = field(default_factory=list)     # media uuids
+
+
+@dataclass
+class Read:
+    """What was read in a photo."""
+
+    names: list[Name] = field(default_factory=list)
+    lines: list[tuple[float, float, float, float]] = field(
+        default_factory=list)
+
+
+def _short(value, most: int) -> str:
+    return ' '.join(value.split())[:most] if isinstance(value, str) else ''
+
+
+def parse(text: str) -> Read:
+    """What a media keeps; what is not well formed is left out."""
+    try:
+        data = json.loads(text or '{}')
+    except ValueError:
+        return Read()
+    if not isinstance(data, dict):
+        return Read()
+    found = Read()
+    names = data.get('names')
+    for item in names if isinstance(names, list) else []:
+        if not isinstance(item, dict) or not _short(item.get('name'), 80):
+            continue
+        photos = item.get('photos')
+        found.names.append(Name(
+            _short(item['name'], 80), _short(item.get('about'), 300),
+            item.get('anonymous') is True, _short(item.get('person'), 64),
+            [p[:64] for p in photos if isinstance(p, str)]
+            if isinstance(photos, list) else []))
+    lines = data.get('lines')
+    for box in lines if isinstance(lines, list) else []:
+        if isinstance(box, list) and len(box) == 4 and all(
+                isinstance(v, (int, float)) and not isinstance(v, bool)
+                and 0 <= v <= 1 for v in box):
+            found.lines.append(tuple(float(v) for v in box))
+    return found
+
+
+def dump(read: Read) -> str:
+    return json.dumps({
+        'names': [n.__dict__ for n in read.names],
+        'lines': [[round(v, 4) for v in box] for box in read.lines]},
+        ensure_ascii=False, separators=(',', ':'))
+
+
+def clean(text: str) -> str:
+    """As another computer or a backup sends it, checked."""
+    return dump(parse(text)) if text else ''
+
+
+# -- finding the writing -------------------------------------------------
+
+def available() -> bool:
+    """OpenCV, with its reader of text, is installed."""
+    if not faces.available():
+        return False
+    import cv2
+    return hasattr(cv2, 'dnn') and hasattr(cv2.dnn, 'TextDetectionModel_DB')
+
+
+def missing(folder: Path) -> list[Model]:
+    return [] if (Path(folder) / DETECTOR.name).is_file() else [DETECTOR]
+
+
+def ready(folder: Path) -> bool:
+    return available() and not missing(folder)
+
+
+class Finder:
+    """The detector, loaded once. One thread only uses it."""
+
+    def __init__(self, folder: Path):
+        import cv2
+        self.model = cv2.dnn.TextDetectionModel_DB(cv2.dnn.readNet(
+            str(Path(folder) / DETECTOR.name)))
+        self.model.setBinaryThreshold(0.3)
+        self.model.setPolygonThreshold(0.6)
+        self.model.setMaxCandidates(200)
+        self.model.setUnclipRatio(1.6)
+        self.model.setInputParams(
+            1.0 / 255.0, (SIDE, SIDE),
+            (122.67891434, 116.66876762, 104.00698793))
+
+    def lines(self, image) -> list[tuple[float, float, float, float]]:
+        """Where there is writing (x, y, width, height, 0 to 1), from
+        the top of the photo."""
+        import cv2
+        import numpy as np
+        height, width = image.shape[:2]
+        scale = SIDE / max(height, width)
+        small = cv2.resize(image, (max(1, round(width * scale)),
+                                   max(1, round(height * scale))),
+                           interpolation=cv2.INTER_AREA)
+        # On a square, not stretched: letters keep their shape.
+        square = np.zeros((SIDE, SIDE, 3), np.uint8)
+        rows, columns = small.shape[:2]
+        square[:rows, :columns] = small
+        found, _scores = self.model.detect(square)
+        boxes = []
+        for quad in found:
+            points = np.asarray(quad, dtype=float)
+            x1, y1 = points.min(axis=0)
+            x2, y2 = points.max(axis=0)
+            x1, x2 = (min(1.0, max(0.0, x / columns)) for x in (x1, x2))
+            y1, y2 = (min(1.0, max(0.0, y / rows)) for y in (y1, y2))
+            if x2 > x1 and y2 > y1:
+                boxes.append((x1, y1, x2 - x1, y2 - y1))
+        boxes.sort(key=lambda box: (round(box[1], 2), box[0]))
+        return boxes
+
+
+def looks_like_note(lines: list) -> bool:
+    """Enough writing to be worth reading: a street sign far away or a
+    brand on a shirt is not."""
+    return len(lines) >= MIN_LINES and \
+        sum(w * h for _x, _y, w, h in lines) >= MIN_COVER
+
+
+def writing_only(image, lines: list):
+    """The part of the photo that is written, with some room around: a
+    badge seen from afar becomes readable."""
+    import cv2
+    if lines:
+        height, width = image.shape[:2]
+        left = min(b[0] for b in lines) - 0.03
+        top = min(b[1] for b in lines) - 0.03
+        right = max(b[0] + b[2] for b in lines) + 0.03
+        bottom = max(b[1] + b[3] for b in lines) + 0.03
+        image = image[max(0, int(top * height)):int(bottom * height) + 1,
+                      max(0, int(left * width)):int(right * width) + 1]
+    scale = READ_SIDE / max(image.shape[:2])
+    if scale < 1 or max(image.shape[:2]) < READ_SIDE / 2:
+        scale = min(scale, 2.0)
+        image = cv2.resize(image, None, fx=scale, fy=scale,
+                           interpolation=cv2.INTER_AREA if scale < 1
+                           else cv2.INTER_CUBIC)
+    return image
+
+
+# -- reading it ----------------------------------------------------------
+
+PROMPT = (
+    'This photo was taken by a news reporter to remember names: a page of '
+    'a notebook, a badge, a business card or a sign. Read the writing. '
+    'For each person whose name is written, answer with one line made of '
+    'three parts separated by the character |. First the name of the '
+    'person, exactly as it is spelled. Then what is written about that '
+    'person, copied in the same language, or a dash when there is '
+    'nothing. Then YES if the writing asks not to show or not to name '
+    'that person, else NO. Never invent, never translate, never add a '
+    'name that is not written. No other text. If no name of a person is '
+    'written, answer only NONE.')
+
+
+def names_of(answer: str) -> list[Name]:
+    """The people in the model's answer."""
+    found: list[Name] = []
+    for line in answer.splitlines():
+        for mark in ('<end_of_turn>', '[end of text]', '<eos>', '**', '`'):
+            line = line.replace(mark, '')
+        parts = [p.strip(' \t-–—•*"“”«»') for p in line.strip().strip('|')
+                 .split('|')]
+        if len(parts) < 2:
+            continue                # a comment, or NONE
+        name = _short(parts[0], 80)
+        if not any(c.isalpha() for c in name) or \
+                name.casefold() in ('none', 'name', 'names'):
+            continue
+        last = parts[-1].casefold() if len(parts) > 2 else ''
+        asked = last.startswith(('yes', 'oui'))
+        about = ' '.join(parts[1:-1] if len(parts) > 2 else parts[1:])
+        if name.casefold() in (n.name.casefold() for n in found):
+            continue
+        found.append(Name(name, _short(about, 300), asked))
+    return found[:MOST_NAMES]
+
+
+def reader_ready(model: Path | None, projector: Path | None) -> bool:
+    """Gemma and its eyes are there."""
+    from .caption_suggest import vision_program
+    return model is not None and projector is not None and \
+        vision_program() is not None
+
+
+def read_names(image, lines: list, model: Path, projector: Path,
+               cancel: threading.Event | None = None,
+               work_dir: Path | None = None) -> list[Name]:
+    """The names written in a photo (BGR), read by Gemma; raises
+    TranscriptionError or Cancelled."""
+    import cv2
+    from .caption_suggest import answer_of_cli, vision_program
+    threads = max(1, min(8, (os.cpu_count() or 2) - 1))
+    with tempfile.TemporaryDirectory(dir=work_dir,
+                                     prefix='.note-') as folder:
+        picture = Path(folder) / 'note.jpg'
+        done, data = cv2.imencode('.jpg', writing_only(image, lines),
+                                  [cv2.IMWRITE_JPEG_QUALITY, 92])
+        if not done:
+            raise TranscriptionError('the photo could not be prepared')
+        picture.write_bytes(data.tobytes())
+        answer = Path(folder) / 'answer.txt'
+        # The same call as for the captions (see `caption_suggest`).
+        _run([vision_program(), '-m', str(model), '--mmproj',
+              str(projector), '--image', str(picture), '-p', PROMPT,
+              '-n', '400', '--temp', '0', '-t', str(threads), '-st',
+              '--no-display-prompt', '--no-warmup', '--no-show-timings',
+              '--log-disable'], cancel, output=answer)
+        return names_of(answer_of_cli(
+            answer.read_text(encoding='utf-8', errors='replace')))
+
+
+# -- the photos around ---------------------------------------------------
+
+def _seconds(media) -> float | None:
+    try:
+        return datetime.fromisoformat(media.captured_at).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def around(note, medias: list, most: int = 12) -> list[tuple[int, list]]:
+    """The photos taken around a note: (seconds after it, the photos of
+    a burst together), the nearest ones, in the order they were taken."""
+    from . import culling
+    from .db import PHOTO, REJECTED
+    at = _seconds(note)
+    if at is None:
+        return []
+    photos = [m for m in medias if m.uuid != note.uuid and m.kind == PHOTO
+              and m.rating != REJECTED and not m.note.startswith(
+                  ('note', 'found')) and _seconds(m) is not None]
+    found = [(round(_seconds(run[0]) - at), run)
+             for run in culling.bursts(photos)]
+    found = [(away, run) for away, run in found
+             if abs(away) <= NEAR_SECONDS]
+    found.sort(key=lambda pair: abs(pair[0]))
+    return sorted(found[:most], key=lambda pair: pair[0])
+
+
+def named_by(uuid: str, medias: list) -> list[tuple]:
+    """(note, Name) for each name a photo got from a note."""
+    return [(media, name) for media in medias if media.is_note
+            for name in parse(media.note_read).names
+            if uuid in name.photos]

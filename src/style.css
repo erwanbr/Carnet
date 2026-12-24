@@ -742,3 +742,23 @@ button.pitch-choice:checked {
 .pitch-page.shown {
   outline-color: @accent_bg_color;
 }
+
+/* A hard photo, blurred on the screen only. */
+.veiled {
+  filter: blur(16px) saturate(0.5) brightness(0.85);
+}
+.map-photo .veiled,
+.near-thumb .veiled {
+  filter: blur(6px) saturate(0.5);
+}
+.loupe .veiled {
+  filter: blur(60px) saturate(0.5) brightness(0.7);
+}
+.veil-mark {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background-color: rgba(0, 0, 0, 0.6);
+  color: white;
+  font-size: 0.85em;
+  font-weight: 600;
+}

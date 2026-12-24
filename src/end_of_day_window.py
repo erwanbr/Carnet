@@ -348,9 +348,14 @@ class EndOfDayDialog(Adw.Dialog):
 
     def _agency(self) -> None:
         from .agency_send import SendDialog
-        dialog = SendDialog(self.window.dashboard.exports)
-        self._again_after(dialog)
-        dialog.present(self.window)
+        exports = self.window.dashboard.exports
+
+        def send() -> None:
+            dialog = SendDialog(exports)
+            self._again_after(dialog)
+            dialog.present(self.window)
+
+        exports.warn_veiled(send)
 
     def _write(self) -> None:
         window = self.window

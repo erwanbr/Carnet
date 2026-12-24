@@ -34,15 +34,16 @@ from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
                  POSITION_SOURCES,
                  MEDIA_KINDS, TASK, AgendaItem, Database, Document,
                  FactCheck, Folder,
-                 Media, MediaFaces, Note, PersonalDocument, Pin, Project,
-                 Sequence,
+                 Media, MediaFaces, NOTE_STATES, Note, PersonalDocument,
+                 Pin, Project, Sequence,
                  StoredFile,
                  Transaction,
-                 Transcript, faces_uuid, now_iso, transcript_uuid,
+                 Transcript, Wall, faces_uuid, now_iso, transcript_uuid,
                  valid_stamp)
 from .contacts import contact_entry, read_contact
 from .guards import clean_records
 from .media import source_key
+from . import photo_notes
 from .richtext import MARKDOWN, PLAIN
 
 # What a backup holds as records (checked by `guards.clean_records`).
@@ -57,7 +58,7 @@ COVERS_DIR = 'covers'
 FILES_DIR = 'files'
 CONTENT_KEYS = ('agenda', 'transactions', 'notes', 'folders', 'files',
                 'media', 'pins', 'transcripts', 'documents', 'sequences',
-                'fact_checks', 'faces')
+                'fact_checks', 'faces', 'walls')
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp')
 MAX_COVER_BYTES = 20 * 1024 * 1024
 
@@ -208,6 +209,10 @@ def _project_content(db: Database, project: Project,
                        'clips': [c.__dict__ for c in s.parts()],
                        'updated_at': s.updated_at}
                       for s in db.sequences(project.id)],
+        'walls': [{'uuid': w.uuid, 'title': w.title,
+                   'content': json.loads(w.content or '[]'),
+                   'updated_at': w.updated_at}
+                  for w in db.walls(project.id)],
         'faces': [{'media_uuid': x.media_uuid,
                    'faces': json.loads(x.faces or '[]'), 'model': x.model,
                    'updated_at': x.updated_at}
@@ -246,7 +251,7 @@ def _media_entry(item: Media, people_uuids: dict[int, str]) -> dict:
         'checksum', 'captured_at', 'imported_at', 'camera', 'lens', 'width',
         'height', 'duration', 'latitude', 'longitude', 'caption', 'place',
         'category', 'rating', 'tags', 'label', 'updated_at',
-        'position_source', 'place_auto')}
+        'position_source', 'place_auto', 'veiled', 'note', 'note_read')}
     entry['people'] = [people_uuids[pid] for pid in item.people
                        if pid in people_uuids]
     return entry
@@ -686,6 +691,13 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
         sequence.set_parts(sequence.parts())
         db.save_sequence(sequence, touch=False)
 
+    from . import wall
+    for item in _entries(entry, 'walls'):
+        db.save_wall(Wall(
+            None, pid, _text(item.get('title')),
+            wall.dump(wall.parse(json.dumps(item.get('content')))),
+            uuid(item, 'walls'), when(item)), touch=False)
+
     from . import faces
     for item in _entries(entry, 'faces'):
         media_uuid = _text(item.get('media_uuid'))
@@ -831,5 +843,9 @@ def _import_media(db: Database, project_id: int, entries: list[dict],
             updated_at=when(item),
             position_source=item.get('position_source')
             if item.get('position_source') in POSITION_SOURCES else '',
-            place_auto=item.get('place_auto') is True))
+            place_auto=item.get('place_auto') is True,
+            veiled=item.get('veiled') is True,
+            note=item.get('note') if item.get('note') in NOTE_STATES
+            else '',
+            note_read=photo_notes.clean(_text(item.get('note_read')))))
     db.save_media(items, touch=False)

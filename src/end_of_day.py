@@ -46,7 +46,7 @@ def sorting(media, day: str, kept_from: int = 3) -> Sorting:
     from .media import PHOTO, one_each
     found = Sorting(kept_from=kept_from)
     for item in one_each(media):
-        if item.kind != PHOTO or item.day != day:
+        if item.kind != PHOTO or item.day != day or item.is_note:
             continue
         found.photos += 1
         if item.rating < 0:

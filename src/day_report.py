@@ -29,6 +29,7 @@ from .db import AUDIO, EXPENSE, PHOTO, REJECTED, VIDEO
 @dataclass
 class DayReport:
     photos: int = 0
+    veiled: int = 0             # of them, kept out of the best
     kept: int = 0
     rejected: int = 0
     videos: int = 0
@@ -157,7 +158,7 @@ def report(day: str, media: Iterable, transactions: Iterable,
     found = DayReport()
     done = set(transcribed)
     taken = [m for m in media if m.day == day]
-    photos = [m for m in taken if m.kind == PHOTO]
+    photos = [m for m in taken if m.kind == PHOTO and not m.is_note]
     found.photos = len(photos)
     found.rejected = sum(1 for m in photos if m.rating == REJECTED)
     found.kept = sum(1 for m in photos if m.rating >= kept_from)
@@ -177,7 +178,10 @@ def report(day: str, media: Iterable, transactions: Iterable,
                 found.people_ids.append(pid)
         if item.place and item.place not in found.places:
             found.places.append(item.place)
-    found.best = pick(photos, best, scores)
+    # A veiled photo is never put before the eyes unasked.
+    found.best = pick([m for m in photos if not m.veiled], best, scores)
+    found.veiled = sum(1 for m in photos if m.veiled
+                       and m.rating != REJECTED)
     lines = [t for t in transactions if t.day == day and t.kind == EXPENSE]
     for line in lines:
         found.spent[line.currency] = found.spent.get(

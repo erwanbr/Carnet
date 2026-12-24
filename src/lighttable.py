@@ -14,6 +14,7 @@ out. Everything is done with the keyboard, on every selected print:
     R Y G B P   red, yellow, green, blue, purple labels
     Space    loupe (Left, Right: previous, next)         F   full screen
     S        open or close a burst (see `culling`)
+    H        veil a hard photo: blurred on the screen (again: undo)
     + and -  bigger, smaller prints                      Esc leave
 
 Ratings and labels are written at once into the files (XMP, see `xmp`),
@@ -35,7 +36,7 @@ from .db import LABELS, PHOTO, REJECTED
 from .dates import day_label
 from .media import is_raw
 from .pictures import Pictures
-from .widgets import anonymity_mark
+from .widgets import anonymity_mark, veil, veil_mark
 
 LOUPE_SIDE = 2560
 LOUPE_KEEP = 8          # about 13 MB each
@@ -60,10 +61,10 @@ KEY_RATINGS.update({getattr(Gdk, f'KEY_KP_{n}'): n for n in range(6)})
 
 def table_items(items: list) -> list:
     """What goes on the table: the RAW photos of each day (all its photos
-    on a day shot in JPEG only); never videos nor sounds."""
+    on a day shot in JPEG only); never videos, sounds nor notes."""
     by_day: dict = {}
     for item in items:
-        if item.media.kind == PHOTO:
+        if item.media.kind == PHOTO and not item.media.is_note:
             by_day.setdefault(item.media.day, []).append(item)
     found = []
     for day in sorted(by_day, key=lambda d: d or '~'):
@@ -109,6 +110,7 @@ class LightTable(Adw.Window):
         self._scores: dict[str, float] = {}
         self._soft: set[str] = set()
         self._soft_only = False
+        self._unveiled = False          # all shown, until it is closed
         self._stop_measure = threading.Event()
 
         self._prints = table_items(items)
@@ -145,7 +147,11 @@ class LightTable(Adw.Window):
                                     ellipsize=Pango.EllipsizeMode.MIDDLE)
         loupe = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
                         css_classes=['loupe'], visible=False)
-        loupe.append(self.loupe_picture)
+        self.loupe_veil = veil_mark()
+        shown = Gtk.Overlay(child=self.loupe_picture, vexpand=True,
+                            overflow=Gtk.Overflow.HIDDEN)
+        shown.add_overlay(self.loupe_veil)
+        loupe.append(shown)
         loupe.append(self.loupe_info)
         self.loupe = loupe
         overlay = Gtk.Overlay(child=scroll)
@@ -192,6 +198,14 @@ class LightTable(Adw.Window):
         header.pack_start(reject)
         header.pack_start(stack)
         header.pack_start(self.soft_button)
+        # Hard photos: blurred, until one decides to look at them.
+        self.veil_button = Gtk.ToggleButton(
+            visible=False, child=Adw.ButtonContent(
+                icon_name='view-conceal-symbolic'),
+            tooltip_text=_('Show the veiled photos until this window is '
+                           'closed (H veils one)'))
+        self.veil_button.connect('toggled', self._on_unveil)
+        header.pack_start(self.veil_button)
         fullscreen = Gtk.Button(icon_name='view-fullscreen-symbolic',
                                 tooltip_text=_('Full screen (F)'))
         fullscreen.connect('clicked', lambda _b: self._toggle_fullscreen())
@@ -208,6 +222,7 @@ class LightTable(Adw.Window):
                         'R red · Y yellow · G green · B blue · P purple\n'
                         'Space loupe · ← → in the loupe · F full screen\n'
                         'S open or close a burst\n'
+                        'H veil a hard photo, or unveil it\n'
                         '+ − print size, up to one filling the screen\n'
                         'Page Up, Page Down: the previous, next day\n'
                         'Esc leave'),
@@ -266,6 +281,7 @@ class LightTable(Adw.Window):
             for media in shown:
                 self.store.append(items[media.uuid])
         self._count_soft()
+        self._count_veiled()
         self._update_title()
         selected = 0
         if keep:
@@ -281,6 +297,29 @@ class LightTable(Adw.Window):
     def _on_soft_filter(self, button) -> None:
         self._soft_only = button.get_active()
         self._refilter()
+
+    def _on_unveil(self, button) -> None:
+        self._unveiled = button.get_active()
+        self._redraw()
+        if self._loupe_item is not None:
+            self._show_loupe_info()
+
+    def _count_veiled(self) -> None:
+        count = sum(1 for i in range(self.store.get_n_items())
+                    if self.store.get_item(i).media.veiled)
+        self.veil_button.get_child().set_label(
+            ngettext('%d veiled', '%d veiled', count) % count)
+        self.veil_button.set_visible(bool(count))
+
+    def _toggle_veil(self) -> None:
+        """Veil the selected photos, or lift their veil."""
+        items = self._targets()
+        if not items:
+            return
+        self.page.veil(items, not all(i.media.veiled for i in items))
+        self._count_veiled()
+        if self._loupe_item is not None:
+            self._show_loupe_info()
 
     # -- soft photos ----------------------------------------------------
 
@@ -441,7 +480,8 @@ class LightTable(Adw.Window):
                          valign=Gtk.Align.END, margin_bottom=6,
                          margin_end=6, css_classes=['soft-badge'],
                          tooltip_text=_('This photo looks blurred'))
-        for widget in (sticker, cross, kind, danger, burst, blur):
+        veiled = veil_mark()
+        for widget in (sticker, cross, kind, danger, burst, blur, veiled):
             paper.add_overlay(widget)
         number = Gtk.Label(xalign=0, hexpand=True,
                            ellipsize=Pango.EllipsizeMode.MIDDLE,
@@ -460,6 +500,7 @@ class LightTable(Adw.Window):
         cell.danger = danger
         cell.burst = burst
         cell.blur = blur
+        cell.veiled = veiled
         cell.handlers = []
         cell.item = None
         list_item.set_child(cell)
@@ -504,6 +545,9 @@ class LightTable(Adw.Window):
         cross.set_visible(media.rating == REJECTED)
         cell.danger.set_visible(bool(self.page.protected_names(media)))
         cell.blur.set_visible(media.uuid in self._soft)
+        hidden = media.veiled and not self._unveiled
+        veil(picture, hidden)
+        cell.veiled.set_visible(hidden)
         burst = self._burst.get(media.uuid)
         cell.burst.set_visible(burst is not None)
         if burst is not None:
@@ -669,6 +713,8 @@ class LightTable(Adw.Window):
                 self.close()
         elif keyval in (Gdk.KEY_s, Gdk.KEY_S):
             self._toggle_bursts()
+        elif keyval in (Gdk.KEY_h, Gdk.KEY_H):
+            self._toggle_veil()
         elif keyval in (Gdk.KEY_f, Gdk.KEY_F, Gdk.KEY_F11):
             self._toggle_fullscreen()
         elif keyval in (Gdk.KEY_plus, Gdk.KEY_KP_Add, Gdk.KEY_equal):
@@ -701,9 +747,9 @@ class LightTable(Adw.Window):
         self.loupe.set_visible(True)
         # At once if it was read ahead; else the best there is meanwhile.
         uuid = item.media.uuid
+        self._show_loupe_info()         # blurred first, if it is veiled
         self.loupe_picture.set_paintable(
             self._full.get(uuid) or self._sharp.get(uuid) or item.texture)
-        self._show_loupe_info()
         self._want_full(item)
 
     def _close_loupe(self) -> None:
@@ -723,6 +769,9 @@ class LightTable(Adw.Window):
 
     def _show_loupe_info(self) -> None:
         media = self._loupe_item.media
+        hidden = media.veiled and not self._unveiled
+        veil(self.loupe_picture, hidden)
+        self.loupe_veil.set_visible(hidden)
         parts = [Path(media.rel_path).name]
         if media.rating:
             parts.append(stars_text(media.rating))
