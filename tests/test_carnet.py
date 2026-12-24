@@ -4951,6 +4951,36 @@ if Gtk.init_check():
     ok(_imnone[:2] == _imbanner[:2] == ([True, False, False], [_imcard]) and _imsecond[:2] == ([False, True, False], [_imssd]),
        'import: the card of the banner is shown as chosen, and read once')
     ok(_imother == ([False, False, True], [_imdir], str(_imdir)), 'import: a folder that is no card is shown as the other folder')
+# media linked again though none is missing (their storage was moved)
+_lkold, _lknew = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+_lkfiles = {'a/DSC_1.NEF': b'one', 'b/DSC_1.NEF': b'two', 'c.NEF': b'three', 'd.NEF': b'four', 'e.NEF': b'five'}
+_lkmedia = []
+for _lkname, _lkdata in _lkfiles.items():
+    (_lkold / _lkname).parent.mkdir(exist_ok=True); (_lkold / _lkname).write_bytes(_lkdata)
+    _lkmedia.append(_Media(None, 0, 'photo', _lkname, Path(_lkname).name, len(_lkdata), '', med.checksum(_lkold / _lkname)))
+for _lkm in _lkmedia:
+    _lkm.uuid = _lkm.rel_path
+_lka, _lkb, _lkc, _lkd, _lke = _lkmedia
+(_lknew / 'sorted').mkdir(); (_lknew / 'sorted' / 'DSC_1.NEF').write_bytes(b'two')
+(_lknew / 'c.NEF').write_bytes(b'three'); (_lknew / 'd.NEF').write_bytes(b'another photo')
+_lkplace, _lkfound = med.find_media(_lkmedia, _lknew, same_size=True)
+ok(_lkplace == 1 and _lkfound == {_lkb.uuid: _lknew / 'sorted' / 'DSC_1.NEF'}, 'link again: two media of the same name and size are told apart, another file of the same name is not taken')
+if Gtk.init_check():
+    _lkset, _lktold = {}, []
+    _lkpage = types.SimpleNamespace(
+        db=types.SimpleNamespace(set_media_paths=_lkset.update), refresh=lambda: None,
+        window=types.SimpleNamespace(toast=_lktold.append, get_application=lambda: True),
+        _items=[types.SimpleNamespace(media=m, available=m is not _lke) for m in _lkmedia])
+    _lkpage._linked = lambda *a: _RnPage._linked(_lkpage, *a)
+    def _lkrun(everything):
+        _lkset.clear(); _lktold.clear()
+        _RnPage.link_in(_lkpage, _lknew, everything)
+        _lkend = time.time() + 10
+        while len(_lktold) < 2 and time.time() < _lkend:
+            GLib.MainContext.default().iteration(False)
+        return dict(_lkset)
+    ok(_lkrun(True) == {_lkb.uuid: str(_lknew / 'sorted' / 'DSC_1.NEF'), _lkc.uuid: str(_lknew / 'c.NEF')} and _lktold[1].startswith('2 ') and '3 ' in _lktold[1], f'link again: every media found follows, the others stay where they were ({_lktold})')
+    ok(_lkrun(False) == {}, 'link again: from the banner, only the missing media are looked for')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

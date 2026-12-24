@@ -9,7 +9,8 @@
 A media whose file is not found on this computer is shown as unavailable:
 it was most probably imported on another machine, or moved (to a NAS…).
 "Link Media…" finds the files again and remembers where they are on this
-machine only; the project itself is not modified.
+machine only; the project itself is not modified. On the banner it looks
+for the missing ones; under Import, for all of them (moved to another disk).
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ from .media import (CATEGORIES, Cancelled, caption_codes,
                     categories_for, expand_codes,
                     category_label, checksum, developed_folder,
                     duration_text, find_media, follow_preferences,
-                    free_name, is_raw, looks_like_card, pairs,
+                    free_name, in_folder, is_raw, looks_like_card, pairs,
                     project_folder, source_file)
 from .transcription import TranscriptionError
 from .opening import kind_of_media, open_media
@@ -333,11 +334,20 @@ class MediaPage(Gtk.Stack):
             child=Adw.ButtonContent(icon_name='media-flash-symbolic',
                                     label=_('Import…')),
             tooltip_text=_('Import from a memory card or a folder'),
-            css_classes=['pill'], margin_top=12, margin_bottom=12,
+            css_classes=['pill'], margin_top=12, margin_bottom=6,
             margin_start=12, margin_end=12)
         import_small.connect('clicked', lambda _btn: self.import_media())
         sidebar.append(Gtk.Separator())
         sidebar.append(import_small)
+        # The media moved elsewhere, even when none is missing.
+        link = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='insert-link-symbolic',
+                                    label=_('Link media…')),
+            tooltip_text=_('The media were moved to another disk or folder: '
+                           'show Carnet where they are now'),
+            action_name='media.link', css_classes=['pill'],
+            margin_bottom=12, margin_start=12, margin_end=12)
+        sidebar.append(link)
 
         # Filters (the search of the window looks for words).
         self._needle = ''       # a place of the day report (dashboard)
@@ -370,7 +380,6 @@ class MediaPage(Gtk.Stack):
         self.person_filter = Gtk.DropDown.new_from_strings([_('Everyone')])
         self.person_filter.connect('notify::selected',
                                    lambda *_a: self._on_person_filter())
-        # "Link media…" is on the banner shown when media are missing.
         menu = Gio.Menu()
         # Written as the media are described (Preferences › Author); by
         # hand only when that is off.
@@ -380,7 +389,7 @@ class MediaPage(Gtk.Stack):
                               tooltip_text=_('More'),
                               visible=menu.get_n_items() > 0)
         group = Gio.SimpleActionGroup()
-        for name, callback in (('link', self.link_media),
+        for name, callback in (('link', lambda: self.link_media(True)),
                                ('write', lambda: self.write_metadata(
                                    list(self._items)))):
             action = Gio.SimpleAction(name=name)
@@ -397,8 +406,8 @@ class MediaPage(Gtk.Stack):
         self.title = Gtk.Label(xalign=0, css_classes=['title-3'],
                                hexpand=True, ellipsize=Pango.EllipsizeMode.END)
         self.count = Gtk.Label(css_classes=['dim-label', 'numeric'])
-        title_bar = Gtk.Box(spacing=12, margin_start=18, margin_end=18,
-                            margin_bottom=6)
+        title_bar = Gtk.Box(spacing=12, margin_top=12, margin_bottom=6,
+                            margin_start=18, margin_end=18)
         title_bar.append(self.title)
         title_bar.append(self.count)
 
@@ -1679,53 +1688,62 @@ class MediaPage(Gtk.Stack):
 
     # -- where the files are ----------------------------------------------
 
-    def link_media(self) -> None:
+    def link_media(self, everything: bool = False) -> None:
+        """Ask where the missing media are, or all of them (`everything`:
+        their folder was moved or copied to another disk)."""
         dialog = Gtk.FileDialog(title=_('Where are the media now?'))
-        dialog.select_folder(self.window, None, self._on_link_folder)
+        dialog.select_folder(
+            self.window, None, lambda source, result:
+            self._on_link_folder(source, result, everything))
 
-    def _on_link_folder(self, dialog, result) -> None:
+    def _on_link_folder(self, dialog, result, everything: bool) -> None:
         try:
             folder = Path(dialog.select_folder_finish(result).get_path())
         except GLib.Error:
             return
-        missing = [item for item in self._items if not item.available]
-        if not missing:
-            missing = list(self._items)
+        self.link_in(folder, everything)
+
+    def link_in(self, folder: Path, everything: bool = False) -> None:
+        """Look for the media in `folder`, in a thread."""
+        wanted = [item.media for item in self._items
+                  if everything or not item.available]
         self.window.toast(_('Looking for the media in %s…') % folder.name)
 
         def work() -> None:
+            # A media that is not missing only follows the same file.
+            linked: dict[str, str] = {}
             try:
-                in_place, found = find_media([i.media for i in missing],
-                                             folder)
-            except (Cancelled, OSError):
-                in_place, found = 0, {}
-            GLib.idle_add(self._linked, folder, in_place, found,
-                          len(missing))
+                _count, found = find_media(wanted, folder,
+                                           same_size=everything)
+                linked = {media.uuid: str(folder / media.rel_path)
+                          for media in wanted if media.uuid not in found
+                          and in_folder(media, folder, everything)}
+                linked.update((uuid, str(path))
+                              for uuid, path in found.items())
+            except (Cancelled, OSError) as error:
+                print(f'carnet: linking the media: {error}',
+                      file=sys.stderr)
+            GLib.idle_add(self._linked, linked, len(wanted), everything)
         threading.Thread(target=work, daemon=True).start()
 
-    def _linked(self, folder: Path, in_place: int, found: dict[str, Path],
-                wanted: int) -> bool:
+    def _linked(self, linked: dict[str, str], wanted: int,
+                everything: bool) -> bool:
+        if self.window.get_application() is None:
+            return GLib.SOURCE_REMOVE   # closed since
         # Only this machine's settings change: never the project, nor
         # where the next media go (the Preferences alone say it).
-        in_place = {item.media.uuid: str(folder / item.media.rel_path)
-                    for item in self._items if not item.available
-                    and item.media.uuid not in found
-                    and (folder / item.media.rel_path).is_file()} \
-            if in_place else {}
-        if in_place:
-            self.db.set_media_paths(in_place)
-        if found:
-            self.db.set_media_paths({uuid: str(path)
-                                     for uuid, path in found.items()})
-        linked = len(in_place) + len(found)
-        still = wanted - linked
         if linked:
+            self.db.set_media_paths(linked)
             message = ngettext('%d media found', '%d media found',
-                               linked) % linked
+                               len(linked)) % len(linked)
+            still = wanted - len(linked)
             if still > 0:
-                message += ' · ' + ngettext('%d still missing',
-                                            '%d still missing',
-                                            still) % still
+                message += ' · ' + (
+                    ngettext('%d not in this folder, left as it was',
+                             '%d not in this folder, left as they were',
+                             still) if everything
+                    else ngettext('%d still missing', '%d still missing',
+                                  still)) % still
         else:
             message = _('No media of this project in this folder')
         self.window.toast(message)

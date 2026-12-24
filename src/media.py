@@ -533,22 +533,34 @@ def copy_verified(source: Path, target: Path,
 
 # -- finding media again --------------------------------------------------
 
+def in_folder(item: Media, folder: Path, same_size: bool = False) -> bool:
+    """Whether a media is where `folder` would put it as a media folder;
+    with `same_size`, another file of that name is not taken for it."""
+    try:
+        path = folder / item.rel_path
+        return path.is_file() and (not same_size
+                                   or path.stat().st_size == item.size)
+    except OSError:
+        return False
+
+
 def find_media(items: Iterable[Media], folder: str | Path,
                cancelled: Callable[[], bool] = lambda: False,
-               ) -> tuple[int, dict[str, Path]]:
+               same_size: bool = False) -> tuple[int, dict[str, Path]]:
     """Look for media in `folder` (a new disk, a NAS…).
 
     Returns how many are where the folder would put them as a media
     folder (`folder/rel_path`), and the uuid -> path of the others found
     elsewhere under it, by name and size (and checksum when several
-    files have the same name and size).
+    files, or several media, have the same name and size). `same_size`:
+    see `in_folder`.
     """
     folder = Path(folder)
     items = list(items)
     in_place = 0
     wanted: dict[str, list[Media]] = {}
     for item in items:
-        if (folder / item.rel_path).is_file():
+        if in_folder(item, folder, same_size):
             in_place += 1
         else:
             key = source_key(Path(item.rel_path).name, item.size)
@@ -577,7 +589,8 @@ def find_media(items: Iterable[Media], folder: str | Path,
             if item.uuid in found:
                 continue
             free = [p for p in paths if p not in found.values()]
-            if len(free) == 1 or (free and not item.checksum):
+            if free and (not item.checksum
+                         or len(free) == len(wanted[key]) == 1):
                 found[item.uuid] = free[0]
                 continue
             for path in free:
