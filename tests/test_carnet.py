@@ -2951,6 +2951,27 @@ dom_ = _md.parseString(xml_.split('\n', 2)[2])
 items_ = dom_.getElementsByTagName('clipitem')
 ok(len([i for i in items_ if i.getAttribute('id').startswith('v')]) == 2 and len([i for i in items_ if i.getAttribute('id').startswith('a')]) == 3 and 'file:///r/ZOOM%201.WAV' in xml_ and len(dom_.getElementsByTagName('file')) == 5, 'paper edit: Final Cut 7 XML, video and sound, files linked once')
 ok('02. [0:04] Amadou — ZOOM 1.WAV 0:00–0:02' in _pe.script('Sujet', cl_, {'a': 'INTERVIEW.MOV', 'b': 'ZOOM 1.WAV'}, {'b': 'Amadou'}), 'paper edit: the script, for the newsroom')
+n30_ = _Fr(30000, 1001)
+ok(_pe.frames(600, n30_) == 17982 and _pe.timecode(17982, n30_, True) == '00:10:00;00' and _pe.timecode(1800, n30_, True) == '00:01:00;02' and _pe.timecode(1799, n30_, True) == '00:00:59;29' and all(round(_pe._timecode_seconds(_pe.timecode(n, r, True), r) * round(r)) == n for r in (n30_, _Fr(60000, 1001)) for n in range(0, 120000, 7)), 'paper edit: real time at 29.97, drop frame timecodes both ways')
+s50_ = {'a': _pe.Source(Path('/r/A.MOV'), 'A.MOV', True, start=36000.0, rate=_Fr(50), duration=600, channels=2, width=3840, height=2160), 'b': _pe.Source(Path('/r/B.WAV'), 'B.WAV', False, duration=60)}
+x50_ = _md.parseString(_pe.fcp7_xml('Sujet', [_Clip('a', 1000, 3000, 'Un & deux.', 'Fatima'), _Clip('gone', 0, 9000, 'x'), _Clip('b', 0, 2000, 'Trois.')], s50_, _Fr(25)).split('\n', 2)[2])
+txt_ = lambda node, tag: node.getElementsByTagName(tag)[0].firstChild.data
+it50_ = {i.getAttribute('id'): i for i in x50_.getElementsByTagName('clipitem')}
+ok(sorted(it50_) == ['a1', 'a1-2', 'a2', 'v1'] and [txt_(it50_['v1'], t) for t in ('in', 'out', 'start', 'end', 'timebase')] == ['50', '150', '0', '50', '50'] and [txt_(it50_['a2'], t) for t in ('start', 'end')] == ['50', '100'], 'paper edit: a rush at 50 frames a second cut in its own frames, a media no longer there leaves no gap')
+ok(len(x50_.getElementsByTagName('track')) == 3 and len(it50_['v1'].getElementsByTagName('link')) == 3 and [i.firstChild.data for i in it50_['a1-2'].getElementsByTagName('linkclipref')] == ['v1', 'a1', 'a1-2'] and not it50_['a2'].getElementsByTagName('link') and txt_(it50_['v1'], 'string') == '10:00:00:00' and txt_(it50_['v1'], 'width') == '3840', 'paper edit: each microphone on its track, linked to the picture')
+ok([(txt_(m, 'name'), txt_(m, 'comment'), txt_(m, 'in')) for m in x50_.getElementsByTagName('marker')] == [('Fatima', 'Un & deux.', '0'), ('B.WAV', 'Trois.', '50')], 'paper edit: a marker on each sentence, who and what')
+sp50_ = _pe.subtitle_parts([_Clip('a', 1000, 5000, 'Un. Deux.'), _Clip('b', 0, 2000, 'Three.')], s50_, _Fr(25), {'a': [(0, 900, 'Avant.'), (1000, 2500, 'Un.'), (3000, 5000, 'Deux.')], 'b': [(0, 2000, 'Trois.')]})
+ok(sp50_ == [(0, 1500, 'Un.'), (2000, 4000, 'Deux.'), (4000, 6000, 'Three.')], 'paper edit: subtitles timed on the edit, by sentence, a translated clip with its own text')
+ok(_pe.usual_rate(s50_.values()) == _Fr(50) and _pe.usual_rate([s50_['b']]) is None, 'paper edit: the frame rate of the rushes')
+# metadata of the videos and sounds, for DaVinci Resolve
+from carnet import resolve as _rs
+import csv as _csv
+rm_ = _Media(None, 1, 'video', 'j/A.MOV', 'A.MOV', 1, 'k', captured_at='2026-12-01T10:00:05', camera='Nikon Z 8', latitude=16.97, longitude=7.99, caption='Le puits,\nau matin', place='Agadez, Niger', category='broll', rating=4, tags=['eau', 'puits, mine'], label='red')
+rc_ = _rs.metadata_csv([_rs.Entry(rm_, s50_['a'], ['Fatima'], True), _rs.Entry(_Media(None, 1, 'audio', 'B.WAV', 'B.WAV', 1, 'k2', rating=-1), s50_['b'])], 'Sujet', _Fr(25))
+ro_ = list(_csv.DictReader(rc_.splitlines()))
+ok(rc_.startswith('File Name,Clip Directory,') and len(ro_) == 2 and ro_[0]['File Name'] == 'A.MOV' and ro_[0]['Clip Directory'] == '/r' and (ro_[0]['Start TC'], ro_[0]['End TC']) == ('10:00:00:00', '10:10:00:00') and ro_[0]['Description'] == 'Le puits, au matin' and ro_[0]['Rating'] == '4' and ro_[0]['Flags'] == 'Red' and ro_[0]['People'] == 'Fatima' and '16.970000, 7.990000' in ro_[0]['Comments'], 'Resolve: a line per file, found by its name, folder and timecode')
+kw_ = ro_[0]['Keywords'].split(', ')
+ok(kw_[:3] == ['eau', 'puits mine', 'Agadez Niger'] and len(kw_) == 7 and ro_[1]['Rating'] == '' and len(ro_[1]['Keywords'].split(', ')) == 1, f'Resolve: stars, colour, place and anonymity also as keywords ({kw_})')
 sq_ = _Seq(None, 1, 'Sujet'); sq_.set_parts(cl_); sq_.clips = sq_.clips[:-1] + ', {"media": "", "start": 5, "end": 1}, "junk"]'
 ok(len(sq_.parts()) == 3, 'paper edit: clips not well formed left out')
 pdb_ = Database(tmp / 'paper_a' / 'carnet.db'); qdb_ = Database(tmp / 'paper_b' / 'carnet.db')
@@ -2970,6 +2991,9 @@ if _sh.which('ffmpeg'):
     _sp.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', '-ar', '48000', '-write_bext', '1', '-metadata', 'time_reference=1728000000', str(tcd_ / 'bwf.wav')], check=True, stdin=_sp.DEVNULL)
     vt_ = _pe.probe(tcd_ / 'tc.mov', True); at_ = _pe.probe(tcd_ / 'bwf.wav', False)
     ok(vt_.rate == _Fr(25) and abs(vt_.start - (10 * 3600 + 20 * 60 + 30 + 12 / 25)) < 1e-6 and at_.start == 36000.0, f"paper edit: start timecodes read from a video and a recorder's WAV ({vt_.start}, {at_.start})")
+    _sp.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=1:size=64x32:rate=30000/1001', '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo', '-shortest', '-timecode', '01:00:00;02', str(tcd_ / 'df.mov')], check=True, stdin=_sp.DEVNULL)
+    df_ = _pe.probe(tcd_ / 'df.mov', True)
+    ok(df_.drop and df_.rate == n30_ and (df_.width, df_.height, df_.channels) == (64, 32, 2) and _pe.timecode(_pe.start_frame(df_, n30_), n30_, True) == '01:00:00;02', 'paper edit: size, sound channels and drop frame timecode read')
 # who speaks: sherpa-onnx's turns given to the sentences
 from carnet import speakers as _spk
 from carnet.db import Transcript as _Tr

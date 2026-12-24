@@ -6,7 +6,8 @@
 
 """The paper edit window: sentences of the interviews put in the order of
 the story (added from the transcript windows), listened to, then sent to
-DaVinci Resolve or Premiere (see `paper_edit`)."""
+DaVinci Resolve or Premiere (see `paper_edit`), with what Carnet knows of
+all the videos and sounds (see `resolve`)."""
 
 from __future__ import annotations
 
@@ -18,8 +19,8 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from . import paper_edit
-from .db import VIDEO, Clip, Sequence
+from . import paper_edit, resolve, subtitles
+from .db import AUDIO, VIDEO, Clip, Sequence
 from .widgets import clear_box
 
 RATE_LABELS = ('23.976', '24', '25', '29.97', '30', '50', '59.94')
@@ -75,19 +76,30 @@ class PaperEditWindow(Adw.Window):
         new.connect('clicked', lambda _b: self._new())
         header.pack_start(new)
         menu = Gio.Menu()
-        for label, action in ((_('EDL (Resolve, Premiere)…'), 'edl'),
-                              (_('XML Final Cut 7 (Premiere, Resolve)…'),
+        edit, media = Gio.Menu(), Gio.Menu()
+        for label, action in ((_('Timeline (XML, Resolve and Premiere)…'),
                                'xml'),
+                              (_('Subtitles of the timeline (SRT)…'), 'srt'),
+                              (_('EDL…'), 'edl'),
                               (_('Script (text)…'), 'script')):
-            menu.append(label, f'paper.{action}')
+            edit.append(label, f'paper.{action}')
+        media.append(_('Metadata for DaVinci Resolve (CSV)…'),
+                     'paper.metadata')
+        menu.append_section(_('This paper edit'), edit)
+        menu.append_section(_('All the videos and sounds'), media)
         export = Gtk.MenuButton(label=_('Export'), menu_model=menu,
                                 css_classes=['suggested-action'])
         header.pack_end(export)
         actions = Gio.SimpleActionGroup()
-        for name in ('edl', 'xml', 'script'):
+        self._edit_actions = []
+        for name in ('xml', 'srt', 'edl', 'script'):
             action = Gio.SimpleAction(name=name)
             action.connect('activate', lambda _a, _p, n=name: self._export(n))
             actions.add_action(action)
+            self._edit_actions.append(action)
+        action = Gio.SimpleAction(name='metadata')
+        action.connect('activate', lambda _a, _p: self._export_metadata())
+        actions.add_action(action)
         self.insert_action_group('paper', actions)
 
         self.title_row = Adw.EntryRow(title=_('Title'),
@@ -97,6 +109,8 @@ class PaperEditWindow(Adw.Window):
             title=_('Frame rate of the sequence'),
             model=Gtk.StringList.new(list(RATE_LABELS)))
         self.rate_row.set_selected(2)
+        self.rate_row.connect('notify::selected',
+                              lambda *_a: self._rate_chosen())
         self.total = Adw.ActionRow(title=_('Duration'),
                                    css_classes=['property'])
         delete = Gtk.Button(icon_name='user-trash-symbolic',
@@ -157,6 +171,7 @@ class PaperEditWindow(Adw.Window):
                             self._sequence.uuid)
         self.title_row.set_text(self._sequence.title)
         self.refresh()
+        self._show_rate()
 
     def _new(self) -> None:
         self._sequence = self.db.save_sequence(Sequence(
@@ -173,6 +188,51 @@ class PaperEditWindow(Adw.Window):
         self.db.delete_sequence(self._sequence.id)
         self._sequence = current_sequence(self.db, self.project)
         self._fill_chooser()
+
+    # -- its frame rate ---------------------------------------------------
+
+    def _rate_key(self) -> str:
+        return f'paper_edit_rate:{self._sequence.uuid}'
+
+    def _select_rate(self, index: int) -> None:
+        self._filling = True
+        self.rate_row.set_selected(index)
+        self._filling = False
+
+    def _rate_chosen(self) -> None:
+        if not getattr(self, '_filling', False):
+            self.db.set_setting(self._rate_key(),
+                                RATE_LABELS[self.rate_row.get_selected()])
+
+    def _show_rate(self) -> None:
+        """The rate chosen for this paper edit, else that of its videos
+        (of the reportage when it has none)."""
+        kept = self.db.get_setting(self._rate_key())
+        if kept in RATE_LABELS:
+            self._select_rate(RATE_LABELS.index(kept))
+            return
+        self._select_rate(2)
+        items = self._media()
+        used = dict.fromkeys(clip.media for clip in self._sequence.parts())
+        videos = [items[u].path for u in used if u in items
+                  and items[u].media.kind == VIDEO and items[u].path] \
+            or [item.path for item in items.values()
+                if item.media.kind == VIDEO and item.path]
+        uuid = self._sequence.uuid
+
+        def work() -> None:
+            rate = paper_edit.usual_rate(paper_edit.probe(path, True)
+                                         for path in videos[:12])
+            if rate is not None:
+                GLib.idle_add(self._rate_found, uuid, rate)
+        if videos:
+            threading.Thread(target=work, daemon=True).start()
+
+    def _rate_found(self, uuid: str, rate: Fraction) -> bool:
+        if uuid == self._sequence.uuid and \
+                not self.db.get_setting(self._rate_key()):
+            self._select_rate(paper_edit.RATES.index(rate))
+        return GLib.SOURCE_REMOVE
 
     # -- the sentences ----------------------------------------------------
 
@@ -224,6 +284,8 @@ class PaperEditWindow(Adw.Window):
             at += clip.end - clip.start
         self.list.set_visible(bool(clips))
         self.empty.set_visible(not clips)
+        for action in self._edit_actions:
+            action.set_enabled(bool(clips))
         self.total.set_subtitle(ngettext(
             '%(count)d sentence · %(time)s', '%(count)d sentences · %(time)s',
             len(clips)) % {'count': len(clips), 'time': _clock(at)})
@@ -278,7 +340,8 @@ class PaperEditWindow(Adw.Window):
         if not clips:
             return
         title = self._sequence.title or _('Paper edit')
-        suffix = {'edl': '.edl', 'xml': '.xml', 'script': '.txt'}[kind]
+        suffix = {'edl': '.edl', 'xml': '.xml', 'srt': '.srt',
+                  'script': '.txt'}[kind]
         dialog = Gtk.FileDialog(title=_('Export the paper edit'),
                                 initial_name=f'{title}{suffix}')
         dialog.save(self, None, lambda d, r: self._export_to(
@@ -300,21 +363,27 @@ class PaperEditWindow(Adw.Window):
                                if p in names)
                for uuid in wanted if uuid in items}
         rate = self._rate()
+        spoken = {}
+        if kind == 'srt':
+            for uuid in files:
+                transcript = self.db.transcript(uuid)
+                if transcript is not None:
+                    spoken[uuid] = transcript.parts()
+        missing = sum(uuid not in files or files[uuid][0] is None
+                      for uuid in wanted) if kind == 'xml' else 0
 
         def work() -> None:
             error = ''
             try:
-                sources = {}
-                for uuid, (path, name, video) in files.items():
-                    if path is not None:
-                        sources[uuid] = paper_edit.probe(path, video)
-                    else:
-                        sources[uuid] = paper_edit.Source(None, name, video)
-                    sources[uuid].name = name
+                sources = {uuid: _source(path, name, video) for uuid,
+                           (path, name, video) in files.items()}
                 if kind == 'edl':
                     text = paper_edit.edl(title, clips, sources, rate)
                 elif kind == 'xml':
                     text = paper_edit.fcp7_xml(title, clips, sources, rate)
+                elif kind == 'srt':
+                    text = subtitles.srt(paper_edit.subtitle_parts(
+                        clips, sources, rate, spoken))
                 else:
                     text = paper_edit.script(
                         title, clips, {u: n for u, (_p, n, _v)
@@ -322,14 +391,94 @@ class PaperEditWindow(Adw.Window):
                 target.write_text(text, encoding='utf-8')
             except OSError as failure:
                 error = failure.strerror or str(failure)
-            GLib.idle_add(self._exported, target, error)
+            GLib.idle_add(self._exported, target, error, missing)
         threading.Thread(target=work, daemon=True).start()
 
-    def _exported(self, target: Path, error: str) -> bool:
-        self.toasts.add_toast(Adw.Toast(
-            title=_('Not written: %s') % error if error
-            else _('Paper edit saved as %s') % target.name))
+    def _exported(self, target: Path, error: str, missing: int) -> bool:
+        title = _('Not written: %s') % error if error \
+            else _('Paper edit saved as %s') % target.name
+        if missing and not error:
+            title += ' · ' + ngettext(
+                '%d file is not on this computer',
+                '%d files are not on this computer', missing) % missing
+        self.toasts.add_toast(Adw.Toast(title=title, use_markup=False))
         return GLib.SOURCE_REMOVE
+
+    # -- the metadata, for Resolve ----------------------------------------
+
+    def _export_metadata(self) -> None:
+        if not any(item.media.kind in (VIDEO, AUDIO)
+                   for item in self._media().values()):
+            self.toasts.add_toast(Adw.Toast(
+                title=_('No video or sound in this reportage')))
+            return
+        name = self.project.title.replace('/', '-').strip() or 'Carnet'
+        dialog = Gtk.FileDialog(title=_('Metadata for DaVinci Resolve'),
+                                initial_name=f'{name} - Resolve.csv')
+        dialog.save(self, None, self._metadata_to)
+
+    def _metadata_to(self, dialog, result) -> None:
+        try:
+            target = Path(dialog.save_finish(result).get_path())
+        except GLib.Error:
+            return
+        names = self.page.people_names()
+        hidden = self.db.anonymous_people()
+        found = []
+        for item in self._media().values():
+            media = item.media
+            if media.kind not in (VIDEO, AUDIO):
+                continue
+            found.append((media, item.path,
+                          [names[p] for p in media.people
+                           if p in names and p not in hidden],
+                          any(p in hidden for p in media.people)))
+        found.sort(key=lambda one: (one[0].captured_at, one[0].rel_path))
+        rate = self._rate()
+        self.toasts.add_toast(Adw.Toast(
+            title=_('Reading the videos and sounds…')))
+
+        def work() -> None:
+            error = ''
+            try:
+                text = resolve.metadata_csv(
+                    [resolve.Entry(media, _source(
+                        path, Path(media.rel_path).name,
+                        media.kind == VIDEO), people, protected)
+                     for media, path, people, protected in found],
+                    self.project.title, rate)
+                target.write_text(text, encoding='utf-8')
+            except OSError as failure:
+                error = failure.strerror or str(failure)
+            GLib.idle_add(self._metadata_saved, target, len(found), error)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _metadata_saved(self, target: Path, count: int, error: str) -> bool:
+        if error:
+            self.toasts.add_toast(Adw.Toast(
+                title=_('Not written: %s') % error, use_markup=False))
+            return GLib.SOURCE_REMOVE
+        dialog = Adw.AlertDialog(
+            heading=ngettext('Metadata of %d file saved',
+                             'Metadata of %d files saved', count) % count,
+            body=_('In DaVinci Resolve, with your project open and the '
+                   'files in its Media Pool:\n\n'
+                   '1. File › Import Metadata To › Media Pool, then choose '
+                   '%s.\n'
+                   '2. Untick the match by timecode, tick the match by '
+                   'source file paths.\n\n'
+                   'Do it again whenever you like: the same clips are '
+                   'updated.') % target.name)
+        dialog.add_response('close', _('Close'))
+        dialog.present(self)
+        return GLib.SOURCE_REMOVE
+
+
+def _source(path: Path | None, name: str, video: bool) -> paper_edit.Source:
+    source = paper_edit.probe(path, video) if path is not None \
+        else paper_edit.Source(None, name, video)
+    source.name = name
+    return source
 
 
 def _clock(ms: int) -> str:
