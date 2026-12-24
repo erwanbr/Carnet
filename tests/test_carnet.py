@@ -4220,7 +4220,7 @@ class _CrRow:
     def set_visible(self, seen): self.seen = seen
     def __getattr__(self, _name): return lambda *_a: None
 def _crshow(developed, photos, wanted=True):
-    card = types.SimpleNamespace(db=_prdb, project=_prp, _expanded=[], _developed=developed, _camera_jpegs={}, with_camera=wanted, _finding=False, _folder=lambda: Path('/'), chosen=lambda: photos, _selection=lambda: _PrSel(),
+    card = types.SimpleNamespace(db=_prdb, project=_prp, _expanded=[], _developed=developed, _camera_jpegs={}, with_camera=wanted, _finding=False, _folder=lambda: Path('/'), chosen=lambda *_a: photos, _selection=lambda: _PrSel(),
                                  **{n: _CrRow() for n in ('chosen_row', 'found_row', 'camera_row', 'missing_row')}, card_rows={k: _CrRow() for k in ('deliver', 'pitch', 'agency')})
     card._developed_jpegs = lambda m, p: _PrExport._developed_jpegs(card, m, p)
     import carnet.export_page as page
@@ -4285,7 +4285,7 @@ from carnet.pitch_dialog import PitchDialog as _OfDialog
 _ofset = {'pitch_email': 'a@example.org'}
 _ofcard = types.SimpleNamespace(project=types.SimpleNamespace(id=_prp.id, uuid='of', title='Sahel', pitch_title='', summary='Bref.', start_date='2026-12-02', end_date=''),
                                 db=types.SimpleNamespace(get_setting=lambda k, d='': _ofset.get(k, d), set_setting=_ofset.__setitem__, set_pitch=lambda *a: _ofset.__setitem__('pitch', a)),
-                                app=types.SimpleNamespace(transcriber=types.SimpleNamespace(models_folder=Path('/nowhere'))), pitch_photos=lambda: [pt.Photo(p) for p in (_pvland, _pvland, _pvup)])
+                                app=types.SimpleNamespace(transcriber=types.SimpleNamespace(models_folder=Path('/nowhere'))), pitch_photos=lambda *_a: [pt.Photo(p) for p in (_pvland, _pvland, _pvup)])
 for _ofn in ('make_pitch', 'pitch_layout', 'set_pitch_layout', '_subtitle'):
     setattr(_ofcard, _ofn, types.MethodType(getattr(_PrExport, _ofn), _ofcard))
 _ofd = _OfDialog(_ofcard)
@@ -4332,7 +4332,7 @@ from carnet import agency as _RwAg, agency_send as _RwSend
 _rwd = Path(tempfile.mkdtemp()); _rwraw, _rwjpg = _rwd / 'DSC_1.NEF', _rwd / 'DSC_2.jpg'
 _rwraw.write_bytes(b'RAW' * 900); _rwjpg.write_bytes((big_.read_bytes()))
 _rwm = [_Media(None, _prp.id, 'photo', p.name, p.name, 1, p.name, uuid=p.name, captured_at=f'2026-12-24T10:00:0{i}', rating=5, caption='Une légende') for i, p in enumerate((_rwraw, _rwjpg))]
-_rwc = types.SimpleNamespace(chosen=lambda: [(_rwm[0], _rwraw), (_rwm[1], _rwjpg), (_rwm[0], _rwd / 'gone.NEF')], _developed={}, _camera_jpegs={}, with_camera=True)
+_rwc = types.SimpleNamespace(chosen=lambda *_a: [(_rwm[0], _rwraw), (_rwm[1], _rwjpg), (_rwm[0], _rwd / 'gone.NEF')], _developed={}, _camera_jpegs={}, with_camera=True)
 _rwc._developed_jpegs = lambda m, p: _PrExport._developed_jpegs(_rwc, m, p)
 ok(_PrExport.undeveloped_raws(_rwc) == [(_rwm[0], _rwraw)], 'agency: the RAW files not developed, those on this computer')
 _rwc._developed = {'DSC_1.NEF': [_rwjpg]}
@@ -5273,6 +5273,56 @@ if _ccgui:
     ok(_bdd.go.get_sensitive() and _bdd._decoy().title == 'Harmless', 'border mode: ready with its decoy')
     _bdd.decoy_row.set_selected(0)
     ok(_bdstate() == [(True, False)] * 2 and _bdd._decoy() is None, 'border mode: no project, no decoy')
+# veiled photos, walls and photographed notes: data
+from carnet import wall as _wl, photo_notes as _pn, delivery as _wldel, day_report as _wldr, end_of_day as _wleod, sync as _wlsync, backup as _wlbk
+from carnet.db import PHOTO, Wall as _Wall, FOUND as _FOUND, NOTE as _NOTE, NOT_NOTE as _NOT_NOTE
+_wltmp = Path(tempfile.mkdtemp()); _wldb = Database(_wltmp / 'a' / 'carnet.db'); _wlp = _wldb.save_project(Project(None, 'Wall'))
+def _wlm(db, pid, name, at='2026-12-03T10:00:00', **kw):
+    one = Media(None, pid, PHOTO, name, name, 5, name + ':5', captured_at=at, **kw); db.save_media(one)
+    return db.media_by_uuid(one.uuid)
+_wla, _wlb, _wlc = (_wlm(_wldb, _wlp.id, f'P{n}.JPG', f'2026-12-03T1{n}:00:00', rating=3, camera='Z6') for n in range(3))
+_wlraw = _wlm(_wldb, _wlp.id, 'R1.NEF', '2026-12-03T15:00:00', camera='Z6'); _wljpg = _wlm(_wldb, _wlp.id, 'R1.JPG', '2026-12-03T15:00:00', camera='Z6')
+_wlraw.veiled = True; _wldb.save_media(_wlraw)
+ok(_wldb.media_by_uuid(_wljpg.uuid).veiled is True, 'veiled: both files of a RAW+JPEG photo')
+_wlb.veiled = True; _wldb.save_media(_wlb)
+_wlc.note, _wlc.note_read = _NOTE, _pn.dump(_pn.Read([_pn.Name('Hadiza A.', 'millet', True, 'u1', [_wla.uuid])], [(0.1, 0.1, 0.5, 0.05)])); _wldb.save_media(_wlc)
+_wlsel = _wldel.Selection(3)
+ok([_wlsel.wants(m) for m in (_wla, _wlb, _wlc)] == [True, True, False], 'deliver: a veiled photo leaves as it is, a note never')
+_wlday = _wldr.report('2026-12-03', [_wla, _wlb, _wlc], [], [], {}, [])
+ok(_wlday.photos == 2 and _wlday.veiled == 1 and [m.uuid for m in _wlday.best] == [_wla.uuid], 'day report: the veiled photo counted, not shown; the note is no photo')
+ok(_wleod.sorting([_wla, _wlb, _wlc], '2026-12-03', 3).photos == 2, 'end of the day: a note is not to sort')
+_wlnames = [d.media.uuid for d in _wldel.delivery_names([(_wla, Path('/P0.JPG')), (_wlb, Path('/P1.JPG'))], story=[_wlb.uuid, _wla.uuid])]
+ok(_wlnames == [_wlb.uuid, _wla.uuid] and [d.media.uuid for d in _wldel.delivery_names([(_wlb, Path('/P1.JPG')), (_wla, Path('/P0.JPG'))])] == [_wla.uuid, _wlb.uuid], 'deliver: in the order of the wall, else as taken')
+# the wall: read, written, its order
+_wlch = [_wl.Chapter('One', [_wl.Piece('photo', 500, 18, 200, 'b'), _wl.Piece('photo', 200, 60, 200, 'a'), _wl.Piece('quote', 400, 0, 230, 'v', 'Said', 'Ibrahim', 1000, 2000)]), _wl.Chapter('Two', [_wl.Piece('slip', 200, 0, 180, text='To do'), _wl.Piece('photo', 300, 0, 200, 'c'), _wl.Piece('photo', 600, 0, 200, 'a')])]
+ok(_wl.photos(_wlch) == ['a', 'b', 'c'] and [(c.media, c.start, c.end, c.who) for c in _wl.clips(_wlch)] == [('v', 1000, 2000, 'Ibrahim')], 'wall: chapters from the top, prints from the left, each once')
+ok(_wl.dump(_wl.parse(_wl.dump(_wlch))) == _wl.dump(_wlch), 'wall: read as it was written')
+_wlbad = json.dumps([3, {'title': 4, 'items': [{'kind': 'photo'}, {'kind': 'x'}, 7, {'kind': 'photo', 'media': 'm', 'x': -9, 'y': 'no', 'w': 1e99}, {'kind': 'quote', 'media': 'v', 'text': 'a', 'start': 5, 'end': 2}]}])
+ok([(p.media, p.x, p.y, p.w) for c in _wl.parse(_wlbad) for p in c.pieces] == [('m', _wl.LEFT, _wl.GAP, _wl.WIDEST)] and _wl.parse('{') == _wl.parse('null') == [], 'wall: what is not well formed is left out')
+_wl.tidy(_wlch[0]); ok([p.x for p in _wlch[0].ordered()] == [180, 398, 646] and _wl.photos(_wlch)[:2] == ['a', 'b'], 'wall: tidied, in the same order')
+_wlw = _wldb.save_wall(_Wall(None, _wlp.id, ' The story ', _wl.dump(_wlch)))
+ok([w.title for w in _wldb.walls(_wlp.id)] == ['The story'], 'wall: kept')
+# notes: what Gemma answers, and what is kept
+_pnn = _pn.names_of('Here it is:\n- Ibrahim Moussa | 34 ans | NO\n**Hadiza A.** | vend du mil | YES\nibrahim moussa | again | NO\nPaul | - |NO\nNONE\n')
+ok([(n.name, n.about, n.anonymous) for n in _pnn] == [('Ibrahim Moussa', '34 ans', False), ('Hadiza A.', 'vend du mil', True), ('Paul', '', False)] and _pn.names_of('NONE') == [] == _pn.names_of('NONE | - | NO'), 'notes: names, what is said, who asked for anonymity')
+ok(_pn.clean('{"names": [{"name": 4}, {"name": "A", "photos": ["x", 3]}], "lines": [[0, 0, 2, 1], [0, 0, 1, 1]]}') == '{"names":[{"name":"A","about":"","anonymous":false,"person":"","photos":["x"]}],"lines":[[0.0,0.0,1.0,1.0]]}' and _pn.clean('[') == _pn.dump(_pn.Read()) and _pn.clean('') == '', 'notes: checked when they come from elsewhere')
+ok(not _pn.looks_like_note([(0, 0, .9, .1)]) and not _pn.looks_like_note([(0, 0, .1, .02)] * 3) and _pn.looks_like_note([(0, 0, .4, .1)] * 2), 'notes: a sign or a brand is not a note')
+_pnnear = _pn.around(_wlc, [_wla, _wlb, _wlc, _wlraw])
+ok([(a, [m.uuid for m in r]) for a, r in _pnnear] == [(-7200, [_wla.uuid]), (-3600, [_wlb.uuid]), (10800, [_wlraw.uuid])], 'notes: the photos taken around it')
+ok([(m.uuid, n.name) for m, n in _pn.named_by(_wla.uuid, [_wla, _wlc])] == [(_wlc.uuid, 'Hadiza A.')], 'notes: a photo knows the note that named it')
+# another computer, an older Carnet, a backup
+_wldir = _wltmp / 'sync'; _wldir.mkdir(); _wlo = Database(_wltmp / 'b' / 'carnet.db')
+_wlsync.synchronize(_wldb, _wldir); _wlsync.synchronize(_wlo, _wldir)
+_wlgot = _wlo.media_by_uuid(_wlc.uuid); _wlgp = _wlo.list_projects()[0]
+ok(_wlgot.note == _NOTE and _wlgot.note_read == _wlc.note_read and _wlo.media_by_uuid(_wlb.uuid).veiled, 'sync: veils and notes follow')
+ok([(w.title, w.content) for w in _wlo.walls(_wlgp.id)] == [('The story', _wl.dump(_wlch))], 'sync: walls follow')
+ok(_wlsync._marks({}, _wlb) == (True, '', '') and _wlsync._marks({}, None) == (False, '', '') and _wlsync._marks({'veiled': 1, 'note': 'x', 'note_read': 3}, _wlb) == (False, '', ''), 'sync: an older Carnet does not lift a veil; unknown values left out')
+_wldb.delete_wall(_wlw.id); _wlsync.synchronize(_wldb, _wldir); _wlsync.synchronize(_wlo, _wldir)
+ok(_wlo.walls(_wlgp.id) == [], 'sync: a wall deleted is deleted everywhere')
+_wlw = _wldb.save_wall(_Wall(None, _wlp.id, 'Again', _wl.dump(_wlch)))
+_wlzip = _wltmp / 'b.zip'; _wlbk.export_backup(_wldb, _wlzip); _wlr = Database(_wltmp / 'c' / 'carnet.db'); _wlbk.import_backup(_wlr, _wlzip)
+_wlrp = _wlr.list_projects()[0]
+ok([(w.title, w.content, w.uuid) for w in _wlr.walls(_wlrp.id)] == [('Again', _wl.dump(_wlch), _wlw.uuid)] and _wlr.media_by_uuid(_wlc.uuid).note_read == _wlc.note_read and _wlr.media_by_uuid(_wlb.uuid).veiled, 'backup: walls, veils and notes come back')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

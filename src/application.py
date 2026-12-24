@@ -107,6 +107,8 @@ class CarnetApplication(Adw.Application):
         self.transcriber = TranscriptionService(self)
         from .faces_service import FacesService
         self.faces = FacesService(self)
+        from .notes_service import NotesService
+        self.notes = NotesService(self)
         self.cloud = CloudService(self)
         self.cloud.start()
         self.backup = BackupService(self)

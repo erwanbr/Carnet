@@ -569,6 +569,11 @@ class DashboardPage(Gtk.ScrolledWindow):
         stack = getattr(self.window, 'stack', None)
         return stack is not None and stack.get_visible_child() is self
 
+    def media_sorted(self) -> None:
+        """A photo became a note, or no longer is one: counted again."""
+        self.report.show_day(self.calendar.selected.isoformat())
+        self.evening_changed()
+
     def veiled_changed(self) -> None:
         """A photo was veiled or shown: the report of the day and the
         map draw theirs again."""

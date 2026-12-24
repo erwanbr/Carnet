@@ -1561,6 +1561,11 @@ class Database:
                                 (uuid,)).fetchone()
         return row['id'] if row else None
 
+    def person_uuid(self, person_id: int) -> str:
+        row = self.conn.execute('SELECT uuid FROM people WHERE id = ?',
+                                (person_id,)).fetchone()
+        return row['uuid'] if row else ''
+
     def set_project_times(self, project_id: int, updated_at: str,
                           meta_updated_at: str) -> None:
         """The times of a project, set once it is whole (a restored

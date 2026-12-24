@@ -814,3 +814,28 @@ button.pitch-choice:checked {
   color: #e8e8e8;
   background-color: #232323;
 }
+
+/* A photo that is a note, and the check of its names. */
+.note-badge {
+  padding: 1px 9px;
+  border-radius: 999px;
+  background-color: #f6d32d;
+  color: #241f31;
+  font-size: 0.8em;
+  font-weight: 800;
+}
+.note-photo {
+  padding: 4px;
+}
+.note-photo:checked .near-thumb {
+  box-shadow: 0 0 0 3px var(--accent-bg-color);
+}
+.note-check {
+  padding: 3px;
+  border-radius: 999px;
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+}
+.note-photo-large {
+  background-color: #1e1e1e;
+}

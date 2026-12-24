@@ -51,7 +51,9 @@ src/memo_dialog.py
 src/memo_player.py
 src/memo_voices.py
 src/notes_export.py
+src/notes_dialog.py
 src/notes_page.py
+src/notes_service.py
 src/opening.py
 src/paper_edit_window.py
 src/people_page.py

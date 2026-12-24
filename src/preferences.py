@@ -23,7 +23,7 @@ from .cloud_prefs import CloudPrefs
 from . import gnome_calendar
 from .gnome_calendar import EVENTS, TASKS, CalendarError
 from . import (caption_suggest, faces, geonames, locator_map, meaning,
-               speakers, transcription, translation)
+               photo_notes, speakers, transcription, translation)
 from .transcript_window import language_name
 from .dates import format_date
 from .db import AUDIO, PHOTO, VIDEO, Media
@@ -509,6 +509,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(self._seeing_group())
         page.add(self._speakers_group())
         page.add(self._faces_group())
+        if photo_notes.available():
+            page.add(self._notes_group())
         page.add(self._places_data_group())
         self._show_everything()
         return page
@@ -549,6 +551,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         lacking += speakers.missing(folder)
         if faces.available():
             lacking += faces.missing(folder)
+        if photo_notes.available():
+            lacking += photo_notes.missing(folder)
         return lacking
 
     def _show_everything(self) -> None:
@@ -789,6 +793,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._show_translation_model()
         self._show_speakers()
         self._show_faces()
+        self._show_notes()
         self._show_everything()
 
     # -- faces ------------------------------------------------------------
@@ -859,6 +864,66 @@ class PreferencesDialog(Adw.PreferencesDialog):
             for model in faces.parts():
                 (folder / model.name).unlink(missing_ok=True)
         self._show_faces()
+        self._show_everything()
+
+    # -- photographed notes -----------------------------------------------
+
+    def _notes_group(self) -> Adw.PreferencesGroup:
+        """What finds the writing in the photos; Gemma then reads it."""
+        group = Adw.PreferencesGroup(title=_('Photographed notes'))
+        switch = Adw.SwitchRow(
+            title=_('Read the names in photos of badges and notebooks'),
+            subtitle=_('With Gemma; you check them before they are used'))
+        switch.set_active(self.db.get_setting('photo_notes', '1') == '1')
+        switch.connect('notify::active', lambda r, _p: self.db.set_setting(
+            'photo_notes', '1' if r.get_active() else '0'))
+        group.add(switch)
+        self.notes_row = Adw.ActionRow(title=photo_notes.DETECTOR.title,
+                                       subtitle_lines=3)
+        self.notes_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
+                                         width_request=120, visible=False)
+        self.notes_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.notes_button.connect('clicked', lambda _b: self._on_notes())
+        self.notes_row.add_suffix(self.notes_bar)
+        self.notes_row.add_suffix(self.notes_button)
+        group.add(self.notes_row)
+        self._show_notes()
+        return group
+
+    def _show_notes(self) -> None:
+        if not hasattr(self, 'notes_row'):
+            return
+        service = self.app.transcriber
+        model = photo_notes.DETECTOR
+        going = service.downloads.get(model.name)
+        self.notes_bar.set_visible(going is not None)
+        if going is not None:
+            self.notes_bar.set_fraction(going[0])
+            self.notes_row.set_subtitle(_('Downloading… it goes on when '
+                                          'this window is closed'))
+            self.notes_button.set_label(_('Stop'))
+        elif photo_notes.missing(service.models_folder):
+            self.notes_row.set_subtitle(_('Not downloaded'))
+            self.notes_button.set_label(_('Download (%s)')
+                                        % GLib.format_size(model.size))
+        else:
+            self.notes_row.set_subtitle(
+                str(service.models_folder) if self.app.notes.can_read() else
+                _('Gemma and what lets it see the photos are missing too '
+                  '(above)'))
+            self.notes_button.set_label(_('Remove'))
+
+    def _on_notes(self) -> None:
+        service = self.app.transcriber
+        model = photo_notes.DETECTOR
+        going = service.downloads.get(model.name)
+        if going is not None:
+            going[1].set()
+        elif photo_notes.missing(service.models_folder):
+            service.download(model)
+        else:
+            (service.models_folder / model.name).unlink(missing_ok=True)
+        self._show_notes()
         self._show_everything()
 
     def _speakers_group(self) -> Adw.PreferencesGroup:

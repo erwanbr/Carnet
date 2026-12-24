@@ -37,7 +37,8 @@ DETECTOR = Model(
     'models/text_detection_ppocr/text_detection_en_ppocrv3_2023may.onnx',
     b'')
 SIDE = 736              # what the detector looks at (a multiple of 32)
-MIN_COVER = 0.012       # of the photo, covered by writing: worth reading
+MIN_COVER = 0.04        # of the photo, covered by writing: worth reading
+LONG, HIGH = 1.8, 0.25  # a line is longer than high, and not a big sign
 MIN_LINES = 2
 READ_SIDE = 1600        # the writing, as Gemma gets it
 MOST_NAMES = 12
@@ -163,8 +164,10 @@ class Finder:
             x2, y2 = points.max(axis=0)
             x1, x2 = (min(1.0, max(0.0, x / columns)) for x in (x1, x2))
             y1, y2 = (min(1.0, max(0.0, y / rows)) for y in (y1, y2))
-            if x2 > x1 and y2 > y1:
-                boxes.append((x1, y1, x2 - x1, y2 - y1))
+            wide, high = x2 - x1, y2 - y1
+            if high > 0 and wide * columns >= LONG * high * rows and \
+                    high <= HIGH:
+                boxes.append(tuple(float(v) for v in (x1, y1, wide, high)))
         boxes.sort(key=lambda box: (round(box[1], 2), box[0]))
         return boxes
 
@@ -282,13 +285,13 @@ def around(note, medias: list, most: int = 12) -> list[tuple[int, list]]:
     """The photos taken around a note: (seconds after it, the photos of
     a burst together), the nearest ones, in the order they were taken."""
     from . import culling
-    from .db import PHOTO, REJECTED
+    from .db import FOUND, NOTE, PHOTO, REJECTED
     at = _seconds(note)
     if at is None:
         return []
     photos = [m for m in medias if m.uuid != note.uuid and m.kind == PHOTO
-              and m.rating != REJECTED and not m.note.startswith(
-                  ('note', 'found')) and _seconds(m) is not None]
+              and m.rating != REJECTED and m.note not in (NOTE, FOUND)
+              and _seconds(m) is not None]
     found = [(round(_seconds(run[0]) - at), run)
              for run in culling.bursts(photos)]
     found = [(away, run) for away, run in found

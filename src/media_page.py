@@ -31,8 +31,8 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 from .calendar_view import MonthCalendar
 from .dates import (day_label, day_number, format_date, format_day,
                     upper_first)
-from .db import (AUDIO, HAND, LABELS, PHOTO, REJECTED, VIDEO, Media,
-                 now_iso)
+from .db import (AUDIO, FOUND, HAND, LABELS, NOTE, PHOTO, REJECTED,
+                 VIDEO, Media, now_iso)
 from . import disks
 from .copies import load_disks
 from .cloud_service import disk_moved
@@ -56,12 +56,13 @@ from .tokenentry import TokenEntryRow
 from .transcript_window import open_transcript
 from .widgets import (anonymity_banner, anonymity_mark, anonymity_sign,
                       clear_box, follow, veil, veil_mark)
+from .notes_dialog import open_notes, state_of
 from .lighttable import LightTable, label_name, table_items
 from .metadata_writer import NEW
 from .xmp import written_for
 from .xmp import sidecar_paths as xmp_sidecars
 from . import (caption_suggest, exif, faces, geonames, images, integrity,
-               transcription, xmp_watch)
+               photo_notes, transcription, xmp_watch)
 
 KIND_ICONS = {PHOTO: 'camera-photo-symbolic', VIDEO: 'camera-video-symbolic',
               AUDIO: 'audio-x-generic-symbolic'}
@@ -295,6 +296,10 @@ class MediaPage(Gtk.Stack):
         self.integrity_banner = Adw.Banner(button_label=_('Details…'))
         self.integrity_banner.connect('button-clicked',
                                       lambda _b: self._integrity_details())
+        # Photos that are notes: the names read in them are to be checked.
+        self.notes_banner = Adw.Banner(button_label=_('Check the names…'))
+        self.notes_banner.connect('button-clicked',
+                                  lambda _b: self._check_notes())
         self._verified_once = False
         self._problems: list = []
 
@@ -459,6 +464,9 @@ class MediaPage(Gtk.Stack):
         faces_service = getattr(window.get_application(), 'faces', None)
         if faces_service is not None:
             follow(window, faces_service, 'changed', self._faces_changed)
+        notes_service = getattr(window.get_application(), 'notes', None)
+        if notes_service is not None:
+            follow(window, notes_service, 'found', self._notes_found)
         transcriber = getattr(window.get_application(), 'transcriber', None)
         if transcriber is not None:   # "Transcribing…", then the text
             for signal in ('finished', 'progress'):
@@ -476,6 +484,7 @@ class MediaPage(Gtk.Stack):
         page.append(self.storage_banners[0])
         page.append(self.missing_banner)
         page.append(self.integrity_banner)
+        page.append(self.notes_banner)
         page.append(split)
         self.add_named(page, 'media')
 
@@ -535,6 +544,7 @@ class MediaPage(Gtk.Stack):
         self._refilter()
         self._check_available()
         self._show_copies()
+        self._show_notes()
         self._faces_soon()
         self._follow_wall()
         dashboard = getattr(self.window, 'dashboard', None)
@@ -557,8 +567,123 @@ class MediaPage(Gtk.Stack):
             service.scan(self.project, [
                 (item.media, item.path) for item in self._items
                 if item.raw is None         # the same faces
+                and not item.media.is_note
+                and item.available and item.path is not None])
+        notes = getattr(self.window.get_application(), 'notes', None)
+        if notes is not None and self.window.get_visible():
+            notes.scan(self.project, [
+                (item.media, item.path) for item in self._items
+                if item.raw is None
                 and item.available and item.path is not None])
         return GLib.SOURCE_REMOVE
+
+    # -- notes ------------------------------------------------------------
+
+    def _notes_found(self, _service, project_uuid: str) -> None:
+        """Names were read in a photo: it is shown as such."""
+        if project_uuid == self.project.uuid:
+            self.renew(self._items)
+            for item in self._items:
+                if item.media.note == FOUND:
+                    item.version += 1
+            self._show_notes()
+
+    def _found_notes(self) -> list[MediaItem]:
+        return [i for i in self._items
+                if i.media.note == FOUND and i.raw is None]
+
+    def _show_notes(self) -> None:
+        count = len(self._found_notes())
+        self.notes_banner.set_title(ngettext(
+            '%d photo looks like a note: names were read in it',
+            '%d photos look like notes: names were read in them',
+            count) % count)
+        self.notes_banner.set_revealed(count > 0)
+
+    def _check_notes(self) -> None:
+        self.panel.flush()
+        open_notes(self, self._found_notes())
+
+    def set_note(self, item: MediaItem, state: str,
+                 read: photo_notes.Read) -> None:
+        """Say whether a photo is a note, and what it says."""
+        self.renew([item])
+        item.media.note = state
+        item.media.note_read = photo_notes.dump(read) \
+            if read.names else ''
+        self.save([item])
+        self._show_notes()
+        dashboard = getattr(self.window, 'dashboard', None)
+        if dashboard is not None:
+            dashboard.media_sorted()
+
+    def use_note(self, item: MediaItem, read: photo_notes.Read,
+                 before: photo_notes.Read) -> None:
+        """The names of a note, as the reporter accepted them: people of
+        the project, each on the photos chosen for them. `before`: what
+        was accepted earlier, taken back where it changed."""
+        ids = {}
+        for name in read.names:
+            ids[name.name], name.person = self._person_of_note(name)
+        self.window.people_changed(from_media=True)
+        self._people = {row['id']: row['name'] for row
+                        in self.db.project_people(self.project.id)}
+        self._anonymous = self.db.anonymous_people()
+        given: dict[str, list[int]] = {}
+        for name in read.names:
+            for uuid in name.photos:
+                given.setdefault(uuid, []).append(ids[name.name])
+        taken: dict[str, list[int]] = {}
+        for name in before.names:
+            person = self.db.person_id(name.person) if name.person else None
+            if person is not None:
+                for uuid in name.photos:
+                    taken.setdefault(uuid, []).append(person)
+        items = [i for i in self._items
+                 if i.media.uuid in given or i.media.uuid in taken]
+        self.renew(items)
+        changed = []
+        for one in items:
+            uuid = one.media.uuid
+            people = [p for p in one.media.people
+                      if p not in taken.get(uuid, [])
+                      or p in given.get(uuid, [])]
+            people = list(dict.fromkeys([*people, *given.get(uuid, [])]))
+            if people != one.media.people:
+                one.media.people = people
+                changed.append(one)
+        if changed:
+            self.save(changed)
+        self.set_note(item, NOTE, read)
+        self._fill_filters()
+        self.window.toast(ngettext(
+            '%(names)s: %(count)d photo named', '%(names)s: %(count)d '
+            'photos named', len(given)) % {
+                'names': ', '.join(n.name for n in read.names),
+                'count': len(given)})
+
+    def _person_of_note(self, name: photo_notes.Name) -> tuple[int, str]:
+        """The (id, uuid) of someone named in a note: someone of People,
+        of this project or another, else a new person."""
+        rows = {fold(row['name']): row for row in self.db.list_people()}
+        row = rows.get(fold(name.name))
+        if row is None:
+            person = self.db.save_person(None, name.name, notes=name.about,
+                                         anonymous=name.anonymous)
+        else:
+            person = row['id']
+            notes = row['notes']
+            if name.about and fold(name.about) not in fold(notes):
+                notes = f'{notes}\n{name.about}'.strip()
+            hidden = bool(row['anonymous']) or name.anonymous
+            if notes != row['notes'] or hidden != bool(row['anonymous']):
+                self.db.save_person(
+                    person, row['name'], row['role'], notes, hidden,
+                    phone=row['phone'], email=row['email'],
+                    social=row['social'])
+        if person not in self._people:
+            self.db.add_to_project(self.project.id, person)
+        return person, self.db.person_uuid(person)
 
     def _faces_changed(self, _service, project_uuid: str) -> None:
         if project_uuid == self.project.uuid:
@@ -1283,8 +1408,12 @@ class MediaPage(Gtk.Stack):
         # Someone in it asked for anonymity: a danger sign.
         danger = anonymity_mark()
         veiled = veil_mark()
+        # A badge or a page photographed to remember a name.
+        note = Gtk.Label(halign=Gtk.Align.CENTER, valign=Gtk.Align.START,
+                         margin_top=6, visible=False,
+                         css_classes=['note-badge'])
         for widget in (veiled, icon, band, badge, badge_icon, missing,
-                       danger):
+                       danger, note):
             overlay.add_overlay(widget)
         name = Gtk.Label(ellipsize=Pango.EllipsizeMode.MIDDLE,
                          max_width_chars=18,
@@ -1299,6 +1428,7 @@ class MediaPage(Gtk.Stack):
         cell.band = band
         cell.danger = danger
         cell.veiled = veiled
+        cell.note = note
         cell.handlers = []
         # A right click (or a long press): what can be done with it.
         click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
@@ -1361,6 +1491,8 @@ class MediaPage(Gtk.Stack):
             veil(picture, media.veiled)
             cell.veiled.set_visible(media.veiled
                                     and item.texture is not None)
+            cell.note.set_label(state_of(media))
+            cell.note.set_visible(bool(state_of(media)))
             if item.available:
                 overlay.remove_css_class('unavailable')
             else:
@@ -1460,6 +1592,10 @@ class MediaPage(Gtk.Stack):
         if pictures:
             sorting.append(_('Veil (blurred on screen)') if hide
                            else _('Unveil'), 'item.veil')
+        if single is not None and single.media.kind == PHOTO:
+            sorting.append(_('Names of this note…') if single.media.note
+                           in (FOUND, NOTE) else _('This is a note…'),
+                           'item.note')
         menu.append_section(None, sorting)
         files = Gio.Menu()
         if any(written_for(i.media.kind) for i in here):
@@ -1493,6 +1629,8 @@ class MediaPage(Gtk.Stack):
         add('table', lambda _v: self.open_light_table())
         add('rate', lambda value: self._sort(items, rating=value), 'i')
         add('label', lambda value: self._sort(items, label=value), 's')
+        add('note', lambda _v: (self.panel.flush(),
+                                open_notes(self, [single])))
         add('veil', lambda _v: self.veil(pictures, hide))
         add('write', lambda _v: self.write_metadata(here))
         add('accept', lambda _v: [self._accept_quietly(i) for i in here
@@ -2255,6 +2393,7 @@ class MediaPanel(Gtk.ScrolledWindow):
                                     if media.label in LABELS else 0)
         self._loading = False
         self._form = self._form_values()
+        self._add_notes(item)
         self._faces_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.box.append(self._faces_box)
         self._fill_faces(item)
@@ -2275,6 +2414,40 @@ class MediaPanel(Gtk.ScrolledWindow):
             info.add(row)
         self.box.append(info)
         self._add_forget_button()
+
+    def _add_notes(self, item: MediaItem) -> None:
+        """The names a note gave this photo, or those of the note."""
+        page, media = self.page, item.media
+        group = Adw.PreferencesGroup()
+        if media.note in (FOUND, NOTE):
+            names = photo_notes.parse(media.note_read).names
+            group.set_title(_('Names of this note'))
+            group.set_description(None if media.is_note else _(
+                'Read by Carnet, to be checked'))
+            for name in names:
+                group.add(_property_row(name.name, name.about or '—'))
+            check = Gtk.Button(label=_('Check the names…'),
+                               halign=Gtk.Align.CENTER, margin_top=6)
+            check.connect('clicked', lambda _b: (
+                self.flush(), open_notes(page, [item])))
+            self.box.append(group)
+            self.box.append(check)
+            return
+        given = photo_notes.named_by(
+            media.uuid, [i.media for i in page._items if i.raw is None])
+        if not given:
+            return
+        group.set_title(_('Names from a note'))
+        for note, name in given:
+            row = _property_row(name.name, name.about or '—')
+            show = Gtk.Button(icon_name='go-next-symbolic',
+                              valign=Gtk.Align.CENTER, css_classes=['flat'],
+                              tooltip_text=_('Show the note'))
+            show.connect('clicked', lambda _b, u=note.uuid: page.select_uuid(
+                u, on_its_day=True))
+            row.add_suffix(show)
+            group.add(row)
+        self.box.append(group)
 
     def _veil_preview(self, item: MediaItem, picture: Gtk.Picture,
                       frame: Gtk.Overlay) -> None:
