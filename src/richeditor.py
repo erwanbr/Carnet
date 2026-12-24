@@ -205,12 +205,19 @@ class RichTextView(Gtk.TextView):
 
     def set_line_widgets(self, widgets: dict[int, Gtk.Widget]) -> None:
         """Small widgets shown after the text of some lines, over the
-        note: they are not part of it."""
-        for widget in set(self._widget_places) - set(widgets.values()):
-            self.remove(widget)
-            del self._widget_places[widget]
+        note: they are not part of it. Those not given any more are
+        hidden (`spare_widgets`), to be given again: GTK does not let go
+        of a widget shown over a text."""
         self.line_widgets = dict(widgets)
+        shown = set(widgets.values())
+        for widget in shown | set(self._widget_places):
+            widget.set_visible(widget in shown)
         self._place_widgets()
+
+    def spare_widgets(self) -> list[Gtk.Widget]:
+        """The widgets hidden, to use before making others."""
+        shown = set(self.line_widgets.values())
+        return [w for w in self._widget_places if w not in shown]
 
     def _wanted_places(self) -> dict[Gtk.Widget, tuple[int, int]]:
         places = {}

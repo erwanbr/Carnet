@@ -4255,7 +4255,9 @@ ok(_vpturn(lambda: list(_vpview.line_widgets) == [1]) and _vpview.line_widgets[1
 _vpbutton.emit('clicked')
 ok(not _vpplay.stream.get_playing() and _vpbutton.get_icon_name() == 'media-playback-start-symbolic', 'memo: another click, paused')
 _vpbutton.emit('clicked'); _vpplay.show(Note(None, 1, '2026-12-04', 'Mine', _vpbody, body_format='markdown'))
-ok(_vpturn(lambda: not _vpview.line_widgets) and _vpplay.stream is None, 'memo: silent, and no button, in another note')
+ok(_vpturn(lambda: not _vpview.line_widgets) and not _vpbutton.get_visible() and _vpplay.stream is None, 'memo: silent, and no button, in another note')
+_vpplay.show(_vpnote)
+ok(_vpturn(lambda: list(_vpview.line_widgets) == [1]) and _vpview.line_widgets[1] is _vpbutton and _vpbutton.get_visible() and len(_vpview._widget_places) == 1, 'memo: back in its note, one button, not one more over the others')
 # Offer to an editor: a change is saved, drawn again, and its page shown
 from carnet.pitch_dialog import PitchDialog as _OfDialog
 _ofset = {'pitch_email': 'a@example.org'}

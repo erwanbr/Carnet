@@ -57,19 +57,26 @@ class MemoPlayer:
                                       self._files)
         if self.playing not in {f.stored_name for f in found.values()}:
             self.stop()
+        # The buttons there are first, each kept by its memo if it can.
+        wanted = {f.stored_name for f in found.values()}
         old = {b.sound.stored_name: b
                for b in self.view.line_widgets.values()}
-        self.view.set_line_widgets({
-            line: old.get(sound.stored_name) or self._button(sound)
-            for line, sound in found.items()})
+        free = self.view.spare_widgets() + [
+            b for name, b in old.items() if name not in wanted]
+        buttons = {}
+        for line, sound in found.items():
+            button = old.get(sound.stored_name) or (
+                free.pop() if free else self._button())
+            button.sound = sound
+            buttons[line] = button
+        self.view.set_line_widgets(buttons)
         self._update()
         return GLib.SOURCE_REMOVE
 
-    def _button(self, sound: StoredFile) -> Gtk.Button:
+    def _button(self) -> Gtk.Button:
         button = Gtk.Button(focus_on_click=False,
                             css_classes=['flat', 'circular', 'memo-play'])
         button.set_cursor_from_name('default')
-        button.sound = sound
         button.connect('clicked', lambda b: self.toggle(b.sound))
         return button
 
