@@ -762,3 +762,55 @@ button.pitch-choice:checked {
   font-size: 0.85em;
   font-weight: 600;
 }
+
+/* The wall: chapters, prints, sentences and slips of paper. */
+.wall-band {
+  border-radius: 14px;
+  background-color: rgba(255, 255, 255, 0.05);
+}
+.wall-band.current {
+  background-color: rgba(255, 255, 255, 0.085);
+}
+.wall-title {
+  padding: 2px 6px;
+}
+.wall-chapter {
+  color: #f2f2f2;
+  font-weight: 800;
+}
+.wall-count {
+  margin-left: 6px;
+  color: #a8a8a8;
+}
+.wall .print {
+  padding: 5px;
+}
+.wall .print.chosen,
+.wall-quote.chosen,
+.wall-slip.chosen {
+  box-shadow: 0 0 0 4px #e5243b, 0 8px 18px rgba(0, 0, 0, 0.45);
+}
+.wall-quote,
+.wall-slip {
+  padding: 10px 12px;
+  border-radius: 3px;
+  color: #2b2620;
+  background-color: #f4eedd;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5), 0 8px 18px rgba(0, 0, 0, 0.35);
+}
+.wall-slip {
+  color: #3a3110;
+  background-color: #f9e58b;
+}
+.wall-who {
+  font-weight: 700;
+  opacity: 0.65;
+}
+.wall-gone {
+  color: #77767b;
+}
+.wall-tray {
+  padding: 4px 16px;
+  color: #e8e8e8;
+  background-color: #232323;
+}

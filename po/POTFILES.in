@@ -72,6 +72,7 @@ src/transcript_window.py
 src/transcription_service.py
 src/voice_memo.py
 src/weather.py
+src/wall_window.py
 src/widgets.py
 src/window.py
 src/window.ui

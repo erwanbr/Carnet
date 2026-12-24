@@ -147,15 +147,20 @@ class WallWindow(Adw.Window):
         overlay.add_overlay(self.loupe)
 
         self.toasts = Adw.ToastOverlay(child=overlay)
-        view = Adw.ToolbarView(content=self.toasts)
+        # Not a bottom bar: dragging one moves the window.
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        body.append(self.toasts)
+        body.append(self._build_tray())
+        view = Adw.ToolbarView(content=body)
         view.add_top_bar(header)
-        view.add_bottom_bar(self._build_tray())
         self.set_content(view)
         self._add_actions()
         keys = Gtk.EventControllerKey()
         keys.connect('key-pressed', self._on_key)
         self.add_controller(keys)
         self.connect('close-request', self._on_close)
+        for signal in ('notify::default-width', 'map'):
+            self.connect(signal, lambda *_a: self._layout_soon())
         # The project's window closed: its walls too.
         self._leaving = page.connect('unrealize', lambda _p: self.close())
         self._fill_chooser(self.db.get_setting(f'wall:{self.project.uuid}'))
@@ -366,7 +371,7 @@ class WallWindow(Adw.Window):
         items = self._items()
         width = max([p.x + p.w for c in self.chapters for p in c.pieces],
                     default=0) + 500
-        width = max(width, 1300)
+        width = max(width, 1300, self.scroll.get_width() / scale)
         self._bands = []
         number, veiled = 0, 0
         self._current = min(self._current, len(self.chapters) - 1)
@@ -394,6 +399,11 @@ class WallWindow(Adw.Window):
                 self._widgets[id(piece)] = widget
                 self.canvas.put(widget, piece.x * scale,
                                 (top + piece.y) * scale)
+        if not any(chapter.pieces for chapter in self.chapters):
+            self.canvas.put(Gtk.Label(
+                label=_('Drag the photos here from the strip below, or '
+                        'click them'), css_classes=['wall-count']),
+                LEFT * scale, (TOP + BAND / 2 - 10) * scale)
         add = Gtk.Button(child=Adw.ButtonContent(
             icon_name='list-add-symbolic', label=_('New chapter')),
             css_classes=['flat'])

@@ -325,6 +325,17 @@ class MediaPage(Gtk.Stack):
             margin_end=12)
         paper.connect('clicked', lambda _btn: self.open_paper_edit())
         sidebar.append(paper)
+        # The prints pinned in chapters: the order of the story.
+        wall = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='view-paged-symbolic',
+                                    label=_('Wall')),
+            tooltip_text=_('Lay out the photos kept, sentences and slips '
+                           'of paper to find the story, then use its '
+                           'order'),
+            css_classes=['pill'], margin_top=6, margin_start=12,
+            margin_end=12)
+        wall.connect('clicked', lambda _btn: self.open_wall())
+        sidebar.append(wall)
         sidebar.append(self.calendar)
         sidebar.append(Gtk.Separator())
         sidebar.append(Gtk.ScrolledWindow(
@@ -525,6 +536,7 @@ class MediaPage(Gtk.Stack):
         self._check_available()
         self._show_copies()
         self._faces_soon()
+        self._follow_wall()
         dashboard = getattr(self.window, 'dashboard', None)
         if dashboard is not None:
             dashboard.evening_changed()     # today's media
@@ -1898,13 +1910,30 @@ class MediaPage(Gtk.Stack):
             item.version += 1           # redraw the cells
         self._refilter()
         self.window.people.refresh()   # how many media each person is in
+        self._follow_wall()
         if write or self.db.get_setting('write_metadata_auto', '1') == '1':
             self.write_metadata(items, quiet=True)
         self.panel.refresh_if_showing(items)
 
-    def open_paper_edit(self) -> None:
+    def open_wall(self) -> None:
+        from .wall_window import WallWindow
+        window = getattr(self, '_wall_window', None)
+        if window is None or not window.get_visible():
+            window = self._wall_window = WallWindow(self)
+        window.present()
+
+    def _follow_wall(self) -> None:
+        window = getattr(self, '_wall_window', None)
+        if window is not None and window.get_visible():
+            window.reload()
+
+    def open_paper_edit(self, renew: bool = False) -> None:
+        """`renew`: on the paper edit just made (the wall)."""
         from .paper_edit_window import PaperEditWindow
         window = getattr(self, '_paper_window', None)
+        if renew and window is not None:
+            window.close()
+            window = None
         if window is None or window.get_root() is None or \
                 not window.get_visible():
             window = self._paper_window = PaperEditWindow(self)
