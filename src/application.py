@@ -117,6 +117,9 @@ class CarnetApplication(Adw.Application):
         self.writer.on_taken.append(self._taken_from_files)
         self.writer.sweep_soon(SWEEP_FIRST)
         GLib.timeout_add_seconds(SWEEP_EVERY, self._sweep)
+        # Kept: without a reference, it would tell nothing.
+        self._volumes = Gio.VolumeMonitor.get()
+        self._volumes.connect('mount-added', self._on_mount_added)
         self.guard = LockGuard(self)
         # Without the compiled schema (e.g. run from the source tree)
         # Gio.Settings would abort, so settings are simply left unset.
@@ -318,6 +321,12 @@ class CarnetApplication(Adw.Application):
         if self.writer is not None and self.db is not None:
             self.writer.sweep()
         return GLib.SOURCE_CONTINUE
+
+    def _on_mount_added(self, *_args) -> None:
+        """A disk plugged in: what its photos lack is written at once,
+        not at the next sweep (Carnet may be closed before)."""
+        if self.writer is not None and self.db is not None:
+            self.writer.sweep_soon()
 
     def _taken_from_files(self, projects: set[str], people: bool) -> None:
         """Media took what their files already said (written by another

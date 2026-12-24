@@ -4054,6 +4054,17 @@ ok([_xw.read_values(_prroot / n).get('rating') for n in ('P.xmp', 'P.NEF.xmp', '
 _prs = _prroot / 'P.JPG.xmp'; _prs.write_text(_prs.read_text().replace('>3<', '>1<')); os.utime(_prs, ns=(time.time_ns() + 5 * 10**9,) * 2)
 _prmw.request([_prj.uuid]); _prmw.flush()
 ok((_prg(_prr).rating, _prg(_prj).rating, _xw.read_values(_prroot / 'P.xmp').get('rating')) == (1, 1, ['1']), 'pair: stars given to the JPEG by another program reach the RAW')
+# the disk of the photos plugged in after the first sweep
+# (its windows need the compiled resources: only this method is taken)
+import ast as _prast
+_prsrc = (Path(_xw.__file__).parent / 'application.py').read_text()
+_prfn = next(n for n in _prast.walk(_prast.parse(_prsrc)) if isinstance(n, _prast.FunctionDef) and n.name == '_on_mount_added')
+_prns = {}; exec(compile(_prast.Module([_prfn], []), 'application.py', 'exec'), _prns)
+_prsw = []; _prns['_on_mount_added'](types.SimpleNamespace(db=_prdb, writer=types.SimpleNamespace(sweep_soon=lambda *a: _prsw.append(a))), None, None)
+_prns['_on_mount_added'](types.SimpleNamespace(db=None, writer=None), None, None)
+_prgone = _prroot.with_name(_prroot.name + '-away'); _prx = _prg(_prr); _prx.rating = 2; _prdb.save_media([_prx]); _prroot.rename(_prgone)
+_prmw.sweep(); _prmw.flush(); _prgone.rename(_prroot); _prmw.sweep(); _prmw.flush()
+ok(_prsw == [()] and _xw.read_values(_prroot / 'P.JPG.xmp').get('rating') == ['2'], 'XMP: a disk plugged in is looked at, what was sorted without it is written')
 from carnet.export_page import ExportCard as _PrExport
 from carnet.delivery import Selection as _PrSel, find_developed as _prfind
 _prdb.save_media([_prg(_prr)]); _prc = types.SimpleNamespace(db=_prdb, project=_prp, _selection=lambda: _PrSel(), _developed={}, _camera_jpegs={})
