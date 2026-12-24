@@ -15,6 +15,7 @@ length of the memo. This module does not import GTK.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import datetime
 from gettext import gettext as _
@@ -31,6 +32,11 @@ PIPELINE = ('{source} ! audioconvert ! audioresample ! '
             'level name=level interval=100000000 post-messages=true ! '
             'audioconvert ! opusenc bitrate=48000 ! oggmux ! '
             'filesink name=sink')
+
+
+# The start of a memo in its note, and its file, whatever the language.
+_HEAD = re.compile(r'(\d\d:\d\d) · ')
+_FILE = re.compile(r'(\d{4}-\d\d-\d\d) (\d\d)\.(\d\d)\.\d\d\.ogg$')
 
 
 class RecordingError(Exception):
@@ -62,6 +68,36 @@ def entry(when: datetime, seconds: float, text: str,
 
 def add_to_body(body: str, memo: str) -> str:
     return f'{body.rstrip()}\n\n{memo}' if body.strip() else memo
+
+
+def sounds(lines: list[str], day: str | None, files: list) -> dict:
+    """The file of each memo of a note: {line: file}.
+
+    `lines` is the text of the note, `files` those of the project. A memo
+    is found by its day and time, those of the same minute in their
+    order. If the note is of another day (moved, or a memo stopped after
+    midnight), by its time alone, when only one day has it."""
+    by_time: dict[str, dict[str, list]] = {}
+    for file in sorted(files, key=lambda f: f.name):
+        match = _FILE.search(file.name)
+        if match:
+            when, hour, minute = match.groups()
+            by_time.setdefault(f'{hour}:{minute}', {}).setdefault(
+                when, []).append(file)
+    found, seen = {}, {}
+    for index, line in enumerate(lines):
+        match = _HEAD.match(line)
+        if not match:
+            continue
+        time = match[1]
+        days = by_time.get(time, {})
+        same = days.get(day or '')
+        if same is None and len(days) == 1:
+            same = next(iter(days.values()))
+        rank = seen[time] = seen.get(time, -1) + 1
+        if same and rank < len(same):
+            found[index] = same[rank]
+    return found
 
 
 class Recorder:

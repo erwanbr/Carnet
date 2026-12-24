@@ -3101,6 +3101,11 @@ from datetime import datetime as _vdt
 _vw = _vdt(2026, 12, 4, 14, 32, 5)
 ok(_vm.entry(_vw, 42, ' The convoy leaves at six. ') == '**14:32** · voice memo, 0:42\n\nThe convoy leaves at six.' and 'Not written down: no model' in _vm.entry(_vw, 3, '', 'no model') and _vm.file_name(_vw) == 'Memo 2026-12-04 14.32.05.ogg', 'memo: its time, length and what was said')
 ok(_vm.add_to_body('', 'a') == 'a' and _vm.add_to_body('first\n', 'b') == 'first\n\nb', 'memo: added after the others of the day')
+_vfiles = [types.SimpleNamespace(name=n) for n in ('Memo 2026-12-04 14.32.50.ogg', 'Memo 2026-12-04 14.32.05.ogg', 'Memo 2026-12-05 14.32.00.ogg', 'Mémo 2026-12-05 00.01.10.ogg', 'photo.jpg')]
+_vlines = ['14:32 · voice memo, 0:42', '', 'We left at 14:32 · or so.', '14:32 · mémo vocal, 0:03', '14:32 · voice memo, 0:01', '00:01 · voice memo, 0:05', '09:00 · voice memo, 0:05']
+_vfound = {k: v.name for k, v in _vm.sounds(_vlines, '2026-12-04', _vfiles).items()}
+ok(_vfound == {0: 'Memo 2026-12-04 14.32.05.ogg', 3: 'Memo 2026-12-04 14.32.50.ogg', 5: 'Mémo 2026-12-05 00.01.10.ogg'}, f'memo: its sound found by its day and time ({_vfound})')
+ok(_vm.sounds(_vlines[:1], None, _vfiles) == {}, 'memo: no sound rather than one of another day')
 _vm.SOURCE = 'audiotestsrc is-live=true wave=sine volume=0.5'
 _vf = tmp / 'memo.ogg'
 _vr = _vm.Recorder(_vf, lambda level: _vlevels.append(level))
@@ -4224,6 +4229,33 @@ _crcard = []
 _crp = [(_Media(None, _prp.id, 'photo', n, n, 1, n, uuid=n), _prroot / n) for n in ('P.JPG', 'P.NEF')]
 ok(_crshow({}, _crp) == (['0', '1', '1'], True), f'export: a JPEG of the camera is not called developed ({_crshow({}, _crp)})')
 ok(_crshow({'P.JPG': [Path('/dev/P.jpg')]}, _crp) == (['1', '0', '1'], False), 'export: once retouched, it is')
+# Notes: a voice memo heard from its note, which is not changed
+from carnet.richeditor import RichTextView as _VpView
+from carnet.memo_player import MemoPlayer as _VpPlayer
+from carnet.richtext import load as _vpload, to_markdown as _vpmd
+_vpfile = types.SimpleNamespace(name='Memo 2026-12-04 14.32.05.ogg', stored_name='x/memo.ogg')
+_vptoasts, _vppath = [], [None]
+_vpview = _VpView()
+_vpplay = _VpPlayer(_vpview, types.SimpleNamespace(files=lambda _p: [_vpfile], stored_path=lambda _s: _vppath[0]), _vptoasts.append)
+_vpbody = _vm.entry(_vw, 42, 'The convoy leaves at six.')
+_vpnote = Note(None, 1, '2026-12-04', 'Voice memos', _vpbody, body_format='markdown', role='voice')
+def _vpturn(done):
+    _end = time.time() + 10
+    while not done() and time.time() < _end:
+        GLib.MainContext.default().iteration(False); time.sleep(.005)
+    return done()
+_vpview.set_blocks(_vpload(_vpbody, 'markdown')); _vpplay.show(_vpnote)
+ok(_vpturn(lambda: list(_vpview.line_widgets) == [0]) and _vpmd(_vpview.get_blocks()) == _vpbody, 'memo: a button to hear it in the note, whose text is the same')
+_vpbutton = _vpview.line_widgets[0]; _vpbutton.emit('clicked')
+ok(_vptoasts == ['The recording is not on this computer'] and not _vpplay.playing, 'memo: said when its sound is not here')
+_vppath[0] = _vf; _vpbutton.emit('clicked')
+ok(_vpplay.stream.get_playing() and _vpbutton.get_icon_name() == 'media-playback-pause-symbolic', 'memo: one click and it is heard')
+_vpview.buffer.insert(_vpview.buffer.get_start_iter(), 'Before\n')
+ok(_vpturn(lambda: list(_vpview.line_widgets) == [1]) and _vpview.line_widgets[1] is _vpbutton and _vpplay.stream.get_playing(), 'memo: its button follows it, still heard, while the note is written')
+_vpbutton.emit('clicked')
+ok(not _vpplay.stream.get_playing() and _vpbutton.get_icon_name() == 'media-playback-start-symbolic', 'memo: another click, paused')
+_vpbutton.emit('clicked'); _vpplay.show(Note(None, 1, '2026-12-04', 'Mine', _vpbody, body_format='markdown'))
+ok(_vpturn(lambda: not _vpview.line_widgets) and _vpplay.stream is None, 'memo: silent, and no button, in another note')
 # Offer to an editor: a change is saved, drawn again, and its page shown
 from carnet.pitch_dialog import PitchDialog as _OfDialog
 _ofset = {'pitch_email': 'a@example.org'}

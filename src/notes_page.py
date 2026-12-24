@@ -17,6 +17,7 @@ from gi.repository import Adw, Gio, GLib, Gtk, Pango
 from .dates import day_number, default_day, format_date
 from .db import Note
 from . import notes_export, roles
+from .memo_player import MemoPlayer
 from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, load, to_markdown, to_plain
 from .textutils import fold
@@ -114,6 +115,8 @@ class NotesPage(Gtk.Stack):
                                  css_classes=['note-body'])
         self.body.connect('edited', self._on_edited)
         self.format_bar = FormatBar(self.body)
+        self.memos = MemoPlayer(self.body, self.db,
+                                lambda text: self.window.toast(text))
         editor = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                          margin_top=18, margin_bottom=6,
                          margin_start=24, margin_end=24)
@@ -146,6 +149,7 @@ class NotesPage(Gtk.Stack):
     def record_memo(self) -> None:
         """A voice memo, written down in the day's note."""
         from .memo_dialog import MemoDialog
+        self.memos.stop()               # not recorded over
         MemoDialog(self.window).present(self.window)
 
     @property
@@ -256,6 +260,7 @@ class NotesPage(Gtk.Stack):
         self.title.set_text(note.title if note else '')
         self.body.set_blocks(load(note.body, note.body_format)
                              if note else [])
+        self.memos.show(note)
         self._dirty = False
         self.day_button.set_value(
             date.fromisoformat(note.day) if note and note.day else None)

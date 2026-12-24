@@ -80,6 +80,9 @@ class RichTextView(Gtk.TextView):
         self._insert_kind = PARAGRAPH
         self._pending: tuple[Gtk.TextMark, str] | None = None
         self._normalize_source = 0
+        self.line_widgets: dict[int, Gtk.Widget] = {}
+        self._widget_places: dict[Gtk.Widget, tuple[int, int]] = {}
+        self._place_source = 0
         self._create_tags()
 
         self.buffer.connect('insert-text', self._before_insert)
@@ -191,6 +194,56 @@ class RichTextView(Gtk.TextView):
                 here = step
             blocks.append(Block(kind, runs, checked))
         return blocks
+
+    # -- widgets after the lines -------------------------------------------
+
+    def lines(self) -> list[str]:
+        """The text of each line, its list marker included."""
+        return [self.buffer.get_text(self._line_start(line),
+                                     self._line_end(line), False)
+                for line in range(self.buffer.get_line_count())]
+
+    def set_line_widgets(self, widgets: dict[int, Gtk.Widget]) -> None:
+        """Small widgets shown after the text of some lines, over the
+        note: they are not part of it."""
+        for widget in set(self._widget_places) - set(widgets.values()):
+            self.remove(widget)
+            del self._widget_places[widget]
+        self.line_widgets = dict(widgets)
+        self._place_widgets()
+
+    def _wanted_places(self) -> dict[Gtk.Widget, tuple[int, int]]:
+        places = {}
+        for line, widget in self.line_widgets.items():
+            if line >= self.buffer.get_line_count():
+                continue                # just deleted: soon taken away
+            end = self.get_iter_location(self._line_end(line))
+            _least, size = widget.get_preferred_size()
+            x = end.x + 6
+            if self.get_width():        # a full line: over its end
+                x = max(0, min(x, self.get_width() - size.width))
+            places[widget] = (x, end.y + (end.height - size.height) // 2)
+        return places
+
+    def _place_widgets(self) -> bool:
+        self._place_source = 0
+        for widget, place in self._wanted_places().items():
+            if widget not in self._widget_places:
+                self.add_overlay(widget, *place)
+            elif self._widget_places[widget] != place:
+                self.move_overlay(widget, *place)
+            self._widget_places[widget] = place
+        return GLib.SOURCE_REMOVE
+
+    def do_snapshot_layer(self, layer: Gtk.TextViewLayer,
+                          _snapshot: Gtk.Snapshot) -> None:
+        """Drawn again (typing, another width): the widgets follow."""
+        if layer != Gtk.TextViewLayer.BELOW_TEXT or not self.line_widgets \
+                or self._place_source:
+            return
+        if any(self._widget_places.get(widget) != place
+               for widget, place in self._wanted_places().items()):
+            self._place_source = GLib.idle_add(self._place_widgets)
 
     # -- lines ------------------------------------------------------------
 

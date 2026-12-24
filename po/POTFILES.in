@@ -48,6 +48,7 @@ src/map_page.py
 src/media.py
 src/media_page.py
 src/memo_dialog.py
+src/memo_player.py
 src/notes_export.py
 src/notes_page.py
 src/opening.py
