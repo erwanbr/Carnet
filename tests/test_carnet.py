@@ -5372,6 +5372,8 @@ if Gtk.init_check():
     _wfpage = Gtk.Box()
     _wfpage.db, _wfpage.project, _wfpage._items, _wfpage._day = _wldb, _wlp, [], None
     _wfpage.window = Adw.ApplicationWindow(application=_wfapp)
+    _wfpage.window.dashboard = types.SimpleNamespace(exports=types.SimpleNamespace(
+        connect=lambda *_a: 1, disconnect=lambda _h: None, look_again=lambda: None, retouch=lambda _u: None))
     _wfpage.people_names = dict
     _wfpage.protected_names = lambda *_a: set()
     _wfopen = []
