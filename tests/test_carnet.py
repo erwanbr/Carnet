@@ -5236,6 +5236,16 @@ if Gtk.init_check():
         return dict(_lkset)
     ok(_lkrun(True) == {_lkb.uuid: str(_lknew / 'sorted' / 'DSC_1.NEF'), _lkc.uuid: str(_lknew / 'c.NEF')} and _lktold[1].startswith('2 ') and '3 ' in _lktold[1], f'link again: every media found follows, the others stay where they were ({_lktold})')
     ok(_lkrun(False) == {}, 'link again: from the banner, only the missing media are looked for')
+    from carnet import disks as _lkdisks0
+    # Link media… is greyed while every file is found
+    _lkact, _lkbtn = Gio.SimpleAction(name='link'), Gtk.Button()
+    _lkgrey = types.SimpleNamespace(_link_action=_lkact, link_button=_lkbtn, missing_banner=Adw.Banner(), _absence=None)
+    _lkgrey._allow_link = lambda allowed: _RnPage._allow_link(_lkgrey, allowed)
+    _lkstates = []
+    for _lkmiss in ([], [types.SimpleNamespace(absence=_lkdisks0.Absence(), linked=True)], []):
+        _RnPage._tell_missing(_lkgrey, _lkmiss)
+        _lkstates.append((_lkact.get_enabled(), _lkbtn.get_tooltip_text().startswith('All the media')))
+    ok(_lkstates == [(False, True), (True, False), (False, True)], f'link again: greyed while every media is found ({_lkstates})')
     # the disk of the Preferences unplugged: asked for only if media are on it
     from carnet import disks as _lkdisks
     _lkbanner = types.SimpleNamespace(set_title=lambda t: None, set_button_label=lambda t: None, set_revealed=lambda v: _lkshown.append(v))

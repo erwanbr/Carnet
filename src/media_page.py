@@ -10,7 +10,8 @@ A media whose file is not found on this computer is shown as unavailable:
 it was most probably imported on another machine, or moved (to a NAS…).
 "Link Media…" finds the files again and remembers where they are on this
 machine only; the project itself is not modified. On the banner it looks
-for the missing ones; under Import, for all of them (moved to another disk).
+for the missing ones; under Import, for all of them (moved to another disk),
+and is greyed while every file is found.
 """
 
 from __future__ import annotations
@@ -356,15 +357,13 @@ class MediaPage(Gtk.Stack):
         import_small.connect('clicked', lambda _btn: self.import_media())
         sidebar.append(Gtk.Separator())
         sidebar.append(import_small)
-        # The media moved elsewhere, even when none is missing.
-        link = Gtk.Button(
+        # The media moved elsewhere: greyed when all of them are found.
+        self.link_button = Gtk.Button(
             child=Adw.ButtonContent(icon_name='insert-link-symbolic',
                                     label=_('Link media…')),
-            tooltip_text=_('The media were moved to another disk or folder: '
-                           'show Carnet where they are now'),
             action_name='media.link', css_classes=['pill'],
             margin_bottom=12, margin_start=12, margin_end=12)
-        sidebar.append(link)
+        sidebar.append(self.link_button)
 
         # Filters (the search of the window looks for words).
         self._needle = ''       # a place of the day report (dashboard)
@@ -413,6 +412,8 @@ class MediaPage(Gtk.Stack):
             action.connect('activate', lambda *_a, cb=callback: cb())
             group.add_action(action)
         self.insert_action_group('media', group)
+        self._link_action = group.lookup_action('link')
+        self._allow_link(False)
 
         filters = Gtk.Box(spacing=6, margin_top=12, margin_bottom=6,
                           margin_start=12, margin_end=12)
@@ -784,6 +785,14 @@ class MediaPage(Gtk.Stack):
                           items, outside, places_of)
         threading.Thread(target=work, daemon=True).start()
 
+    def _allow_link(self, allowed: bool) -> None:
+        """Link media…: only when a file is not found."""
+        self._link_action.set_enabled(allowed)
+        self.link_button.set_tooltip_text(
+            _('The media were moved to another disk or folder: '
+              'show Carnet where they are now') if allowed
+            else _('All the media are found on this computer'))
+
     def _tell_missing(self, missing: list[MediaItem]) -> None:
         """The banner: a disk to plug in or to mount first, then the
         files moved or deleted, then those of another computer."""
@@ -823,6 +832,7 @@ class MediaPage(Gtk.Stack):
             self.missing_banner.set_title(title % values)
             self.missing_banner.set_button_label(label)
         self.missing_banner.set_revealed(bool(missing))
+        self._allow_link(bool(missing))
 
     def _on_missing_button(self) -> None:
         if self._absence.state == disks.UNMOUNTED:
