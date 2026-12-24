@@ -402,13 +402,13 @@ class DashboardPage(Gtk.ScrolledWindow):
                           tooltip_text=_('Voice memo'))
         memo.connect('clicked',
                      lambda _btn: self.window.notes.record_memo())
-        # The field's tools together: a memo, a conversation.
-        talk = Gtk.Button(icon_name='carnet-interpreter-symbolic',
-                          tooltip_text=_('Interpreter (Ctrl+T)'),
-                          action_name='win.interpreter')
+        write = Gtk.Button(icon_name='document-edit-symbolic',
+                           tooltip_text=_('New note'))
+        write.connect('clicked', lambda _btn: self._write_note())
+        # The two ways to take a note together: spoken, written.
         tools = Gtk.Box(css_classes=['linked'])
         tools.append(memo)
-        tools.append(talk)
+        tools.append(write)
         buttons = Gtk.Box(spacing=6, valign=Gtk.Align.START)
         buttons.append(steps)
         buttons.append(add_event)
@@ -438,6 +438,12 @@ class DashboardPage(Gtk.ScrolledWindow):
                 css_classes=['dim-label']))
             return
         panel.append(self._item_list(items, show_day=False))
+
+    def _write_note(self) -> None:
+        """A new note, ready to be written in the Notes tab."""
+        # Shown first: a hidden page cannot take the focus.
+        self.window.stack.set_visible_child_name('notes')
+        self.window.notes.new_note()
 
     # -- the sun and the weather of a day ----------------------------------
 
