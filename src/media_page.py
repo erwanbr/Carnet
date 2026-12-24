@@ -695,8 +695,17 @@ class MediaPage(Gtk.Stack):
 
     def _tell_storage(self, now: disks.Disks | None = None) -> None:
         """Say when the folders of the Preferences cannot be written
-        into (once: not the disk the other banner asks for)."""
-        self._storage = problem = disks.storage_problem(self.db, disks=now)
+        into (once: not the disk the other banner asks for). A disk away
+        that holds none of the project's media (linked elsewhere since)
+        is not asked for: only importing needs it, and its window says so.
+        """
+        problem = disks.storage_problem(self.db, disks=now)
+        if problem is not None and self._items and \
+                problem.state in (disks.UNPLUGGED, disks.UNMOUNTED) and \
+                not any(item.absence.name == problem.name
+                        for item in self._items):
+            problem = None
+        self._storage = problem
         told = problem is not None and problem.name and \
             self._absence.name == problem.name
         for banner in self.storage_banners:

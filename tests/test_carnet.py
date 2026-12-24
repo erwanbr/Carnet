@@ -5078,6 +5078,21 @@ if Gtk.init_check():
         return dict(_lkset)
     ok(_lkrun(True) == {_lkb.uuid: str(_lknew / 'sorted' / 'DSC_1.NEF'), _lkc.uuid: str(_lknew / 'c.NEF')} and _lktold[1].startswith('2 ') and '3 ' in _lktold[1], f'link again: every media found follows, the others stay where they were ({_lktold})')
     ok(_lkrun(False) == {}, 'link again: from the banner, only the missing media are looked for')
+    # the disk of the Preferences unplugged: asked for only if media are on it
+    from carnet import disks as _lkdisks
+    _lkbanner = types.SimpleNamespace(set_title=lambda t: None, set_button_label=lambda t: None, set_revealed=lambda v: _lkshown.append(v))
+    _lkshown, _lkaway = [], _lkdisks.Absence(_lkdisks.UNPLUGGED, 'SSD')
+    def _lkstorage(items, problem=_lkaway, asked=''):
+        _lkshown.clear(); _lkproblem = _lkdisks.storage_problem
+        _lkdisks.storage_problem = lambda *_a, **_k: problem
+        try:
+            _RnPage._tell_storage(types.SimpleNamespace(db=None, storage_banners=(_lkbanner,), _absence=_lkdisks.Absence(name=asked), _items=[types.SimpleNamespace(absence=a) for a in items]))
+        finally:
+            _lkdisks.storage_problem = _lkproblem
+        return _lkshown[0]
+    _lkhere = _lkdisks.Absence()
+    ok(not _lkstorage([_lkhere, _lkhere]) and _lkstorage([_lkhere, _lkaway]) and not _lkstorage([_lkaway], asked='SSD') and _lkstorage([]), 'link again: the disk of the Preferences is no longer asked for once no media is on it')
+    ok(_lkstorage([_lkhere], _lkdisks.Absence(_lkdisks.GONE, path='/x')), 'link again: a folder of the Preferences that is gone is still told')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
