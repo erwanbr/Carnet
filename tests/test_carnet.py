@@ -5280,6 +5280,14 @@ if Gtk.init_check():
     ok(_imnone[:2] == _imbanner[:2] == ([True, False, False], [_imcard]) and _imsecond[:2] == ([False, True, False], [_imssd]),
        'import: the card of the banner is shown as chosen, and read once')
     ok(_imother == ([False, False, True], [_imdir], str(_imdir)), 'import: a folder that is no card is shown as the other folder')
+    _imd.removable_sources = lambda _library: []
+    _imdlg = _imd.ImportDialog(_imwin, print, source=_imdir); _imdlg._scan_cancel.set()
+    from carnet.media import SourceFile as _ImF
+    _imdlg.days_box.remove_all()
+    _imdlg._scanned([_ImF(Path(f'/dev/{d}.NEF'), 'photo', 1, f'2026-12-0{d}T08:00:00') for d in (2, 4, 3)])
+    _imd.removable_sources = _imfound
+    _imrows = [_imdlg.days_box.get_row_at_index(i).get_title() for i in range(3)]
+    ok([('2' in t.split('·')[0], '3' in t.split('·')[0], '4' in t.split('·')[0]) for t in _imrows] == [(False, False, True), (False, True, False), (True, False, False)] and [f.day[-1] for f in _imdlg._selected()] == ['2', '3', '4'], f'import: the last day is shown first, the files are still numbered from the oldest ({_imrows})')
 # media linked again though none is missing (their storage was moved)
 _lkold, _lknew = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
 _lkfiles = {'a/DSC_1.NEF': b'one', 'b/DSC_1.NEF': b'two', 'c.NEF': b'three', 'd.NEF': b'four', 'e.NEF': b'five'}

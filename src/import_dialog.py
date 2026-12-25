@@ -266,7 +266,8 @@ class ImportDialog(Adw.Dialog):
                     already) % already
             self.summary.set_label(text)
         project = self.window.project
-        for day, group in day_groups(files).items():
+        # The last day first: it is mostly the one to import.
+        for day, group in reversed(day_groups(files).items()):
             fresh = self._new.get(day, [])
             heading = upper_first(format_day(date.fromisoformat(day)))
             number = day_number(day, project.start_date)
@@ -312,8 +313,10 @@ class ImportDialog(Adw.Dialog):
         return ''
 
     def _selected(self) -> list[SourceFile]:
+        """The files of the days chosen, the oldest day first: they are
+        numbered in this order."""
         chosen = []
-        for day, check in self._day_checks.items():
+        for day, check in sorted(self._day_checks.items()):
             if check.get_active():
                 chosen.extend(self._new[day])
         return chosen
