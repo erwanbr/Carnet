@@ -81,3 +81,4 @@ src/window.py
 src/window.ui
 src/xmp.py
 src/resolve_dialog.py
+src/resolve_rushes.py

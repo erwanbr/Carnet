@@ -2211,6 +2211,10 @@ class Database:
             if _project_folder_ok(project_uuid) else None
         if folder is not None and folder.is_dir():
             shutil.rmtree(folder, ignore_errors=True)
+        # The subtitles written for DaVinci Resolve say what was said.
+        if folder is not None and self.path is not None:
+            shutil.rmtree(self.path.parent / 'resolve' / project_uuid,
+                          ignore_errors=True)
 
     def save_folder(self, folder: Folder, touch: bool = True,
                     stamp: bool | None = None) -> Folder:

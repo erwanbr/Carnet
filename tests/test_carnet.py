@@ -3521,13 +3521,17 @@ ok(_gn.network_error(_ue.URLError(_ssl.SSLCertVerificationError(1, 'Hostname mis
 # the rushes sent to DaVinci Resolve (a Resolve of our own)
 from carnet import resolve_rushes as _rr
 class _RItem:
-    def __init__(self, path): self.path, self.meta, self.flags, self.markers = path, {}, [], {}
+    def __init__(self, path): self.path, self.meta, self.flags, self.markers, self.third = path, {}, [], {}, {}
     def GetClipProperty(self, key): return {'File Path': self.path, 'FPS': '25'}.get(key)
-    def SetMetadata(self, data): self.meta.update(data); return True
-    def ClearFlags(self, _c): self.flags = []
+    def SetMetadata(self, key, value): self.meta[key] = value; return key != 'Rating'
+    def GetMetadata(self, key): return self.meta.get(key, '')
+    def SetThirdPartyMetadata(self, key, value): self.third[key] = value; return True
+    def GetThirdPartyMetadata(self, key): return self.third.get(key, '')
+    def ClearFlags(self, c): self.flags = [f for f in self.flags if f != c]
     def AddFlag(self, c): self.flags.append(c)
     def GetMarkers(self): return self.markers
-    def AddMarker(self, frame, colour, name, note, length): self.markers[frame] = (colour, name, note, length); return True
+    def DeleteMarkerAtFrame(self, frame): del self.markers[frame]; return True
+    def AddMarker(self, frame, colour, name, note, length, custom): self.markers[frame] = {'color': colour, 'name': name, 'note': note, 'duration': length, 'customData': custom}; return True
 class _RFolder:
     def __init__(self, name): self.name, self.subs, self.clips = name, [], []
     def GetName(self): return self.name
@@ -3551,16 +3555,29 @@ _rclips = [_rr.clip(_rm[0], Path('/m/A.MOV'), ['Ibrahim'], kind_label='Street', 
 _rplan = _rr.plan(Project(None, 'Agadez', '2026-11-28', '2026-12-08'), _rclips, ['/m/Z.en.srt'])
 ok([b['name'][:9] for b in _rplan['bins']] == ['Day 02 · ', 'Day 06 · '] and _rclips[0]['metadata'] == {'Description': 'Arrival', 'Keywords': 'bus', 'People': 'Ibrahim', 'Comments': 'Agadez, Niger · Street', 'Good Take': '1'} and _rclips[0]['flag'] == 'Red', f'resolve: a bin a day, what Carnet knows as metadata ({[b["name"] for b in _rplan["bins"]]})')
 _rres = _RResolve()
-ok(_rr.apply_plan(_rres, _rplan, lambda _l: None) == 2, 'resolve: the clips imported')
+ok(_rr.apply_plan(_rres, _rplan, lambda _l: None) == {'count': 2, 'refused': [], 'missing': 0}, 'resolve: the clips imported')
 _rtop = _rres.pool.root.subs[0]
 _rz = _rtop.subs[1].clips[0]
-ok(_rtop.name == 'Agadez' and [f.name[:9] for f in _rtop.subs] == ['Day 02 · ', 'Day 06 · ', 'Subtitles'] and _rtop.subs[0].clips[0].flags == ['Red'] and _rz.markers == {25: ('Blue', 'Sam', 'How much?', 75), 105: ('Green', 'Ibrahim', '5,000 francs.', 120)}, f'resolve: bins, flags, the transcript as markers named after who speaks ({_rz.markers})')
+ok(_rtop.name == 'Agadez' and [f.name[:9] for f in _rtop.subs] == ['Day 02 · ', 'Day 06 · ', 'Subtitles'] and _rtop.subs[0].clips[0].flags == ['Red'] and [(f, *list(m.values())[:4]) for f, m in _rz.markers.items()] == [(25, 'Blue', 'Sam', 'How much?', 75), (105, 'Green', 'Ibrahim', '5,000 francs.', 120)], f'resolve: bins, flags, the transcript as markers named after who speaks ({_rz.markers})')
 _rr.apply_plan(_rres, _rplan, lambda _l: None)
 ok(len(_rtop.subs) == 3 and len(_rtop.subs[1].clips) == 1 and len(_rz.markers) == 2, 'resolve: sent again, nothing doubled')
+# sorted and marked by hand in Resolve, then sent again after changes in Carnet
+_ra = _rtop.subs[0].clips.pop(); _rmine = _RFolder('My selects'); _rmine.clips.append(_ra); _rres.pool.root.subs.append(_rmine)
+_ra.meta['Description'] = 'My own words'; _ra.flags.append('Pink'); _rz.markers[25]['color'] = 'Red'; _rz.markers[106] = {'color': 'Cream', 'name': 'Mine', 'note': '', 'duration': 1, 'customData': ''}
+_rm[0].caption, _rm[0].tags, _rm[0].label, _rm[0].rating, _rm[0].veiled = 'Departure', [], '', 4, True
+_rclips2 = [_rr.clip(_rm[0], Path('/m/A.MOV'), [], protected=True), _rr.clip(_rm[1], Path('/m/Z.WAV'), [], [(1000, 4000, 'How much?'), (4200, 9000, '15,000 francs.'), (4240, 5000, 'Yes.')], lambda i: ['Sam', 'Ibrahim', 'Sam'][i])]
+_rsaid = _rr.apply_plan(_rres, _rr.plan(Project(None, 'Agadez', '2026-11-28', '2026-12-08'), _rclips2, ['/m/Z.en.srt']), lambda _l: None)
+ok(_rtop.subs[0].clips == [] and _rmine.clips == [_ra] and _rsaid == {'count': 2, 'refused': ['Rating'], 'missing': 0}, f'resolve: a clip moved to another bin is not imported twice, a field refused is told ({_rsaid})')
+ok(_ra.meta['Description'] == 'My own words' and _ra.flags == ['Pink'] and _ra.meta['People'] == '' and len(_ra.meta['Keywords'].split(', ')) == 2, f'resolve: what was written or flagged there is kept, the rest follows Carnet ({_ra.meta})')
+ok(sorted((f, m['note'], m['color']) for f, m in _rz.markers.items()) == [(25, 'How much?', 'Red'), (105, '15,000 francs.', 'Green'), (106, '', 'Cream'), (107, 'Yes.', 'Blue')], f'resolve: a transcript corrected replaces its markers, never those made there ({sorted(_rz.markers)})')
 _rscript = _rr.write_script(_rplan, tmp / 'resolve-scripts')
+_rjson = tmp / 'resolve-scripts' / 'Carnet rushes.json'
+ok(_rjson.stat().st_mode & 0o777 == 0o600, 'resolve: the plan left for the script is read by its owner only')
 _rres2 = _RResolve()
 exec(compile(_rscript.read_text(), str(_rscript), 'exec'), {'resolve': _rres2})
-ok(_rscript.name == 'Carnet rushes.py' and len(_rres2.pool.root.subs[0].subs) == 3, 'resolve: the script of Workspace › Scripts does the same')
+ok(_rscript.name == 'Carnet rushes.py' and len(_rres2.pool.root.subs[0].subs) == 3 and not _rjson.exists(), 'resolve: the script of Workspace › Scripts does the same, then removes the plan')
+exec(compile(_rscript.read_text(), str(_rscript), 'exec'), {'resolve': _rres2})
+ok(len(_rres2.pool.root.subs[0].subs) == 3, 'resolve: the script run again without a plan does nothing')
 # the report of a day
 from carnet import day_report as _drp
 from carnet.db import Transaction as _Tx, Note as _Nt

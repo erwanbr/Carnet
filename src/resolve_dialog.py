@@ -18,6 +18,21 @@ from gi.repository import Adw, GLib, Gtk
 from . import resolve_rushes, subtitles
 from .db import AUDIO, PHOTO, REJECTED, VIDEO
 from .media import category_label
+from .textutils import fold
+
+
+def sent_message(done: dict) -> str:
+    """What became of the clips, in a line."""
+    said = [ngettext('%d clip sent to DaVinci Resolve',
+                     '%d clips sent to DaVinci Resolve',
+                     done['count']) % done['count']]
+    if done['missing']:
+        said.append(ngettext('%d file not imported',
+                             '%d files not imported',
+                             done['missing']) % done['missing'])
+    if done['refused']:
+        said.append(_('not taken: %s') % ', '.join(done['refused']))
+    return ' · '.join(said)
 
 
 class ResolveDialog(Adw.Dialog):
@@ -77,7 +92,7 @@ class ResolveDialog(Adw.Dialog):
             _('Sending %s to DaVinci Resolve') % project.title)
 
         def work() -> None:
-            done, error, script = 0, '', None
+            done, error, script = {}, '', None
             try:
                 resolve = resolve_rushes.connect()
                 done = resolve_rushes.apply_plan(resolve, data,
@@ -89,16 +104,14 @@ class ResolveDialog(Adw.Dialog):
                 error = str(failure)
             GLib.idle_add(finished, done, error, script)
 
-        def finished(done: int, error: str, script) -> bool:
+        def finished(done: dict, error: str, script) -> bool:
             task.finish()
             if script is not None:
                 self._explain(error)
             elif error:
                 window.toast(_('DaVinci Resolve said: %s') % error)
             else:
-                window.toast(ngettext('%d clip sent to DaVinci Resolve',
-                                      '%d clips sent to DaVinci Resolve',
-                                      done) % done)
+                window.toast(sent_message(done))
             return GLib.SOURCE_REMOVE
 
         threading.Thread(target=work, daemon=True).start()
@@ -107,10 +120,20 @@ class ResolveDialog(Adw.Dialog):
               photos: bool) -> dict:
         window, db = self.window, self.window.db
         project = window.project
-        # Who asked for anonymity is not named (as in `resolve`).
+        # Who asked for anonymity is not named (as in `resolve`), nor in
+        # the markers of what they say.
         hidden = db.anonymous_people()
         names = {r['id']: r['name'] for r in db.project_people(project.id)
                  if r['id'] not in hidden}
+        secret = {fold(r['name']) for r in db.list_people()
+                  if r['id'] in hidden}
+
+        def speakers(transcript):
+            def who(index: int) -> str:
+                name = transcript.speaker_of(index)
+                return _('Anonymous') if fold(name) in secret else name
+            return who
+
         stars = db.get_setting(f'deliver_stars:{project.uuid}', '3')
         kept_from = int(stars) if stars.isdigit() and int(stars) > 0 else 3
         transcripts = {t.media_uuid: t for t in db.transcripts(project.id)}
@@ -133,9 +156,10 @@ class ResolveDialog(Adw.Dialog):
                 media, entry.path,
                 [names[p] for p in media.people if p in names],
                 parts if markers else (),
-                said.speaker_of if said is not None else (lambda _i: ''),
+                speakers(said) if said is not None else (lambda _i: ''),
                 category_label(media.category) if media.category else '',
-                media.rating >= kept_from))
+                media.rating >= kept_from,
+                any(p in hidden for p in media.people)))
             if with_subtitles and parts:
                 folder.mkdir(parents=True, exist_ok=True)
                 target = folder / subtitles.file_name(

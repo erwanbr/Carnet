@@ -81,6 +81,8 @@ def _keywords(entry: Entry) -> str:
         words.append(category_label(media.category))
     if entry.protected:
         words.append(_('Anonymity requested'))
+    if media.veiled:
+        words.append(_('Hard images'))
     return _listed(words)
 
 
