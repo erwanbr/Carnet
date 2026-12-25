@@ -70,6 +70,8 @@ class BackupService(GObject.Object):
         self._looked: set[tuple[str, str]] = set()  # (disk, project)
         self._stopped: set[str] = set()             # disks
         self._failed: dict[tuple[str, str], dict[str, str]] = {}
+        # Copied, not said yet (disk, project): the uuids of the failures.
+        self._untold: dict[tuple[str, str], set[str]] = {}
         self._closed = False
 
     # -- asking -----------------------------------------------------------
@@ -96,6 +98,7 @@ class BackupService(GObject.Object):
 
     def stop(self, disk_id: str) -> None:
         self._stopped.add(disk_id)
+        self._quiet(disk_id)
         for job in self._jobs:
             if job.disk.id == disk_id:
                 job.stop.set()
@@ -131,6 +134,12 @@ class BackupService(GObject.Object):
         self._looked = {k for k in self._looked if k[0] != disk_id}
         for key in [k for k in self._failed if k[0] == disk_id]:
             del self._failed[key]
+        self._quiet(disk_id)
+
+    def _quiet(self, disk_id: str) -> None:
+        """Nothing is left to say of this disk."""
+        for key in [k for k in self._untold if k[0] == disk_id]:
+            del self._untold[key]
 
     def _start(self) -> bool:
         from .copies_dialog import media_of
@@ -198,14 +207,15 @@ class BackupService(GObject.Object):
                                         {}).update(errors)
             if have != job.have:
                 copies.set_seen(db, job.disk, project, have)
-            for window in self.app.get_windows():
-                if getattr(window, 'media', None) is None or \
-                        window.project.uuid != project.uuid:
-                    continue
+            windows = [window for window in self.app.get_windows()
+                       if getattr(window, 'media', None) is not None
+                       and window.project.uuid == project.uuid]
+            text = self._news(job, task is not None, have, errors, windows)
+            for window in windows:
                 if have != job.have:
                     window.dashboard.show_copies()
-                if task is not None:
-                    self._tell(window, job, errors)
+                if text:
+                    window.toast(text)
         if task is not None:
             self.emit('changed', project.uuid)
         if not self._jobs and self._windows and not self._timer:
@@ -213,17 +223,31 @@ class BackupService(GObject.Object):
             self._timer = GLib.timeout_add_seconds(DELAY, self._start)
         return GLib.SOURCE_REMOVE
 
-    @staticmethod
-    def _tell(window, job: Job, errors: dict[str, str]) -> None:
-        if errors:
-            window.toast(ngettext('%d media could not be copied',
-                                  '%d media could not be copied',
-                                  len(errors)) % len(errors))
-        elif job.copied == job.total:
-            window.toast(_('The media are on %s') % job.disk.name)
-        elif not job.stop.is_set():
-            window.toast(_('“%s” was unplugged: the copy goes on when it '
-                           'is back') % job.disk.name)
+    def _news(self, job: Job, began: bool, have: dict[str, int],
+              errors: dict[str, str], windows: list) -> str:
+        """What to say of a copy that ended, '' for nothing. The media
+        imported are copied as they come, a few at a time: it is said
+        once, when the import is over and all are copied."""
+        key = (job.disk.id, job.project.uuid)
+        if job.stop.is_set():
+            return ''
+        if began:
+            if job.copied + len(errors) < job.total:
+                self._untold.pop(key, None)
+                return _('“%s” was unplugged: the copy goes on when it '
+                         'is back') % job.disk.name
+            self._untold.setdefault(key, set()).update(errors)
+        if key not in self._untold or job.project.uuid in self._windows or \
+                any(window.media.importing for window in windows):
+            return ''
+        failed = self._untold.pop(key)
+        if failed:
+            return ngettext('%d media could not be copied',
+                            '%d media could not be copied',
+                            len(failed)) % len(failed)
+        if not job.disk.here or copies.missing(job.media, have):
+            return ''
+        return _('The media are on %s') % job.disk.name
 
     # -- in the thread ----------------------------------------------------
 

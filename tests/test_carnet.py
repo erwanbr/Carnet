@@ -3260,7 +3260,7 @@ _bkapp = _BSN(db=_bkdb, activity=_BAC(), cloud=None, get_windows=lambda: [_bkwin
 _bkapp.backup = _bks = _bk.BackupService(_bkapp)
 _bkitems = [_BSN(media=m, raw=None, path=_bkroot / m.rel_path, available=True, linked=True) for m in _bkm]
 _bkwin = _BSN(db=_bkdb, project=_bkp, get_application=lambda: _bkapp, toast=_bktold.append,
-              media=_BSN(_items=_bkitems[:3]), dashboard=_BSN(show_copies=lambda: _bkshown.append(1)))
+              media=_BSN(_items=_bkitems[:3], importing=False), dashboard=_BSN(show_copies=lambda: _bkshown.append(1)))
 _bkdelay, _bk.DELAY, _bk.TELL_EVERY = _bk.DELAY, 0, 0
 _bkreal = _cp.copy_verified
 def _bkwait(what, seconds=20):
@@ -3299,6 +3299,22 @@ try:
     (_bkroot / 'B0.xmp').write_text('<two/>'); os.utime(_bkroot / 'B0.xmp', (time.time() + 9, time.time() + 9))
     _bks.written()
     ok(_bkwait(_bkidle) and _bkcopied[3:] == ['B3.NEF'] and (_bkto / 'B0.xmp').read_text() == '<two/>', 'backup: only the media imported since, the XMP written since follow')
+    # a long import: copied as it comes, said once when it is over
+    _bkn = len(_bktold); _bkwin.media.importing = True
+    def _bkadd(i):
+        (_bkroot / f'C{i}.NEF').write_bytes(b'photo')
+        _bkwin.media._items = _bkwin.media._items + [_BSN(media=_Media(None, _bkp.id, 'photo', f'C{i}.NEF', f'C{i}.NEF', 5, f'bkc{i}', '', '2026-12-09T10:00:00', uuid=f'bkc{i}'), raw=None, path=_bkroot / f'C{i}.NEF', available=True, linked=True)]
+    for _i in range(3):
+        _bkadd(_i); _bks.written(); _bkwait(_bkidle)
+    ok({'C0.NEF', 'C1.NEF', 'C2.NEF'} <= set(_bkhas()) and len(_bktold) == _bkn, f'backup: during an import, copied as it comes, nothing said ({_bktold[_bkn:]})')
+    _bkwin.media.importing = False; _bks.soon(_bkwin); _bkwait(_bkidle); _bks.soon(_bkwin)
+    ok(_bkwait(_bkidle) and _bktold[_bkn:] == [f'The media are on {_bkdisk.name}'], f'backup: said once, when the import is over ({_bktold[_bkn:]})')
+    # one that cannot be copied is said at the end too, not as if all were there
+    _bkn = len(_bktold); _bkwin.media.importing = True
+    (_bkto / 'C3.NEF').write_bytes(b'other file'); _bkadd(3); _bks.written(); _bkwait(_bkidle); _bkadd(4); _bks.written(); _bkwait(_bkidle)
+    _bkquiet = len(_bktold) == _bkn; _bkwin.media.importing = False; _bks.soon(_bkwin)
+    ok(_bkwait(_bkidle) and _bkquiet and len(_bktold) == _bkn + 1 and _bktold[-1].startswith('1 '), f'backup: a failure during an import is said once, at its end ({_bktold[_bkn:]})')
+    (_bkto / 'C3.NEF').unlink(); _bkwin.media._items = _bkitems
     # stopped by hand: left alone until asked for
     (_bkto / 'B1.NEF').unlink(); _bks.stop(_bkdisk.id); _bks._looked.clear(); _bks.soon(_bkwin)
     ok(_bkwait(_bkidle) and 'B1.NEF' not in _bkhas(), 'backup: stopped, it does not start again by itself')

@@ -510,6 +510,10 @@ class MediaPage(Gtk.Stack):
     def project(self):
         return self.window.project
 
+    @property
+    def importing(self) -> bool:
+        return self._importing
+
     # -- loading ----------------------------------------------------------
 
     def _follow_storage(self) -> None:
