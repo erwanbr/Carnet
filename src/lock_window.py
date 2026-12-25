@@ -231,6 +231,7 @@ class LockGuard:
                 then()
             return
         self.locked = True
+        self.app.set_locked(True)
         self.app.flush_windows()
         self._hidden = [w for w in self.app.get_windows()
                         if not isinstance(w, LockWindow) and w.get_visible()]
@@ -241,6 +242,7 @@ class LockGuard:
 
     def _unlocked(self, then: Callable[[], None] | None) -> None:
         self.locked = False
+        self.app.set_locked(False)
         self._last_activity = time.monotonic()
         # Once the lock window is gone (not while it is being drawn).
         GLib.idle_add(self._show_again, then)

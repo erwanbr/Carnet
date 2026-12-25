@@ -158,3 +158,10 @@ def place_text(town: str, country: str) -> str:
     """The Place of a media: 'Kalsaka, Burkina Faso'."""
     name = country_name(country) if country else ''
     return f'{town}, {name}' if town and name else town or name
+
+
+def may_name(place: str, place_auto: bool) -> bool:
+    """Whether Carnet may name a media's Place from its position: empty,
+    or named by Carnet before (its position changed); never a Place
+    the reporter wrote."""
+    return not place.strip() or bool(place_auto)

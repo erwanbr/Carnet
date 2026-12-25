@@ -20,8 +20,9 @@ find which JPEG comes from which RAW, Carnet reads in each JPEG:
 A RAW can have several JPEGs (virtual copies, crops): all are kept, the
 most recent first. The delivery copies them, numbered in the order they
 were taken, with their caption, place, people, credit and position
-written in, and a CSV of the captions for the editor. This module does
-not import GTK.
+written in, and a CSV of the captions for the editor. A photo taken in
+RAW+JPEG and not developed is delivered as the camera's JPEG. This module
+does not import GTK.
 """
 
 from __future__ import annotations
@@ -75,7 +76,8 @@ class Selection:
     left_out: frozenset[int] = frozenset()
 
     def wants(self, media: Media) -> bool:
-        if media.kind != PHOTO or media.rating == REJECTED:
+        if media.kind != PHOTO or media.rating == REJECTED or \
+                media.is_note:
             return False
         if self.left_out.intersection(media.people):
             return False
@@ -220,11 +222,14 @@ class Delivered:
 
 
 def delivery_names(items: list[tuple[Media, Path]], prefix: str = '',
-                   ) -> list[Delivered]:
-    """Numbered names in the order the photos were taken:
+                   story: list[str] | None = None) -> list[Delivered]:
+    """Numbered names in the order the photos were taken, or that of the
+    `story` (uuids, from a wall):
     '<prefix>01_DSC_0042.jpg' (several JPEGs of a RAW: 01a, 01b…)."""
-    order = sorted(items, key=lambda pair: (pair[0].captured_at,
-                                            pair[0].rel_path))
+    places = {uuid: n for n, uuid in enumerate(story or [])}
+    order = sorted(items, key=lambda pair: (
+        places.get(pair[0].uuid, len(places)), pair[0].captured_at,
+        pair[0].rel_path))
     numbers: dict[str, int] = {}
     for media, _path in order:
         numbers.setdefault(media.uuid, len(numbers) + 1)
@@ -302,28 +307,77 @@ def resized_copy(source: Path, target: Path, longest: int) -> bool:
 CAPTION_FIELDS = ('caption', 'place', 'city', 'country', 'date', 'people',
                   'author', 'agency', 'credit', 'title')
 
+# What a press caption says besides the scene: where, when, by whom. As
+# news agencies open it, with the place and the date…
+DATELINE = '{CITY}, {country} — {date}: {caption} ({credit})'
+# …or as the AP and World Press Photo ask: the scene, then place and date.
+SCENE_FIRST = '{caption} — {city}, {country}, {date} ({credit})'
+CAPTION_ALONE = '{caption}'
+
+_FIELD = re.compile(r'\{(\w+)\}')
+_EMPTY = '\uf8ff'                 # stands for a field with nothing to say
+_FIRST = 0xe000                  # and these for the values, by number
+_MARKS = ',:;/—–-'
+
+
+def caption_template(db) -> str:
+    """The template of the delivered captions (Preferences › Metadata);
+    `SCENE_FIRST` until another is chosen."""
+    return db.get_setting('caption_template', SCENE_FIRST)
+
+
+def caption_language(db) -> str:
+    """The language the reporter writes captions in (Preferences ›
+    Metadata), a two letter code; that of Carnet until one is chosen."""
+    from .translation import user_language
+    return db.get_setting('caption_language') or user_language()
+
+
+def unknown_fields(template: str) -> list[str]:
+    """The {fields} of a template that do not exist, as typed."""
+    return [name for name in _FIELD.findall(template)
+            if name.lower() not in CAPTION_FIELDS]
+
+
+def credit_line(author: str, agency: str, rights: str = '') -> str:
+    """'Author / Agency', or what there is of them."""
+    if author and agency:
+        return f'{author} / {agency}'
+    return author or agency or rights
+
 
 def caption_text(template: str, media: Media, values: dict[str, str]
                  ) -> str:
-    """The caption as an agency wants it, from a template such as
-    '{CITY}, {country} — {date}: {caption} ({credit})' (a field in
-    capitals is written in capitals). Empty template: the caption.
-    Spaces and punctuation left by empty fields are tidied."""
+    """The caption as delivered, from a template such as `DATELINE` (a
+    field in capitals is written in capitals). Empty template: the
+    caption. An empty field goes with the punctuation that led to it;
+    what the values say is never touched."""
     if not template.strip():
         return media.caption
+    said: list[str] = []
 
-    def field_value(match: re.Match) -> str:
+    def place(match: re.Match) -> str:
         name = match.group(1)
-        value = values.get(name.lower(), '')
-        return value.upper() if name.isupper() else value
+        value = values.get(name.lower(), '').strip()
+        if not value:
+            return _EMPTY
+        said.append(value.upper() if name.isupper() else value)
+        return chr(_FIRST + len(said) - 1)
 
-    text = re.sub(r'\{(\w+)\}', field_value, template)
-    text = re.sub(r'\(\s*\)', '', text)
-    text = re.sub(r'\s+([,.:;)])', r'\1', text)
-    text = re.sub(r'[,:;—–-](\s*[,:;—–-])+',
-                  lambda m: m.group(0)[-1], text)
+    text = _FIELD.sub(place, template)
+    text = re.sub(rf'\s*[{_MARKS}]?\s*{_EMPTY}', '', text)
+    text = re.sub(rf'\(\s*[{_MARKS}]*\s*', '(', text)
+    text = text.replace('()', '')
     text = re.sub(r'\s{2,}', ' ', text).strip()
-    return text.strip(' ,:;—–-')
+    text = text.lstrip(' .' + _MARKS).rstrip(' ' + _MARKS)
+
+    def value_of(match: re.Match) -> str:
+        value = said[ord(match.group(1)) - _FIRST]
+        # A caption with its full stop, and one in the template: one.
+        return value if value[-1] in '.!?…' else value + match.group(2)
+
+    return re.sub(rf'([{chr(_FIRST)}-{chr(_FIRST + 255)}])(\.?)', value_of,
+                  text)
 
 
 def deliver(delivered: list[Delivered], target: Path, csv_text: str,

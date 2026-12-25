@@ -229,3 +229,12 @@ CLAUDE.md
 
 # Built by ./run
 .run/
+
+# Debian package build
+/obj-*/
+/debian/.debhelper/
+/debian/carnet/
+/debian/files
+/debian/*.substvars
+/debian/*.debhelper.log
+/debian/debhelper-build-stamp

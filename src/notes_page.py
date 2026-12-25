@@ -16,7 +16,9 @@ from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 from .dates import day_number, default_day, format_date
 from .db import Note
-from . import notes_export, voice_memo
+from . import notes_export, roles
+from .memo_player import MemoPlayer
+from .memo_voices import MemoVoices
 from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, load, to_markdown, to_plain
 from .textutils import fold
@@ -114,6 +116,11 @@ class NotesPage(Gtk.Stack):
                                  css_classes=['note-body'])
         self.body.connect('edited', self._on_edited)
         self.format_bar = FormatBar(self.body)
+        self.memos = MemoPlayer(self.body, self.db,
+                                lambda text: self.window.toast(text))
+        self.voices = MemoVoices(self.body, lambda: sorted(
+            person['name']
+            for person in self.db.project_people(self.project.id)))
         editor = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                          margin_top=18, margin_bottom=6,
                          margin_start=24, margin_end=24)
@@ -146,6 +153,7 @@ class NotesPage(Gtk.Stack):
     def record_memo(self) -> None:
         """A voice memo, written down in the day's note."""
         from .memo_dialog import MemoDialog
+        self.memos.stop()               # not recorded over
         MemoDialog(self.window).present(self.window)
 
     @property
@@ -175,6 +183,10 @@ class NotesPage(Gtk.Stack):
         if selected is None:
             self._note = None
         self.list.select_row(selected)
+        # A voice memo, a conversation: the day is written down.
+        dashboard = getattr(self.window, 'dashboard', None)
+        if dashboard is not None:
+            dashboard.evening_changed()
 
     def _make_row(self, note: Note) -> Gtk.ListBoxRow:
         title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END,
@@ -204,7 +216,7 @@ class NotesPage(Gtk.Stack):
         note = row.note
         title, preview = row.labels
         title.set_label(note_title(note))
-        row.memo.set_visible(note.title == voice_memo.note_title())
+        row.memo.set_visible(roles.is_of(note, roles.VOICE))
         lines = [line for line in note_text(note).strip().split('\n')
                  if line.strip()]
         if not note.title.strip():
@@ -252,6 +264,8 @@ class NotesPage(Gtk.Stack):
         self.title.set_text(note.title if note else '')
         self.body.set_blocks(load(note.body, note.body_format)
                              if note else [])
+        self.memos.show(note)
+        self.voices.show(note)
         self._dirty = False
         self.day_button.set_value(
             date.fromisoformat(note.day) if note and note.day else None)

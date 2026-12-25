@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import sys
 from datetime import date
-from gettext import gettext as _
+from gettext import gettext as _, ngettext
 
 import gi
 
@@ -32,12 +32,12 @@ gi.require_version('Adw', '1')
 
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
-from .db import Database, Project, default_db_path  # noqa: E402
+from .db import TASK, Database, Project, default_db_path  # noqa: E402
 from .manager_window import ProjectManagerWindow  # noqa: E402
 from .preferences import PreferencesDialog  # noqa: E402
 from .activity import ActivityCenter  # noqa: E402
+from .backup_service import BackupService  # noqa: E402
 from .calendar_service import CalendarService  # noqa: E402
-from .checkin_service import CheckinService  # noqa: E402
 from .cloud_service import CloudService  # noqa: E402
 from .lock_window import LockGuard, LockWindow  # noqa: E402
 from .search_dialog import SearchDialog  # noqa: E402
@@ -47,6 +47,13 @@ from .widgets import remember_size  # noqa: E402
 from .window import CarnetWindow  # noqa: E402
 
 APP_ID = 'io.github.erwanbr.Carnet'
+SWEEP_FIRST = 20        # seconds after starting: the files' metadata
+SWEEP_EVERY = 300       # then every five minutes (see MetadataWriter)
+
+
+# Application actions that would show something while Carnet is locked.
+UNLOCKED_ONLY = ('preferences', 'shortcuts', 'projects', 'new-project',
+                 'search', 'about')
 
 
 class CarnetApplication(Adw.Application):
@@ -62,6 +69,8 @@ class CarnetApplication(Adw.Application):
         self.transcriber: TranscriptionService | None = None
         self.activity = ActivityCenter()
         self.cloud: CloudService | None = None
+        self.backup: BackupService | None = None
+        self.writer = None              # MetadataWriter
         self.settings: Gio.Settings | None = None
         self.add_main_option('project', ord('p'), GLib.OptionFlags.NONE,
                              GLib.OptionArg.INT,
@@ -80,23 +89,43 @@ class CarnetApplication(Adw.Application):
             ['<control>n'])
         self.create_action('lock', lambda *args: self.guard.lock(),
                            ['<control>l'])
-        self.create_action('search', lambda *args: SearchDialog(self).present(
-            self.props.active_window or self._main_window()),
-            ['<control><shift>f'])
+        self.create_action('search', lambda *args: self.search(),
+                           ['<control><shift>f'])
         self.set_accels_for_action('win.focus-search', ['<control>f'])
+        self.set_accels_for_action('win.interpreter', ['<control>t'])
         self.guard: LockGuard | None = None
 
     def do_startup(self):
         Adw.Application.do_startup(self)
         self.db = Database(default_db_path())
+        from .trash import prune
+        prune(self.db)          # projects deleted a month ago forgotten
         self.sync = SyncService(self)
         self.sync.start()
         self.calendar = CalendarService(self)
         self.calendar.start()
         self.transcriber = TranscriptionService(self)
+        from .faces_service import FacesService
+        self.faces = FacesService(self)
+        from .notes_service import NotesService
+        self.notes = NotesService(self)
         self.cloud = CloudService(self)
         self.cloud.start()
-        self.checkin = CheckinService(self)
+        self.backup = BackupService(self)
+        from .metadata_writer import MetadataWriter
+        self.writer = MetadataWriter(self.db)
+        # Every photo's file says what Carnet knows of it: looked at once
+        # Carnet is up, then every few minutes (a disk back, a person
+        # renamed…), and written alone.
+        self.writer.others = self.cloud.others_files
+        self.writer.on_written.append(self.cloud.soon)
+        self.writer.on_written.append(self.backup.written)
+        self.writer.on_taken.append(self._taken_from_files)
+        self.writer.sweep_soon(SWEEP_FIRST)
+        GLib.timeout_add_seconds(SWEEP_EVERY, self._sweep)
+        # Kept: without a reference, it would tell nothing.
+        self._volumes = Gio.VolumeMonitor.get()
+        self._volumes.connect('mount-added', self._on_mount_added)
         self.guard = LockGuard(self)
         # Without the compiled schema (e.g. run from the source tree)
         # Gio.Settings would abort, so settings are simply left unset.
@@ -111,11 +140,33 @@ class CarnetApplication(Adw.Application):
                 if hasattr(window, 'save_size'):
                     window.save_size()
             if self.sync is not None:
-                self.sync.run_before_quitting()
+                # What it brings is written into the files below.
+                self.write_synced(self.sync.run_before_quitting())
+            if self.writer is not None:
+                self.writer.flush()     # the files as described
             if self.calendar is not None:
                 self.calendar.run_before_quitting()
+            if self.backup is not None:
+                self.backup.close()
             self.db.close()
         Adw.Application.do_shutdown(self)
+        # Its last window closed, GApplication still runs once whatever is
+        # due in the main loop: every timer that came due while the lines
+        # above were waiting, the database now closed. Not after quit().
+        self.quit()
+
+    def do_activate(self):
+        """Launched by D-Bus (GNOME's application grid, Software…):
+        the window already open, else the usual first one."""
+        self.start()
+
+    def set_locked(self, locked: bool) -> None:
+        """Nothing but quitting (and locking) while Carnet is locked:
+        no preferences over the lock window, no other window."""
+        for name in UNLOCKED_ONLY:
+            action = self.lookup_action(name)
+            if action is not None:
+                action.set_enabled(not locked)
 
     def do_command_line(self, command_line):
         options = command_line.get_options_dict()
@@ -170,7 +221,9 @@ class CarnetApplication(Adw.Application):
 
     def _replace_windows(self, new_window: Gtk.Window) -> None:
         """Show `new_window`, then close the others (flushing their work)."""
-        old_windows = [w for w in self.get_windows() if w is not new_window]
+        old_windows = [w for w in self.get_windows()
+                       if w is not new_window
+                       and not isinstance(w, LockWindow)]
         new_window.present()
         for window in old_windows:
             window.close()
@@ -202,13 +255,27 @@ class CarnetApplication(Adw.Application):
             self.props.active_window)
 
     def on_preferences_action(self, *args) -> None:
-        PreferencesDialog(self).present(self.props.active_window)
+        window = self.props.active_window
+        dialog = PreferencesDialog(self)
+        dashboard = getattr(window, 'dashboard', None)
+        if dashboard is not None:
+            dialog.connect('closed',
+                           lambda _d: dashboard.exports.show_agencies())
+        dialog.present(window)
 
     def flush_windows(self) -> None:
         """Save what is being typed, before synchronising or quitting."""
         for window in self.get_windows():
             if isinstance(window, CarnetWindow):
                 window.flush()
+
+    def search(self) -> None:
+        """The search, in the open project only: the project manager has
+        none but its own field, which filters the projects."""
+        window = self.props.active_window
+        if not isinstance(window, CarnetWindow):
+            return
+        SearchDialog(self, window.project).present(window)
 
     def show_hit(self, hit) -> None:
         """Open what the global search found."""
@@ -220,30 +287,113 @@ class CarnetApplication(Adw.Application):
                 'WHERE x.uuid = ? ORDER BY p.updated_at DESC LIMIT 1',
                 (hit.uuid,)).fetchone()
             project_uuid = row['uuid'] if row else ''
+        window = self._project_window(project_uuid)
+        if window is not None:
+            GLib.idle_add(lambda: window.show_record(hit.kind, hit.uuid)
+                          and False)
+
+    def show_passage(self, passage) -> None:
+        """Open what the search by meaning found: the interview at its
+        sentence, the note, the media of the caption."""
+        window = self._project_window(passage.project)
+        if window is None:
+            return
+        if passage.source == 'transcript':
+            from .facts_window import open_source
+            GLib.idle_add(lambda: open_source(
+                window, 'transcript', passage.ref, passage.at_ms)
+                and False)
+        else:
+            kind = 'note' if passage.source == 'note' else 'media'
+            GLib.idle_add(lambda: window.show_record(kind, passage.ref)
+                          and False)
+
+    def _project_window(self, project_uuid: str):
+        """The window of a project, opened if need be."""
         project = self.db.find_project_by_uuid(project_uuid) \
             if project_uuid else None
         if project is None:
-            return
+            return None
         window = next((w for w in self.get_windows()
                        if isinstance(w, CarnetWindow)
                        and w.project.uuid == project.uuid), None)
         if window is None:
             self.open_project(project)
             window = next(w for w in self.get_windows()
-                          if isinstance(w, CarnetWindow))
+                          if isinstance(w, CarnetWindow)
+                          and w.project.uuid == project.uuid)
         window.present()
-        GLib.idle_add(lambda: window.show_record(hit.kind, hit.uuid)
-                      and False)
+        return window
+
+    def _sweep(self) -> bool:
+        if self.writer is not None and self.db is not None:
+            self.writer.sweep()
+        return GLib.SOURCE_CONTINUE
+
+    def _on_mount_added(self, *_args) -> None:
+        """A disk plugged in: what its photos lack is written at once,
+        not at the next sweep (Carnet may be closed before)."""
+        if self.writer is not None and self.db is not None:
+            self.writer.sweep_soon()
+
+    def _taken_from_files(self, projects: set[str], people: bool) -> None:
+        """Media took what their files already said (written by another
+        program): shown again, as after a synchronisation."""
+        from .sync import SyncReport
+        report = SyncReport()
+        report.changed = {(uuid, 'media') for uuid in projects}
+        if people:
+            report.changed.add(('', 'people'))
+        for window in list(self.get_windows()):
+            if isinstance(window, CarnetWindow):
+                window.synced(report)
+
+    def write_synced(self, report) -> None:
+        """Captions, ratings… given on another computer: into the files
+        of this one too (when written automatically)."""
+        media = getattr(report, 'media_written', None)
+        if media and self.writer is not None and self.db is not None and \
+                self.db.get_setting('write_metadata_auto', '1') == '1':
+            if self.cloud is not None:  # never into a mirror's files
+                media = self.cloud.own_files(set(media))
+            self.writer.request(media)
+        if self.writer is not None:
+            self.writer.sweep_soon()    # a person renamed over there…
 
     def on_synced(self, report) -> None:
         """Other machines changed things: show them."""
         if self.cloud is not None:
             self.cloud.link_mirrors()   # new projects: their media here
+            self.cloud.place_soon()     # their files, in this one's folders
+        self.write_synced(report)
         for window in list(self.get_windows()):
             if isinstance(window, CarnetWindow):
                 window.synced(report)
             elif isinstance(window, ProjectManagerWindow):
                 window.refresh()
+
+    def on_calendar_changes(self, items: list) -> None:
+        """Events moved or tasks ticked in GNOME's calendar (on the phone,
+        say) were changed here too: show it."""
+        if len(items) == 1:
+            message = (_('Task changed from the calendar: %s')
+                       if items[0].kind == TASK
+                       else _('Event moved from the calendar: %s')
+                       ) % items[0].title
+        else:
+            message = ngettext(
+                '%d change brought back from the calendar',
+                '%d changes brought back from the calendar',
+                len(items)) % len(items)
+        projects = {item.project_id for item in items}
+        for window in list(self.get_windows()):
+            if isinstance(window, CarnetWindow):
+                if window.project.id in projects:
+                    window.dashboard.refresh()
+                window.toast(message)
+            elif isinstance(window, ProjectManagerWindow):
+                window.refresh()
+                window.toast(message)
 
     def on_about_action(self, *args) -> None:
         about = Adw.AboutDialog(

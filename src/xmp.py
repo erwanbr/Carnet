@@ -10,13 +10,24 @@ Caption, tags, place, people, rating, the reportage (as the event), the
 author and the copyright are written as standard IPTC/XMP fields, which
 Lightroom, darktable, Photo Mechanic, digiKam and the agencies read:
 
-* RAW files, videos and sounds get an XMP sidecar next to them: Adobe's
+Only photos: the XMP of videos and sounds is read by almost nothing
+(Resolve does not, sound uses BWF and iXML), and the originals are never
+changed; their metadata stays in Carnet (`written_for`).
+
+* RAW files get an XMP sidecar next to them: Adobe's
   `DSC_0001.xmp` (Lightroom, Bridge, Capture One, Photo Mechanic,
   digiKam) and darktable's `DSC_0001.NEF.xmp`, or one of them (see
   SIDECAR_STYLES). An existing sidecar is updated: what other software
   wrote in it (develop settings…) is kept;
-* JPEG, TIFF, PNG, WebP and HEIF files get the fields inside them, as
-  agencies expect, when GExiv2 is installed (else a sidecar).
+* the JPEG, TIFF, PNG, WebP and HEIF files imported get a sidecar just
+  the same: nothing is ever written into an original;
+* the copies made for a delivery or an agency get the fields inside
+  them, as editors expect, when GExiv2 is installed (else a sidecar).
+
+A RAW and a JPEG of the same name (DSC_0001.NEF, DSC_0001.JPG) would
+share `DSC_0001.xmp`: it is the RAW's, and the JPEG only has
+`DSC_0001.JPG.xmp`, whatever the style. RapidRAW sorts them the same way
+(see `owns_short_name`).
 
 The rating is xmp:Rating (-1: rejected, as Bridge and darktable do); the
 colour label is xmp:Label (Lightroom's names) and darktable:colorlabels.
@@ -29,14 +40,19 @@ in Carnet clears it in the files. This module does not import GTK.
 
 from __future__ import annotations
 
+import copy
 import io
+import os
+import shutil
+import time
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from uuid import uuid4
 
 from .geo import xmp_coordinate
-from .media import is_raw
+from .media import PHOTO, VIDEO, is_raw, kind_of
 
 NS = {
     'x': 'adobe:ns:meta/',
@@ -134,7 +150,71 @@ def darktable_sidecar_path(path: Path) -> Path:
     return path.with_name(path.name + '.xmp')
 
 
+def _rank(name: str) -> tuple[int, str]:
+    """Who comes first among files of the same name: the RAW, then the
+    video, then the other pictures (as RapidRAW sorts them)."""
+    return (0 if is_raw(name) else 1 if kind_of(name) == VIDEO else 2,
+            name.lower())
+
+
+def _stem(name: str) -> str:
+    return os.path.splitext(name)[0].lower()
+
+
+def _firsts(names: Iterable[str]) -> dict[str, str]:
+    """Of the files of a folder: stem -> the photo or video that has
+    `<stem>.xmp`."""
+    firsts: dict[str, str] = {}
+    for name in names:
+        if kind_of(name) in (PHOTO, VIDEO):
+            stem = _stem(name)
+            if stem not in firsts or _rank(name) < _rank(firsts[stem]):
+                firsts[stem] = name
+    return firsts
+
+
+def without_short_name(relatives: Iterable[str]) -> set[str]:
+    """Of the media of a project (their paths), those whose `x.xmp` is
+    another's: a JPEG beside its RAW."""
+    folders: dict[str, list[str]] = {}
+    for relative in relatives:
+        folder, name = os.path.split(relative)
+        folders.setdefault(folder, []).append(name)
+    found = set()
+    for folder, names in folders.items():
+        firsts = _firsts(names)
+        found |= {os.path.join(folder, name) for name in names
+                  if firsts.get(_stem(name), name) != name}
+    return found
+
+
+LISTED = 2.0            # seconds a folder's list is used again
+_listed: dict[Path, tuple[float, int | None, dict[str, str]]] = {}
+
+
+def owns_short_name(path: Path) -> bool:
+    """Whether `x.xmp` is the sidecar of this file, rather than of
+    another file of the same name beside it (its RAW)."""
+    folder = path.parent
+    now, mtime = time.monotonic(), _mtime(folder)
+    known = _listed.get(folder)
+    if known is None or known[1] != mtime or now - known[0] > LISTED:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            names = []
+        if len(_listed) > 64:
+            _listed.clear()
+        known = _listed[folder] = (now, mtime, _firsts(names))
+    first = known[2].get(_stem(path.name), path.name)
+    return first == path.name or _rank(path.name) < _rank(first)
+
+
 def sidecar_paths(path: Path, style: str = BOTH) -> list[Path]:
+    """The sidecars of a media file, in this style; never another
+    file's."""
+    if not owns_short_name(path):
+        return [darktable_sidecar_path(path)]
     paths = []
     if style in (BOTH, ADOBE):
         paths.append(sidecar_path(path))
@@ -196,8 +276,9 @@ def _empty() -> ET.Element:
     return root
 
 
-def update_sidecar_text(existing: str, fields: Fields) -> str:
-    """The XMP text with Carnet's fields set, everything else kept."""
+def _parsed(existing: str) -> tuple[ET.Element, list[ET.Element]]:
+    """The root of an XMP text and its descriptions (made if none), with
+    Carnet's properties taken out. Raises ET.ParseError."""
     text = existing.strip()
     if text:
         _register(text)
@@ -222,6 +303,47 @@ def update_sidecar_text(existing: str, fields: Fields) -> str:
             description.attrib.pop(tag, None)
             for child in description.findall(tag):
                 description.remove(child)
+    return root, descriptions
+
+
+def merge_sidecar_text(ours: str, theirs: str) -> str:
+    """A sidecar changed elsewhere (`theirs`: a darktable history, other
+    programs' fields…) with Carnet's properties as `ours` says them:
+    nothing of either is lost. Raises ET.ParseError."""
+    _register(ours)
+    mine = ET.fromstring(ours.strip())
+    root, descriptions = _parsed(theirs)
+    target = descriptions[0]
+    for name, _kind, _attribute in PROPERTIES:
+        tag = _q(name)
+        for description in mine.iter(_q('rdf:Description')):
+            if tag in description.attrib:
+                target.set(tag, description.attrib[tag])
+            for child in description.findall(tag):
+                target.append(copy.deepcopy(child))
+    ET.indent(root)
+    return PACKET_START + ET.tostring(root, encoding='unicode') + PACKET_END
+
+
+def replace_text(path: Path, text: str, before: int | None) -> None:
+    """Write a sidecar's new text, as `write_sidecar` does: on the disk
+    before its name, never over what another program wrote since
+    `before` (its mtime when read; OSError then)."""
+    partial = path.with_name(f'.{path.name}.{uuid4().hex[:12]}.part')
+    try:
+        with open(partial, 'x', encoding='utf-8') as out:
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+        _unchanged(path, before)
+        partial.replace(path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def update_sidecar_text(existing: str, fields: Fields) -> str:
+    """The XMP text with Carnet's fields set, everything else kept."""
+    root, descriptions = _parsed(existing)
     target = descriptions[0]
     for name, kind, attribute in PROPERTIES:
         values = _values(fields, attribute)
@@ -300,18 +422,43 @@ def read_sidecar(path: Path) -> Fields:
     return fields
 
 
+def _mtime(path: Path) -> int | None:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _unchanged(path: Path, before: int | None) -> None:
+    """Raise OSError if another program wrote the file meanwhile: what
+    it wrote is never replaced (written again later, see
+    metadata_writer, after taking what it says)."""
+    if _mtime(path) != before:
+        raise OSError(f'{path.name} changed by another program meanwhile')
+
+
 def write_sidecar(path: Path, fields: Fields,
                   style: str = BOTH) -> Path:
     """Create or update the sidecar(s) of a media file; returns the first.
     """
     written = []
     for sidecar in sidecar_paths(path, style):
+        before = _mtime(sidecar)
         existing = sidecar.read_text(encoding='utf-8') \
             if sidecar.is_file() else ''
         text = update_sidecar_text(existing, fields)
-        partial = sidecar.with_name(f'.{sidecar.name}.part')
-        partial.write_text(text, encoding='utf-8')
-        partial.replace(sidecar)
+        # A name of its own: two writers never share the temporary file.
+        partial = sidecar.with_name(f'.{sidecar.name}.{uuid4().hex[:12]}'
+                                    f'.part')
+        try:
+            with open(partial, 'x', encoding='utf-8') as out:
+                out.write(text)
+                out.flush()
+                os.fsync(out.fileno())  # on the disk before its name
+            _unchanged(sidecar, before)
+            partial.replace(sidecar)
+        finally:
+            partial.unlink(missing_ok=True)
         written.append(sidecar)
     return written[0]
 
@@ -360,7 +507,10 @@ def gexiv2():
     """The GExiv2 module, or None when it is not installed."""
     try:
         import gi
-        gi.require_version('GExiv2', '0.16')
+        try:
+            gi.require_version('GExiv2', '0.16')
+        except ValueError:
+            gi.require_version('GExiv2', '0.10')
         from gi.repository import GExiv2
         GExiv2.initialize()
         return GExiv2
@@ -368,11 +518,52 @@ def gexiv2():
         return None
 
 
+def position(metadata) -> tuple[float, float] | None:
+    """Latitude and longitude that a GExiv2 metadata holds (0.16 gives
+    longitude, latitude and altitude; older ones, first, whether it
+    could), None: none, or 0, 0."""
+    try:
+        *said, longitude, latitude, _altitude = metadata.get_gps_info()
+    except Exception:  # noqa: BLE001 - none
+        return None
+    if (said and not said[0]) or not (abs(latitude) <= 90
+                                      and abs(longitude) <= 180):
+        return None                 # not a number, too
+    return (latitude, longitude) if (latitude, longitude) != (0, 0) else None
+
+
 def write_inside(path: Path, fields: Fields) -> None:
-    """Set the fields inside an image file. Raises OSError on failure."""
+    """Set the fields inside an image file. Raises OSError on failure.
+
+    Written into a copy that then takes the file's place: the photo is
+    never left half written (a crash, a full disk) and whoever reads it
+    meanwhile sees the old one, whole."""
     module = gexiv2()
     if module is None:
         raise OSError('GExiv2 is not installed')
+    partial = path.with_name(f'.{path.name}.{uuid4().hex[:12]}.part')
+    try:
+        before = _mtime(path)
+        shutil.copy2(path, partial)
+        _write_inside(module, partial, fields)
+        _on_disk(partial)       # never a photo renamed before written
+        _unchanged(path, before)
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def _on_disk(path: Path) -> None:
+    """Wait until a file written is on the disk (a power cut then
+    leaves the old version or the new, never an empty file)."""
+    handle = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
+def _write_inside(module, path: Path, fields: Fields) -> None:
     from gi.repository import GLib
     try:
         metadata = module.Metadata()
@@ -431,6 +622,59 @@ def strip_sorting(path: Path) -> None:
         metadata.save_file(str(path))
     except GLib.Error as error:
         raise OSError(error.message) from error
+
+
+def holds(path: Path, fields: Fields, inside: bool = True,
+          style: str = BOTH) -> bool:
+    """Whether the file (or its sidecars) already says what `write`
+    would write: then it need not be written (False if unsure)."""
+    try:
+        if inside and writes_inside(path) and gexiv2() is not None:
+            return _holds_inside(path, fields)
+        for sidecar in sidecar_paths(path, style):
+            if not sidecar.is_file():
+                return False
+            found = read_values(sidecar)
+            for _name, kind, attribute in PROPERTIES:
+                wanted = _values(fields, attribute)
+                if kind == 'alt':
+                    wanted = wanted[:1]
+                if found.get(attribute, []) != wanted:
+                    return False
+        return True
+    except Exception:  # noqa: BLE001 - unreadable: written again
+        return False
+
+
+def _holds_inside(path: Path, fields: Fields) -> bool:
+    metadata = gexiv2().Metadata()
+    metadata.open_path(str(path))
+    for tag, attribute, kind in XMP_EMBEDDED:
+        wanted = _values(fields, attribute)
+        if kind in ('bag', 'seq'):
+            found = list(metadata.get_tag_multiple(tag) or []) \
+                if metadata.has_tag(tag) else []
+        else:
+            text = metadata.get_tag_string(tag) \
+                if metadata.has_tag(tag) else ''
+            if kind == 'alt' and text.startswith('lang="x-default" '):
+                text = text[len('lang="x-default" '):]
+            found = [text] if text else []
+            wanted = wanted[:1]
+        if found != wanted:
+            return False
+    if fields.latitude is not None and fields.longitude is not None:
+        found = position(metadata)
+        if found is None or abs(found[0] - fields.latitude) > 1e-5 or \
+                abs(found[1] - fields.longitude) > 1e-5:
+            return False
+    return True
+
+
+def written_for(kind: str) -> bool:
+    """Whether Carnet writes the metadata of this kind of media into
+    the files: photos only."""
+    return kind == 'photo'
 
 
 def write(path: Path, fields: Fields, inside: bool = True,

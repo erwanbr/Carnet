@@ -32,7 +32,8 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from . import cloud, cloud_sync
 from .agency_prefs import AgenciesGroup
 from .cloud import MINIMUM_PASSPHRASE, CloudError, Destination
-from .cloud_service import (LIMITS, forget_passphrase, lookup_passphrase,
+from .cloud_service import (LIMITS, NO_FOLDER, NOT_KNOWN,
+                            forget_passphrase, lookup_passphrase,
                             store_passphrase)
 from .sync import device_id, device_name, host_name, list_devices
 from .widgets import confirm
@@ -50,23 +51,41 @@ def limit_label(limit: int) -> str:
 
 
 def connect(parent: Gtk.Widget, destination: Destination,
-            passphrase: str, on_done) -> None:
+            passphrase: str, on_done, find: bool = False) -> None:
     """Connect interactively, then check (or set up) the passphrase in a
-    thread; `on_done(error)` in the main thread."""
+    thread; `on_done(error, told)` in the main thread.
+
+    With `find`, the destination is a computer's address without its
+    folder: once connected, Carnet looks there for the folder (see
+    `cloud.find_mirror`) and sets it in `destination.uri`; `told` is
+    whether a Carnet of that computer told it."""
     root = destination.root
     operation = Gtk.MountOperation(parent=parent.get_root())
+    found = {'told': False}
 
     def checked(error: str) -> bool:
-        on_done(error)
+        on_done(error, found['told'])
         return GLib.SOURCE_REMOVE
 
     def check() -> None:
         error = ''
         try:
             cloud.mount(root)
+            if find:
+                folder, found['told'], destination.sync = cloud.find_told(
+                    Gio.File.new_for_uri(destination.uri))
+                if not folder:
+                    raise CloudError(_(
+                        'Carnet cannot tell which folder to use on this '
+                        'computer: give it in Another address '
+                        '(sftp://computer/folder).'))
+                destination.uri = cloud.with_folder(destination.uri,
+                                                    folder)
             cloud.open_keys(destination, passphrase, create=True)
-            if not destination.encrypt:
-                cloud._make_dirs(root, None)
+            if destination.hidden:      # made only by the Carnet there
+                cloud.require_mirror(destination)
+            elif not destination.encrypt:   # in the folder found, if any
+                cloud._make_dirs(destination.root, None)
         except CloudError as failure:
             error = str(failure)
         except GLib.Error as failure:
@@ -79,7 +98,7 @@ def connect(parent: Gtk.Widget, destination: Destination,
         except GLib.Error as error:
             if not error.matches(Gio.io_error_quark(),
                                  Gio.IOErrorEnum.ALREADY_MOUNTED):
-                on_done(error.message)
+                on_done(error.message, False)
                 return
         threading.Thread(target=check, daemon=True).start()
 
@@ -90,9 +109,18 @@ def connect(parent: Gtk.Widget, destination: Destination,
                                     None, mounted)
 
 
+def should_sync_through(db, destination: Destination) -> bool:
+    """Whether the computers start synchronising through a server just
+    added: one of the person's own (a mirror), when none was chosen and
+    the synchronisation was never turned off."""
+    return (not destination.encrypt
+            and not db.get_setting('sync_destination')
+            and db.get_setting('sync_auto') != '0')
+
+
 # Where a server is, as people say it (a scheme of GIO, or a folder).
 PLACES = (
-    ('file', N_('A folder of this computer')),
+    ('file', N_('An external drive, or a folder here')),
     ('sftp', N_('Another computer (SSH)')),
     ('davs', N_('Nextcloud, WebDAV')),
     ('smb', N_('A Windows share, a NAS (Samba)')),
@@ -149,13 +177,15 @@ class ServerDialog(Adw.Dialog):
             title=_('It is'), model=Gtk.StringList.new(
                 [_(label) for _s, label in PLACES]))
         self.place_row.set_selected(1)
-        self.folder_row = Adw.ActionRow(title=_('Folder'), activatable=True)
+        self.folder_row = Adw.ActionRow(title=_('Drive or folder'),
+                                        activatable=True)
         self.folder_row.add_suffix(Gtk.Image(
             icon_name='folder-open-symbolic'))
         self.folder_row.connect('activated', lambda _r: self._choose())
         self.host_row = Adw.EntryRow(title=_('Address of the computer'))
         self.user_row = Adw.EntryRow(title=_('User'))
-        self.path_row = Adw.EntryRow(title=_('Folder there'))
+        # Not asked over SSH: Carnet finds the folder there.
+        self.path_row = Adw.EntryRow(title=_('Folder on the server'))
         self.uri_row = Adw.EntryRow(title=_('Address (sftp://…)'))
         for row in (self.name_row, self.place_row, self.folder_row,
                     self.host_row, self.user_row, self.path_row,
@@ -214,7 +244,7 @@ class ServerDialog(Adw.Dialog):
         return PLACES[self.place_row.get_selected()][0]
 
     def _choose(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Folder of the mirror'))
+        dialog = Gtk.FileDialog(title=_('Drive or folder for the copies'))
 
         def chosen(source, result) -> None:
             try:
@@ -237,15 +267,20 @@ class ServerDialog(Adw.Dialog):
             return ''
         return cloud.make_uri(scheme, host, 0,
                               self.user_row.get_text().strip(),
-                              self.path_row.get_text())
+                              '' if scheme == 'sftp'
+                              else self.path_row.get_text())
 
     def _check(self) -> bool:
         encrypt = self.theirs.get_active() if self.existing is None \
             else self.existing.encrypt
         scheme = self._scheme()
         self.folder_row.set_visible(scheme == 'file')
-        for row in (self.host_row, self.user_row, self.path_row):
+        for row in (self.host_row, self.user_row):
             row.set_visible(scheme not in ('file', ''))
+        self.path_row.set_visible(scheme not in ('file', '', 'sftp'))
+        # A Windows share's address begins with the share's name.
+        self.path_row.set_title(_('Share and folder') if scheme == 'smb'
+                                else _('Folder on the server'))
         self.uri_row.set_visible(scheme == '')
         self.host_row.set_title(_('Address of the computer')
                                 if scheme == 'sftp'
@@ -278,20 +313,27 @@ class ServerDialog(Adw.Dialog):
         passphrase = self.pass_row.get_text()
         local = self.folder if self.existing is None and \
             self._scheme() == 'file' and not destination.encrypt else ''
+        # Over SSH, the folder is found there (to choose one: Another
+        # address, sftp://…/folder).
+        find = self.existing is None and self._scheme() == 'sftp'
         self.button.set_sensitive(False)
         self.status.set_text(_('Connecting…'))
 
-        def done(error: str) -> None:
+        def done(error: str, told: bool) -> None:
             if error:
+                if find:            # tried again: found again
+                    destination.uri = self._uri()
                 self.status.set_text(error)
                 self.button.set_sensitive(True)
                 return
             if destination.encrypt:
                 store_passphrase(destination, passphrase)
-            self.on_added(destination, local)
+            self.on_added(destination, local,
+                          cloud.remote_path(Gio.File.new_for_uri(
+                              destination.uri)) if find else '', told)
             self.close()
 
-        connect(self, destination, passphrase, done)
+        connect(self, destination, passphrase, done, find)
 
 
 class CloudPrefs:
@@ -303,6 +345,8 @@ class CloudPrefs:
         self.db = dialog.db
         self._server_rows: list[Gtk.Widget] = []
         self._device_rows: list[Gtk.Widget] = []
+        self._waiting_row: Gtk.Widget | None = None
+        self._placing_handler = 0
         self._loading = False
 
     # -- the page ---------------------------------------------------------
@@ -439,8 +483,11 @@ class CloudPrefs:
                             ServerDialog(self.app, self._added, d).present(
                                 self.dialog))
                 row.add_suffix(key)
+            # A mirror reached by the network that may also be a folder
+            # here (a NAS mounted on this computer). Not over SSH: the
+            # computer sent to finds it alone.
             if not destination.encrypt and \
-                    destination.uri.startswith('file:') is False:
+                    not destination.uri.startswith(('file:', 'sftp:')):
                 here = Gtk.Button(icon_name='folder-open-symbolic',
                                   valign=Gtk.Align.CENTER,
                                   css_classes=['flat'],
@@ -458,6 +505,55 @@ class CloudPrefs:
             row.add_suffix(remove)
             self.servers.add(row)
             self._server_rows.append(row)
+        self._waiting_row = None        # removed with the others
+        self.show_waiting()
+
+    def show_waiting(self) -> None:
+        """Media another computer sent that wait in the mirror here, not
+        placed in this computer's folders, and why: shown, updated, or
+        taken away when nothing waits any more."""
+        if self._waiting_row is not None:
+            self.servers.remove(self._waiting_row)
+            self._server_rows.remove(self._waiting_row)
+            self._waiting_row = None
+        waiting = getattr(self.app.cloud, 'waiting', None) or {}
+        count = sum(waiting.values())
+        if not count:
+            return
+        reasons = []
+        if waiting.get(NO_FOLDER):
+            reasons.append(_('the folder of their kind is not there (a disk '
+                             'unplugged?)'))
+        if waiting.get(NOT_KNOWN):
+            reasons.append(_('their project has not reached this computer '
+                             'yet'))
+        row = Adw.ActionRow(
+            title=ngettext('%d media received waits to be filed',
+                           '%d media received wait to be filed', count)
+            % count, subtitle='; '.join(reasons), subtitle_lines=2)
+        row.add_prefix(Gtk.Image(icon_name='dialog-warning-symbolic'))
+        self.servers.add(row)
+        self._server_rows.append(row)
+        self._waiting_row = row
+
+    def follow(self) -> None:
+        """Follow the placing of the media received while the page is
+        shown (`unfollow` when it goes)."""
+        if not self._placing_handler:
+            self._placing_handler = self.app.cloud.connect(
+                'placing-changed', self._on_placing)
+
+    def unfollow(self) -> None:
+        if self._placing_handler:
+            self.app.cloud.disconnect(self._placing_handler)
+            self._placing_handler = 0
+
+    def _on_placing(self, _service) -> None:
+        # Gone with its window without being closed: let go, untouched.
+        if self.servers.get_root() is None:
+            self.unfollow()
+            return
+        self.show_waiting()
 
     def _show_sync(self) -> None:
         destinations = self.app.cloud.destinations()
@@ -573,12 +669,28 @@ class CloudPrefs:
 
         dialog.select_folder(self.dialog.get_root(), None, chosen)
 
-    def _added(self, destination: Destination, local: str = '') -> None:
-        destinations = [d for d in self.app.cloud.destinations()
+    def _added(self, destination: Destination, local: str = '',
+               found: str = '', told: bool = False) -> None:
+        known = self.app.cloud.destinations()
+        new = all(d.id != destination.id for d in known)
+        destinations = [d for d in known
                         if d.id != destination.id] + [destination]
         cloud.save_destinations(self.db, destinations)
+        if new and should_sync_through(self.db, destination):
+            # One of my computers: they synchronise through it, with
+            # nothing more to do (the other one adopts it alone).
+            self.app.sync.set_destination(destination.id)
+            self.app.sync.set_automatic(True)
+            self.app.sync.run()
         if local:                       # the mirror is a folder here
             self.app.cloud.set_mirror_folder(destination, local)
+        else:
+            self.app.cloud.tell_where()
+        if found:                       # the folder there, found alone
+            self.dialog.add_toast(Adw.Toast(
+                title=(_('Folder given by Carnet there: %s') if told
+                       else _('No Carnet there: your home folder, %s'))
+                % found, timeout=8))
         self.show()
         self.app.cloud.soon()
 
@@ -590,6 +702,7 @@ class CloudPrefs:
             forget_passphrase(destination)
             if self.db.get_setting('sync_destination') == destination.id:
                 self.app.sync.set_destination('')
+            self.app.cloud.tell_where()
             self.show()
 
         confirm(self.dialog, _('Remove %s?') % destination.name,

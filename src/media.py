@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import stat as _stat
 import string
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -26,6 +27,7 @@ from pathlib import Path
 from . import exif
 from .dates import day_number
 from .db import AUDIO, PHOTO, VIDEO, Media
+from .guards import inside
 
 
 def N_(message: str) -> str:  # noqa: N802
@@ -85,6 +87,46 @@ def kind_of(name: str) -> str | None:
 
 def is_raw(name: str) -> bool:
     return os.path.splitext(name)[1].lower() in RAW_EXTENSIONS
+
+
+# What a camera writes beside its RAW.
+CAMERA_COPIES = frozenset({'.jpg', '.jpeg', '.heic', '.heif', '.hif'})
+
+
+def pairs(media: Iterable[Media]) -> dict[str, str]:
+    """The photos taken in RAW+JPEG, of the media of a project: uuid of
+    the JPEG (or HEIF) -> that of its RAW. The two have the same name on
+    the card, the same time and the same camera; with two RAWs that fit,
+    nothing is said."""
+    groups: dict[tuple[str, str], tuple[list, list]] = {}
+    for item in media:
+        if item.kind != PHOTO or not item.captured_at:
+            continue
+        stem, extension = os.path.splitext(os.path.basename(
+            item.original_name or item.rel_path).lower())
+        raws, copies = groups.setdefault((stem, item.captured_at[:19]),
+                                         ([], []))
+        if extension in RAW_EXTENSIONS:
+            raws.append(item)
+        elif extension in CAMERA_COPIES:
+            copies.append(item)
+    found = {}
+    for raws, copies in groups.values():
+        if len(raws) != 1:
+            continue
+        camera = raws[0].camera.strip().lower()
+        for item in copies:
+            other = item.camera.strip().lower()
+            if not camera or not other or camera == other:
+                found[item.uuid] = raws[0].uuid
+    return found
+
+
+def one_each(media: Iterable[Media]) -> list[Media]:
+    """The media, a photo taken in RAW+JPEG once (its RAW)."""
+    media = list(media)
+    hidden = pairs(media)
+    return [item for item in media if item.uuid not in hidden]
 
 
 def source_key(name: str, size: int) -> str:
@@ -225,12 +267,22 @@ def scan(folder: str | Path, cancelled: Callable[[], bool] = lambda: False,
     return found
 
 
+def is_plain_file(path: Path) -> bool:
+    """Whether `path` is a file of its own: not a link (that could lead
+    anywhere on the computer), a pipe or a device (that never end)."""
+    try:
+        return _stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
 def source_file(path: Path,
                 read_info: Callable[[Path], dict] | None = None,
                 ) -> SourceFile | None:
-    """One media file, dated as `scan` does (None if unreadable)."""
+    """One media file, dated as `scan` does (None if unreadable, or if
+    it is no plain file, see `is_plain_file`)."""
     kind = kind_of(path.name)
-    if kind is None:
+    if kind is None or not is_plain_file(path):
         return None
     try:
         stat = path.stat()
@@ -396,6 +448,16 @@ def unique_path(root: Path, relative: str, taken: set[str]) -> str:
     return candidate
 
 
+def free_name(relative: str, taken: Iterable[str]) -> str:
+    """`relative`, or 'name_2.ext'… if a media has that name."""
+    path, number, found = Path(relative), 2, relative
+    while found in taken:
+        found = path.with_name(f'{path.stem}_{number}{path.suffix}') \
+            .as_posix()
+        number += 1
+    return found
+
+
 # -- verified copies ------------------------------------------------------
 
 def checksum(path: str | Path, progress: Callable[[int], None] | None = None,
@@ -436,8 +498,15 @@ def copy_verified(source: Path, target: Path,
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(f'.{target.name}.part')
     digest = hashlib.blake2b()
+    # Never through a link, nor from a pipe or a device, even one put in
+    # its place since it was found.
+    handle = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if not _stat.S_ISREG(os.fstat(handle).st_mode):
+        os.close(handle)
+        raise OSError(f'{source} is not a plain file')
+    os.set_blocking(handle, True)
     try:
-        with open(source, 'rb') as reader, open(partial, 'wb') as writer:
+        with open(handle, 'rb') as reader, open(partial, 'wb') as writer:
             while chunk := reader.read(CHUNK):
                 if cancelled():
                     raise Cancelled
@@ -464,22 +533,34 @@ def copy_verified(source: Path, target: Path,
 
 # -- finding media again --------------------------------------------------
 
+def in_folder(item: Media, folder: Path, same_size: bool = False) -> bool:
+    """Whether a media is where `folder` would put it as a media folder;
+    with `same_size`, another file of that name is not taken for it."""
+    try:
+        path = folder / item.rel_path
+        return path.is_file() and (not same_size
+                                   or path.stat().st_size == item.size)
+    except OSError:
+        return False
+
+
 def find_media(items: Iterable[Media], folder: str | Path,
                cancelled: Callable[[], bool] = lambda: False,
-               ) -> tuple[int, dict[str, Path]]:
+               same_size: bool = False) -> tuple[int, dict[str, Path]]:
     """Look for media in `folder` (a new disk, a NAS…).
 
     Returns how many are where the folder would put them as a media
     folder (`folder/rel_path`), and the uuid -> path of the others found
     elsewhere under it, by name and size (and checksum when several
-    files have the same name and size).
+    files, or several media, have the same name and size). `same_size`:
+    see `in_folder`.
     """
     folder = Path(folder)
     items = list(items)
     in_place = 0
     wanted: dict[str, list[Media]] = {}
     for item in items:
-        if (folder / item.rel_path).is_file():
+        if in_folder(item, folder, same_size):
             in_place += 1
         else:
             key = source_key(Path(item.rel_path).name, item.size)
@@ -508,7 +589,8 @@ def find_media(items: Iterable[Media], folder: str | Path,
             if item.uuid in found:
                 continue
             free = [p for p in paths if p not in found.values()]
-            if len(free) == 1 or (free and not item.checksum):
+            if free and (not item.checksum
+                         or len(free) == len(wanted[key]) == 1):
                 found[item.uuid] = free[0]
                 continue
             for path in free:
@@ -612,18 +694,26 @@ def effective_template(db, project, kind: str) -> str:
 
 
 def author_name(db) -> str:
-    """Who signs the photos: the Preferences' Author, else the full name
-    of this computer's user (if it was given)."""
-    name = db.get_setting('author_name').strip()
-    if name:
-        return name
-    from gi.repository import GLib
-    real = GLib.get_real_name() or ''
-    return '' if real in ('', 'Unknown') else real
+    """Who signs the photos: the Preferences' Author, and only it (left
+    empty, nothing is taken from elsewhere: no author is written)."""
+    return db.get_setting('author_name').strip()
+
+
+def first_author(db, session_name: str | None = None) -> str:
+    """The Author, filled the first time the Preferences open with the
+    name of the session (never before: the person may then change it or
+    empty it, and that stays, the session name is not taken again)."""
+    if db.get_setting('author_name', None) is None:
+        if session_name is None:
+            from gi.repository import GLib
+            session_name = GLib.get_real_name()
+        name = session_name.strip()
+        db.set_setting('author_name', '' if name == 'Unknown' else name)
+    return author_name(db)
 
 
 def base_directory(db) -> str:
-    """Where new projects get their media folder: the Preferences' Base
+    """Where projects have their media folder: the Preferences' Base
     Directory, else Carnet in the computer's Pictures folder."""
     base = db.get_setting('default_media_base')
     if base:
@@ -635,19 +725,37 @@ def base_directory(db) -> str:
 
 
 def default_kind_root(db, kind: str) -> str:
-    """The folder of this computer where a kind of media of new projects
-    goes ('': in the project's media folder), Preferences › General."""
+    """The folder of this computer where a kind of media goes ('': in the project's media folder), Preferences › General."""
     return db.get_setting(f'default_folder_{kind}')
 
 
-def apply_default_kind_roots(db, project_uuid: str) -> None:
-    """Give a project the folders of Preferences › General for the kinds
-    of media without one."""
-    own = db.own_kind_roots(project_uuid)
-    for kind in ('photo', 'video', 'audio'):
-        folder = default_kind_root(db, kind)
-        if folder and kind not in own:
-            db.set_kind_root(project_uuid, kind, folder)
+def follow_preferences(db, project) -> bool:
+    """Every project stores its media where Preferences › General say,
+    always: the folders noted for it are made those (before an import,
+    and whenever its media are looked at). The media it already has stay
+    where they are, which is noted for each. Whether anything changed."""
+    from .disks import offline
+    root = project_folder(db, project)
+    kinds = {kind: folder for kind, folder
+             in default_kind_roots(db).items() if folder}
+    if db.media_root(project.uuid) == root and \
+            db.own_kind_roots(project.uuid) == kinds:
+        return False
+    former = db.kind_roots(project.uuid)
+    away = {folder: offline(db, folder)
+            for folder in set(former.values()) if folder}
+    media = db.media(project.id) if project.id is not None else []
+    known = db.media_paths(media)
+    stay = {}
+    for item in media:
+        path = db.locate(item, former) if item.uuid not in known else None
+        if path is not None and (path.is_file() or away[former[item.kind]]):
+            stay[item.uuid] = str(path)
+    db.set_media_paths(stay)
+    db.set_media_root(project.uuid, root)
+    for kind in (PHOTO, VIDEO, AUDIO):
+        db.set_kind_root(project.uuid, kind, kinds.get(kind, ''))
+    return True
 
 
 def default_kind_roots(db) -> dict[str, str]:
@@ -674,12 +782,32 @@ def restore_roots(defaults: dict[str, str], folder: Path,
 
 def set_restored_roots(db, project_uuid: str, folder: Path,
                        roots: dict[str, Path]) -> None:
-    """Remember where a restored project's media came back."""
+    """Remember where a restored project's media came back, each of them
+    too: the project then follows the Preferences for the next ones."""
     db.set_media_root(project_uuid, str(folder))
     for kind in (PHOTO, VIDEO, AUDIO):
         root = roots.get(kind, folder)
         db.set_kind_root(project_uuid, kind,
                          '' if root == folder else str(root))
+    project = db.find_project_by_uuid(project_uuid)
+    back = {item.uuid: Path(roots.get(item.kind, folder)) / item.rel_path
+            for item in (db.media(project.id) if project else [])}
+    db.set_media_paths({uuid: str(path) for uuid, path in back.items()
+                        if path.is_file()})
+
+
+def restored_folder(db, title: str, folder: Path,
+                    roots: dict[str, Path]) -> Path:
+    """The folder noted as a restored project's: `folder` if a kind of
+    media comes back into it; else (every kind into its folder of the
+    Preferences) the one a project of that title gets when made here,
+    as `<Base directory>/<title>`: never a folder that stays empty."""
+    if any(Path(root) == Path(folder) for root in roots.values()):
+        return Path(folder)
+    base = base_directory(db)
+    if base and title.strip():
+        return Path(base) / project_slug(title)
+    return Path(folder)
 
 
 class Placement:
@@ -705,7 +833,8 @@ class Placement:
         return kind or PHOTO
 
     def __call__(self, relative: str) -> Path:
-        return self.roots[self.kind(relative)] / relative
+        """Raises UnsafePath for a path that would leave its folder."""
+        return inside(self.roots[self.kind(relative)], relative)
 
 
 def developed_folder(db, project_uuid: str) -> str:
@@ -716,16 +845,15 @@ def developed_folder(db, project_uuid: str) -> str:
             or db.get_setting('developed_folder'))
 
 
-def suggested_media_folder(db, project) -> str:
-    """This machine's media folder for a project, or a folder named after
-    it in the Base Directory."""
-    root = db.media_root(project.uuid) if project.uuid else ''
-    if root:
-        return root
-    base = base_directory(db)
-    if base and project.title.strip():
-        return str(Path(base) / project_slug(project.title))
-    return ''
+def project_folder(db, project) -> str:
+    """The media folder of a project: <Base Directory>/<title>, as the
+    Preferences say, whatever it was before."""
+    from .cloud import MARKER
+    folder = Path(base_directory(db)) / (project_slug(project.title)
+                                         or _('Project'))
+    if (folder / MARKER).exists():      # media sent by an earlier version
+        folder = folder.with_name(folder.name + ' (2)')
+    return str(folder)
 
 
 # Typical files of each kind, to show what a template makes of them.

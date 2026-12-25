@@ -107,7 +107,10 @@ class ResolveDialog(Adw.Dialog):
               photos: bool) -> dict:
         window, db = self.window, self.window.db
         project = window.project
-        names = {r['id']: r['name'] for r in db.project_people(project.id)}
+        # Who asked for anonymity is not named (as in `resolve`).
+        hidden = db.anonymous_people()
+        names = {r['id']: r['name'] for r in db.project_people(project.id)
+                 if r['id'] not in hidden}
         stars = db.get_setting(f'deliver_stars:{project.uuid}', '3')
         kept_from = int(stars) if stars.isdigit() and int(stars) > 0 else 3
         transcripts = {t.media_uuid: t for t in db.transcripts(project.id)}

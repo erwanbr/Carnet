@@ -19,9 +19,11 @@ import math
 import xml.etree.ElementTree as ET
 from bisect import bisect_left
 from dataclasses import dataclass, field
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+
+from . import sun
 
 MAX_GAP = timedelta(minutes=10)     # beyond, the track says nothing
 GPX_NS = 'http://www.topografix.com/GPX/1/1'
@@ -120,14 +122,28 @@ def _key(moment: datetime) -> int:
     return int(moment.timestamp())
 
 
-def _point_key(point: tuple[datetime, float, float]) -> tuple:
-    """A point of another track: its time and where (another device may
-    have recorded the same seconds elsewhere)."""
-    return _key(point[0]), round(point[1], 5), round(point[2], 5)
+NEAR = 1e-5                         # degrees: about a metre, the same place
 
 
-def _place_key(name: str, lat: float, lon: float) -> tuple:
-    return name.strip().casefold(), round(lat, 5), round(lon, 5)
+def _near(a: tuple[float, float], b: tuple[float, float]) -> bool:
+    """The same place, to about a metre. Not a rounding: a track written
+    by Carnet keeps 7 decimals, and two values on either side of a
+    rounding's half (13.512344996 and 13.5123450) are still one place."""
+    return abs(a[0] - b[0]) <= NEAR and abs(a[1] - b[1]) <= NEAR
+
+
+class _Places:
+    """Places already known, by a key (a time, a name), to look up near."""
+
+    def __init__(self) -> None:
+        self._by: dict = {}
+
+    def add(self, key, lat: float, lon: float) -> None:
+        self._by.setdefault(key, []).append((lat, lon))
+
+    def has(self, key, lat: float, lon: float) -> bool:
+        return any(_near(where, (lat, lon))
+                   for where in self._by.get(key, ()))
 
 
 @dataclass
@@ -157,7 +173,10 @@ def merge(kept: Track | None, others: Iterable[Track], new: Track,
     """
     kept = kept or Track(new.name)
     points = {_key(p[0]): p for p in kept.points}
-    elsewhere = {_point_key(p) for t in others for p in t.points}
+    elsewhere = _Places()
+    for track in others:
+        for moment, lat, lon in track.points:
+            elsewhere.add(_key(moment), lat, lon)
     low = datetime.combine(first, datetime.min.time()).astimezone() \
         - DATE_MARGIN if first else None
     high = datetime.combine(last, datetime.max.time()).astimezone() \
@@ -167,24 +186,43 @@ def merge(kept: Track | None, others: Iterable[Track], new: Track,
         key = _key(point[0])
         if (low and point[0] < low) or (high and point[0] > high):
             result.outside += 1
-        elif key in points or _point_key(point) in elsewhere:
+        elif key in points or elsewhere.has(key, *point[1:]):
             result.known += 1
         else:
             points[key] = point
             result.added += 1
-    seen = {_place_key(*w) for w in kept.waypoints}
-    seen |= {_place_key(*w) for t in others for w in t.waypoints}
-    seen |= {_place_key(*p) for p in places}
+    seen = _Places()
+    for name, lat, lon in [*kept.waypoints, *places,
+                           *(w for t in others for w in t.waypoints)]:
+        seen.add(name.strip().casefold(), lat, lon)
     waypoints = list(kept.waypoints)
     for waypoint in new.waypoints:
-        if _place_key(*waypoint) not in seen:
-            seen.add(_place_key(*waypoint))
+        name = waypoint[0].strip().casefold()
+        if not seen.has(name, *waypoint[1:]):
+            seen.add(name, *waypoint[1:])
             waypoints.append(waypoint)
             result.waypoints.append(waypoint)
     result.track = Track(kept.name or new.name,
                          sorted(points.values(), key=lambda p: p[0]),
                          waypoints, merged=True)
     return result
+
+
+def import_track(stored: Iterable[Track], new: Track,
+                 first: date | None = None, last: date | None = None,
+                 places: Iterable[tuple[str, float, float]] = ()) -> Merge:
+    """Import `new` into a project whose GPS files hold `stored`.
+
+    The tracks Carnet kept (two computers may each have made one) become
+    one; the other GPX files of the project are left as they are, their
+    points not taken again (see `merge`).
+    """
+    stored = list(stored)
+    current = None
+    for older in (t for t in stored if t.merged):
+        current = merge(current, [], older).track
+    return merge(current, [t for t in stored if not t.merged], new,
+                 first, last, places)
 
 
 def write_gpx(track: Track, path: str | Path) -> None:
@@ -262,13 +300,17 @@ def position_at(points: list[tuple[datetime, float, float]],
 
 def locate(captured: list[tuple[str, str]], tracks: list[Track],
            utc_offset_minutes: int, clock_error_minutes: int = 0,
+           offsets: dict[str, int] | None = None,
            ) -> dict[str, tuple[float, float]]:
-    """Positions of photos ((uuid, captured_at) pairs) on the tracks."""
+    """Positions of photos ((uuid, captured_at) pairs) on the tracks.
+    `offsets`: the time zone of those (by uuid) that have their own."""
+    offsets = offsets or {}
     points = sorted((p for t in tracks for p in t.points),
                     key=lambda point: point[0])
     found = {}
     for uuid, captured_at in captured:
-        moment = camera_to_utc(captured_at, utc_offset_minutes,
+        moment = camera_to_utc(captured_at,
+                               offsets.get(uuid, utc_offset_minutes),
                                clock_error_minutes)
         if moment is None:
             continue
@@ -276,6 +318,23 @@ def locate(captured: list[tuple[str, str]], tracks: list[Track],
         if where is not None:
             found[uuid] = (round(where[0], 6), round(where[1], 6))
     return found
+
+
+def to_locate(media: Iterable, replace: bool = False
+              ) -> list[tuple[str, str]]:
+    """(uuid, captured_at) of the media a track may place: those without
+    a position or, with `replace`, all of them (whatever placed them)."""
+    return [(m.uuid, m.captured_at) for m in media
+            if m.captured_at and (replace or m.latitude is None)]
+
+
+def placeable(captured: list[tuple[str, str]], tracks: list[Track],
+              utc_offset_minutes: int, clock_error_minutes: int = 0,
+              offsets: dict[str, int] | None = None) -> int:
+    """How many of `captured` ((uuid, captured_at) pairs) the tracks
+    would place: a dry run of `locate`, to offer it."""
+    return len(locate(captured, tracks, utc_offset_minutes,
+                      clock_error_minutes, offsets))
 
 
 def local_offset_minutes(day: str | None = None) -> int:
@@ -286,6 +345,101 @@ def local_offset_minutes(day: str | None = None) -> int:
         moment = datetime.now()
     offset = moment.replace(hour=12).astimezone().utcoffset()
     return int(offset.total_seconds() // 60) if offset else 0
+
+
+CountryAt = Callable[[float, float], str]
+
+
+def _country(country_at: CountryAt | None, latitude: float,
+             longitude: float) -> str:
+    return country_at(latitude, longitude) if country_at else ''
+
+
+def country_near(latitude: float, longitude: float,
+                 known: Iterable[tuple[float, float, str]],
+                 within_km: float = 1000.0) -> str:
+    """The country of the nearest of `known` places ((latitude,
+    longitude, country)) within `within_km` ('' if none): where the
+    reportage said it goes, or where this computer is."""
+    best, distance = '', within_km
+    for lat, lon, country in known:
+        dx = (lon - longitude) * math.cos(math.radians(latitude))
+        km = math.hypot(lat - latitude, dx) * 111.2
+        if country and km <= distance:
+            best, distance = country, km
+    return best
+
+
+def track_offset_minutes(tracks: list[Track],
+                         country_at: CountryAt | None = None) -> int | None:
+    """The offset from UTC where the tracks were recorded (the place's
+    time zone, summer time included, at their first point): the time a
+    camera is usually set to. None without points or zone table.
+    `country_at` tells the country of a point: without it the nearest
+    zone's city decides, and Jersey is nearer Vannes than Paris."""
+    points = [p for t in tracks for p in t.points]
+    if not points:
+        return None
+    when, latitude, longitude = min(points, key=lambda point: point[0])
+    zone = sun.time_zone(latitude, longitude,
+                         _country(country_at, latitude, longitude))
+    if zone is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    offset = when.astimezone(zone).utcoffset()
+    return int(offset.total_seconds() // 60) if offset is not None else None
+
+
+@dataclass
+class CameraZone:
+    """Media whose camera was not on the time of the place."""
+
+    camera: str
+    offset: int             # what the camera wrote, minutes from UTC
+    place_offset: int       # that of the track, the days of these media
+    country: str            # where the track was ('' unknown)
+    uuids: set[str] = field(default_factory=set)
+
+
+def camera_zones(media: Iterable, offsets: dict[str, int],
+                 tracks: list[Track], country_at: CountryAt | None = None
+                 ) -> list[CameraZone]:
+    """The cameras set to another time zone than that of the track where
+    it was at that moment (summer time as on that day), each with its
+    media. `offsets`: the time zone written in the media (by uuid); those
+    without one, or more than a day from the tracks, are left out."""
+    points = sorted((p for t in tracks for p in t.points),
+                    key=lambda point: point[0])
+    times = [point[0] for point in points]
+    places: dict[tuple[float, float], tuple] = {}
+    found: dict[tuple[str, int, int], CameraZone] = {}
+    for item in media:
+        offset = offsets.get(item.uuid)
+        moment = None if offset is None else \
+            camera_to_utc(item.captured_at, offset)
+        if moment is None or not points:
+            continue
+        index = bisect_left(times, moment)
+        when, latitude, longitude = min(
+            points[max(0, index - 1):index + 1],
+            key=lambda point: abs(point[0] - moment))
+        if abs(when - moment) > DATE_MARGIN:
+            continue
+        key = (round(latitude, 1), round(longitude, 1))
+        if key not in places:
+            country = _country(country_at, latitude, longitude)
+            places[key] = (country,
+                           sun.time_zone(latitude, longitude, country))
+        country, zone = places[key]
+        if zone is None:
+            continue
+        there = int(moment.astimezone(zone).utcoffset().total_seconds()
+                    // 60)
+        if there != offset:
+            found.setdefault((item.camera, offset, there), CameraZone(
+                item.camera, offset, there, country)).uuids.add(item.uuid)
+    return [found[key] for key in sorted(found)]
 
 
 def bounds(coordinates: list[tuple[float, float]],
@@ -315,3 +469,29 @@ def xmp_coordinate(value: float, positive: str, negative: str) -> str:
     value = abs(value)
     degrees = int(value)
     return f'{degrees},{(value - degrees) * 60:.6f}{letter}'
+
+
+def local_time(when: datetime, latitude: float, longitude: float,
+               country_at: CountryAt | None = None) -> datetime:
+    """The time of a track point where it was taken (the place's time
+    zone, else this computer's)."""
+    return when.astimezone(sun.time_zone(latitude, longitude, _country(
+        country_at, latitude, longitude)))
+
+
+def local_day(when: datetime, latitude: float, longitude: float,
+              zones: dict | None = None,
+              country_at: CountryAt | None = None) -> str:
+    """The day of a track point where it was taken (the place's time
+    zone, not the computer's: back home, a day in Niger keeps its
+    evening). `zones` caches them by rounded position; `country_at`
+    as for `track_offset_minutes`."""
+    zones = {} if zones is None else zones
+    key = (round(latitude, 1), round(longitude, 1))
+    if key not in zones:
+        zones[key] = sun.time_zone(latitude, longitude, _country(
+            country_at, latitude, longitude))
+    zone = zones[key]
+    if zone is None or when.tzinfo is None:
+        return when.astimezone().date().isoformat()
+    return when.astimezone(zone).date().isoformat()

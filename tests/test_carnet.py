@@ -60,6 +60,38 @@ lp = m.list_projects()[0]
 ok(lp.title == 'legacy' and len(lp.uuid) == 32 and lp.updated_at and lp.cover_path == '', 'migration v1->v2 backfills uuid/updated_at')
 ok(m.conn.execute('PRAGMA user_version').fetchone()[0] == len(dbm.MIGRATIONS) and len(m.list_people()[0]['uuid']) == 32, 'schema up to date, people uuid backfilled')
 ok(Database(old).conn.execute('PRAGMA user_version').fetchone()[0] == len(dbm.MIGRATIONS), 'reopening does not re-migrate')
+# contacts: the free 'Contact' of older versions sorted into phone, email, social
+from carnet import contacts as ct
+old29 = tmp / 'v29.db'
+con = sqlite3.connect(old29)
+for script in dbm.MIGRATIONS[:29]:
+    con.executescript(script)
+con.execute("INSERT INTO people (name, contact, notes, uuid, updated_at) VALUES ('Moussa', '+227 90 12 34 56, moussa@gmail.com, fb.com/moussa.ag', '', 'm29', '2026-01-01T00:00:00.000Z')")
+con.execute("INSERT INTO people (name, contact, notes, uuid, updated_at) VALUES ('Ali', 'WhatsApp 0022796000000 ou 96 11 22 33', 'chauffeur', 'a29', '2026-01-01T00:00:00.000Z')")
+con.execute("INSERT INTO people (name, contact, notes, uuid, updated_at) VALUES ('Awa', 'à l''hôtel Terminus', '', 'w29', '2026-01-01T00:00:00.000Z')")
+con.execute('PRAGMA user_version = 29'); con.commit(); con.close()
+m29 = {r['uuid']: r for r in Database(old29).list_people()}
+ok((m29['m29']['phone'], m29['m29']['email'], m29['m29']['social'], m29['m29']['contact']) == ('+227 90 12 34 56', 'moussa@gmail.com', 'fb.com/moussa.ag', ''), f"migration: an old contact sorted into phone, email, social ({dict(m29['m29'])})")
+ok(m29['a29']['phone'] == '+227 96000000' and m29['a29']['notes'] == 'chauffeur\nContact: WhatsApp, 96 11 22 33', f"migration: what fits no field (a second number, a word) goes to the notes ({m29['a29']['phone']!r}, {m29['a29']['notes']!r})")
+ok(m29['w29']['notes'] == "Contact: à l'hôtel Terminus" and not m29['w29']['phone'] and all(r['updated_at'] == '2026-01-01T00:00:00.000Z' for r in m29.values()), 'migration: a contact that is no number nor address kept in the notes; times kept')
+ok(ct.split_phone('+227 90 12 34 56') == ('NE', '90 12 34 56') and ct.split_phone('00227 90123456') == ('NE', '90123456') and ct.split_phone('06 12 34 56 78') == (None, '06 12 34 56 78'), 'phone: its calling code found, 00 read as +, a local number kept')
+ok(ct.split_phone('+1 876 555 1234')[0] == 'JM' and ct.split_phone('+1 212 555 1234')[0] == 'US' and ct.split_phone('+44 1481 123456')[0] == 'GG' and ct.split_phone('+7 701 123 4567')[0] == 'RU' and ct.split_phone('+7 701 123 4567', 'KZ')[0] == 'KZ', 'phone: shared calling codes told apart by their digits, else the main country, else the one chosen before')
+ok(ct.join_phone('NE', ' 90-12 34 56 abc') == '+227 90-12 34 56' and ct.join_phone('JM', '555 1234') == '+1 876 555 1234' and ct.join_phone('JM', '876 555 1234') == '+1 876 555 1234' and ct.join_phone('NE', '') == '' and ct.join_phone('', '90 12') == '90 12', 'phone: stored as +code number, only digits and separators')
+ok(all(ct.join_phone(*ct.split_phone(ct.join_phone(c, '555 0100'), c)) == ct.join_phone(c, '555 0100') for c in ct.CALLING_CODES), 'phone: every country\'s number read back the same')
+_iso = {e['alpha_2'] for e in json.load(open('/usr/share/iso-codes/json/iso_3166-1.json'))['3166-1']} if Path('/usr/share/iso-codes/json/iso_3166-1.json').is_file() else set(ct.CALLING_CODES)
+ok(set(ct.CALLING_CODES) == _iso and all(ct.digits(v) and set(v) <= set('0123456789 ') for v in ct.CALLING_CODES.values()) and all(ct.PRIMARY[k] in ct.CALLING_CODES and ct.digits(ct.CALLING_CODES[ct.PRIMARY[k]]) == k for k in ct.PRIMARY), f'calling codes: one for every country of ISO 3166 ({sorted(_iso ^ set(ct.CALLING_CODES))})')
+ok(ct.flag('ne') == '\U0001F1F3\U0001F1EA' and ct.flag('') == '' and ct.country_label('NE').endswith('(+227)') and ct.country_label('NE').startswith(ct.flag('NE')), 'calling codes: shown with flag, country name and code')
+ok(ct.split_social('WhatsApp: +227 90, instagram.com/moussa; Twitter: @a\n@b@mastodon.social, @c') == [('whatsapp', '+227 90'), ('instagram', 'instagram.com/moussa'), ('x', '@a'), ('mastodon', '@b@mastodon.social'), ('', '@c')], 'social: each account and its network, from a name or a link')
+ok(ct.join_social([('whatsapp', '+227 90'), ('instagram', 'instagram.com/m'), ('signal', ''), ('', '@c'), ('x', 'a, b')]) == 'WhatsApp: +227 90, instagram.com/m, @c, X: a b' and ct.split_social(ct.join_social([('telegram', '@t')])) == [('telegram', '@t')], 'social: stored as one line, read back the same')
+from carnet import languages as lg
+_spk = lg.spoken_languages()
+ok(_spk[:len(lg.INTERPRETED)] == sorted(lg.INTERPRETED, key=lambda c: textutils.fold(lg.language_name(c))) and len(_spk) > 5000 and len(set(_spk)) == len(_spk) and {'taq', 'dje', 'ha', 'bm', 'wo', 'ff'} <= set(_spk), f'languages: those of the interpreter first, then every living language ({len(_spk)})')
+ok(all(lg.language_name(c) not in ('', c) for c in ('fr', 'taq', 'ha')) and lg.language_name('zz') == 'zz' and lg.language_name('fr') == lg._world().get('fr', lg.language_name('fr')), 'languages: named (by iso-codes in the language of the interface), by their shortest code')
+_vc = ct.vcard('Moussa Ag Ahmed', 'fixeur; Agadez', '+227 90 12 34 56', 'moussa@example.org', 'WhatsApp: +227 96, https://instagram.com/moussa', 'Tamasheq')
+ok(_vc.startswith('BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Moussa Ag Ahmed\r\nN:Ahmed;Moussa Ag;;;\r\n') and 'TITLE:fixeur\\; Agadez\r\n' in _vc and 'TEL;TYPE=CELL:+227 90 12 34 56' in _vc and 'EMAIL;TYPE=INTERNET:moussa@example.org' in _vc and 'X-SOCIALPROFILE;TYPE=whatsapp:+227 96' in _vc and 'URL:https://instagram.com/moussa' in _vc and _vc.endswith('END:VCARD\r\n'), 'contact card: name, role, phone, email, accounts')
+ok(all(len(l.encode()) <= 75 for l in ct.vcard('É' * 60, phone='+1').split('\r\n')), 'contact card: long lines folded')
+ok(ct.is_email('a.b+c@d-e.fr') and not ct.is_email('a@b') and not ct.is_email('moussa'), 'email: an address is checked')
+ok(ct.read_contact({'contact': '+227 90 00 00 00 x@y.org'}, 'n') == ({'phone': '+227 90 00 00 00', 'email': 'x@y.org', 'social': ''}, 'n') and ct.read_contact({'phone': '+33 6', 'email': 5, 'contact': 'ignored'}, '') == ({'phone': '+33 6', 'email': '', 'social': ''}, ''), 'contacts: read from an older version (contact) or a newer one (three fields)')
 
 # covers
 cov = d.new_cover_path('.jpg'); cov.write_bytes(b'\xff\xd8fake')
@@ -70,7 +102,7 @@ ok(outside.exists(), 'remove_cover never touches files outside covers dir')
 ok(d.new_cover_path().parent == d.covers_dir, 'new cover path is inside covers dir')
 
 # export
-amal = d.add_person('Amal', 'fixeur', '+972', 'n')
+amal = d.add_person('Amal', 'fixeur', 'n', phone='+972 50 123 4567')
 d.link_person(a.id, amal, 'fixeur principal')
 zip_a = tmp / 'a.zip'
 ok(backup.export_backup(d, zip_a) == 3, 'export all = 3 projects')
@@ -155,7 +187,7 @@ digits = d.save_project(Project(None, 'Digits', uuid='12345678' + 'a' * 24))
 code, out, err = run('show', '12345678', '--db', dbpath)
 ok(code == 0 and json.loads(out)['title'] == 'Digits', 'a uuid prefix made of digits is found too')
 d.delete_project(digits.id)
-code, out, err = run('show', '999', '--db', dbpath)
+code, out, err = run('show', 'zzz', '--db', dbpath)       # never the start of a uuid
 ok(code == 1 and 'no such project' in err and out == '', 'unknown project: exit 1, message on stderr')
 code, out, err = run('export', '--db', dbpath, '-o', str(tmp / 'cli.zip'), '-p', str(b.id))
 ok(code == 0 and out.strip() == str(tmp / 'cli.zip') and zipfile.is_zipfile(tmp / 'cli.zip'), 'export -p -o prints the path')
@@ -184,6 +216,10 @@ ok(len({textutils.fold(n) for n in w}) == len(places.unique_names(w)) if hasattr
 print('   world places:', len(w))
 ok(textutils.fold('Île-de-France') == 'ile-de-france', 'fold strips accents')
 ok(textutils.unique_names([' Gaza', 'gaza', 'Île', 'ile', '']) == ['Gaza', 'Île'], 'unique_names ignores case and accents')
+ok(textutils.merge_edit(['nuit', 'or'], ['nuit', 'or'], ['or', 'mine']) == ['or', 'mine'], 'a list edited in a form: as typed when nothing changed meanwhile')
+ok(textutils.merge_edit(['nuit', 'or', 'Rafale'], ['nuit', 'or'], ['or', 'mine']) == ['or', 'Rafale', 'mine'], 'a list edited in a form: what was added meanwhile stays')
+ok(textutils.merge_edit(['or'], ['nuit', 'or'], ['nuit', 'or', 'mine']) == ['or', 'mine'], 'a list edited in a form: what was removed meanwhile stays removed')
+ok(textutils.merge_edit([1, 3], [1], [1, 2], key=lambda x: x) == [1, 3, 2], 'a list edited in a form: people by their ids')
 gaza = d.get_project(a.id)
 def S(q, project=gaza):
     return search.Searchable.from_project(project, today).matches(search.parse_query(q))
@@ -510,6 +546,23 @@ struct.pack_into('<I', raw, 8 + 2 + 12 + 8, sub_at)         # SubIFDs
 struct.pack_into('<I', raw, sub_at + 2 + 8, big_at)
 (card / 'DCIM' / '100NZ_6' / 'DSC_0002.NEF').write_bytes(bytes(raw))
 ok(exif.raw_preview(card / 'DCIM' / '100NZ_6' / 'DSC_0002.NEF') == big_jpeg and exif.raw_preview(src_photo) is None, 'largest JPEG preview of a RAW file')
+# an IFD further than the first megabyte is read too
+far = bytearray(b'II*\x00' + struct.pack('<I', 8))
+far += struct.pack('<H', 1) + struct.pack('<HHII', 0x014A, 4, 1, 0) + struct.pack('<I', 0)
+far += bytes(1_500_000)
+far_sub = len(far)
+far += struct.pack('<H', 2) + struct.pack('<HHII', 0x0201, 4, 1, 0) + struct.pack('<HHII', 0x0202, 4, 1, len(big_jpeg)) + struct.pack('<I', 0)
+far_jpeg = len(far); far += big_jpeg
+struct.pack_into('<I', far, 8 + 2 + 8, far_sub); struct.pack_into('<I', far, far_sub + 2 + 8, far_jpeg)
+(tmpd / 'far.NEF').write_bytes(bytes(far))
+ok(exif.raw_preview(tmpd / 'far.NEF') == big_jpeg, 'RAW preview: an IFD past the first megabyte is found')
+# Fujifilm RAF: the header says where its JPEG is, with the camera's EXIF
+raf_jpeg = jpeg_exif(b'2026:12:03 07:40:00', b'X-T4', (13.5, 2.1))
+raf = bytearray(b'FUJIFILMCCD-RAW 0201FF383501X-T4'.ljust(84, b'\0'))
+raf += struct.pack('>II', 148, len(raf_jpeg)); raf = raf.ljust(148, b'\0') + raf_jpeg + bytes(1000)
+(tmpd / 'DSCF0001.RAF').write_bytes(bytes(raf))
+_rm = exif.read_metadata(tmpd / 'DSCF0001.RAF')
+ok(exif.raw_preview(tmpd / 'DSCF0001.RAF') == raf_jpeg and _rm['captured_at'] == '2026-12-03T07:40:00' and _rm['camera'].endswith('X-T4'), f'RAF: preview, date and camera read without a library ({_rm})')
 (card / 'DCIM' / '100NZ_6' / 'DSC_0003.MOV').write_bytes(b'\0' * 3000)
 (card / 'DCIM' / '100NZ_6' / 'DSC_0003.XMP').write_bytes(b'<x/>')
 before = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in card.rglob('*') if p.is_file()}
@@ -621,6 +674,7 @@ loop = GLib.MainLoop()
 templates = {'photo': 'Photos/{date}/{name}{ext}', 'video': 'rush/{date}/{name}{ext}', 'audio': 'Sons/{date}/{name}{ext}'}
 def finished(result):
     results.append(result); loop.quit()
+job_root.mkdir(parents=True, exist_ok=True)       # made by the dialog
 job = importer.ImportJob(found_files, job_root, templates, mp, thumbs, {}, progress.append, saved.append, finished)
 job.start(); GLib.timeout_add_seconds(60, loop.quit); loop.run()
 res = results[0]
@@ -642,7 +696,7 @@ job.start(); loop = GLib.MainLoop(); GLib.timeout_add_seconds(60, loop.quit); lo
 ok(results[0].already_there == 1 and saved[0].rel_path == 'Photos/2026-12-02/DSC_0001.JPG' and not (job_root / 'Photos/2026-12-02/DSC_0001_2.JPG').exists(), 'a file already at its place is recognised, not copied twice')
 
 # an import into a folder per kind (a photo library, a video folder)
-lib_ = Path(tempfile.mkdtemp()) / 'Photothèque'; vid_ = Path(tempfile.mkdtemp()) / 'Projets vidéo'
+lib_ = Path(tempfile.mkdtemp()) / 'Photothèque'; vid_ = Path(tempfile.mkdtemp()) / 'Projets vidéo'; lib_.mkdir(); vid_.mkdir()
 results.clear(); saved.clear()
 job = importer.ImportJob(found_files, {'photo': lib_, 'video': vid_, 'audio': vid_}, {'photo': '{date}/{name}{ext}', 'video': '{project}/rush/{name}{ext}', 'audio': '{project}/audio/{name}{ext}'}, mp, thumbs, {}, lambda p: None, saved.append, finished)
 job.start(); loop = GLib.MainLoop(); GLib.timeout_add_seconds(60, loop.quit); loop.run()
@@ -667,6 +721,50 @@ yesterday = time.mktime((2026, 12, 1, 18, 30, 0, 0, 0, -1))
 os.utime(plain, (yesterday, yesterday))
 ok(med.wav_info(wav) == {'captured_at': '2026-11-30T07:12:00', 'camera': 'ZOOM H6'} and med.wav_info(plain)['captured_at'] == '' and med.wav_info(src_photo)['captured_at'] == '', 'recording time and recorder of a broadcast WAV')
 ok(med.looks_like_card(rec) and med.looks_like_card(card) and not med.looks_like_card(Path(tempfile.mkdtemp())), 'cards: cameras (DCIM) and sound recorders')
+# an external disk is no memory card, nor is the disk of the media library
+import types
+from gi.repository import Gio
+class _Drive5:
+    def __init__(self, removable, media, device): self.r, self.m, self.d = removable, media, device
+    def is_removable(self): return self.r
+    def is_media_removable(self): return self.m
+    def get_identifier(self, _kind): return self.d
+class _Mount5:
+    def __init__(self, path, drive, eject=False): self.p, self.d, self.e = path, drive, eject
+    def get_root(self): return Gio.File.new_for_path(str(self.p))
+    def get_drive(self): return self.d
+    def can_eject(self): return self.e
+_vol5 = Path(tempfile.mkdtemp())
+_ssd5 = _Mount5(_vol5, _Drive5(True, False, '/dev/sda')); _sd5 = _Mount5(_vol5, _Drive5(True, True, '/dev/sdb'), True)
+_slot5 = _Mount5(_vol5, _Drive5(True, False, '/dev/mmcblk0')); _cam5 = _Mount5(_vol5, None, True)
+ok(not importer.is_card(_ssd5) and all(importer.is_card(m) for m in (_sd5, _slot5, _cam5))
+   and not importer.is_card(_sd5, [_vol5 / 'Pool']) and importer.is_card(_sd5, [_vol5.parent / (_vol5.name + '-other')]),
+   'cards: an external SSD or hard disk is not one, nor the disk of the media library')
+for _m5, _n5 in ((_ssd5, 'ssd'), (_sd5, 'card')):
+    _m5.get_name = lambda n=_n5: n; _m5.is_shadowed = lambda: False
+_sd5.p = Path(tempfile.mkdtemp())
+_gio5 = importer.Gio
+importer.Gio = types.SimpleNamespace(VOLUME_IDENTIFIER_KIND_UNIX_DEVICE='unix-device', VolumeMonitor=types.SimpleNamespace(
+    get=lambda: types.SimpleNamespace(get_mounts=lambda: [_ssd5, _sd5])))
+try:
+    _all5 = importer.removable_sources(); _kept5 = importer.removable_sources([_vol5 / 'Pool'])
+finally:
+    importer.Gio = _gio5
+ok([s[0] for s in _all5] == ['card', 'ssd'] and [s[0] for s in _kept5] == ['card'],
+   'import: the cards first, then the disks, never the disk of the media library')
+# a server mounted by GVfs that stopped answering: reading it would never
+# return, and Carnet would start without ever showing its window
+_srv5 = _Mount5(Path(tempfile.mkdtemp()), None); _srv5.get_name = lambda: 'server'; _srv5.is_shadowed = lambda: False
+_read5, _holds5 = [], importer._holds_library
+importer._holds_library = lambda root, library: _read5.append(root) or _holds5(root, library)
+importer.Gio = types.SimpleNamespace(VOLUME_IDENTIFIER_KIND_UNIX_DEVICE='unix-device', VolumeMonitor=types.SimpleNamespace(
+    get=lambda: types.SimpleNamespace(get_mounts=lambda: [_srv5, _sd5])))
+try:
+    _found5 = [s[0] for s in importer.removable_sources([_vol5 / 'Pool'])]; _iscard5 = importer.is_card(_srv5, [_vol5 / 'Pool'])
+finally:
+    importer.Gio, importer._holds_library = _gio5, _holds5
+ok(_found5 == ['card'] and not _iscard5 and _read5 and str(_srv5.p) not in _read5,
+   'import: a server mounted in Files is never read when looking for cards')
 end = datetime(2026, 11, 30, 7, 11, 0)
 ok(med.recording_time('2026-11-30T06:10:00+00:00', end, 60) == '2026-11-30T07:10:00', 'video date in UTC: shown in local time')
 ok(med.recording_time('2026-11-30T07:10:00+00:00', end, 60) == '2026-11-30T07:10:00', 'camera wrote its local time as UTC: the card date decides')
@@ -707,7 +805,7 @@ except sync.SyncError:
 # on the field, with the laptop
 lp = laptop.save_project(Project(None, 'Sahel', '2026-11-28', '2026-12-08', places=['Agadez'], tags=['or']))
 cover = laptop.new_cover_path('.jpg'); cover.write_bytes(b'\xff\xd8cover'); lp.cover_path = str(cover); laptop.save_project(lp)
-moussa = laptop.save_person(None, 'Moussa', contact='+227')
+moussa = laptop.save_person(None, 'Moussa', phone='+227 90 12 34 56', email='moussa@example.org', social='@moussa')
 laptop.add_to_project(lp.id, moussa, 'fixeur')
 note = laptop.save_note(Note(None, lp.id, '2026-12-02', 'Gare routière', 'Les camions', body_format='markdown'))
 expense = laptop.save_transaction(Transaction(None, lp.id, 'expense', '2026-12-02', 'transport', 'Taxi', 1500, 'EUR'))
@@ -820,6 +918,18 @@ code, out, err = run('sync', '--db', str(tmp / 'nofolder' / 'carnet.db'))
 ok(code == 1 and 'no server' in err, 'carnet sync without a server: exit 1')
 from carnet import cli as _cli
 ok({'sync', 'password'} <= set(_cli.COMMANDS), 'every command reaches the command line, not the window')
+# the check-ins were taken out: the timer left on the computer that
+# watched over them removes itself the next time it runs `carnet guard`
+_gx = Path(tempfile.mkdtemp()); _gu = _gx / 'systemd' / 'user'; _gu.mkdir(parents=True)
+(_gu / 'carnet-guard.timer').write_text('[Timer]\n'); (_gu / 'carnet-guard.service').write_text('[Service]\n')
+_gold = os.environ.get('XDG_CONFIG_HOME'); os.environ['XDG_CONFIG_HOME'] = str(_gx)
+try:
+    ok('guard' in _cli.COMMANDS and _cli.main(['guard']) == 0 and not list(_gu.iterdir()) and _cli.main(['guard']) == 0, 'check-ins gone: their timer removed, quietly')
+finally:
+    if _gold is None:
+        del os.environ['XDG_CONFIG_HOME']
+    else:
+        os.environ['XDG_CONFIG_HOME'] = _gold
 
 # currencies, conversion, defaults, automatic backups (phase 4, part 2) --
 names = dict(budget.currency_names())
@@ -859,9 +969,9 @@ ok(cur2.find_project_by_uuid(cp.uuid).currency == 'USD' and cur2.find_project_by
 ok(med.template_default(cur, 'video') == med.default_template('video'), 'built-in template by default')
 cur.set_setting('default_template_video', 'rush/{date}/{name}{ext}')
 ok(med.effective_template(cur, cp, 'video') == 'rush/{date}/{name}{ext}' and med.effective_template(cur, Project(None, 'x', video_template='v/{name}'), 'video') == 'rush/{date}/{name}{ext}', 'templates: those of Preferences › General only (a project\'s own of earlier versions is not used)')
-ok(med.suggested_media_folder(cur, cur.get_project(cp.id)).endswith('Carnet/' + med.project_slug(cur.get_project(cp.id).title)), 'without a Base Directory: Carnet in the Pictures folder')
+ok(med.project_folder(cur, cur.get_project(cp.id)).endswith('Carnet/' + med.project_slug(cur.get_project(cp.id).title)), 'without a Base Directory: Carnet in the Pictures folder')
 cur.set_setting('default_media_base', '/srv/Reportages')
-ok(med.suggested_media_folder(cur, cur.get_project(cp.id)) == '/srv/Reportages/Kyiv' and (cur.set_media_root(cp.uuid, '/nas/Kyiv') or med.suggested_media_folder(cur, cur.get_project(cp.id)) == '/nas/Kyiv'), 'media folder: this machine’s, else the default folder + title')
+ok(med.project_folder(cur, cur.get_project(cp.id)) == '/srv/Reportages/Kyiv' and (cur.set_media_root(cp.uuid, '/nas/Kyiv') or med.project_folder(cur, cur.get_project(cp.id)) == '/srv/Reportages/Kyiv'), 'media folder: always the one of the Preferences + title')
 # host name and thumbnails
 ok(sync.host_name() and sync.device_name(Database(':memory:')) == sync.host_name(), 'machine name prefilled with the computer’s name')
 thumb_a = Database(tmp / 'tha' / 'carnet.db'); thumb_b = Database(tmp / 'thb' / 'carnet.db')
@@ -877,6 +987,33 @@ r8 = sync.synchronize(thumb_b, th_shared)
 ok((thumb_b.thumbnails_dir / f'{tm.uuid}.jpg').read_bytes() == b'\xff\xd8thumb' and (tp_.uuid, 'media') in r8.changed, 'shared thumbnails reach the other computer')
 thumb_a.set_setting('sync_thumbnails', '0'); sync.synchronize(thumb_a, th_shared)
 ok(not (th_shared / 'devices' / sync.device_id(thumb_a) / 'thumbnails').exists(), 'switched off: the shared thumbnails are removed')
+# a record that could not be taken (a full disk…) is taken at the next
+# synchronisation, even if the other computer wrote nothing new since
+se_a = Database(tmp / 'sea' / 'carnet.db'); se_b = Database(tmp / 'seb' / 'carnet.db'); se_dir = Path(tempfile.mkdtemp())
+se_p = se_a.save_project(Project(None, 'Erreur')); se_a.save_note(Note(None, se_p.id, '2026-12-01', 'Retenue', 'x'))
+sync.synchronize(se_a, se_dir)
+_se_save = se_b.save_note
+def _se_full(*_a, **_k):
+    raise OSError('disk full')
+se_b.save_note = _se_full
+_se_r1 = sync.synchronize(se_b, se_dir)
+se_b.save_note = _se_save
+_se_r2 = sync.synchronize(se_b, se_dir)
+_se_bp = se_b.find_project_by_uuid(se_p.uuid)
+ok(_se_r1.errors and _se_bp is not None and [n.title for n in se_b.notes(_se_bp.id)] == ['Retenue'], f'sync: a record that failed is taken next time ({_se_r1.errors})')
+# a project deleted is kept a month in the trash (here, and on the other
+# computers when the deletion reaches them); brought back, everywhere
+from carnet import trash as _tr
+_tr_p = se_a.find_project_by_uuid(se_p.uuid)
+se_a.delete_project(_tr_p.id) if _tr.keep(se_a, _tr_p) else None
+sync.synchronize(se_a, se_dir); sync.synchronize(se_b, se_dir)
+_tr_a, _tr_b = _tr.kept_projects(se_a), _tr.kept_projects(se_b)
+ok(se_a.find_project_by_uuid(se_p.uuid) is None and se_b.find_project_by_uuid(se_p.uuid) is None and [k.title for k in _tr_a] == ['Erreur'] and [k.uuid for k in _tr_b] == [se_p.uuid], 'trash: a project deleted is kept, here and where the deletion arrives')
+_tr.restore(se_b, _tr_b[0]); sync.synchronize(se_b, se_dir); sync.synchronize(se_a, se_dir)
+_tr_back = se_a.find_project_by_uuid(se_p.uuid)
+ok(_tr_back is not None and [n.title for n in se_a.notes(_tr_back.id)] == ['Retenue'] and not se_b.deleted_at(se_p.uuid) and _tr.kept_projects(se_b) == [], 'trash: brought back, on the other computer too, with what was in it')
+os.utime(_tr_a[0].path, (1, 1)); _tr.prune(se_a)
+ok(_tr.kept_projects(se_a) == [] and _tr.kept_projects(Database(':memory:')) == [], 'trash: forgotten after a month')
 
 # captions written into the media files ----------------------------------
 from carnet import xmp, lock
@@ -898,6 +1035,7 @@ xmp.write(raw_file, xmp.Fields(caption='Autre', tags=[]))
 again = xmp.read_sidecar(written)
 ok(again.caption == 'Autre' and again.tags == [] and again.rating == 0 and again.people == [] and 'crs:Exposure2012' in written.read_text(), 'cleared fields are removed from the files')
 ok(xmp.write(xdir / 'CLIP.MOV', fields) == xdir / 'CLIP.xmp' and xmp.sidecar_path(Path('a/b.WAV')) == Path('a/b.xmp'), 'videos and sounds get sidecars too')
+ok(xmp.written_for('photo') and not xmp.written_for('video') and not xmp.written_for('audio'), 'metadata written into the files of photos only (videos and sounds: in Carnet)')
 ok(xmp.writes_inside(Path('x.JPG')) and not xmp.writes_inside(Path('x.NEF')) and not xmp.writes_inside(Path('x.MOV')), 'which files get the fields inside')
 ok(xmp.write(png, fields, inside=False) == png.with_suffix('.xmp'), 'inside writing switched off: a sidecar')
 if xmp.gexiv2() is not None:
@@ -1010,6 +1148,11 @@ ok(six.search('ORPAILLEURS')[0].kind == 'note' and six.search('Tchîbàrakaten')
 mdb.save_note(Note(None, mp.id, None, 'Garimpeiros', 'au Brésil'))
 ok(six.search('garimp')[0].title == 'Garimpeiros', 'the index follows new records')
 ok({h.kind for h in six.search('amadou')} >= {'person'} and six.search('mine')[0].kind in ('media', 'note'), 'people and media are searched too')
+_other_p = mdb.save_project(Project(None, 'Amazonie')); mdb.save_note(Note(None, _other_p.id, None, 'Garimpeiros du Pará', 'orpailleurs aussi'))
+_in_mp = six.search('orpailleurs', project=mp); _in_all = six.search('orpailleurs')
+ok({h.project_uuid for h in _in_mp} == {mp.uuid} and {h.project_uuid for h in _in_all} == {mp.uuid, _other_p.uuid}, 'search: in the open project only, every project from the manager')
+_pp = {r['uuid'] for r in mdb.project_people(mp.id)}
+ok(all(h.uuid in _pp and h.project_uuid == mp.uuid for h in six.search('amadou', project=mp) if h.kind == 'person') and not [h for h in six.search('amadou', project=_other_p) if h.kind == 'person' and h.uuid not in {r['uuid'] for r in mdb.project_people(_other_p.id)}], 'search: only the people of the open project')
 
 # GPS tracks and locating photos
 from carnet import geo
@@ -1039,6 +1182,30 @@ found = geo.locate(photos, [track], 60)          # camera on UTC+1 (Niger)
 ok(found['a'] == (13.55, 2.15) and set(found) == {'a', 'b'}, f'photos placed between two points of the track, by the camera’s time zone ({found})')
 ok(geo.locate([('x', '2026-12-02T09:20:00')], [track], 60, clock_error_minutes=15) == {'x': (13.55, 2.15)}, 'a camera clock ahead is corrected')
 ok(geo.locate([('y', '2026-12-02T10:30:00')], [track], 60) == {} and geo.locate([('z', '2026-12-02T11:08:00')], [track], 60) == {'z': (14.0, 3.0)}, 'beyond ten minutes from the track: not placed')
+ok(geo.placeable([('x', '2026-12-02T09:20:00'), ('y', '2026-12-02T10:30:00'), ('z', '2026-12-02T11:08:00'), ('w', 'not a time')], [track], 60) == 2 and geo.placeable([], [track], 60) == 0 and geo.placeable([('x', '2026-12-02T09:20:00')], [], 60) == 0, 'locating media: how many the tracks would place, offered after an import')
+# where a position comes from: only a track's is redone, a Place named by Carnet follows
+from carnet import db as _pdb, places as _ppl, sync as _psync, backup as _pbk, xmp_watch as _pxw
+from types import SimpleNamespace as _PSN
+_pm = lambda u, lat, src='', when='2026-12-02T09:20:00': _PSN(uuid=u, captured_at=when, latitude=lat, position_source=src)
+ok(geo.to_locate([_pm('n', None), _pm('t', 13.0, 'track'), _pm('g', 13.0), _pm('h', 13.0, 'hand'), _pm('x', None, when='')]) == [('n', '2026-12-02T09:20:00')] and [u for u, _c in geo.to_locate([_pm('n', None), _pm('t', 13.0, 'track'), _pm('g', 13.0), _pm('h', 13.0, 'hand'), _pm('x', 13.0, when='')], True)] == ['n', 't', 'g', 'h'], 'locating media: those without a position, or all of them when replacing')
+ok(_ppl.may_name('', False) and _ppl.may_name('Vannes, France', True) and not _ppl.may_name('Golfe du Morbihan', False), 'places: Carnet names an empty Place, renames its own, never one written')
+_pd = _pdb.Database(tmp / 'possrc' / 'carnet.db')
+ok({'position_source', 'place_auto'} <= {r[1] for r in _pd.conn.execute('PRAGMA table_info(media)')}, 'migration: where a position comes from, whether Carnet named the Place')
+_pp = _pd.save_project(_pdb.Project(None, 'P'))
+_pmed = _pdb.Media(None, _pp.id, 'photo', 'a.jpg', 'a.jpg', 10, 'k', latitude=47.6, longitude=-2.9, place='Vannes, France', position_source=_pdb.TRACK, place_auto=True)
+_pd.save_media(_pmed)
+_back = _pd.media(_pp.id)[0]
+ok((_back.position_source, _back.place_auto) == ('track', True) and _pdb.Media(None, 1, 'photo', 'b', 'b', 1, 'k2').place_auto is False, 'media: the source of the position and the Place named kept (a boolean)')
+_sd = _psync._record_data(_back, _pp.uuid, {}, {})
+_built = _psync._Merger._build_media(_PSN(people={}), _sd, _pp.id, None, _back.updated_at)
+_old = _psync._Merger._build_media(_PSN(people={}), {k: v for k, v in _sd.items() if k not in ('position_source', 'place_auto')} | {}, _pp.id, None, _back.updated_at)
+_mad = _psync._Merger._build_media(_PSN(people={}), _sd | {'position_source': 'satellite', 'place_auto': 'yes'}, _pp.id, None, _back.updated_at)
+ok(_sd['position_source'] == 'track' and _sd['place_auto'] is True and (_built.position_source, _built.place_auto) == ('track', True) and (_old.position_source, _old.place_auto) == ('', False) and (_mad.position_source, _mad.place_auto) == ('', False), 'sync: the source of a position travels with the media; an older Carnet\'s, or a mad one, says nothing')
+_be = _pbk._media_entry(_back, {})
+ok(_be['position_source'] == 'track' and _be['place_auto'] is True, 'backups: the source of a position and the Place named kept')
+_xo = _PSN(values={'latitude': 48.0, 'longitude': -3.0, 'place': 'Lorient'})
+_pxw.apply(_back, _xo)
+ok((_back.position_source, _back.place_auto, _back.place) == ('', False, 'Lorient'), 'XMP: a position and a Place written by another program are theirs')
 ok(geo.xmp_coordinate(13.512, 'N', 'S') == '13,30.720000N' and geo.xmp_coordinate(-2.25, 'E', 'W') == '2,15.000000W', 'XMP GPS coordinates')
 ok(geo.bounds([(1, 2), (3, -4)]) == (1, -4, 3, 2) and geo.bounds([]) is None and 2 <= geo.zoom_for((13, 2, 14, 3), 800, 600) <= 16, 'map bounds and zoom')
 gps_raw = xdir / 'DSC_0200.NEF'; gps_raw.write_bytes(b'raw')
@@ -1094,6 +1261,32 @@ restored_dir = vdir / 'back'
 got_manifest = vault.open_vault(vfile, 'a long passphrase', vdir / 'p.zip', lambda m: restored_dir)
 ok(got_manifest['project'] == 'puuid' and (vdir / 'p.zip').read_bytes() == b'PK backup of the project' and (restored_dir / 'Photos' / 'a.NEF').read_bytes() == (vdir / 'm' / 'Photos' / 'a.NEF').read_bytes() and (restored_dir / 'Photos' / 'a.xmp').exists(), 'the vault gives everything back')
 
+# media back from a vault keep their time: the server has them already
+from carnet import cloud as vcl_
+vt_ = vdir / 'times'; (vt_ / 'm').mkdir(parents=True); (vt_ / 'srv').mkdir()
+for n_, name_ in enumerate(('a.NEF', 'b.MOV', 'a.xmp')):
+    (vt_ / 'm' / name_).write_bytes(os.urandom(3000 + n_)); os.utime(vt_ / 'm' / name_, ns=(1766583765123456789 + n_,) * 2)
+vt_dest = vcl_.Destination(id='d' * 32, name='S', uri=(vt_ / 'srv').as_uri())
+def vt_send(folder_):
+    return vcl_.send_project(vt_dest, None, vcl_.Manifest('e' * 32, 'T'), [vcl_.Item(p_.name, p_, f'media/{p_.name}', 'photo', p_.stat().st_size, vcl_.signature_of(p_)) for p_ in sorted(folder_.iterdir())])
+vt_files = [(p_, p_.name) for p_ in sorted((vt_ / 'm').iterdir())]
+vt_c = vault.VaultContent('e' * 32, vdir / 'backup.zip', '', vt_files)
+ok(len(vt_send(vt_ / 'm').sent) == 3, 'vault times: sent once')
+vault.write_vault(vt_ / 'v.carnetvault', 'a long passphrase', vt_c)
+vault.open_vault(vt_ / 'v.carnetvault', 'a long passphrase', vt_ / 'p.zip', lambda m: vt_ / 'new')
+ok([(vt_ / 'new' / n_).stat().st_mtime_ns for _p, n_ in vt_files] == [p_.stat().st_mtime_ns for p_, _n in vt_files], 'vault times: back to the nanosecond')
+ok(not vt_send(vt_ / 'new').sent, 'vault times: nothing is sent again')
+vt_made = vault._manifest
+vault._manifest = lambda c_: {k_: v_ for k_, v_ in vt_made(c_).items() if k_ != 'times'}
+try:
+    vault.write_vault(vt_ / 'old.carnetvault', 'a long passphrase', vt_c)
+finally:
+    vault._manifest = vt_made
+vault.open_vault(vt_ / 'old.carnetvault', 'a long passphrase', vt_ / 'p2.zip', lambda m: vt_ / 'old')
+ok(not vt_send(vt_ / 'old').sent, 'vault times: nor from a vault of an earlier version')
+(vt_ / 'old' / 'a.NEF').write_bytes(os.urandom(3000))
+ok(vt_send(vt_ / 'old').sent == ['a.NEF'], 'vault times: what changed since is sent')
+
 # a project put away is removed here only, and synchronisation leaves it
 hide_a = Database(tmp / 'hide_a' / 'carnet.db'); hide_b = Database(tmp / 'hide_b' / 'carnet.db')
 hp_ = hide_a.save_project(Project(None, 'Sources sensibles'))
@@ -1127,11 +1320,81 @@ ok(all(len(line.encode()) <= 75 for line in cx.fold('DESCRIPTION:' + 'é' * 100)
 before = found[f'carnet-{ev.uuid}'].digest
 cal_db.save_agenda_item(ev)
 ok(cx.entries(cal_db)[f'carnet-{ev.uuid}'].digest == before, 'calendar: saving again changes nothing to copy')
-present = {f'carnet-{ev.uuid}': before, f'carnet-{allday.uuid}': 'old', 'carnet-gone': 'x', 'other-uid': 'y'}
+present = [cx.Found(f'carnet-{ev.uuid}', before), cx.Found(f'carnet-{allday.uuid}', 'old'), cx.Found('carnet-gone', 'x'), cx.Found('other-uid', 'y')]
 plan_ = cx.plan(found, present)
-ok([e.uid for e in plan_.create] == [f'carnet-{task.uuid}'] and [e.uid for e in plan_.modify] == [f'carnet-{allday.uuid}'] and plan_.remove == ['carnet-gone'], 'calendar: create, modify, remove only Carnet entries')
-ok(not cx.plan(found, {u: e.digest for u, e in found.items()}), 'calendar: nothing to do when in step')
+ok([e.uid for e in plan_.create] == [f'carnet-{task.uuid}'] and [e.uid for _u, e in plan_.modify] == [f'carnet-{allday.uuid}'] and plan_.remove == ['carnet-gone'], 'calendar: create, modify, remove only Carnet entries')
+ok(not cx.plan(found, [cx.Found(u, e.digest) for u, e in found.items()]), 'calendar: nothing to do when in step')
 ok(cx.fingerprint(found) != cx.fingerprint({}), 'calendar: fingerprint')
+# tasks in Google Tasks: UIDs of its own, no category and no hash
+import dataclasses as _dc
+from datetime import datetime as _dt
+_tu = f'carnet-{task.uuid}'; _te = found[_tu]
+_tdesc = [l for l in _te.component('G1').replace('\r\n ', '').split('\r\n') if l.startswith('DESCRIPTION:')][0][12:].replace('\\n', '\n').replace('\\,', ',')
+ok('UID:G1\r\n' in _te.component('G1') and _tu not in _te.component('G1') and _tdesc == f'{_te.description}\n[carnet:{task.uuid[:12]}-{_te.digest[:8]}]', "calendar: a task's description ends with its reference")
+_tw = {_tu: _te}
+def _gt(uid='G1', done=True, desc=_tdesc, stamp='20990101T000000Z', summary=_te.summary):
+    return cx.Found(uid, '', summary, desc, None, done, stamp)
+ok(not cx.plan(_tw, [_gt()]) and cx.changes(_tw, [_gt()]) == [], 'google tasks: a task copied is recognised, not copied again')
+_tp = cx.plan(_tw, [_gt(desc=_te.description), _gt('G0', desc=_te.description, stamp='20260101T000000Z'), _gt('mine', desc='', summary='Pain')])
+ok(not _tp.create and [u for u, _e in _tp.modify] == ['G1'] and _tp.remove == ['G0'], 'google tasks: those copied before the reference are taken over, one of each; the others left alone')
+ok(cx.plan({}, [_gt(), _gt('mine', desc='')]).remove == ['G1'], 'google tasks: a task gone from Carnet is removed')
+_tc = cx.changes(_tw, [_gt(done=False)])
+ok([c.done for c in _tc] == [False] and _tc[0].apply(_dc.replace(task)), 'google tasks: unticked there, unticked here')
+ok(cx.changes(_tw, [_gt(done=False, desc=_tdesc[:-9] + '00000000]')]) == [], 'google tasks: changed in Carnet too, Carnet wins')
+ok(len(cx.changes(_tw, [_gt(done=False, desc=_te.description)])) == 1 and cx.changes(_tw, [_gt(done=False, desc=_te.description, stamp='20200101T000000Z')]) == [], 'google tasks: without a reference, the last change wins')
+# events moved in the calendar
+def _moved(item, start, end, digest=None):
+    made = cx.entry(item, cal_p.title)
+    got = cx.changes({made.uid: made}, [cx.Found(made.uid, digest or made.digest, times=(start, end))])
+    copy = _dc.replace(item)
+    return (got[0].apply(copy), copy.day, copy.start_time, copy.end_time) if got else None
+ok(_moved(ev, *found[f'carnet-{ev.uuid}'].times) is None, 'calendar: an event left alone brings nothing')
+ok(_moved(ev, _dt(2026, 12, 5, 9, 15), _dt(2026, 12, 5, 11)) == (True, '2026-12-05', '09:15', '11:00'), 'calendar: an event moved there is moved here')
+ok(_moved(ev, _dt(2026, 12, 5, 9, 15), _dt(2026, 12, 5, 11), 'other') is None, 'calendar: moved there and changed here, Carnet wins')
+ok(_moved(ev, date(2026, 12, 6), date(2026, 12, 7)) == (True, '2026-12-06', None, None) and _moved(allday, _dt(2026, 12, 4, 8), _dt(2026, 12, 4, 9)) == (True, '2026-12-04', '08:00', None), 'calendar: to a whole day, and from one')
+ok(_moved(ev, date(2026, 12, 6), date(2026, 12, 9)) is None and _moved(ev, _dt(2026, 12, 3, 9), _dt(2026, 12, 5, 9)) is None, 'calendar: over several days, it is left there')
+_noend = AgendaItem(None, 1, EVENT, 'RDV', '2026-12-03', '09:00', uuid='n1')
+ok(_moved(_noend, _dt(2026, 12, 3, 10), _dt(2026, 12, 3, 11)) == (True, '2026-12-03', '10:00', None) and _moved(_noend, _dt(2026, 12, 3, 9), _dt(2026, 12, 3, 11)) == (True, '2026-12-03', '09:00', '11:00'), 'calendar: an event without an end stays so, unless it is made longer')
+# brought back into the database
+from carnet.calendar_service import CalendarService as _CalS
+class _CalApp: db = cal_db
+_cals = _CalS(_CalApp())
+_bw = cx.entries(cal_db); _bt = cx.Change(_bw[_tu], done=False); _be = cx.Change(_bw[f'carnet-{ev.uuid}'], times=(_dt(2026, 12, 5, 9), _dt(2026, 12, 5, 10, 30)))
+allday.title = 'Route longue'; cal_db.save_agenda_item(allday)
+_bs = cx.Change(_bw[f'carnet-{allday.uuid}'], times=(date(2026, 12, 9), date(2026, 12, 10)))
+_bi = _cals.bring_back([_bt, _be, _bs]); _ba = {i.uuid: i for i in cal_db.agenda(cal_p.id)}
+ok({i.uuid for i in _bi} == {task.uuid, ev.uuid} and not _ba[task.uuid].done and (_ba[ev.uuid].day, _ba[ev.uuid].start_time, _ba[ev.uuid].end_time) == ('2026-12-05', '09:00', '10:30') and _ba[ev.uuid].updated_at > ev.updated_at, 'calendar: changes saved, for synchronisation too')
+ok(_ba[allday.uuid].day == '2026-12-04', 'calendar: one changed here meanwhile is left as it is')
+ok(_cals.bring_back([_bt, _be]) == [], 'calendar: brought back once')
+# the whole turn: read, bring back, then copy
+import carnet.calendar_service as _calsm
+from gi.repository import GLib as _CGLib
+_cgc, _csaid = _calsm.gnome_calendar, []
+class _FakeGnome:
+    CalendarError, Report = _cgc.CalendarError, _cgc.Report
+    available = staticmethod(lambda: True)
+    @staticmethod
+    def changes(uid, kind, wanted, refresh):
+        _csaid.append(('look', kind, refresh))
+        return [cx.Change(wanted[_tu], done=True)] if _tu in wanted and not wanted[_tu].done else []
+    @staticmethod
+    def copy(uid, kind, wanted):
+        _csaid.append(('copy', kind, wanted[_tu].done)); return _cgc.Report()
+_CalApp.on_calendar_changes = lambda _self, items: _csaid.append(('shown', [i.uuid for i in items]))
+cal_db.set_setting('gnome_tasks', 'list')
+_calsm.gnome_calendar, _calsm.ANSWER_SECONDS = _FakeGnome, 1
+try:
+    for _ in range(2):
+        _cals.run(); _cend = time.monotonic() + 10
+        while _cals.running and time.monotonic() < _cend:
+            _CGLib.MainContext.default().iteration(False); time.sleep(0.002)
+    _cfirst, _cend = list(_csaid), time.monotonic() + 10
+    while (len(_csaid) == len(_cfirst) or _cals.running) and time.monotonic() < _cend:
+        _CGLib.MainContext.default().iteration(False); time.sleep(0.002)
+finally:
+    _calsm.gnome_calendar = _cgc; cal_db.set_setting('gnome_tasks', '')
+ok(_csaid[len(_cfirst):] == [('look', 'tasks', False)], 'calendar: read again shortly after the service was asked')
+ok(_cfirst == [('look', 'tasks', True), ('shown', [task.uuid]), ('copy', 'tasks', True), ('look', 'tasks', False)], f'calendar: read first, brought back and shown, then copied; unchanged, only read {_cfirst}')
 # transcription: whisper.cpp's output, the pipeline, sync and backup
 import os, subprocess as _sp, wave
 from carnet import transcription as tr
@@ -1160,6 +1423,17 @@ os.environ['CARNET_WHISPER'] = str(fake)
 seen = []
 got = tr.transcribe(sound, tr.model_path(model_dir / 'models'), 'fr', seen.append, work_dir=wdir)
 ok(got == ('fr', [(0, 1000, 'Hello.')]) and seen[-1] == 1.0 and any(0.5 < f < 0.6 for f in seen), 'transcription: sound converted to 16 kHz mono, progress, result')
+def _silence(seconds):
+    with wave.open(str(wdir / 'short.wav'), 'wb') as w_:
+        w_.setnchannels(1); w_.setsampwidth(2); w_.setframerate(16000); w_.writeframes(b'\0\0' * int(16000 * seconds))
+    return wdir / 'short.wav'
+ok([tr.window(_silence(s)) for s in (2, 14, 40)] == [512, 832, 0] and tr.window(wdir / 'missing.wav') == 0, 'transcription: a short sentence is listened to in a window of its length')
+ok(tr.said_twice([(0, 1, 'We live here now.'), (1, 2, 'We live here now.')]) and not tr.said_twice([(0, 1, 'No. No. We live here.')]), 'transcription: a sentence written twice is seen')
+twice = wdir / 'twice-whisper'
+twice.write_text('#!/usr/bin/env python3\nimport json, sys\nargs = sys.argv\ntext = "We live here now." + (" We live here now." if "-ac" in args else "")\njson.dump({"transcription": [{"offsets": {"from": 0, "to": 1000}, "text": text}]}, open(args[args.index("-of") + 1] + ".json", "w"))\n')
+twice.chmod(0o755); os.environ['CARNET_WHISPER'] = str(twice)
+ok(tr.transcribe(_silence(2), tr.model_path(model_dir / 'models'), 'en', work_dir=wdir, short=True)[1] == [(0, 1000, 'We live here now.')], 'transcription: written twice, listened to again in full')
+os.environ['CARNET_WHISPER'] = str(fake)
 ok(not list(wdir.glob('.transcribe-*')), 'transcription: the converted sound is removed')
 import threading as _th
 stop_ = _th.Event(); stop_.set()
@@ -1284,12 +1558,39 @@ ok((dev / 'dt' / 'DSC_0042.jpg').read_bytes()[:2] == b'\xff\xd8', 'delivery: the
 from carnet import pitch as pt
 from carnet.richtext import load as _load
 pdf_ = out_dir / 'pitch.pdf'
-pages_ = pt.write_pitch(pdf_, pt.Pitch('Sahel', 'Niger · Décembre 2026', 'Résumé ' * 300, None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', 'Légende', 'Agadez'), pt.Photo(dev / 'lr' / 'Reportage-007.jpg'), pt.Photo(dev / 'missing.jpg')], 'E. B.', 'eb@example.org', {'byline': 'Par %s'}))
+pages_ = pt.write_pitch(pdf_, pt.Pitch('Sahel', 'Niger · Décembre 2026', 'Résumé ' * 300, None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', 'Légende'), pt.Photo(dev / 'lr' / 'Reportage-007.jpg'), pt.Photo(dev / 'missing.jpg')], 'E. B.', 'eb@example.org', {'byline': 'Par %s'}))
 ok(pages_ == 5 and pdf_.read_bytes()[:5] == b'%PDF-' and b'/DCTDecode' in pdf_.read_bytes(), f'pitch: full page cover, the text on pages of its own (line by line), photos (two lengthwise on a page, unreadable ones left out); photos kept as JPEG ({pages_})')
 pages_ = pt.write_pitch(out_dir / 'pitch2.pdf', pt.Pitch('Sahel', '', 'Court.', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg', 'Légende'), pt.Photo(dev / 'lr' / 'Reportage-007.jpg')], page=pt.LANDSCAPE, cover_style=pt.HALF, captions=pt.PAGE, contact_sheet=True))
 ok(pages_ == 6, f'pitch: landscape, text page, one photo a page, captions page, contact sheet ({pages_})')
-ok(pt.text_markup('## Titre\n\nUn **mot** & _autre_ ==clé==\n- un\n- deux\n1. a\n2. b\n> cité') == ['<span size="larger" weight="bold">Titre</span>', 'Un <b>mot</b> &amp; <i>autre</i> <span background="#fbe9a6">clé</span>', '•  un', '•  deux', '1.  a', '2.  b', '<i>    cité</i>'], 'pitch: rich text as Pango markup')
+ok(pt.text_markup('## Titre\n\nUn **mot** & _autre_ ==clé==\n- un\n- deux\n1. a\n2. b\n> cité') == ['<span size="larger" weight="bold">Titre</span>', '', 'Un <b>mot</b> &amp; <i>autre</i> <span background="#fbe9a6">clé</span>', '•  un', '•  deux', '1.  a', '2.  b', '<i>    cité</i>'], 'pitch: rich text as Pango markup')
 ok(pt.write_pitch(out_dir / 'short.pdf', pt.Pitch('Court', '', '**Bref.**', None, [pt.Photo(dev / 'dt' / 'DSC_0042.jpg')], cover_style=pt.HALF)) == 2, 'pitch: a short text stays on a half page cover')
+# its preview: the very pages of the file, small
+_pvland, _pvup = out_dir / 'land.jpg', out_dir / 'up.jpg'
+for _pvp, _pvs in ((_pvland, '900x600'), (_pvup, '600x900')):
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color=c=orange:s={_pvs}', '-frames:v', '1', str(_pvp)], check=True)
+_pvwrong = []
+for _pvpage in (pt.PORTRAIT, pt.LANDSCAPE):
+    for _pvcover in (pt.FULL, pt.HALF):
+        for _pvcap in (pt.UNDER, pt.PAGE):
+            _pvpitch = pt.Pitch('Sahel', 'Décembre 2026', '**Lead** ' * 40 + '\n\n' + 'Un texte assez long. ' * 250, None, [pt.Photo(p, 'Une légende un peu longue ' * 9) for p in (_pvland, _pvland, _pvup, _pvup, _pvland)] + [pt.Photo(dev / 'missing.jpg')], page=_pvpage, cover_style=_pvcover, captions=_pvcap, contact_sheet=True)
+            _pvpages = pt.preview(_pvpitch, {}, 300)
+            if len(_pvpages) != pt.write_pitch(out_dir / 'same.pdf', _pvpitch) or {max(p.width, p.height) for p in _pvpages} != {300}:
+                _pvwrong.append((_pvpage, _pvcover, _pvcap))
+ok(not _pvwrong, f'pitch preview: as many pages as the file, for every layout ({_pvwrong})')
+_pvkinds = [(p.kind, p.numbers) for p in _pvpages]
+ok(_pvkinds[0] == (pt.COVER, ()) and [n for k, n in _pvkinds if k == pt.PHOTOS] == [(1,), (2,), (3, 4), (5,)] and [k for k, _n in _pvkinds[-2:]] == [pt.CAPTIONS, pt.SHEET], f'pitch preview: each page says what it is, upright photos share a lengthwise page ({_pvkinds})')
+_pvsheets = [[p.kind for p in pt.preview(pt.Pitch('Sahel', photos=[pt.Photo(_pvland)] * n, page=pt.LANDSCAPE, contact_sheet=True), {}, 300)].count(pt.SHEET) for n in (20, 21, 40, 41)]
+ok(_pvsheets == [1, 2, 2, 3], f'pitch: four rows of five photos on each lengthwise contact sheet ({_pvsheets})')
+ok(pt.preview(_pvpitch, {}, 300, lambda: True) == [], 'pitch preview: stopped when its window is closed')
+# the lines of the text as typed: a return, then empty lines
+def _pvlines(text, page, cover):
+    p = pt.preview(pt.Pitch('Sahel', summary=text, photos=[pt.Photo(_pvland)], page=page, cover_style=cover), {}, 842)
+    p = p[0] if cover == pt.HALF and page == pt.PORTRAIT else p[1]
+    rows = [any(p.pixels[y * p.stride + x * 4] < 128 for x in range(p.width)) for y in range(p.height - 60)]
+    return max(y for y, dark in enumerate(rows) if dark)
+for _pvpage, _pvcover in ((pt.PORTRAIT, pt.FULL), (pt.LANDSCAPE, pt.FULL), (pt.PORTRAIT, pt.HALF)):
+    _pvends = [_pvlines(t, _pvpage, _pvcover) for t in ('Un Deux', 'Un\nDeux', 'Un\n\nDeux', 'Un\n\n\nDeux')]
+    ok(_pvends[0] + 8 < _pvends[1] and abs(_pvends[2] - _pvends[1] - pt.BLANK_LINE) < 2 and abs(_pvends[3] - _pvends[2] - pt.BLANK_LINE) < 2, f'pitch: returns and empty lines are kept, {_pvpage}, {_pvcover} ({_pvends})')
 # delivered copies lose the photographer's stars and colour labels
 from carnet import xmp as _xmp
 _gx = _xmp.gexiv2()
@@ -1366,6 +1667,116 @@ _pk = cl.check_project(plain_, None, 'ef' * 16)
 (Path(plain_.root.get_path()) / ('ef' * 16) / 'media' / 'Sons' / 'son.wav').unlink()
 ok(_pk.checked == 3 and cl.check_project(plain_, None, 'ef' * 16).missing == ['a'] and cl.send_project(plain_, None, cl.Manifest('ef' * 16, 'P'), items_()).sent == ['a'], 'cloud check: a mirror too, by its paths; the missing file sent again')
 ok(cl.check_project(plain_, None, 'nothing' * 4).checked == 0, 'cloud check: a project the server does not hold')
+# over SSH, the content of each file sent is checked by the server's
+# sha256sum before the file gets its name (only the sum comes back)
+import hashlib
+from gi.repository import Gio as _Gio
+ok(cl.ssh_sum_command(_Gio.File.new_for_uri("sftp://moi@example.org:2222/home/moi/l'été/.a b.part")) == ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-p', '2222', '-l', 'moi', '--', 'example.org', "sha256sum -- '/home/moi/l'\"'\"'été/.a b.part'"], 'cloud sums: the ssh command, user, port and quoted path')
+try:
+    cl.ssh_sum_command(_Gio.File.new_for_uri('file:///tmp/x')); ok(False, 'ssh on a local file')
+except cl.SumUnavailable:
+    ok(cl.sum_check(plain_) is None and isinstance(cl.sum_check(cl.Destination('s', 's', 'sftp://h/x', False)), cl.SumCheck), 'cloud sums: over SSH only')
+_orig = (cl.sum_check, cl.remote_sha256)
+_calls = []
+def _true_sum(f, c=None):
+    _calls.append(f.get_basename()); return hashlib.sha256(Path(f.get_path()).read_bytes()).hexdigest()
+cl.sum_check = lambda d: cl.SumCheck()
+try:
+    cl.remote_sha256 = _true_sum
+    for _d, _k, _pr in ((plain_, None, '78' * 16), (dest_, keys_, '79' * 16)):
+        _calls.clear()
+        _rs = cl.send_project(_d, _k, cl.Manifest(_pr, 'S'), items_())
+        _fd = _d.root.get_child(_pr)
+        _mf = cl.read_manifest(_fd, _pr, _k)
+        ok(sorted(_rs.sent) == ['a', 'project', 'v'] and _rs.sums.checked == 3 and not _rs.sums.reason and all(c.endswith('.part') for c in _calls) and all(e['sha256'] == hashlib.sha256(Path(cl.entry_file(_fd, _mf, str(e['remote']), k, {}).get_path()).read_bytes()).hexdigest() for k, e in _mf.files.items()), f'cloud sums: each file compared before its name, its sum in the manifest ({"sealed" if _k else "plain"})')
+    cl.remote_sha256 = lambda f, c=None: '0' * 64
+    _rs = cl.send_project(plain_, None, cl.Manifest('7a' * 16, 'S'), items_())
+    _fd = Path(plain_.root.get_path()) / ('7a' * 16)
+    ok(_rs.sent == [] and 'arrived damaged' in _rs.failed.get('project', '') and not [p for p in _fd.rglob('*') if p.name.endswith('.part')] and not cl.read_manifest(plain_.root.get_child('7a' * 16), '7a' * 16, None).files, f'cloud sums: a damaged file never gets its name, left out of the manifest ({_rs.failed})')
+    cl.remote_sha256 = _true_sum
+    ok(sorted(cl.send_project(plain_, None, cl.Manifest('7a' * 16, 'S'), items_()).sent) == ['a', 'project', 'v'], 'cloud sums: the damaged files sent again at the next round')
+    _calls.clear()
+    def _no_key(f, c=None):
+        _calls.append(f); raise cl.SumUnavailable('no key')
+    cl.remote_sha256 = _no_key
+    _rs = cl.send_project(plain_, None, cl.Manifest('7b' * 16, 'S'), items_())
+    ok(sorted(_rs.sent) == ['a', 'project', 'v'] and len(_calls) == 1 and _rs.sums.reason == 'no key' and not any('sha256' in e for e in cl.read_manifest(plain_.root.get_child('7b' * 16), '7b' * 16, None).files.values()), 'cloud sums: no sum from the server, the size alone, ssh tried once a round')
+finally:
+    cl.sum_check, cl.remote_sha256 = _orig
+# the ssh run for real, with a stand-in that runs the command here
+_bin = Path(tempfile.mkdtemp()); _ssh = _bin / 'ssh'
+_path0 = os.environ.get('PATH', '')
+os.environ['PATH'] = f'{_bin}:{_path0}'
+try:
+    _ssh.write_text('#!/bin/sh\nfor a; do last="$a"; done\nexec sh -c "$last"\n'); _ssh.chmod(0o755)
+    _sf = med_ / "l'été.bin"; _sf.write_bytes(os.urandom(5000))
+    _uri = _Gio.File.new_for_uri('sftp://h' + _Gio.File.new_for_path(str(_sf)).get_uri()[len('file://'):])
+    ok(cl.remote_sha256(_uri) == hashlib.sha256(_sf.read_bytes()).hexdigest(), 'cloud sums: the sum computed by the server comes back')
+    for _code, _said, _want in ((255, 'Permission denied (publickey).', 'Permission denied (publickey).'), (127, 'sha256sum: not found', 'sha256sum')):
+        _ssh.write_text(f'#!/bin/sh\necho "{_said}" >&2\nexit {_code}\n')
+        try:
+            cl.remote_sha256(_uri); ok(False, f'ssh {_code}')
+        except cl.SumUnavailable as _why:
+            ok(_want in str(_why), f'cloud sums: told why the server cannot ({_why})')
+finally:
+    os.environ['PATH'] = _path0
+# a damaged manifest on the server: never read as empty in silence, set
+# aside by the sending (all is sent again), skipped by the list
+for _d, _k, _pr, _junk in ((dest_, keys_, '12' * 16, b'[]'), (plain_, None, '34' * 16, b'{"files": {')):
+    cl.send_project(_d, _k, cl.Manifest(_pr, 'Damaged'), items_())
+    _mf = Path(_d.root.get_path()) / _pr / 'manifest'; _mf.write_bytes(_junk)
+    try:
+        cl.read_manifest(_d.root.get_child(_pr), _pr, _k); ok(False, 'damaged manifest read')
+    except cl.ManifestDamaged:
+        pass
+    ok(_pr not in [m.project for m in cl.list_projects(_d, _k)], 'cloud: a damaged manifest is left out of the list')
+    _rp = cl.send_project(_d, _k, cl.Manifest(_pr, 'Damaged'), items_())
+    ok(sorted(_rp.sent) == ['a', 'project', 'v'] and any(x.name.startswith('manifest.bad-') for x in _mf.parent.iterdir()) and len(cl.read_manifest(_d.root.get_child(_pr), _pr, _k).files) == 3, f'cloud: a damaged manifest ({_junk!r}) set aside, all sent again')
+    _mf.write_bytes(_junk)
+    ok(cl.check_project(_d, _k, _pr).checked == 0, 'cloud check: a damaged manifest set aside too')
+# Stop: even a write that blocks is interrupted (GIO cancellable)
+from gi.repository import Gio
+_cn = Gio.Cancellable(); _cn.cancel()
+try:
+    _rs = cl.send_project(dest_, keys_, cl.Manifest('56' * 16, 'X'), items_(), cancellable=_cn).sent
+except cl.Cancelled:
+    _rs = []
+ok(_rs == [] and not (Path(dest_.root.get_path()) / ('56' * 16) / 'manifest').exists(), 'cloud: stopped through the cancellable, nothing sent')
+_cn = Gio.Cancellable(); threading.Timer(0.3, _cn.cancel).start(); _t0 = time.monotonic()
+try:
+    cl.mount(Gio.File.new_for_uri('sftp://192.0.2.1/x'), _cn)
+except cl.CloudError:
+    pass
+ok(time.monotonic() - _t0 < 5, 'cloud: a mount that hangs is given up when stopped')
+class _Silent:
+    """A server whose mounting never answers, even to its cancelling."""
+    def get_uri_scheme(self): return 'sftp'
+    def find_enclosing_mount(self, _c): raise GLib.Error('not mounted')
+    def mount_enclosing_volume(self, *_a): pass
+_mt = cl.MOUNT_TIMEOUT; cl.MOUNT_TIMEOUT = 0.3; _t0 = time.monotonic()
+try:
+    cl.mount(_Silent()); _how = 'returned'
+except cl.Cancelled:
+    _how = 'cancelled'
+except cl.CloudError:
+    _how = 'timeout'
+ok(_how == 'timeout' and time.monotonic() - _t0 < 3, f'cloud: a server that never answers is given up after the time limit ({_how})')
+_cn = Gio.Cancellable(); threading.Timer(0.2, _cn.cancel).start(); cl.MOUNT_TIMEOUT = 60; _t0 = time.monotonic()
+try:
+    cl.mount(_Silent(), _cn); _how = 'returned'
+except cl.Cancelled:
+    _how = 'cancelled'
+except cl.CloudError:
+    _how = 'other'
+cl.MOUNT_TIMEOUT = _mt
+_cn = Gio.Cancellable(); _cn.cancel(); _fb = Path(tempfile.mkdtemp())
+try:
+    cl.fetch_project(other_, k2_, listed_[0], _fb / 'p.zip', _fb / 'm', cancellable=_cn); _how = 'returned'
+except cl.Cancelled:
+    _how = 'cancelled'
+ok(_how == 'cancelled' and not list(_fb.rglob('*.part')) and not (_fb / 'p.zip').exists(), f'cloud: bringing back a project stops at Stop, nothing half written ({_how})')
+ok(cl.MANIFEST_GRACE <= 5, 'cloud: after Stop, the manifest gets a few seconds only')
+ok(_how == 'cancelled' and time.monotonic() - _t0 < 3, f'cloud: a server that never answers is let go at Stop ({_how})')
 th_ = cl.Throttle(1_000_000); t0_ = time.monotonic(); th_.spent(300_000, threading.Event())
 ok(0.25 < time.monotonic() - t0_ < 0.6, 'cloud: speed limit')
 cl.save_destinations(cal_db, [dest_, plain_])
@@ -1396,6 +1807,487 @@ cl.save_destinations(home_, [cl.Destination('m1', 'NAS', 'sftp://nas/x', False)]
 ok(svc_.set_mirror_folder(svc_.destinations()[0], str(mirror_dir)) == 1 and home_.media_root(home_p.uuid) == str(mirror_dir / 'Carnet' / home_p.uuid / 'media'), 'cloud mirror: media found on the home computer without anything to do')
 own_ = Path(tempfile.mkdtemp()); other_p = home_.save_project(Project(None, 'Own')); home_.set_media_root(other_p.uuid, str(own_)); (mirror_dir / 'Carnet' / other_p.uuid / 'media').mkdir(parents=True)
 ok(svc_.link_mirrors() == 0 and home_.media_root(other_p.uuid) == str(own_), 'cloud mirror: a computer with its own media keeps them')
+# what the synchronisation brings is written into this computer's own
+# files, never into a mirror's (the other computer sends its own there)
+_mm = _Media(None, home_p.id, 'photo', 'P/m.NEF', 'm.NEF', 1, 'mm1', '', '2026-12-02T10:00:00')
+_mo = _Media(None, other_p.id, 'photo', 'P/o.NEF', 'o.NEF', 1, 'mo1', '', '2026-12-02T10:00:00')
+home_.save_media([_mm, _mo])
+ok(svc_.own_files({_mm.uuid, _mo.uuid, 'gone' * 8}) == {_mo.uuid} and svc_.in_mirror(mirror_dir / 'Carnet') and not svc_.in_mirror(own_), 'cloud mirror: what the synchronisation brings is never written into the mirror\'s files')
+# the folder of a mirror over SSH, found on the other computer: its
+# Carnet tells it beside its database, read there by the one adding it
+import json as _js
+from gi.repository import Gio as _Gio
+ok(_js.loads((tmp / 'home' / cl.WHEREABOUTS).read_text()) == {'mirror': str(mirror_dir)}, 'mirror over SSH: a computer tells where its mirror is, beside its database')
+_rh = Path(tempfile.mkdtemp()); _rhome = _Gio.File.new_for_path(str(_rh))
+ok(cl.read_whereabouts(_rhome) == '', 'mirror over SSH: nothing told on a NAS without Carnet')
+cl.write_whereabouts(_rh / '.local' / 'share' / 'carnet', '/srv/miroir/')
+ok(cl.read_whereabouts(_rhome) == '/srv/miroir' and not list((_rh / '.local' / 'share' / 'carnet').glob('*.part')), 'mirror over SSH: the folder told by an installed Carnet')
+_fh = Path(tempfile.mkdtemp()); cl.write_whereabouts(_fh / '.var' / 'app' / cl.APP_ID / 'data' / 'carnet', '/home/e/Images/Carnet')
+ok(cl.read_whereabouts(_Gio.File.new_for_path(str(_fh))) == '/home/e/Images/Carnet', 'mirror over SSH: the folder told by Carnet in Flatpak')
+for _bad in (b'{"mirror": "Images/Carnet"}', b'{"mirror": "/home/e/../../etc"}', b'{"mirror": 3}', b'["/srv"]', b'not json', b'\xff\xfe'):
+    (_rh / '.local' / 'share' / 'carnet' / cl.WHEREABOUTS).write_bytes(_bad)
+    ok(cl.read_whereabouts(_rhome) == '', f'mirror over SSH: what is told is checked ({_bad!r})')
+cl.write_whereabouts(_rh / '.local' / 'share' / 'carnet', '/srv/miroir')
+_real_home = cl.remote_home
+cl.remote_home = lambda server, cancellable=None: _rhome
+ok(cl.find_mirror(_rhome) == ('/srv/miroir', True), 'mirror over SSH: the folder of the Carnet there, found alone')
+cl.remote_home = lambda server, cancellable=None: _Gio.File.new_for_path(str(_fh / 'nas'))
+ok(cl.find_mirror(_rhome) == (str(_fh / 'nas'), False), 'mirror over SSH: without Carnet there (a NAS), the home folder of the account')
+cl.remote_home = lambda server, cancellable=None: None
+ok(cl.find_mirror(_rhome) == ('', False), 'mirror over SSH: nothing known, the person says where')
+cl.remote_home = _real_home
+ok(cl.remote_home(_rhome) is None, 'mirror over SSH: a folder of this computer has no home on a server')
+ok(cl.remote_path(_Gio.File.new_for_uri('sftp://moi@maison/home/m%C3%A9/Images')) == '/home/mé/Images' and cl.with_folder(cl.make_uri('sftp', 'maison', 0, 'moi'), '/home/mé/Mes images') == 'sftp://moi@maison/home/m%C3%A9/Mes%20images', 'mirror over SSH: the address with the folder found')
+# a computer without a mirror of its own tells the folder of its media;
+# what another computer sends there is found here as in a mirror
+nb_ = Database(tmp / 'nomirror' / 'carnet.db'); nb_base = Path(tempfile.mkdtemp())
+nb_.set_setting('default_media_base', str(nb_base))
+class _A3: pass
+_a3 = _A3(); _a3.db = nb_; nbs_ = CloudService(_a3)
+nbp_ = nb_.save_project(Project(None, 'Carnet')); (nb_base / 'Carnet' / nbp_.uuid / 'media').mkdir(parents=True)
+ok(nbs_.link_mirrors() == 1 and nb_.media_root(nbp_.uuid) == str(nb_base / 'Carnet' / nbp_.uuid / 'media') and _js.loads((tmp / 'nomirror' / cl.WHEREABOUTS).read_text()) == {'mirror': str(nb_base)}, 'mirror over SSH: sent into the folder of the media of a computer without a mirror, and found there')
+ok(nbs_.in_mirror(nb_base / 'Carnet' / nbp_.uuid / 'media' / 'a.NEF') and not nbs_.in_mirror(nb_base / 'Carnet') and not nbs_.in_mirror(nb_base / 'Carnet' / 'DSC_1.NEF') and not nbs_.in_mirror(nb_base / 'Kherson'), 'mirror over SSH: the projects of that folder stay its own, even one titled Carnet')
+cl.save_destinations(nb_, [cl.Destination('n1', 'NAS', 'sftp://nas/x', False)]); nbs_.set_mirror_folder(nbs_.destinations()[0], '/mnt/nas')
+ok(_js.loads((tmp / 'nomirror' / cl.WHEREABOUTS).read_text()) == {'mirror': '/mnt/nas'}, 'mirror over SSH: a mirror given by the person is told first')
+# what another computer sends into a mirror here is placed as this
+# computer places its own media (its folders of each kind, its naming
+# templates); the computer sending still checks the files, there
+from gi.repository import Gio as _Gio2
+from carnet.cloud_service import place_received
+_px = Path(tempfile.mkdtemp()); _pv = Path(tempfile.mkdtemp()); _plap = Path(tempfile.mkdtemp())
+_pdb = Database(tmp / 'placing' / 'carnet.db'); _pdb.set_setting('default_media_base', str(_px))
+_pdb.set_setting('default_template_photo', 'Images/{year}/{name}{ext}'); _pdb.set_setting('default_folder_video', str(_pv))
+_pp = _pdb.save_project(Project(None, 'Kherson'))
+_pm1 = _Media(None, _pp.id, 'photo', 'P/DSC_1.NEF', 'DSC_1.NEF', 10, 'k1', '', '2026-12-01T10:00:00')
+_pm2 = _Media(None, _pp.id, 'video', 'V/C0001.MP4', 'C0001.MP4', 20, 'k2', '', '2026-12-01T11:00:00')
+_pdb.save_media([_pm1, _pm2])
+(_plap / 'DSC_1.NEF').write_bytes(b'p' * 10); (_plap / 'DSC_1.NEF.xmp').write_bytes(b'<x/>'); (_plap / 'C0001.MP4').write_bytes(b'v' * 20)
+def _pitems():
+    return [cl.Item(_pm1.uuid, _plap / 'DSC_1.NEF', 'media/P/DSC_1.NEF', 'photo', (_plap / 'DSC_1.NEF').stat().st_size, cl.signature_of(_plap / 'DSC_1.NEF')),
+            cl.Item(f'{_pm1.uuid}:DSC_1.NEF.xmp', _plap / 'DSC_1.NEF.xmp', 'media/P/DSC_1.NEF.xmp', 'sidecar', 4, cl.signature_of(_plap / 'DSC_1.NEF.xmp')),
+            cl.Item(_pm2.uuid, _plap / 'C0001.MP4', 'media/V/C0001.MP4', 'video', 20, cl.signature_of(_plap / 'C0001.MP4'))]
+_pdest = cl.Destination('px', 'Maison', _px.as_uri(), False)
+ok(sorted(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems()).sent) == sorted([_pm1.uuid, f'{_pm1.uuid}:DSC_1.NEF.xmp', _pm2.uuid]), 'placing: the other computer sends into the mirror')
+_pplaced = place_received(_pdb, _px, _pp)
+_pphoto = _px / 'Kherson' / 'Images' / '2026' / 'DSC_1.NEF'; _pvideo = _pv / 'Videos' / '2026-12-01' / 'C0001.MP4'
+ok(sorted(_pplaced) == sorted([str(_pphoto), str(_pvideo)]) and _pphoto.read_bytes() == b'p' * 10 and (_pphoto.parent / 'DSC_1.NEF.xmp').read_bytes() == b'<x/>' and _pvideo.is_file() and not (_px / 'Carnet' / _pp.uuid / 'media' / 'P' / 'DSC_1.NEF').exists(), f'placing: in the folders and names of this computer ({_pplaced})')
+ok(_pdb.media_root(_pp.uuid) == str(_px / 'Kherson') and _pdb.locate(_pm1, _pdb.kind_roots(_pp.uuid), _pdb.media_paths([_pm1])) == _pphoto and _pdb.locate(_pm2, _pdb.kind_roots(_pp.uuid), _pdb.media_paths([_pm2])) == _pvideo, 'placing: this computer finds them there')
+ok(len(cl.read_placed_here(_px / 'Carnet' / _pp.uuid)) == 3 and place_received(_pdb, _px, _pp) == [], 'placing: written down, done once')
+ok(not cl.check_project(_pdest, None, _pp.uuid).bad and cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems()).sent == [], 'placing: the computer sending checks them where they were placed, sends nothing again')
+# a file is known to the nanosecond: two writes of one size in one second
+# are two versions; what earlier versions noted to the second still holds
+_sgf = Path(tempfile.mkdtemp()) / 'x.xmp'; _sgf.write_bytes(b'abcd'); _sg1 = cl.signature_of(_sgf)
+os.utime(_sgf, ns=(_sgf.stat().st_atime_ns, _sgf.stat().st_mtime_ns + 1000)); _sg2 = cl.signature_of(_sgf)
+_sgold = f'4:{_sgf.stat().st_mtime_ns // 1_000_000_000}'
+ok(_sg1 != _sg2 and not cl.same_signature(_sg1, _sg2) and cl.same_signature(_sgold, _sg2) and not cl.same_signature(f'5:{_sgold[2:]}', _sg2) and not cl.same_signature(None, _sg2) and not cl.same_signature('2026-12-01T10:00:00.000Z', _sg2), 'cloud: a file known to the nanosecond, the notes of earlier versions still hold')
+# placing stopped half way (a disk full, Carnet quitting): what was
+# placed is known to this computer, nothing placed twice, no copy left
+import carnet.cloud_service as _ics
+_ix = Path(tempfile.mkdtemp()); _ilap = Path(tempfile.mkdtemp())
+_idb = Database(tmp / 'interrupted' / 'carnet.db'); _idb.set_setting('default_media_base', str(_ix))
+_ip = _idb.save_project(Project(None, 'Coupure'))
+_ims = [_Media(None, _ip.id, 'photo', f'P/I{n}.NEF', f'I{n}.NEF', 3, f'i{n}', '', f'2026-12-01T10:00:0{n}') for n in range(3)]
+_idb.save_media(_ims)
+for n in range(3):
+    (_ilap / f'I{n}.NEF').write_bytes(bytes([65 + n]) * 3)
+_idest = cl.Destination('ix', 'M', _ix.as_uri(), False)
+cl.send_project(_idest, None, cl.Manifest(_ip.uuid, 'Coupure'), [cl.Item(m.uuid, _ilap / f'I{n}.NEF', f'media/P/I{n}.NEF', 'photo', 3, cl.signature_of(_ilap / f'I{n}.NEF')) for n, m in enumerate(_ims)])
+_imove, _icalls = _ics._move, []
+def _ifull(source, target):
+    _icalls.append(target)
+    if len(_icalls) == 2:
+        raise OSError('disk full')
+    _imove(source, target)
+_ics._move = _ifull
+try:
+    place_received(_idb, _ix, _ip); _iraised = False
+except OSError:
+    _iraised = True
+finally:
+    _ics._move = _imove
+_iroots = _idb.kind_roots(_ip.uuid)
+ok(_iraised and _idb.locate(_ims[0], _iroots, _idb.media_paths([_ims[0]])) == _icalls[0] and _icalls[0].is_file(), 'placing stopped: the file placed before is known here at once')
+_iagain = place_received(_idb, _ix, _ip)
+_iwhere = [_idb.locate(m, _iroots, _idb.media_paths([m])) for m in _ims]
+_iall = [f for f in Path(_iroots['photo']).rglob('*.NEF')]
+ok(len(_iagain) == 2 and all(w is not None and w.is_file() for w in _iwhere) and len(_iall) == 3 and not list((_ix / 'Carnet' / _ip.uuid / 'media').rglob('*.NEF')), f'placing stopped: the rest placed next time, each once ({_iall})')
+(_ix / 'Carnet' / _ip.uuid / 'media' / 'P' / 'I0.NEF').write_bytes(_iwhere[0].read_bytes())
+place_received(_idb, _ix, _ip)
+ok(not (_ix / 'Carnet' / _ip.uuid / 'media' / 'P' / 'I0.NEF').exists() and _iwhere[0].is_file(), 'placing stopped: a copy left in the mirror once placed is removed')
+# a sidecar made after its media was placed joins it there
+(_plap / 'C0001.xmp').write_bytes(b'<v/>')
+_pvside = cl.Item(f'{_pm2.uuid}:C0001.xmp', _plap / 'C0001.xmp', 'media/V/C0001.xmp', 'sidecar', 4, cl.signature_of(_plap / 'C0001.xmp'))
+ok(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_pvside]).sent == [_pvside.key] and place_received(_pdb, _px, _pp) == [] and (_pvideo.with_suffix('.xmp')).read_bytes() == b'<v/>' and not (_px / 'Carnet' / _pp.uuid / 'media' / 'V' / 'C0001.xmp').exists() and cl.read_placed_here(_px / 'Carnet' / _pp.uuid).get(_pvside.key) == str(_pvideo.with_suffix('.xmp')), 'placing: a sidecar made after its media was placed joins it there')
+(_plap / 'C0001.xmp').write_bytes(b'<v2/>')
+ok(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [cl.Item(_pvside.key, _plap / 'C0001.xmp', 'media/V/C0001.xmp', 'sidecar', 5, cl.signature_of(_plap / 'C0001.xmp'))]).sent == [_pvside.key] and _pvideo.with_suffix('.xmp').read_bytes() == b'<v2/>', 'placing: its next version goes straight there')
+# a sidecar placed at home and changed there (a darktable history): the
+# laptop writes Carnet's fields into that version, never replaces it
+from carnet import xmp as _mx
+_mtheirs = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:darktable="http://darktable.sf.net/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="1"><darktable:history><rdf:Seq><rdf:li darktable:operation="exposure"/></rdf:Seq></darktable:history></rdf:Description></rdf:RDF></x:xmpmeta>'
+_mmerged = _mx.merge_sidecar_text(_mx.update_sidecar_text('', _mx.Fields(rating=4, caption='Pont')), _mtheirs)
+_mmf = Path(tempfile.mkdtemp()) / 'm.xmp'; _mmf.write_text(_mmerged)
+ok('exposure' in _mmerged and _mx.read_sidecar(_mmf).rating == 4 and _mx.read_sidecar(_mmf).caption == 'Pont', 'XMP: merged, the history of the other program and the fields of Carnet both kept')
+_mside = _pvideo.with_suffix('.xmp')
+def _mitem():
+    return cl.Item(_pvside.key, _plap / 'C0001.xmp', 'media/V/C0001.xmp', 'sidecar', (_plap / 'C0001.xmp').stat().st_size, cl.signature_of(_plap / 'C0001.xmp'))
+(_plap / 'C0001.xmp').write_text(_mx.update_sidecar_text('', _mx.Fields(rating=2)))
+cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_mitem()])
+_mside.write_text(_mtheirs)
+ok(not cl.check_project(_pdest, None, _pp.uuid).bad and cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_mitem()]).sent == [], 'merge: a sidecar changed at home is not damaged, nothing sent over it')
+(_plap / 'C0001.xmp').write_text(_mx.update_sidecar_text((_plap / 'C0001.xmp').read_text(), _mx.Fields(rating=4, caption='Pont')))
+_mrep = cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_mitem()])
+_mhome = _mx.read_sidecar(_mside)
+ok(_mrep.sent == [_pvside.key] and 'exposure' in _mside.read_text() and _mhome.rating == 4 and _mhome.caption == 'Pont' and 'exposure' in (_plap / 'C0001.xmp').read_text() and cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_mitem()]).sent == [], f'merge: the laptop\'s fields written into the version of the house, its history kept, here too ({_mrep})')
+(_plap / 'C0001.xmp').write_text(_mx.update_sidecar_text((_plap / 'C0001.xmp').read_text(), _mx.Fields(rating=5, caption='Pont')))
+cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_mitem()])
+ok(_mx.read_sidecar(_mside).rating == 5 and 'exposure' in _mside.read_text(), 'merge: unchanged at home since, the new version simply replaces it')
+_pphoto.with_suffix('.xmp').write_text(_mtheirs)
+(_plap / 'DSC_1.xmp').write_text(_mx.update_sidecar_text('', _mx.Fields(rating=3, caption='Arrivée')))
+_mlate = cl.Item(f'{_pm1.uuid}:DSC_1.xmp', _plap / 'DSC_1.xmp', 'media/P/DSC_1.xmp', 'sidecar', (_plap / 'DSC_1.xmp').stat().st_size, cl.signature_of(_plap / 'DSC_1.xmp'))
+cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems() + [_mlate])
+place_received(_pdb, _px, _pp)
+_mlh = _mx.read_sidecar(_pphoto.with_suffix('.xmp'))
+ok('exposure' in _pphoto.with_suffix('.xmp').read_text() and _mlh.rating == 3 and _mlh.caption == 'Arrivée' and not (_px / 'Carnet' / _pp.uuid / 'media' / 'P' / 'DSC_1.xmp').exists(), 'merge: a sidecar arriving where the house made one keeps both')
+(_plap / 'DSC_1.xmp').unlink()
+# the server keeps the backups of a project a new one replaces: one a
+# day at most, the last seven; any of them can be brought back
+from carnet.backup import export_backup as _vexp
+_vdb = Database(tmp / 'versions' / 'carnet.db'); _vp = _vdb.save_project(Project(None, 'Versions'))
+_vx = Path(tempfile.mkdtemp()); _vdest = cl.Destination('v', 'V', _vx.as_uri(), False); _vz = Path(tempfile.mkdtemp())
+def _vsend(title):
+    _vdb.save_project(Project(_vp.id, title, uuid=_vp.uuid)); _z = _vz / f'{title}.zip'; _vexp(_vdb, _z, [_vp.id])
+    return cl.send_project(_vdest, None, cl.Manifest(_vp.uuid, title), [cl.Item('project', _z, 'project.zip', 'project', _z.stat().st_size, title)])
+_vsend('Un'); _vsend('Deux'); _vsend('Trois')
+_vman = cl.read_manifest(_vdest.root.get_child(_vp.uuid), _vp.uuid, None)
+ok(len(_vman.versions) == 1 and (_vx / 'Carnet' / _vp.uuid / _vman.versions[0]['remote']).is_file(), f'versions: the backup replaced is kept on the server, one a day ({_vman.versions})')
+_vev = cl.VERSION_EVERY; cl.VERSION_EVERY = -1
+try:
+    for _vi in range(8):
+        _vsend(f'V{_vi}')
+finally:
+    cl.VERSION_EVERY = _vev
+_vman = cl.read_manifest(_vdest.root.get_child(_vp.uuid), _vp.uuid, None)
+ok(len(_vman.versions) == cl.VERSIONS and len([f for f in (_vx / 'Carnet' / _vp.uuid).iterdir() if f.name.startswith('project.zip.')]) <= cl.VERSIONS + 1, f'versions: the last {cl.VERSIONS} only')
+_vback = Path(tempfile.mkdtemp()) / 'old.zip'
+cl.fetch_project(_vdest, None, _vman, _vback, None, version=_vman.versions[-1]['remote'])
+from carnet.trash import bring_back as _vbring
+_vbring(_vdb, _vback, overwrite=True)
+_vnow = _vdb.find_project_by_uuid(_vp.uuid)
+ok(_vnow.title == 'V0' and _vnow.updated_at > '2026-01-01', f'versions: an older one brought back, newest everywhere ({_vnow.title})')
+try:
+    cl.fetch_project(_vdest, None, _vman, Path(tempfile.mkdtemp()) / 'x.zip', None, version='../../etc/passwd'); _vbad = False
+except cl.CloudError:
+    _vbad = True
+ok(_vbad, 'versions: only one the manifest names is brought back')
+# a Carnet of before the versions sends and writes a manifest without
+# them: they are found again from the files on the server
+_vfolder = _vdest.root.get_child(_vp.uuid); _vjson = json.loads((_vx / 'Carnet' / _vp.uuid / 'manifest').read_bytes()); _vlisted = _vjson.pop('versions')
+(_vx / 'Carnet' / _vp.uuid / 'manifest').write_bytes(json.dumps(_vjson).encode())
+_vfound = cl.read_manifest(_vfolder, _vp.uuid, None).versions
+ok([v['remote'] for v in _vfound][:len(_vlisted)] == [v['remote'] for v in _vlisted] and len(_vfound) >= len(_vlisted) and _vfound[0]['at'] == _vlisted[0]['at'] and all(v['size'] > 0 for v in _vfound), f'versions: found again after an older Carnet forgot them ({len(_vfound)})')
+_vsend('Apres'); ok(len(cl.read_manifest(_vfolder, _vp.uuid, None).versions) >= cl.VERSIONS and 'versions' in json.loads((_vx / 'Carnet' / _vp.uuid / 'manifest').read_bytes()), 'versions: written back in the manifest')
+_vek = cl.Keys.derive('une longue phrase', b'0' * 16, n=2 ** 10); _vex = Path(tempfile.mkdtemp()); _vedest = cl.Destination('ve', 'VE', _vex.as_uri(), True)
+_vez = _vz / 'e.zip'; _vexp(_vdb, _vez, [_vp.id])
+cl.send_project(_vedest, _vek, cl.Manifest(_vp.uuid, 'E'), [cl.Item('project', _vez, 'project.zip', 'project', _vez.stat().st_size, 'E')])
+_vedata = _vex / 'Carnet' / _vp.uuid / 'data'; _veproj = [f for f in _vedata.iterdir()][0]
+(_vedata / (_veproj.name + '.20261201T080000042')).write_bytes(b'old'); (_vedata / (_veproj.name + '.2026x')).write_bytes(b'not one')
+_vef = cl.read_manifest(_vedest.root.get_child(_vp.uuid), _vp.uuid, _vek).versions
+ok([v['remote'] for v in _vef] == [f'data/{_veproj.name}.20261201T080000042'] and _vef[0]['at'] == '2026-12-01T08:00:00Z', f'versions: found again when encrypted, only names of the kind ({_vef})')
+(_plap / 'C0001.xmp').unlink()
+(_plap / 'DSC_1.NEF').write_bytes(b'q' * 12)
+ok(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems()).sent == [_pm1.uuid] and _pphoto.read_bytes() == b'q' * 12 and not (_px / 'Carnet' / _pp.uuid / 'media' / 'P' / 'DSC_1.NEF').exists(), 'placing: a new version goes where the file was placed')
+_pback = Path(tempfile.mkdtemp())
+ok(not cl.fetch_project(_pdest, None, cl.list_projects(_pdest, None)[0], _pback / 'p.zip', _pback / 'm') and (_pback / 'm' / 'P' / 'DSC_1.NEF').read_bytes() == b'q' * 12, 'placing: brought back from there')
+_psvc = CloudService(type('_A', (), {'db': _pdb})())
+ok(_psvc.in_mirror(_pphoto) and _psvc.in_mirror(_pvideo) and not _psvc.in_mirror(_px / 'Kherson' / 'Images' / 'autre.NEF') and _psvc.own_files({_pm1.uuid, _pm2.uuid}) == set(), 'placing: the files of the other computer are never written into here')
+# the computer that sent a photo no longer has it: the one that placed
+# it writes its metadata from then on; back there, it is left again
+ok(_psvc.gone_files(_pp) == set(), 'gone: a computer that has its files has none gone')
+_pvaway = _pvideo.with_name('ailleurs.MP4'); _pvideo.rename(_pvaway)
+ok(_psvc.gone_files(_pp) == {_pm2.uuid}, 'gone: a file no longer here is said gone')
+_pvaway.rename(_pvideo)
+# on a disk that is unplugged, it is still this computer's: never said
+# removed, neither to the server nor to the computer that placed it
+from carnet import disks as _gdk
+_gwas = _pdb.media_paths([_pm2]).get(_pm2.uuid); _gknown = _pdb.get_setting(_gdk.SETTING)
+_groot = Path(tempfile.mkdtemp()) / 'ssd'; _pdb.set_media_paths({_pm2.uuid: str(_groot / 'Pool' / 'C0001.MP4')})
+ok(_psvc.gone_files(_pp) == {_pm2.uuid}, 'gone: in a folder of this computer that is not there, removed')
+_pdb.set_setting(_gdk.SETTING, json.dumps({'u-1': {'name': 'ssd', 'root': str(_groot)}}))
+ok(_gdk.offline(_pdb, _groot / 'Pool' / 'C0001.MP4') and _psvc.gone_files(_pp) == set(), 'gone: media on an unplugged disk are not said removed')
+_pdb.set_setting(_gdk.SETTING, _gknown); _pdb.set_media_paths({_pm2.uuid: _gwas or str(_pvideo)})
+ok(cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), [], gone={_pm1.uuid}).sent == [] and _js.loads((_px / 'Carnet' / _pp.uuid / 'manifest').read_text())['files'][_pm1.uuid].get(cl.GONE), 'gone: said in the manifest of the mirror')
+_psvc._placed = None
+ok(not _psvc.in_mirror(_pphoto) and _psvc.in_mirror(_pvideo) and _psvc.own_files({_pm1.uuid, _pm2.uuid}) == {_pm1.uuid}, 'gone: the photo placed here is now this computer\'s to write')
+(_pphoto.parent / 'DSC_1.NEF.xmp').write_bytes(b'<x>written here</x>')
+ok(not cl.check_project(_pdest, None, _pp.uuid).bad, 'gone: written here, the computer that sent it does not take it for damaged')
+cl.send_project(_pdest, None, cl.Manifest(_pp.uuid, 'Kherson'), _pitems(), gone=set()); _psvc._placed = None
+ok(_psvc.in_mirror(_pphoto) and not _js.loads((_px / 'Carnet' / _pp.uuid / 'manifest').read_text())['files'][_pm1.uuid].get(cl.GONE), 'gone: back on the computer that sent it, left to it again')
+# media sent beside Carnet/ by an earlier version are found, then placed
+_ox = Path(tempfile.mkdtemp()); (_ox / 'Carnet' / ('cd' * 16)).mkdir(parents=True); (_ox / 'Vieux').mkdir()
+(_ox / 'Carnet' / ('cd' * 16) / 'manifest').write_text(json.dumps({'media_folder': 'Vieux', 'files': {}}))
+ok(cl.local_media_folder(_ox, 'cd' * 16) == _ox / 'Vieux' and cl.local_media_folder(_ox, 'ef' * 16) == _ox / 'Carnet' / ('ef' * 16) / 'media', 'placing: media sent beside Carnet/ by an earlier version are found')
+# the mirror of this computer is hidden at the top of its folder of media
+# (.carnet-mirror/<project>), its synchronisation beside the database;
+# the former ones (Carnet/ in the folder of the media, `mirror` beside the
+# database) are moved there once their media are placed
+import errno as _errno
+from carnet import cloud_service as _cs
+from carnet.cloud_service import own_mirror, own_sync, own_mirrors, former_mirrors, move_former_mirror, make_own_mirror, NO_FOLDER, NOT_KNOWN
+from carnet.sync_service import follow as _follow
+_hdb = Database(tmp / 'hidden' / 'carnet.db'); _hx = Path(tempfile.mkdtemp()); _hdb.set_setting('default_media_base', str(_hx))
+_hsvc = CloudService(type('_A', (), {'db': _hdb})())
+_hown = _hx / '.carnet-mirror'
+ok(own_mirror(_hdb) == _hown and own_sync(_hdb) == tmp / 'hidden' and _hsvc.base_mirror() == str(_hown) and _hsvc.mirror_folders() == [str(_hown)], 'hidden mirror: at the top of the folder of the media, its synchronisation beside the database')
+_hsvc.tell_where()
+ok(_hown.is_dir() and _js.loads((tmp / 'hidden' / cl.WHEREABOUTS).read_text()) == {'mirror': str(_hown), 'sync': str(tmp / 'hidden')} and not move_former_mirror(_hdb), 'hidden mirror: made and told to the others, with its synchronisation; nothing to move')
+_habsent = Path(tempfile.mkdtemp()) / 'disque' / 'Carnet'
+_hdb.set_setting('default_media_base', str(_habsent)); _hsvc.tell_where()
+ok(not make_own_mirror(_hdb) and not _habsent.parent.exists(), 'hidden mirror: a folder of the media on a disk unplugged is never made')
+_hdb.set_setting('default_media_base', str(_hx)); _hsvc.tell_where()
+ok(cl.mirror_root(_hown) == _hown and cl.mirror_root(_hx) == _hx / 'Carnet' and cl.Destination('d', 'D', _hown.as_uri(), False).root.get_path() == str(_hown) and cl.Destination('n', 'NAS', 'sftp://nas/x', False).root.get_uri() == 'sftp://nas/x/Carnet', 'hidden mirror: the projects right in it; a NAS keeps Carnet/')
+# the former ones: Carnet/ in the folder of the media, then `mirror` beside
+# the database (and a project titled Carnet that has its own folder there)
+_hp = _hdb.save_project(Project(None, 'Odessa')); _hq = _hdb.save_project(Project(None, 'Carnet')); _hr = _hdb.save_project(Project(None, 'Lviv'))
+(_hx / 'Carnet' / _hp.uuid / 'media' / 'P').mkdir(parents=True); (_hx / 'Carnet' / _hp.uuid / 'manifest').write_text('{}'); (_hx / 'Carnet' / _hp.uuid / 'media' / 'P' / 'a.NEF').write_bytes(b'a')
+(_hx / 'Carnet' / 'sync' / 'devices' / ('b' * 32)).mkdir(parents=True); (_hx / 'Carnet' / 'sync' / 'devices' / ('b' * 32) / 'index').write_text('i')
+(_hx / 'Carnet' / 'Images').mkdir(); (_hx / 'Carnet' / 'Images' / 'mine.jpg').write_bytes(b'm')
+(tmp / 'hidden' / 'mirror' / 'Carnet' / _hr.uuid).mkdir(parents=True); (tmp / 'hidden' / 'mirror' / 'Carnet' / _hr.uuid / 'manifest').write_text('{"r": 1}')
+_hdb.set_media_root(_hp.uuid, str(_hx / 'Carnet' / _hp.uuid / 'media')); _hdb.set_media_root(_hq.uuid, str(_hx / 'Carnet'))
+_hdb.set_media_paths({'u1': str(_hx / 'Carnet' / _hp.uuid / 'media' / 'P' / 'a.NEF')})
+_hd = cl.Destination('hd', 'This computer', _hx.as_uri(), False); cl.save_destinations(_hdb, [_hd]); _hdb.set_setting('sync_destination', 'hd')
+_hsvc.tell_where()
+ok(own_mirrors(_hdb) == [_hx, tmp / 'hidden' / 'mirror', _hown] and _js.loads((tmp / 'hidden' / cl.WHEREABOUTS).read_text()) == {'mirror': str(_hx)} and _hsvc.is_here(_hd), 'hidden mirror: a former one is still told until it is moved')
+ok(_hsvc.in_mirror(tmp / 'hidden' / 'mirror' / 'Carnet' / _hr.uuid / 'manifest') and not _hsvc.in_mirror(_hx / 'Carnet' / 'Images' / 'mine.jpg'), 'hidden mirror: what a former one holds is the other computer\'s')
+ok(move_former_mirror(_hdb), 'hidden mirror: the former ones are moved')
+ok((_hown / _hp.uuid / 'manifest').is_file() and (_hown / _hp.uuid / 'media' / 'P' / 'a.NEF').read_bytes() == b'a' and (_hown / _hr.uuid / 'manifest').read_text() == '{"r": 1}' and (tmp / 'hidden' / 'sync' / 'devices' / ('b' * 32) / 'index').read_text() == 'i' and not (_hown / 'sync').exists() and not (_hx / 'Carnet' / _hp.uuid).exists() and not (_hx / 'Carnet' / 'sync').exists() and not (tmp / 'hidden' / 'mirror').exists(), 'hidden mirror: what the other computer sent goes into it, the synchronisation beside the database')
+ok((_hx / 'Carnet' / 'Images' / 'mine.jpg').read_bytes() == b'm' and _hdb.media_root(_hq.uuid) == str(_hx / 'Carnet') and own_mirrors(_hdb) == [_hown], 'hidden mirror: the folder of a project titled Carnet stays where it is')
+_hdest = cl.load_destinations(_hdb)[0]
+ok(_hdb.media_root(_hp.uuid) == str(_hown / _hp.uuid / 'media') and _hdb.media_paths([type('_M', (), {'uuid': 'u1'})()]) == {'u1': str(_hown / _hp.uuid / 'media' / 'P' / 'a.NEF')} and _hdest.uri == _hown.as_uri() and _hdest.sync == str(tmp / 'hidden') and _hdb.get_setting('mirror_at') == str(_hown), 'hidden mirror: the settings that named them follow')
+_hsvc.tell_where()
+ok(_js.loads((tmp / 'hidden' / cl.WHEREABOUTS).read_text()) == {'mirror': str(_hown), 'sync': str(tmp / 'hidden')} and _hsvc.is_here(_hdest) and cl.sync_root(_hdest).get_path() == str(tmp / 'hidden'), 'hidden mirror: then told where it is now')
+ok(not _hsvc.in_mirror(_hx / 'Carnet' / 'Images' / 'mine.jpg') and _hsvc.in_mirror(_hown / _hp.uuid / 'media' / 'P' / 'a.NEF'), 'hidden mirror: what is in it is the other computer\'s')
+# merged: of two files, the one written last wins
+(_hx / 'Carnet' / ('ab' * 16)).mkdir(); (_hown / ('ab' * 16)).mkdir()
+(_hown / ('ab' * 16) / 'placed').write_text('old'); (_hx / 'Carnet' / ('ab' * 16) / 'manifest').write_text('old')
+time.sleep(0.02)
+(_hx / 'Carnet' / ('ab' * 16) / 'placed').write_text('new'); (_hown / ('ab' * 16) / 'manifest').write_text('new'); (_hx / 'Carnet' / ('ab' * 16) / 'project.zip').write_text('z')
+ok(move_former_mirror(_hdb) and (_hown / ('ab' * 16) / 'manifest').read_text() == 'new' and (_hown / ('ab' * 16) / 'placed').read_text() == 'new' and (_hown / ('ab' * 16) / 'project.zip').read_text() == 'z' and not (_hx / 'Carnet' / ('ab' * 16)).exists(), 'hidden mirror: merged, the file written last wins')
+# the folder of the media changes: the mirror follows it
+_hy = Path(tempfile.mkdtemp()); _hdb.set_setting('default_media_base', str(_hy)); _hsvc.tell_where()
+ok(former_mirrors(_hdb) == [_hown] and _js.loads((tmp / 'hidden' / cl.WHEREABOUTS).read_text()) == {'mirror': str(_hown)}, 'hidden mirror: the folder of the media changed, the former mirror told until moved')
+ok(move_former_mirror(_hdb) and (_hy / '.carnet-mirror' / _hp.uuid / 'media' / 'P' / 'a.NEF').read_bytes() == b'a' and not _hown.exists() and cl.load_destinations(_hdb)[0].uri == (_hy / '.carnet-mirror').as_uri() and _hdb.media_root(_hp.uuid) == str(_hy / '.carnet-mirror' / _hp.uuid / 'media'), 'hidden mirror: moved beside the new folder of the media, the settings with it')
+_hsvc.tell_where()
+ok(_js.loads((tmp / 'hidden' / cl.WHEREABOUTS).read_text()) == {'mirror': str(_hy / '.carnet-mirror'), 'sync': str(tmp / 'hidden')}, 'hidden mirror: and told there')
+# the computer sending never makes it: absent (a disk unplugged), nothing
+# is written there, nothing concluded; a NAS still gets its folder made
+_hgone = Path(tempfile.mkdtemp()) / 'disque'
+_hgd = cl.Destination('g', 'Maison', (_hgone / '.carnet-mirror').as_uri(), False)
+def _hraises(f):
+    try:
+        f(); return False
+    except cl.CloudError as e:
+        return 'missing' in str(e)
+ok(_hraises(lambda: cl.send_project(_hgd, None, cl.Manifest('ab' * 16, 'X'), [])) and _hraises(lambda: cl.check_project(_hgd, None, 'ab' * 16)) and _hraises(lambda: cl.list_projects(_hgd, None)) and not _hgone.exists(), 'hidden mirror: absent there, never made from here, nothing concluded')
+_hgs = cl.Destination('gs', 'Maison', _hown.as_uri(), False, str(_hgone / 'carnet'))
+ok(_hraises(lambda: cl.require_mirror(_hgs, sync=True)) and not _hgone.exists(), 'hidden mirror: the folder of the synchronisation is never made from here either')
+# the connection lost is not a folder missing: said as such, and a mount
+# that outlived its connection (the computer slept) is let go of
+_lerr = lambda name: GLib.Error.new_literal(Gio.io_error_quark(), name, getattr(Gio.IOErrorEnum, name))
+class _LFile:
+    """A folder of a server whose answer is `error`, or none at all."""
+    def __init__(self, error=None, hangs=False): self.error, self.hangs, self.mounted, self.forced = error, hangs, True, []
+    def get_uri_scheme(self): return 'sftp'
+    def find_enclosing_mount(self, _c):
+        if not self.mounted: raise _lerr('NOT_MOUNTED')
+        return self
+    def query_info(self, _a, _f, c):
+        while self.hangs and not c.is_cancelled(): time.sleep(0.02)
+        raise _lerr('CANCELLED' if self.hangs else self.error)
+    def unmount_with_operation(self, flags, _o, _c, done): self.mounted = False; self.forced.append(flags); done(self, None)
+    def unmount_with_operation_finish(self, _r): return True
+    def mount_enclosing_volume(self, _f, _o, _c, done): self.mounted, self.hangs, self.error = True, False, 'NOT_FOUND'; done(self, None)
+    def mount_enclosing_volume_finish(self, _r): return True
+def _lsaid(name):
+    try:
+        cl.require_mirror(type('_D', (), {'sync': '', 'hidden': True, 'root': _LFile(name)})())
+    except cl.CloudError as e:
+        return type(e).__name__, 'missing' in str(e)
+ok([_lsaid(n) for n in ('NOT_FOUND', 'CLOSED', 'NOT_MOUNTED', 'TIMED_OUT', 'CANCELLED')] == [('CloudError', True)] + [('ConnectionLost', False)] * 3 + [('Cancelled', False)], 'cloud lost: the folder is said missing only when the server says so')
+_lpt = cl.PROBE_TIMEOUT; cl.PROBE_TIMEOUT = 0.3
+_lf1, _lf2, _lf3 = _LFile(hangs=True), _LFile('CLOSED'), _LFile('NOT_FOUND')
+_t0 = time.monotonic(); cl.mount(_lf1); cl.mount(_lf2); cl.mount(_lf3)
+ok(time.monotonic() - _t0 < 3 and [f.forced for f in (_lf1, _lf2, _lf3)] == [[Gio.MountUnmountFlags.FORCE]] * 2 + [[]] and all(f.mounted for f in (_lf1, _lf2, _lf3)), 'cloud lost: a dead mount is let go of and made anew, one that answers is kept')
+cl.PROBE_TIMEOUT = 60; _cn = Gio.Cancellable(); threading.Timer(0.2, _cn.cancel).start(); _lf4 = _LFile(hangs=True); _t0 = time.monotonic()
+try:
+    cl.mount(_lf4, _cn); _how = 'returned'
+except cl.Cancelled:
+    _how = 'cancelled'
+cl.PROBE_TIMEOUT = _lpt
+ok(_how == 'cancelled' and time.monotonic() - _t0 < 3 and not _lf4.forced, 'cloud lost: Stop is not held up by a dead mount')
+_lsrc = Path(tempfile.mkdtemp()); (_lsrc / 'a').write_bytes(b'a'); _lsend = cl.send_file
+def _llost(*_a, **_k): raise cl.ConnectionLost('gone')
+cl.send_file = _llost
+_lrep = cl.send_project(cl.Destination('l', 'L', Path(tempfile.mkdtemp()).as_uri(), False), None, cl.Manifest('ab' * 16, 'X'), [cl.Item(k, _lsrc / 'a', 'a', 'photo', 1, 's') for k in ('k1', 'k2')])
+cl.send_file = _lsend
+ok(_lrep.lost == 'gone' and not _lrep.failed and not _lrep.sent, 'cloud lost: the sending stops there, no file is blamed')
+# tried again once soon after, then at the next tick; the old error is
+# not told of a project being sent again
+_lsvc = CloudService(type('_A', (), {'db': _hdb})()); _lruns = []
+_lsvc.run = lambda *_a: _lruns.append(1); _lsvc._next = lambda _s: False
+_ltask = type('_T', (), {'finish': lambda self: None})()
+_lsvc._sent(_hp, _ltask, [], None, 'gone', None, _lsvc.settings(_hp).destination, lost=True)
+ok(_lsvc._retry and _lsvc.project_stuck(_hp) == 'gone', 'cloud lost: told, and tried again soon')
+GLib.source_remove(_lsvc._retry); _lsvc.running = 'x'; _lkept = _lsvc._retry_now(); _lsvc.running = ''; _ldone = _lsvc._retry_now()
+_lsvc._sent(_hp, _ltask, [], None, 'gone', None, _lsvc.settings(_hp).destination, lost=True)
+ok(_lkept and not _ldone and _lruns == [1] and not _lsvc._retry, 'cloud lost: once only, after the sending under way')
+_lsvc.running = _hp.uuid
+ok(_lsvc.project_stuck(_hp) != 'gone', 'cloud lost: the old error is not told while it is sent again')
+_lsvc.running = ''; _lwoke = []; _lsvc.woke = lambda: _lwoke.append(1)
+for _lb in (True, False):
+    _lsvc._on_sleep(None, None, None, None, None, GLib.Variant('(b)', (_lb,)))
+ok(_lwoke == [1], 'cloud lost: looked at when the computer wakes up, not when it goes to sleep')
+_hnas = Path(tempfile.mkdtemp()) / 'nas'
+ok(not cl.send_project(cl.Destination('n', 'NAS', _hnas.as_uri(), False), None, cl.Manifest('ab' * 16, 'X'), []).sent and (_hnas / 'Carnet' / ('ab' * 16)).is_dir(), 'hidden mirror: a NAS gets its Carnet/ made as ever')
+# never fills the disk there
+_hfree = cl.free_space
+cl.free_space = lambda folder, cancellable=None: cl.FREE_MARGIN + 5
+_hfd = Path(tempfile.mkdtemp()); (_hfd / 'Carnet').mkdir(); (_hfd / 'gros.mov').write_bytes(b'v' * 10)
+_hfrep = cl.send_project(cl.Destination('f', 'NAS', _hfd.as_uri(), False), None, cl.Manifest('ab' * 16, 'X'), [cl.Item('g', _hfd / 'gros.mov', 'media/gros.mov', 'video', 10, cl.signature_of(_hfd / 'gros.mov'))])
+cl.free_space = _hfree
+ok(_hfrep.full and _hfrep.sent == [] and not (_hfd / 'Carnet' / ('ab' * 16) / 'media' / 'gros.mov').exists() and isinstance(cl.free_space(_Gio2.File.new_for_path(str(_hfd))), int), 'hidden mirror: nothing sent past what the disk there has free, less a margin')
+# placing: the folder of a kind on a disk unplugged is never made, its
+# media wait in the mirror (counted)
+_kdb = Database(tmp / 'kindgone' / 'carnet.db'); _kx = Path(tempfile.mkdtemp()); _kdb.set_setting('default_media_base', str(_kx))
+_kgone = Path(tempfile.mkdtemp()) / 'video-disk'; _kdb.set_setting('default_folder_video', str(_kgone))
+_kp = _kdb.save_project(Project(None, 'Bakhmout')); _kv = _Media(None, _kp.id, 'video', 'V/C1.MP4', 'C1.MP4', 3, 'k', '', '2026-12-01T11:00:00'); _kdb.save_media([_kv])
+(_kx / '.carnet-mirror' / _kp.uuid / 'media' / 'V').mkdir(parents=True); (_kx / '.carnet-mirror' / _kp.uuid / 'media' / 'V' / 'C1.MP4').write_bytes(b'abc')
+(_kx / '.carnet-mirror' / _kp.uuid / 'manifest').write_text(json.dumps({'files': {_kv.uuid: {'path': 'media/V/C1.MP4'}, 'z' * 32: {'path': 'media/V/C2.MP4'}}}))
+(_kx / '.carnet-mirror' / _kp.uuid / 'media' / 'V' / 'C2.MP4').write_bytes(b'z')
+_kwait = {}
+ok(place_received(_kdb, _kx / '.carnet-mirror', _kp, _kwait) == [] and _kwait == {NO_FOLDER: 1, NOT_KNOWN: 1} and not _kgone.exists() and (_kx / '.carnet-mirror' / _kp.uuid / 'media' / 'V' / 'C1.MP4').is_file(), f'hidden mirror: a folder of a kind unplugged is never made, its media wait ({_kwait})')
+_kgone.mkdir()
+ok(len(place_received(_kdb, _kx / '.carnet-mirror', _kp)) == 1 and not (_kx / '.carnet-mirror' / _kp.uuid / 'media' / 'V' / 'C1.MP4').exists(), 'hidden mirror: placed once that disk is back')
+# to another disk: copied under a hidden name, then named, then removed
+_mvd = Path(tempfile.mkdtemp()); (_mvd / 'a.MOV').write_bytes(b'x' * 1000); (_mvd / 'out').mkdir(); (_mvd / 'out' / '.a.MOV.part').write_bytes(b'stale')
+_mvreal = _cs.os.replace
+def _mvcross(source, target):
+    if Path(source) == _mvd / 'a.MOV':
+        raise OSError(_errno.EXDEV, 'Invalid cross-device link')
+    return _mvreal(source, target)
+_cs.os.replace = _mvcross
+try:
+    _cs._move(_mvd / 'a.MOV', _mvd / 'out' / 'a.MOV')
+finally:
+    _cs.os.replace = _mvreal
+ok((_mvd / 'out' / 'a.MOV').read_bytes() == b'x' * 1000 and not (_mvd / 'a.MOV').exists() and not list((_mvd / 'out').glob('.*.part')), 'hidden mirror: moved to another disk whole, no .part left')
+# a project whose server fails never keeps the others from being sent
+from carnet.cloud_service import ProjectCloud as _PC
+cl.save_destinations(home_, [cl.Destination('m1', 'NAS', 'sftp://nas/x', False)])
+for _p in (home_p, other_p):
+    svc_.set_settings(_p, _PC('m1', True))
+_tries = []
+def _fake_send(project, settings):
+    _tries.append(project.title); svc_._begin(project); return True
+svc_._send = _fake_send; svc_._verify_due = lambda p: False; svc_.why_waiting = lambda: ''
+svc_.run(); svc_._end(); svc_._next(set()); svc_._end(); svc_._next(set())
+ok(_tries == ['Mirrored', 'Own'] and not svc_.running, f'cloud: after a failure the next project is sent, then the round ends ({_tries})')
+svc_.run(); svc_.stop()
+ok(svc_._end() is True and svc_._cancellable is None, 'cloud: Stop is seen, and the service is free again')
+ok(_tries[-1] == 'Mirrored', 'cloud: a new round tries again the one that failed')
+# a metered connection: the daily check still runs, the sending waits
+_checks = []
+def _fake_verify(project, settings):
+    _checks.append(project.title); svc_._begin(project); return True
+_tries.clear()
+svc_._verify = _fake_verify; svc_._verify_due = lambda p: p.title not in _checks
+svc_.why_waiting = lambda: 'Paused: the connection is metered'; svc_.can_check = lambda: True
+svc_.run(); svc_._end(); svc_._next(set()); svc_._end(); svc_._next(set())
+ok(_checks == ['Mirrored', 'Own'] and _tries == [] and not svc_.running, f'cloud: on a metered connection the servers are checked, nothing is sent ({_checks}, {_tries})')
+svc_.can_check = lambda: False; _checks.clear()
+svc_.run()
+ok(_checks == [] and _tries == [] and not svc_.running, 'cloud: without network nothing is checked either')
+svc_.run(force=True); svc_._end()
+ok(_checks == ['Mirrored'] and not svc_.running, 'cloud: "Send now" goes on even so')
+del svc_._send, svc_._verify_due, svc_.why_waiting, svc_._verify, svc_.can_check
+if svc_._delay:
+    GLib.source_remove(svc_._delay); svc_._delay = 0     # no sending later in the tests
+# what is typed when a sending starts is saved first: the backup sent
+# bears the project's time after it (else it goes again next time)
+zdb = Database(tmp / 'zip_once' / 'carnet.db'); zp = zdb.save_project(Project(None, 'Zip'))
+class _ZApp:
+    db = zdb
+    class activity:
+        @staticmethod
+        def add(*_a):
+            class _T:
+                def update(self, *_a): pass
+                def finish(self): pass
+            return _T()
+    @staticmethod
+    def flush_windows():
+        zdb.save_note(Note(None, zp.id, '2026-12-02', 'Typed', 'just now'))
+zsvc = CloudService(_ZApp())
+cl.save_destinations(zdb, [cl.Destination('z', 'Z', Path(tempfile.mkdtemp()).as_uri(), False)])
+_zitems = []
+_zorig = zsvc.items
+zsvc.items = lambda p, st, b, **k: _zitems.extend(_zorig(p, st, b, **k)) or list(_zitems)
+time.sleep(0.01)
+zsvc._send(zdb.get_project(zp.id), _PC('z', True)); zsvc.stop()
+_zsig = next(i.signature for i in _zitems if i.key == 'project')
+ok(_zsig == zdb.get_project(zp.id).updated_at, 'cloud: the backup sent bears the time of the project once what was typed is saved')
+if zsvc._delay:
+    GLib.source_remove(zsvc._delay); zsvc._delay = 0
+# removed while the windows were saved: nothing sent, the server's
+# backup never replaced by an empty one
+zgone = zdb.save_project(Project(None, 'Gone'))
+_ZApp.flush_windows = staticmethod(lambda: zdb.delete_project(zgone.id))
+_zitems.clear(); zsvc._end()
+ok(zsvc._send(zdb.get_project(zgone.id), _PC('z', True)) is False and not zsvc.running and not _zitems, 'cloud: a project removed meanwhile is not sent')
+if zsvc._delay:
+    GLib.source_remove(zsvc._delay); zsvc._delay = 0
+# a window opened before a change keeps the project's former time: its
+# Cloud tab and "Send now" go by the one in the database (else one file
+# stays "to send" for ever and "Send now" does nothing)
+_ZApp.flush_windows = staticmethod(lambda: None)
+zstale = zdb.save_project(Project(None, 'Stale')); time.sleep(0.01)
+zdb.save_note(Note(None, zstale.id, '2026-12-02', 'Later', 'typed after the window opened'))
+ok(zdb.get_project(zstale.id).updated_at != zstale.updated_at, 'cloud: (a change moves the time of the project)')
+zdb.set_setting(f'cloud:{zstale.uuid}', _js.dumps({'destination': 'z'}))
+zdb.set_setting(f'cloud_state:{zstale.uuid}', _js.dumps({'destination': 'z', 'sent': {'project': zdb.get_project(zstale.id).updated_at}}))
+ok(zsvc.summary(zstale).todo_files == 0, 'cloud: what was sent is not still to send for a window opened before')
+# changed here since it was sent (metadata written): out of date on the
+# server, not absent
+from carnet import cloud_page as _olpg
+from gi.repository import Gtk as _OlGtk
+_olp = zdb.save_project(Project(None, 'Older')); zdb.set_setting(f'cloud:{_olp.uuid}', _js.dumps({'destination': 'z'}))
+_olroot = Path(tempfile.mkdtemp()); zdb.set_media_root(_olp.uuid, str(_olroot))
+_olm = [_Media(None, _olp.id, 'photo', f'O{_i}.NEF', f'O{_i}.NEF', 5, f'older{_i}', '', f'2026-12-0{_i + 1}T10:00:00') for _i in range(2)]
+for _m in _olm:
+    (_olroot / _m.rel_path).write_bytes(b'photo')
+zdb.save_media(_olm)
+def _olstate(**sent):
+    _zitems.clear()
+    zdb.set_setting(f'cloud_state:{_olp.uuid}', _js.dumps({'destination': zsvc.settings(_olp).destination, 'sent': {'project': zdb.get_project(_olp.id).updated_at, **sent}}))
+    return zsvc.summary(_olp)
+_olone = _olstate(**{_olm[0].uuid: '4:1'}); _olall = _olstate(**{m.uuid: '4:1' for m in _olm})
+ok((_olone.todo_files, _olone.older, _olall.todo_files, len(_olall.older)) == (2, frozenset({_olm[0].uuid}), 2, 2), f'cloud: a file changed since it was sent is out of date there, not absent ({_olone})')
+zsvc.running = _olp.uuid; zsvc._arrived_at = zsvc.settings(_olp).destination
+zsvc._arrived = {_olm[0].uuid}; zsvc._sending = {_olm[0].uuid: _olall.waiting[_olm[0].uuid][0]}
+ok(zsvc.followed(_olp, _olall).older == {_olm[1].uuid}, 'cloud: sent again, it is no longer out of date')
+zsvc.running = ''; zsvc._arrived = set(); zsvc._sending = {}
+if _OlGtk.init_check():
+    from types import SimpleNamespace as _OlNS
+    _olpage = _olpg.CloudPage(_OlNS(db=zdb, project=_olp, get_application=lambda: None))
+    _olsaid = []
+    for _s in (_olone, _olall):
+        _olpage._show_sent(_s); _olpage._show_verdict(True, False, _s, '', '')
+        _olsaid.append((_olpage.verdict.get_label(), _olpage.sent_row.get_subtitle().split('\n')[-1]))
+    ok(_olsaid == [('1 file is not on the server yet', '1 more in an earlier version, to be updated'), ('2 files on the server are to be updated', '2 more in an earlier version, to be updated')], f'cloud: the tab tells the files to update from those absent ({_olsaid})')
+zdb.delete_project(_olp.id); _zitems.clear()
+_zitems.clear(); zsvc._end()
+ok(zsvc._send(zstale, _PC('z', True)) is False and not zsvc.running and not (zdb.path.parent / f'.cloud-{zstale.uuid}.zip').exists(), 'cloud: nothing to send, no backup made and left for nothing')
+if zsvc._delay:
+    GLib.source_remove(zsvc._delay); zsvc._delay = 0
 # the PDF's title and text belong to the project: kept, synchronised, backed up
 pa_ = Database(tmp / 'pitch_a' / 'carnet.db'); pb_ = Database(tmp / 'pitch_b' / 'carnet.db')
 pp_ = pa_.save_project(Project(None, 'Sahel'))
@@ -1419,7 +2311,7 @@ for enc_ in (True, False):
     sa_.save_note(Note(None, sp_.id, '2026-12-01', 'Source', 'Rencontre confidentielle'))
     secret_doc = tmp / 'Contrat_source.pdf'; secret_doc.write_bytes(b'%PDF contrat')
     from carnet.files_store import add_file as _add_file
-    _add_file(sa_, sp_, secret_doc, 'Documents')
+    _add_file(sa_, sp_, secret_doc, 'documents')
     cloud_sync.synchronize_via(sa_, dsa_, ksa_); cloud_sync.synchronize_via(sb_, dsb_, ksb_)
     spb_ = sb_.find_project_by_uuid(sp_.uuid)
     ok(spb_ is not None and [n.title for n in sb_.notes(spb_.id)] == ['Source'] and [f.name for f in sb_.files(spb_.id)] == ['Contrat_source.pdf'] and sb_.stored_path(sb_.files(spb_.id)[0]).read_bytes() == b'%PDF contrat', f'sync via a server ({"encrypted" if enc_ else "mirror"}): project, notes and documents reach the other computer')
@@ -1433,6 +2325,103 @@ for enc_ in (True, False):
 old_ = Database(tmp / 'oldsync' / 'carnet.db'); old_.set_setting('sync_folder', str(tmp / 'Carnet-Sync'))
 adopt_shared_folder(old_)
 ok(sync_destination(old_) is not None and sync_destination(old_).uri.endswith('Carnet-Sync') and not sync_destination(old_).encrypt and old_.get_setting('sync_folder') == '', 'the shared folder of earlier versions becomes a server')
+# another computer sends over SSH into the folder of the media here and
+# synchronises there: that folder becomes this computer's server, alone
+from carnet.sync_service import adopt_base_mirror
+ab_ = Database(tmp / 'adopt' / 'carnet.db'); ab_base = Path(tempfile.mkdtemp()); ab_.set_setting('default_media_base', str(ab_base))
+ok(not adopt_base_mirror(ab_) and sync_destination(ab_) is None, 'mirror over SSH: nothing adopted while no other computer synchronises here')
+(ab_base / 'Carnet' / 'sync' / 'devices' / sync.device_id(ab_)).mkdir(parents=True)
+ok(not adopt_base_mirror(ab_), 'mirror over SSH: this computer alone there adopts nothing')
+(ab_base / 'Carnet' / 'sync' / 'devices' / ('b' * 32)).mkdir()
+ok(adopt_base_mirror(ab_) and Path(Gio.File.new_for_uri(sync_destination(ab_).uri).get_path()) == ab_base and not sync_destination(ab_).encrypt and ab_.get_setting('sync_auto') == '1', 'mirror over SSH: the folder another computer synchronises in becomes the server, switched on')
+ok(not adopt_base_mirror(ab_) and len(cl.load_destinations(ab_)) == 1, 'mirror over SSH: adopted once')
+class _A4: pass
+_a4 = _A4(); _a4.db = ab_; abs_ = CloudService(_a4)
+ok(abs_.default_destination() == '' and abs_.is_here(sync_destination(ab_)), 'mirror over SSH: the projects of this computer are never sent into its own folder')
+# end to end: a laptop set up by an earlier version (the mirror in Carnet/
+# of the folder of the media at home) follows the house alone once its
+# Carnet moves the mirror into .carnet-mirror: nothing is sent again
+from carnet.cloud_service import move_former_mirror as _emove
+_eh = Path(tempfile.mkdtemp()); _edata = _eh / '.local' / 'share' / 'carnet'
+_emdb = Database(_edata / 'carnet.db'); _ebase = _eh / 'Images' / 'Carnet'; _ebase.mkdir(parents=True); _emdb.set_setting('default_media_base', str(_ebase))
+_eldb = Database(tmp / 'e2e-laptop' / 'carnet.db')
+_elp = _eldb.save_project(Project(None, 'Kherson'))
+_elm = _Media(None, _elp.id, 'photo', 'P/DSC_9.NEF', 'DSC_9.NEF', 5, 'k9', '', '2026-12-03T09:00:00'); _eldb.save_media([_elm])
+_elf = Path(tempfile.mkdtemp()); (_elf / 'DSC_9.NEF').write_bytes(b'n' * 5)
+def _eitems():
+    return [cl.Item(_elm.uuid, _elf / 'DSC_9.NEF', 'media/P/DSC_9.NEF', 'photo', (_elf / 'DSC_9.NEF').stat().st_size, cl.signature_of(_elf / 'DSC_9.NEF'))]
+_eld = cl.Destination('maison', 'Maison', _ebase.as_uri(), False)
+cl.save_destinations(_eldb, [_eld]); _eldb.set_setting('sync_destination', 'maison')
+cloud_sync.synchronize_via(_eldb, _eld, None)
+ok(cl.send_project(_eld, None, cl.Manifest(_elp.uuid, 'Kherson'), _eitems()).sent == [_elm.uuid] and (_ebase / 'Carnet' / _elp.uuid / 'media' / 'P' / 'DSC_9.NEF').is_file() and (_ebase / 'Carnet' / 'sync' / 'devices' / sync.device_id(_eldb)).is_dir(), 'mirror end to end: an earlier version sent into Carnet/ of the folder of the media at home')
+ok(adopt_base_mirror(_emdb), 'mirror end to end: the house synchronises through it')
+cloud_sync.synchronize_via(_emdb, sync_destination(_emdb), None)
+_emp = _emdb.find_project_by_uuid(_elp.uuid)
+ok(_emp is not None and [m.uuid for m in _emdb.media(_emp.id)] == [_elm.uuid], 'mirror end to end: the project and its media reached the house')
+_ephoto = Path(place_received(_emdb, _ebase, _emp)[0])
+_emsvc = CloudService(type('_A', (), {'db': _emdb})())
+ok(_emove(_emdb) and not (_ebase / 'Carnet').exists() and (_ebase / '.carnet-mirror' / _elp.uuid / 'placed').is_file() and (_edata / 'sync' / 'devices' / sync.device_id(_eldb)).is_dir() and _ephoto.read_bytes() == b'n' * 5, 'mirror end to end: placed in the folders of the house, then the mirror moved, nothing left in sight')
+_emsvc.tell_where()
+_erh = cl.remote_home
+cl.remote_home = lambda server, cancellable=None: _Gio2.File.new_for_path(str(_eh))
+try:
+    _follow(_eldb, _eld)
+finally:
+    cl.remote_home = _erh
+ok(_eld.uri == (_ebase / '.carnet-mirror').as_uri() and _eld.sync == str(_edata) and (cl.load_destinations(_eldb)[0].uri, cl.load_destinations(_eldb)[0].sync) == (_eld.uri, _eld.sync), 'mirror end to end: the laptop follows alone')
+ok(not cl.check_project(_eld, None, _elp.uuid).bad and cl.send_project(_eld, None, cl.Manifest(_elp.uuid, 'Kherson'), _eitems()).sent == [] and cloud_sync.push(_eld, None, cloud_sync.cache_dir(_eld), sync.device_id(_eldb)) == 0, 'mirror end to end: nothing sent again, the copies still checked')
+_eldb.save_note(Note(None, _elp.id, '2026-12-03', 'Du portable', 'x'))
+cloud_sync.synchronize_via(_eldb, _eld, None); cloud_sync.synchronize_via(_emdb, sync_destination(_emdb), None)
+ok('Du portable' in [n.title for n in _emdb.notes(_emp.id)] and not (_ebase / '.carnet-mirror' / 'sync').exists(), 'mirror end to end: the synchronisation goes on, beside the database of the house')
+# a disk of the house unplugged: what was placed on it is unavailable,
+# never lost, never made again from the laptop
+_eaway = _ephoto.parent.parent.with_name('away'); _ephoto.parent.parent.rename(_eaway)
+_echeck = cl.check_project(_eld, None, _elp.uuid)
+(_elf / 'DSC_9.NEF').write_bytes(b'm' * 6)
+_erep = cl.send_project(_eld, None, cl.Manifest(_elp.uuid, 'Kherson'), _eitems())
+ok(_echeck.unavailable == [_elm.uuid] and not _echeck.bad and _erep.failed == {_elm.uuid: 'unavailable'} and not _ephoto.parent.exists(), f'mirror end to end: placed on a disk unplugged, unavailable, never made again from here ({_echeck}, {_erep})')
+_eaway.rename(_ephoto.parent.parent)
+ok(cl.send_project(_eld, None, cl.Manifest(_elp.uuid, 'Kherson'), _eitems()).sent == [_elm.uuid] and _ephoto.read_bytes() == b'm' * 6, 'mirror end to end: the disk back, the new version goes there')
+# a file placed at home and removed there by hand, its disk there: the
+# house forgets where it was, the laptop's check finds it missing, sends it
+# again, the house places it anew; its disk unplugged: nothing changes
+_emir = _ebase / '.carnet-mirror'
+_ekroot = Path(_emdb.kind_roots(_emp.uuid)['photo'])
+_ekaway = _ekroot.with_name('away'); _ekroot.rename(_ekaway)
+place_received(_emdb, _emir, _emp)
+ok(_elm.uuid in cl.read_placed_here(_emir / _elp.uuid) and not _ekroot.exists(), 'mirror end to end: a file placed on a disk unplugged stays where it was placed')
+_ekaway.rename(_ekroot)
+_ephoto.unlink()
+place_received(_emdb, _emir, _emp)
+ok(_elm.uuid not in cl.read_placed_here(_emir / _elp.uuid) and _elm.uuid not in _emdb.media_paths(_emdb.media(_emp.id)), 'mirror end to end: removed by hand, its disk there: forgotten where it was')
+_echeck2 = cl.check_project(_eld, None, _elp.uuid)
+_erep2 = cl.send_project(_eld, None, cl.Manifest(_elp.uuid, 'Kherson'), _eitems())
+ok(_echeck2.missing == [_elm.uuid] and _erep2.sent == [_elm.uuid] and (_emir / _elp.uuid / 'media' / 'P' / 'DSC_9.NEF').is_file(), f'mirror end to end: the laptop finds it missing and sends it again ({_echeck2}, {_erep2})')
+ok(place_received(_emdb, _emir, _emp) == [str(_ephoto)] and _ephoto.read_bytes() == b'm' * 6 and not cl.check_project(_eld, None, _elp.uuid).bad, 'mirror end to end: placed anew, checked there')
+# a media removed in Carnet at home is never sent again
+_elsvc = CloudService(type('_A', (), {'db': _eldb})())
+_emdb.forget_media([m.id for m in _emdb.media(_emp.id)])
+cloud_sync.synchronize_via(_emdb, sync_destination(_emdb), None); cloud_sync.synchronize_via(_eldb, _eld, None)
+_ephoto.unlink(); place_received(_emdb, _emir, _emp)
+ok(_eldb.media(_elp.id) == [] and not [i for i in _elsvc.items(_elp, _elsvc.settings(_elp), None) if i.key.startswith(_elm.uuid)] and cl.send_project(_eld, None, cl.Manifest(_elp.uuid, 'Kherson'), []).sent == [], 'mirror end to end: a media removed in Carnet is never sent again')
+_eld.uri = (_eh / 'absent' / '.carnet-mirror').as_uri()
+try:
+    cloud_sync.synchronize_via(_eldb, _eld, None); _esync = True
+except cl.CloudError:
+    _esync = False
+ok(_esync, 'mirror end to end: the synchronisation never waits for the disk of the media')
+# adding one of my computers starts the synchronisation through it
+from carnet.cloud_prefs import should_sync_through
+sst_ = Database(tmp / 'sst' / 'carnet.db')
+ok(should_sync_through(sst_, cl.Destination('m', 'Maison', 'sftp://maison/home/e', False)) and not should_sync_through(sst_, cl.Destination('h', 'Hébergeur', 'davs://h/x', True)), 'adding a server: synchronised through one of my computers, never a hosting service')
+sst_.set_setting('sync_destination', 'autre')
+ok(not should_sync_through(sst_, cl.Destination('m', 'Maison', 'sftp://maison/home/e', False)), 'adding a server: a synchronisation already chosen is kept')
+sst_.set_setting('sync_destination', ''); sst_.set_setting('sync_auto', '0')
+ok(not should_sync_through(sst_, cl.Destination('m', 'Maison', 'sftp://maison/home/e', False)), 'adding a server: a synchronisation turned off stays off')
+from types import SimpleNamespace as _SsNs
+from carnet.sync_service import SyncService as _SsS
+_ssa = Database(tmp / 'ssauto' / 'carnet.db')
+ok(_SsS.automatic.fget(_SsNs(db=_ssa, destination=object())) and not _SsS.automatic.fget(_SsNs(db=_ssa, destination=None)) and not _SsS.automatic.fget(_SsNs(db=sst_, destination=object())), 'synchronisation: automatic once a server is chosen, unless turned off')
 # pins sorted by category: kept, synchronised, backed up
 from carnet.db import Pin as _Pin
 pa2 = Database(tmp / 'pins_a' / 'carnet.db'); pb2 = Database(tmp / 'pins_b' / 'carnet.db')
@@ -1442,18 +2431,6 @@ psh = Path(tempfile.mkdtemp()); sync.synchronize(pa2, psh); sync.synchronize(pb2
 ok([p.category for p in pb2.pins(pb2.find_project_by_uuid(pp2.uuid).id)] == ['danger'], 'pins: their category synchronised')
 pz2 = tmp / 'pins.zip'; backup.export_backup(pa2, pz2); pc2 = Database(tmp / 'pins_c' / 'carnet.db'); backup.import_backup(pc2, pz2)
 ok([p.category for p in pc2.pins(pc2.find_project_by_uuid(pp2.uuid).id)] == ['danger'], 'pins: their category in backups')
-# the shot list travels between the computers, and its deletions too
-from carnet.db import Shot as _Shot2
-pa2.save_shot(_Shot2(None, pp2.id, 'Checkpoint at night', 'street', '', 'nord', 'night', '', False, 0))
-sync.synchronize(pa2, psh); sync.synchronize(pb2, psh)
-_pbp = pb2.find_project_by_uuid(pp2.uuid)
-ok([(x.title, x.moment, x.place) for x in pb2.shots(_pbp.id)] == [('Checkpoint at night', 'night', 'nord')], 'shot list: synchronised')
-_shb = pb2.shots(_pbp.id)[0]; _shb.done = True; pb2.save_shot(_shb)
-sync.synchronize(pb2, psh); sync.synchronize(pa2, psh)
-ok(pa2.shots(pp2.id)[0].done, 'shot list: ticked on the other computer')
-pa2.delete_shot(pa2.shots(pp2.id)[0].id)
-sync.synchronize(pa2, psh); sync.synchronize(pb2, psh)
-ok(pb2.shots(_pbp.id) == [], 'shot list: deleted on both')
 # the mirror with nothing to do: the laptop sends there by default, the
 # computer that has the mirror never copies it onto itself
 from carnet.cloud_service import CloudService as _CS
@@ -1479,6 +2456,45 @@ home2.set_kind_root(hp_.uuid, 'photo', str(lib2_))
 sent_ = [i for i in shome.items(hp_, st_, None) if i.relative == 'media/P/a.jpg']
 ok(len(sent_) == 1 and sent_[0].path == lib2_ / 'P' / 'a.jpg', 'cloud: a photo of the library is sent from there')
 home2.set_kind_root(hp_.uuid, 'photo', '')
+# the alert of the media received waiting to be placed follows the
+# placing live: a signal only when what waits changes, or the mirror moved
+from carnet.cloud_service import NO_FOLDER as _NOF, NOT_KNOWN as _NOK
+_wsvc = _CS(ho_); _wsig = []
+_wsvc.connect('placing-changed', lambda _s: _wsig.append(dict(_s.waiting)))
+_wsvc._placed_done([], False, {_NOF: 2}); _wsvc._placed_done([], False, {_NOF: 2})
+ok(_wsig == [{_NOF: 2}], f'placing: a signal when the media waiting change, none when they stay the same ({_wsig})')
+_wsvc._placed_done([], False, {_NOF: 2, _NOK: 0}); _wsvc._placed_done([], False, {_NOF: 1, _NOK: 1})
+ok(_wsig == [{_NOF: 2}, {_NOF: 1, _NOK: 1}], f'placing: a reason that changes is a change, a reason at zero is none ({_wsig})')
+_wsvc.tell_where = lambda: None
+_wsvc._placed_done([], True, {_NOF: 1, _NOK: 1}); _wsvc._placed_done([], False, {}); _wsvc._placed_done([], False, None)
+ok(_wsig[2:] == [{_NOF: 1, _NOK: 1}, {}], f'placing: a signal when the mirror moved, and when nothing waits any more ({_wsig})')
+gi.require_version('Adw', '1')
+from gi.repository import Adw as _WAdw, Gtk as _WGtk
+if _WGtk.init_check():
+    _WAdw.init()
+    from carnet.cloud_prefs import CloudPrefs as _WCP
+    _wapp = type('_WApp', (), {'cloud': _wsvc, 'db': home2})()
+    _wcp = _WCP(type('_WD', (), {'app': _wapp, 'db': home2})())
+    _wcp.servers = _WAdw.PreferencesGroup(); _wwin = _WGtk.Window(child=_wcp.servers)
+    _wcp._show_servers(); _wcp.follow(); _wcp.follow()
+    def _wtitles():
+        return [r.get_title() for r in _wcp._server_rows if isinstance(r, _WAdw.ActionRow)]
+    _wn = len(_wcp._server_rows)
+    _wsvc._placed_done([], False, {_NOF: 3})
+    ok(len(_wcp._server_rows) == _wn + 1 and _wcp._waiting_row is not None and '3' in _wcp._waiting_row.get_title() and 'disk' in _wcp._waiting_row.get_subtitle(), f'placing: the alert appears on the open page ({_wtitles()})')
+    _wsvc._placed_done([], False, {_NOK: 1})
+    ok(len(_wcp._server_rows) == _wn + 1 and '1' in _wcp._waiting_row.get_title() and 'disk' not in _wcp._waiting_row.get_subtitle(), f'placing: the alert is updated, one line only ({_wtitles()})')
+    _wsvc._placed_done([], False, {})
+    ok(len(_wcp._server_rows) == _wn and _wcp._waiting_row is None, 'placing: the alert goes when nothing waits any more')
+    _wh = _wcp._placing_handler
+    _wcp.unfollow(); _wcp.unfollow()
+    ok(_wh and not _wsvc.handler_is_connected(_wh) and not _wcp._placing_handler, 'placing: the page closed lets the service go')
+    _wcp.follow(); _wh = _wcp._placing_handler
+    _wwin.set_child(None); _wwin.destroy()
+    _wsvc._placed_done([], False, {_NOF: 5})
+    ok(not _wsvc.handler_is_connected(_wh) and _wcp._waiting_row is None, 'placing: a page gone with its window lets go at the next signal, untouched')
+else:
+    print('SKIP placing alert on the page (no display)')
 # RAW files, videos and sounds are never modified: their metadata go
 # into an XMP file beside them; only JPEG (and alike) are written inside
 from carnet import xmp as _x
@@ -1514,6 +2530,17 @@ ch = _fw.look(fw_root, [ma, mb], {})
 ok(ch.missing == ['ub'] and not ch.moved, 'a deleted file is missing')
 ch = _fw.look(fw_root, [ma, mb], {}, adopt=False)
 ok(not ch.new, 'a mirror: nothing adopted')
+# a media removed from the project: its file, left there, never adopted again
+rmdb_a = Database(tmp / 'rm_a' / 'carnet.db'); rmdb_b = Database(tmp / 'rm_b' / 'carnet.db')
+rp_ = rmdb_a.save_project(Project(None, 'Retrait'))
+rz_ = _Media(None, rp_.id, 'audio', 'Sons/zoom.WAV', 'ZOOM0001.WAV', 8, 'zoom.wav|8', '', uuid='uz'); rmdb_a.save_media([rz_])
+rsh_ = Path(tempfile.mkdtemp()); sync.synchronize(rmdb_a, rsh_); sync.synchronize(rmdb_b, rsh_)
+rmdb_a.forget_media([rmdb_a.media_by_uuid('uz').id])
+gone_a = rmdb_a.removed_files(rp_.uuid)
+ch = _fw.look(fw_root, [ma, mb], {}, removed=gone_a)
+ok(gone_a == {'zoom.wav|8', 'zoom0001.wav|8'} and all(p.name != 'zoom.WAV' for p in ch.new), f'a removed media: its file left in the folder is not imported again ({gone_a}, {ch.new})')
+sync.synchronize(rmdb_a, rsh_); sync.synchronize(rmdb_b, rsh_)
+ok(rmdb_b.media_by_uuid('uz') is None and rmdb_b.removed_files(rp_.uuid) == gone_a, 'a removed media: the other computer does not import its file again either')
 # the folder of developed photos: the project's, else every project's
 from carnet.media import developed_folder as _devf
 dv_db = Database(Path(tempfile.mkdtemp()) / 'c.db')
@@ -1540,6 +2567,99 @@ ok(_geo.merge(None, [_geo.Track('other', [(t, 0.0, 0.0) for t, _a, _o in _pts([8
 gpx_ = Path(tempfile.mkdtemp()) / 't.gpx'; _geo.write_gpx(r2.track, gpx_)
 back_ = _geo.read_gpx(gpx_)
 ok(back_.merged and back_.points == r2.track.points and len(back_.waypoints) == 2 and gpx_.read_text().count('<trkseg>') == 2, 'track: written as GPX and read back (segments where it stopped)')
+# GPS tracks: a day exported and imported two or three times, as it goes
+# on, with real GPX files (what the phone writes, what Carnet keeps)
+_gday = Path(tempfile.mkdtemp())
+def _gpx_file(name, minutes, day=2, wpts=(), offset='Z', fraction=''):
+    """A phone's export: a point each minute of `minutes` (from midnight UTC)."""
+    out = ['<?xml version="1.0" encoding="UTF-8"?>',
+           '<gpx version="1.1" creator="phone" xmlns="http://www.topografix.com/GPX/1/1">']
+    out += [f'<wpt lat="{la}" lon="{lo}"><name>{n}</name></wpt>' for n, la, lo in wpts]
+    out.append('<trk><name>Track</name><trkseg>')
+    for m in minutes:
+        h, mm = divmod(m, 60)
+        when = f'2026-12-{day:02d}T{h:02d}:{mm:02d}:00{fraction}Z'
+        if offset != 'Z':           # the same moment, in local time
+            when = _dt.fromisoformat(when.replace('Z', '+00:00')).astimezone(
+                _dt.fromisoformat('2026-01-01T00:00:00' + offset).tzinfo).isoformat()
+        out.append(f'<trkpt lat="{13.5 + m / 10000:.9f}" lon="{2.1 + m / 20000:.9f}"><time>{when}</time></trkpt>')
+    out.append('</trkseg></trk></gpx>')
+    path = _gday / name
+    path.write_text('\n'.join(out))
+    return path
+class _GpsFolder:
+    """The project's GPS folder and its pins, imported into as the map does."""
+    def __init__(self):
+        self.folder = Path(tempfile.mkdtemp()); self.pins = []; self.n = 0
+    def files(self):
+        return sorted(self.folder.glob('*.gpx'))
+    def tracks(self):
+        return [_geo.read_gpx(f) for f in self.files()]
+    def kept(self):
+        kept = [t for t in self.tracks() if t.merged]
+        return kept[0] if len(kept) == 1 else None
+    def add(self, path):
+        stored = self.files()
+        result = _geo.import_track([_geo.read_gpx(f) for f in stored], _geo.read_gpx(path),
+                                   _date(2026, 12, 1), _date(2026, 12, 6), self.pins)
+        if result.added or result.waypoints:
+            self.n += 1
+            _geo.write_gpx(result.track, self.folder / f'track-{self.n}.gpx')
+            for old in stored:
+                if _geo.read_gpx(old).merged:
+                    old.unlink()
+            self.pins += result.waypoints
+        return result
+def _unique(track):
+    times = [p[0] for p in track.points]
+    return len(times) == len(set(times)) and times == sorted(times)
+g = _GpsFolder()
+r = g.add(_gpx_file('matin.gpx', range(480, 600), wpts=[('Puits', '13.512344996', '2.112345004')]))
+ok(r.added == 120 and r.known == 0 and len(g.pins) == 1, 'GPX imports: the morning, first import of the day')
+r = g.add(_gpx_file('midi.gpx', range(480, 840)))
+ok(r.added == 240 and r.known == 120 and len(g.kept().points) == 360, f'GPX imports: the day goes on, a second export: only the afternoon added ({r.added}, {r.known})')
+r = g.add(_gpx_file('soir.gpx', range(480, 1140), wpts=[('Puits', '13.512344996', '2.112345004'), ('Marché', '13.6', '2.2')]))
+ok(r.added == 300 and r.known == 360 and [w[0] for w in r.waypoints] == ['Marché'] and len(g.kept().points) == 660 and _unique(g.kept()), f'GPX imports: a third, longer export: the evening added, nothing doubled ({r.added}, {r.known})')
+ok(len(g.files()) == 1 and len(g.kept().waypoints) == 2, 'GPX imports: one track kept, the older ones replaced')
+before = g.files()
+r = g.add(_gday / 'soir.gpx')
+ok(r.added == 0 and r.known == 660 and not r.waypoints and g.files() == before, 'GPX imports: the same export again adds nothing, the track not rewritten')
+r = g.add(_gday / 'matin.gpx')
+ok(r.added == 0 and r.known == 120 and len(g.kept().points) == 660, 'GPX imports: an older, shorter export imported after the longer one adds nothing')
+# overlapping exports, out of order, and the same moments written otherwise
+g = _GpsFolder()
+ok(g.add(_gpx_file('b.gpx', range(660, 960))).added == 300, 'GPX overlaps: an export of the middle of the day')
+r = g.add(_gpx_file('a.gpx', range(480, 720)))
+ok(r.added == 180 and r.known == 60, f'GPX overlaps: one ending inside it: only what came before ({r.added}, {r.known})')
+r = g.add(_gpx_file('c.gpx', range(420, 1200)))
+ok(r.added == 300 and r.known == 480 and len(g.kept().points) == 780 and _unique(g.kept()), f'GPX overlaps: one around both: only both ends added ({r.added}, {r.known})')
+r = g.add(_gpx_file('local.gpx', range(420, 1200), offset='+01:00', fraction='.400'))
+ok(r.added == 0 and r.known == 780, f'GPX overlaps: the same moments in local time, with fractions of a second, are the same points ({r.added})')
+r = g.add(_gpx_file('d3.gpx', range(480, 600), day=3))
+ok(r.added == 120 and len(g.kept().points) == 900 and _unique(g.kept()), 'GPX overlaps: the next day completes the same track')
+# a waypoint whose pin was moved or removed does not come back: Carnet's
+# file keeps 7 decimals, the phone's more, on either side of a rounding
+g = _GpsFolder()
+r = g.add(_gpx_file('w1.gpx', range(480, 490), wpts=[('Puits', '13.512344996', '2.112345004'), ('Gué', '-6.904305033', '1.0')]))
+ok(len(r.waypoints) == 2, 'GPX waypoints: first import makes pins')
+g.pins = []                         # the person removed or moved them
+r = g.add(_gday / 'w1.gpx')
+ok(not r.waypoints and r.added == 0, f'GPX waypoints: removed pins not brought back by the same export ({r.waypoints})')
+ok(len(_geo.merge(None, [], _geo.Track('x', [], [('Puits', 13.6, 2.1)]), places=[('Puits', 13.51, 2.11)]).waypoints) == 1, 'GPX waypoints: another place of the same name is new')
+# two computers each kept a track of the same day (synchronisation)
+g = _GpsFolder()
+g.add(_gpx_file('pc1.gpx', range(480, 720)))
+(g.folder / 'track-1.gpx').rename(g.folder / 'computer-1.gpx')
+g2 = _GpsFolder(); g2.add(_gpx_file('pc2.gpx', range(600, 900)))
+(g2.folder / 'track-1.gpx').rename(g.folder / 'computer-2.gpx')
+ok(len([t for t in g.tracks() if t.merged]) == 2, 'GPX two computers: two kept tracks')
+r = g.add(_gpx_file('pc3.gpx', range(840, 960)))
+ok(r.added == 60 and r.known == 60 and len(g.files()) == 1 and len(g.kept().points) == 480 and _unique(g.kept()), f'GPX two computers: their tracks become one, nothing doubled ({r.added}, {len(g.kept().points)})')
+# a GPX file put among the project's files by hand is not a kept track
+g = _GpsFolder()
+import shutil as _sh; _sh.copy(_gpx_file('raw.gpx', range(480, 600)), g.folder / 'raw.gpx')
+r = g.add(_gpx_file('raw2.gpx', range(480, 660)))
+ok(r.added == 60 and r.known == 120 and len(g.files()) == 2, 'GPX imports: the points of another GPX file of the project are not taken again')
 # a folder per kind of media, and a library shared by every projects
 kdb = Database(Path(tempfile.mkdtemp()) / 'k.db')
 kp = kdb.save_project(Project(None, 'Sahel', '2026-12-01', '2026-12-03'))
@@ -1601,6 +2721,16 @@ dt_ = (xw / 'DSC_9.NEF.xmp')
 dt_.write_text(dt_.read_text().replace('<x:xmpmeta ', '<x:xmpmeta xmlns:darktable="http://darktable.sf.net/" ').replace('<xmp:Rating>2</xmp:Rating>', '<xmp:Rating>5</xmp:Rating>').replace('<rdf:li>or</rdf:li>', '<rdf:li>or</rdf:li><rdf:li>Niger</rdf:li><rdf:li>darktable|format|nef</rdf:li>').replace('</rdf:Description>', '<darktable:xmp_version>5</darktable:xmp_version><darktable:colorlabels><rdf:Seq><rdf:li>2</rdf:li></rdf:Seq></darktable:colorlabels></rdf:Description>'))
 got_ = xmp_watch.look([(xm, xw / 'DSC_9.NEF')], xseen)
 ok(len(got_) == 1 and got_[0].values == {'rating': 5, 'label': 'green', 'tags': ['or', 'Niger']}, f'xmp watch: darktable\'s rating, colour label and tags taken ({got_ and got_[0].values})')
+ok(got_[0].program == 'darktable', f'xmp watch: darktable named ({got_[0].program!r})')
+from carnet.media_page import taken_message as _tm
+ok(_tm(got_) == 'darktable changed the rating, the colour label and the keywords of 1 media', f'xmp watch: what was taken said plainly ({_tm(got_)})')
+ok(_tm([xmp_watch.Outside('a', xw, {'rating': 1}, 'Lightroom'), xmp_watch.Outside('b', xw, {'tags': ['x']}, 'Lightroom')]) == 'Lightroom changed the rating and the keywords of 2 media', 'xmp watch: two media, one program')
+ok(_tm([xmp_watch.Outside('a', xw, {'caption': 'c'}, '')]) == 'Another program changed the caption of 1 media', 'xmp watch: a program that does not say its name')
+ok(_tm([xmp_watch.Outside('a', xw, {'rating': 1}, 'darktable'), xmp_watch.Outside('b', xw, {'rating': 2}, 'Lightroom')]) == 'darktable and Lightroom changed the rating of 2 media' and _tm([xmp_watch.Outside('a', xw, {'rating': 1}, 'darktable'), xmp_watch.Outside('b', xw, {'rating': 2}, '')]) == 'darktable and another program changed the rating of 2 media', 'xmp watch: several programs named together')
+import gettext as _gt_fr
+_fr_tr = _gt_fr.translation('carnet', str(Path(__file__).resolve().parent.parent / '.run' / 'locale'), ['fr'], fallback=True)
+if isinstance(_fr_tr, _gt_fr.GNUTranslations):
+    ok(_fr_tr.ngettext('%(programs)s changed %(fields)s of %(count)d media', '%(programs)s changed %(fields)s of %(count)d media', 2) == '%(programs)s ont changé %(fields)s de %(count)d médias' and _fr_tr.ngettext('%(program)s changed %(fields)s of %(count)d media', '%(program)s changed %(fields)s of %(count)d media', 1) == '%(program)s a changé %(fields)s de %(count)d média', 'xmp watch: in French, the verb agrees with one program or several')
 ok(xmp_watch.look([(xm, xw / 'DSC_9.NEF')], xseen) == [], 'xmp watch: a file already read is not read again')
 xmp_watch.apply(xm, got_[0]); xm.updated_at = '2026-12-02T10:00:00.000Z'
 ad_ = xw / 'DSC_9.xmp'
@@ -1608,6 +2738,9 @@ ad_.write_text(ad_.read_text().replace('<xmp:Rating>2</xmp:Rating>', '<xmp:Ratin
 later_ = datetime(2026, 12, 2, 11, 0, tzinfo=timezone.utc).timestamp(); os.utime(ad_, (later_, later_))
 got_ = xmp_watch.look([(xm, xw / 'DSC_9.NEF')], xseen)
 ok(len(got_) == 1 and got_[0].values.get('rating') == -1 and got_[0].values.get('label') == 'blue' and 'caption' not in got_[0].values, f'xmp watch: Lightroom or RapidRAW: a rejection and a label ({got_ and got_[0].values})')
+ok(got_[0].program == '', 'xmp watch: a sidecar with no mark of its program names none')
+lr_ = xw / 'L.xmp'; lr_.write_text('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Version="15.0"/></rdf:RDF></x:xmpmeta>')
+ok(xmp_watch.program_of(lr_) == 'Lightroom' and xmp_watch.program_of(xw / 'nothing.xmp') == '', 'xmp watch: Lightroom known by its settings')
 bare_ = xw / 'B.NEF'; bare_.write_bytes(b'r'); (xw / 'B.xmp').write_text('<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmp="http://ns.adobe.com/xap/1.0/"><rdf:RDF><rdf:Description rdf:about="" xmp:Rating="3"/></rdf:RDF></x:xmpmeta>')
 bm_ = _Media(None, 1, 'photo', 'B.NEF', 'B.NEF', 1, 'b', uuid='xw2', tags=['gardé'], caption='Gardée')
 got_ = xmp_watch.look([(bm_, bare_)], {})
@@ -1630,6 +2763,23 @@ ok({r['name'] for r in bdb.list_people() if r['anonymous']} == {'Source protég�
 an_zip = Path(tempfile.mkdtemp()) / 'b.zip'; backup.export_backup(adb, an_zip)
 cdb = Database(tmp / 'anon_c' / 'carnet.db'); backup.import_backup(cdb, an_zip)
 ok({r['name'] for r in cdb.list_people() if r['anonymous']} == {'Source protégée'}, 'anonymity: in backups')
+# the language a person speaks (migration 25): kept, learnt, synchronised, backed up
+lang_id = adb.save_person(None, 'Mohamed Ag Alhassane', language='fr'); adb.add_to_project(ap_.id, lang_id)
+ok([r['language'] for r in adb.project_people(ap_.id) if r['id'] == lang_id] == ['fr'], 'people language: kept')
+adb.save_person(lang_id, 'Mohamed Ag Alhassane', notes='guide')
+ok([r['language'] for r in adb.list_people() if r['id'] == lang_id] == ['fr'], 'people language: kept when the person is edited without saying')
+before_ = adb.get_project(ap_.id).updated_at; time.sleep(0.01)
+adb.set_person_language(lang_id, 'ar')
+ok([r['language'] for r in adb.list_people() if r['id'] == lang_id] == ['ar'] and adb.get_project(ap_.id).updated_at > before_, 'people language: learnt from the interpreter, the project changed')
+sync.synchronize(adb, an_shared); sync.synchronize(bdb, an_shared)
+ok([r['language'] for r in bdb.list_people() if r['name'] == 'Mohamed Ag Alhassane'] == ['ar'], 'people language: synchronised')
+adb.set_person_avatar(lang_id, 'media-uuid-7'); adb.save_person(lang_id, 'Mohamed Ag Alhassane', notes='guide, Agadez')
+ok([r['avatar'] for r in adb.project_people(ap_.id) if r['id'] == lang_id] == ['media-uuid-7'], 'people picture: the photo chosen kept when the person is edited')
+sync.synchronize(adb, an_shared); sync.synchronize(bdb, an_shared)
+ok([r['avatar'] for r in bdb.list_people() if r['name'] == 'Mohamed Ag Alhassane'] == ['media-uuid-7'], 'people picture: synchronised')
+lz_ = Path(tempfile.mkdtemp()) / 'l.zip'; backup.export_backup(adb, lz_)
+ldb = Database(tmp / 'lang_c' / 'carnet.db'); backup.import_backup(ldb, lz_)
+ok([(r['language'], r['avatar']) for r in ldb.list_people() if r['name'] == 'Mohamed Ag Alhassane'] == [('ar', 'media-uuid-7')], 'people language and picture: in backups')
 pm_ = _Media(None, ap_.id, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='an1', rating=4); pm_.people = [anon_id]
 pf_ = _Media(None, ap_.id, 'photo', 'b.NEF', 'b.NEF', 1, 'b', uuid='an2', rating=4); pf_.people = [plain_id]
 sel_ = _dl.Selection(3, (), frozenset(adb.anonymous_people()))
@@ -1655,6 +2805,22 @@ ok(_dl2.caption_text('{CITY}, {country} — {date}: {caption} ({credit})', cap_m
 got_cap = _dl2.caption_text('{CITY}, {country} — {date}: {caption} ({credit})', cap_m, {'caption': cap_m.caption, 'city': 'Kalsaka'})
 ok('()' not in got_cap and ', —' not in got_cap and got_cap == 'KALSAKA: Un orpailleur remonte du puits.', f'captions: empty fields leave no stray punctuation ({got_cap})')
 ok(_dl2.caption_text('', cap_m, vals_) == cap_m.caption, 'captions: no template, the caption')
+_ct = lambda t, **v: _dl2.caption_text(t, cap_m, v)
+ok(_dl2.caption_text(_dl2.SCENE_FIRST, cap_m, vals_) == 'Un orpailleur remonte du puits. — Kalsaka, Burkina Faso, 3 Dec 2026 (Erwan Briand / Collectif)' and _ct(_dl2.SCENE_FIRST, caption='A', country='Niger') == 'A, Niger', 'captions: place and date after the scene')
+ok(_ct(_dl2.DATELINE, city='Agadez', country='Niger', date='3 Dec 2026', credit='E') == 'AGADEZ, Niger — 3 Dec 2026 (E)', 'captions: a photo not captioned yet, its place and date')
+ok(_ct(_dl2.DATELINE) == '' and _ct(_dl2.DATELINE, caption='A') == 'A' and _ct('({author} / {agency})', author='E') == '(E)' and _ct('({author} / {agency})', agency='C') == '(C)', 'captions: nothing left of the empty fields')
+_own = 'He said :  «go» -- then, - left ( )\nTwo lines, {city} -'
+ok(_ct(_dl2.DATELINE, caption=_own, city='Agadez', credit='E') == f'AGADEZ: {_own} (E)', 'captions: the words of the reporter are never tidied')
+ok(_ct('{caption}. {city}.', caption='A.', city='B') == 'A. B.', 'captions: one full stop')
+ok(_dl2.unknown_fields('{CITY} {lieu}') == ['lieu'] and not any(_dl2.unknown_fields(t) for t in (_dl2.DATELINE, _dl2.SCENE_FIRST)), 'captions: unknown fields told')
+_tdb = Database(tmp / 'captpl' / 'carnet.db')
+ok(_dl2.caption_template(_tdb) == _dl2.SCENE_FIRST, 'captions: a press caption until another is chosen')
+_tdb.set_setting('caption_template', ''); ok(_dl2.caption_template(_tdb) == '', 'captions: an emptied template stays empty'); _tdb.close()
+from datetime import date as _ldate
+from carnet import dates as _ld, translation as _ldtr
+_ldsaid = {c: _ld.caption_date(_ldate(2026, 12, 3), c) for c in ('fr', 'en', 'es', 'de', 'ar', 'ja', 'ca')}
+ok(_ldsaid == {'fr': '3 déc. 2026', 'en': '3 Dec 2026', 'es': '3 dic 2026', 'de': '3. Dez. 2026', 'ar': '3 ديسمبر 2026', 'ja': '2026年12月3日', 'ca': '3 de des. 2026'} and _ld.caption_date(_ldate(2026, 5, 1), 'fr') == '1er mai 2026' and _ld.caption_date(_ldate(2026, 5, 1), 'ha') == _ld.format_date(_ldate(2026, 5, 1)), f'captions: the date in their language, without its locale ({_ldsaid})')
+ok(all(len(m.split(',')) == 12 and all(m.split(',')) for m in _ld._MONTHS.values()) and set(_ldtr.NAMES) == set(_ld._MONTHS) | set(_ld._DAYS), 'captions: every language offered has its months')
 cdb_ = Database(tmp / 'codes' / 'carnet.db'); set_caption_codes(cdb_, {'PM': 'Prime Minister', 'x': ''})
 ok(caption_codes(cdb_) == {'pm': 'Prime Minister'} and expand_codes('The =pm= and =Pm= said =unknown=', caption_codes(cdb_)) == 'The Prime Minister and Prime Minister said =unknown=', 'captions: shortcuts typed between = signs')
 import gi as _gi; _gi.require_version('GdkPixbuf', '2.0'); from gi.repository import GdkPixbuf as _Pb
@@ -1723,6 +2889,14 @@ sdb = Database(tmp / 'scan_a' / 'carnet.db'); tdb = Database(tmp / 'scan_b' / 'c
 scan_src = Path(tempfile.mkdtemp()) / 'passeport scan.pdf'; scan_src.write_bytes(b'%PDF ' + os.urandom(3000))
 pd_ = _PDoc(None, 'passport', expires='2030-01-01'); sdb.set_personal_scan(pd_, scan_src); sdb.save_personal_document(pd_)
 ok(sdb.personal_scan(pd_) is not None and sdb.personal_scan(pd_).read_bytes() == scan_src.read_bytes() and pd_.scan == 'passeport scan.pdf', 'scans: one\'s own kept apart')
+_sc_doc = _PDoc(None, 'id'); _sc_a = Path(tempfile.mkdtemp()) / 'a.pdf'; _sc_a.write_bytes(b'%PDF a')
+sdb.set_personal_scan(_sc_doc, _sc_a); _sc_kept = sdb.personal_scan(_sc_doc)
+sdb.set_personal_scan(_sc_doc, _sc_kept)
+try:
+    sdb.set_personal_scan(_sc_doc, Path(tempfile.mkdtemp()) / 'absent.pdf'); _sc_raised = False
+except OSError:
+    _sc_raised = True
+ok(_sc_raised and sdb.personal_scan(_sc_doc) is not None and sdb.personal_scan(_sc_doc).read_bytes() == b'%PDF a' and len(list(sdb.personal_scan(_sc_doc).parent.iterdir())) == 1, 'scans: chosen again, or a copy that fails, the scan there is kept')
 ssh_ = Path(tempfile.mkdtemp())
 sync.synchronize(sdb, ssh_); sync.synchronize(tdb, ssh_)
 got_ = tdb.personal_documents()
@@ -1732,38 +2906,6 @@ udb = Database(tmp / 'scan_c' / 'carnet.db'); backup.import_backup(udb, sz_)
 ok(udb.personal_scan(udb.personal_documents()[0]).read_bytes() == scan_src.read_bytes(), 'scans: in a backup of everything')
 sdb.delete_personal_document(pd_.id)
 ok(not (sdb.files_dir / 'personal' / pd_.uuid).exists(), 'scans: removed with their document')
-# check-ins: "I'm safe", and an alert once when it does not come
-from carnet import checkin as _ck
-from datetime import timedelta as _td
-ck_dir = Path(tempfile.mkdtemp())
-for enc_ in (False, True):
-    ckd_ = cl.Destination('ck' + str(enc_), 'srv', (ck_dir / str(enc_)).as_uri(), enc_)
-    ckk_ = cl.open_keys(ckd_, 'une longue phrase', create=True) if enc_ else None
-    said_ = _ck.safe(ckd_, ckk_, 'laptop', 'Portable', 12)
-    back_ = _ck.read(ckd_, ckk_, 'laptop')
-    ok(back_ is not None and back_.until == said_.until and _ck.parse(said_.until) - _ck.parse(said_.at) == _td(hours=12), f'check-in: "I\'m safe" promises the next within the hours chosen (encrypted: {enc_})')
-    if enc_:
-        raw_ = next((ck_dir / 'True').rglob('laptop')).read_bytes()
-        ok(b'Portable' not in raw_ and b'until' not in raw_, 'check-in: sealed on an encrypted server')
-ckd_ = cl.Destination('ckFalse', 'srv', (ck_dir / 'False').as_uri(), False)
-gdb_ = Database(tmp / 'guard' / 'carnet.db'); gdb_.set_setting('guard_address', 'https://ntfy.example/x')
-sent_ = []
-fake_ = lambda address, title, message: sent_.append((address, title, message))
-ok(_ck.guard(gdb_, ckd_, None, 'home', fake_) == [] and not sent_, 'check-in: nothing said while it is not due')
-said_ = _ck.read(ckd_, None, 'laptop')         # this server's own
-late_ = _ck.parse(said_.until) + _td(hours=1)
-_ck.seen(ckd_, None, 'laptop', 'Portable')
-before_ = _ck.read(ckd_, None, 'laptop')
-ok(before_.until == said_.until and before_.seen, 'check-in: "last seen" never moves the deadline')
-ok([c.device for c in _ck.guard(gdb_, ckd_, None, 'home', fake_, late_)] == ['laptop'] and len(sent_) == 1 and 'Portable' in sent_[0][1], 'check-in: an alert when it did not come')
-ok(_ck.guard(gdb_, ckd_, None, 'home', fake_, late_ + _td(hours=1)) == [] and len(sent_) == 1, 'check-in: only one alert for one missed check-in')
-ok(_ck.guard(gdb_, ckd_, None, 'laptop', fake_, late_) == [], 'check-in: a computer does not watch over itself')
-_ck.safe(ckd_, None, 'laptop', 'Portable', 24)
-_ck.guard(gdb_, ckd_, None, 'home', fake_)
-ok(gdb_.get_setting('guard_alerted:laptop') == '', 'check-in: back on time, the next miss alerts again')
-_ck.stop(ckd_, None, 'laptop', 'Portable')
-ok(_ck.guard(gdb_, ckd_, None, 'home', fake_, late_ + _td(days=5)) == [] and len(sent_) == 1, 'check-in: back home, no alert')
-ok(_ck.new_topic().startswith('https://ntfy.sh/carnet-') and len(_ck.new_topic()) > 40, 'check-in: a secret ntfy topic')
 # border vaults: a decoy for a passphrase given under pressure
 dv_ = Path(tempfile.mkdtemp())
 (dv_ / 'real.zip').write_bytes(b'PK the real reportage'); (dv_ / 'decoy.zip').write_bytes(b'PK holidays at the sea')
@@ -1809,6 +2951,27 @@ dom_ = _md.parseString(xml_.split('\n', 2)[2])
 items_ = dom_.getElementsByTagName('clipitem')
 ok(len([i for i in items_ if i.getAttribute('id').startswith('v')]) == 2 and len([i for i in items_ if i.getAttribute('id').startswith('a')]) == 3 and 'file:///r/ZOOM%201.WAV' in xml_ and len(dom_.getElementsByTagName('file')) == 5, 'paper edit: Final Cut 7 XML, video and sound, files linked once')
 ok('02. [0:04] Amadou — ZOOM 1.WAV 0:00–0:02' in _pe.script('Sujet', cl_, {'a': 'INTERVIEW.MOV', 'b': 'ZOOM 1.WAV'}, {'b': 'Amadou'}), 'paper edit: the script, for the newsroom')
+n30_ = _Fr(30000, 1001)
+ok(_pe.frames(600, n30_) == 17982 and _pe.timecode(17982, n30_, True) == '00:10:00;00' and _pe.timecode(1800, n30_, True) == '00:01:00;02' and _pe.timecode(1799, n30_, True) == '00:00:59;29' and all(round(_pe._timecode_seconds(_pe.timecode(n, r, True), r) * round(r)) == n for r in (n30_, _Fr(60000, 1001)) for n in range(0, 120000, 7)), 'paper edit: real time at 29.97, drop frame timecodes both ways')
+s50_ = {'a': _pe.Source(Path('/r/A.MOV'), 'A.MOV', True, start=36000.0, rate=_Fr(50), duration=600, channels=2, width=3840, height=2160), 'b': _pe.Source(Path('/r/B.WAV'), 'B.WAV', False, duration=60)}
+x50_ = _md.parseString(_pe.fcp7_xml('Sujet', [_Clip('a', 1000, 3000, 'Un & deux.', 'Fatima'), _Clip('gone', 0, 9000, 'x'), _Clip('b', 0, 2000, 'Trois.')], s50_, _Fr(25)).split('\n', 2)[2])
+txt_ = lambda node, tag: node.getElementsByTagName(tag)[0].firstChild.data
+it50_ = {i.getAttribute('id'): i for i in x50_.getElementsByTagName('clipitem')}
+ok(sorted(it50_) == ['a1', 'a1-2', 'a2', 'v1'] and [txt_(it50_['v1'], t) for t in ('in', 'out', 'start', 'end', 'timebase')] == ['50', '150', '0', '50', '50'] and [txt_(it50_['a2'], t) for t in ('start', 'end')] == ['50', '100'], 'paper edit: a rush at 50 frames a second cut in its own frames, a media no longer there leaves no gap')
+ok(len(x50_.getElementsByTagName('track')) == 3 and len(it50_['v1'].getElementsByTagName('link')) == 3 and [i.firstChild.data for i in it50_['a1-2'].getElementsByTagName('linkclipref')] == ['v1', 'a1', 'a1-2'] and not it50_['a2'].getElementsByTagName('link') and txt_(it50_['v1'], 'string') == '10:00:00:00' and txt_(it50_['v1'], 'width') == '3840', 'paper edit: each microphone on its track, linked to the picture')
+ok([(txt_(m, 'name'), txt_(m, 'comment'), txt_(m, 'in')) for m in x50_.getElementsByTagName('marker')] == [('Fatima', 'Un & deux.', '0'), ('B.WAV', 'Trois.', '50')], 'paper edit: a marker on each sentence, who and what')
+sp50_ = _pe.subtitle_parts([_Clip('a', 1000, 5000, 'Un. Deux.'), _Clip('b', 0, 2000, 'Three.')], s50_, _Fr(25), {'a': [(0, 900, 'Avant.'), (1000, 2500, 'Un.'), (3000, 5000, 'Deux.')], 'b': [(0, 2000, 'Trois.')]})
+ok(sp50_ == [(0, 1500, 'Un.'), (2000, 4000, 'Deux.'), (4000, 6000, 'Three.')], 'paper edit: subtitles timed on the edit, by sentence, a translated clip with its own text')
+ok(_pe.usual_rate(s50_.values()) == _Fr(50) and _pe.usual_rate([s50_['b']]) is None, 'paper edit: the frame rate of the rushes')
+# metadata of the videos and sounds, for DaVinci Resolve
+from carnet import resolve as _rs
+import csv as _csv
+rm_ = _Media(None, 1, 'video', 'j/A.MOV', 'A.MOV', 1, 'k', captured_at='2026-12-01T10:00:05', camera='Nikon Z 8', latitude=16.97, longitude=7.99, caption='Le puits,\nau matin', place='Agadez, Niger', category='broll', rating=4, tags=['eau', 'puits, mine'], label='red')
+rc_ = _rs.metadata_csv([_rs.Entry(rm_, s50_['a'], ['Fatima'], True), _rs.Entry(_Media(None, 1, 'audio', 'B.WAV', 'B.WAV', 1, 'k2', rating=-1), s50_['b'])], 'Sujet', _Fr(25))
+ro_ = list(_csv.DictReader(rc_.splitlines()))
+ok(rc_.startswith('File Name,Clip Directory,') and len(ro_) == 2 and ro_[0]['File Name'] == 'A.MOV' and ro_[0]['Clip Directory'] == '/r' and (ro_[0]['Start TC'], ro_[0]['End TC']) == ('10:00:00:00', '10:10:00:00') and ro_[0]['Description'] == 'Le puits, au matin' and ro_[0]['Rating'] == '4' and ro_[0]['Flags'] == 'Red' and ro_[0]['People'] == 'Fatima' and '16.970000, 7.990000' in ro_[0]['Comments'], 'Resolve: a line per file, found by its name, folder and timecode')
+kw_ = ro_[0]['Keywords'].split(', ')
+ok(kw_[:3] == ['eau', 'puits mine', 'Agadez Niger'] and len(kw_) == 7 and ro_[1]['Rating'] == '' and len(ro_[1]['Keywords'].split(', ')) == 1, f'Resolve: stars, colour, place and anonymity also as keywords ({kw_})')
 sq_ = _Seq(None, 1, 'Sujet'); sq_.set_parts(cl_); sq_.clips = sq_.clips[:-1] + ', {"media": "", "start": 5, "end": 1}, "junk"]'
 ok(len(sq_.parts()) == 3, 'paper edit: clips not well formed left out')
 pdb_ = Database(tmp / 'paper_a' / 'carnet.db'); qdb_ = Database(tmp / 'paper_b' / 'carnet.db')
@@ -1828,6 +2991,9 @@ if _sh.which('ffmpeg'):
     _sp.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', '-ar', '48000', '-write_bext', '1', '-metadata', 'time_reference=1728000000', str(tcd_ / 'bwf.wav')], check=True, stdin=_sp.DEVNULL)
     vt_ = _pe.probe(tcd_ / 'tc.mov', True); at_ = _pe.probe(tcd_ / 'bwf.wav', False)
     ok(vt_.rate == _Fr(25) and abs(vt_.start - (10 * 3600 + 20 * 60 + 30 + 12 / 25)) < 1e-6 and at_.start == 36000.0, f"paper edit: start timecodes read from a video and a recorder's WAV ({vt_.start}, {at_.start})")
+    _sp.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=1:size=64x32:rate=30000/1001', '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo', '-shortest', '-timecode', '01:00:00;02', str(tcd_ / 'df.mov')], check=True, stdin=_sp.DEVNULL)
+    df_ = _pe.probe(tcd_ / 'df.mov', True)
+    ok(df_.drop and df_.rate == n30_ and (df_.width, df_.height, df_.channels) == (64, 32, 2) and _pe.timecode(_pe.start_frame(df_, n30_), n30_, True) == '01:00:00;02', 'paper edit: size, sound channels and drop frame timecode read')
 # who speaks: sherpa-onnx's turns given to the sentences
 from carnet import speakers as _spk
 from carnet.db import Transcript as _Tr
@@ -1864,64 +3030,12 @@ z2_ = Path(tempfile.mkdtemp()) / 's.zip'; backup.export_backup(sdb2, z2_)
 udb2 = Database(tmp / 'spk_c' / 'carnet.db'); backup.import_backup(udb2, z2_)
 ok(udb2.transcript('vox1').speaker_labels() == [0, 1, 0, -1] and udb2.transcript('vox1').speaker_of(0) == 'Fatima', 'speakers: in backups')
 ok(_pe.add([_Clip('m', 0, 1000, 'a', 'Fatima')], _Clip('m', 1100, 2000, 'b', 'Amadou'))[1].who == 'Amadou' and '* COMMENT: Fatima: a' in _pe.edl('t', [_Clip('m', 0, 1000, 'a', 'Fatima')], {'m': _pe.Source(None, 'm.wav', False)}, _Fr(25)), 'paper edit: a change of speaker starts a new clip, named in the EDL')
-# content credentials (C2PA): noticed, then read from c2patool's report
-from carnet import credentials as _cr
-cdir_ = Path(tempfile.mkdtemp())
-(cdir_ / 'plain.jpg').write_bytes(b'\xff\xd8' + os.urandom(5000))
-(cdir_ / 'signed.jpg').write_bytes(b'\xff\xd8\xff\xeb\x00\x20JP\x00\x00jumb\x00\x00jumdc2pa' + os.urandom(5000))
-(cdir_ / 'mention.jpg').write_bytes(b'\xff\xd8 a jumb word, a c2pa word ' + os.urandom(5000))
-big_c = cdir_ / 'video.mp4'; big_c.write_bytes(os.urandom(9 * 1024 * 1024) + b'uuid....jumb....jumdc2pa' + os.urandom(1000))
-(cdir_ / 'raw.NEF').write_bytes(b'raw'); (cdir_ / 'raw.c2pa').write_bytes(b'x')
-ok(not _cr.has_manifest(cdir_ / 'plain.jpg') and not _cr.has_manifest(cdir_ / 'mention.jpg') and _cr.has_manifest(cdir_ / 'signed.jpg') and _cr.has_manifest(big_c) and _cr.has_manifest(cdir_ / 'raw.NEF'), 'credentials: noticed inside a file (start or end) or beside it')
-report_ = {'active_manifest': 'urn:1', 'manifests': {'urn:1': {'claim_generator': 'Leica M11-P', 'signature_info': {'issuer': 'Leica Camera AG', 'time': '2026-12-02T09:30:00+00:00'}, 'assertions': [{'label': 'c2pa.actions.v2', 'data': {'actions': [{'action': 'c2pa.created'}]}}]}}, 'validation_state': 'Trusted'}
-c1_ = _cr.parse_report(json.dumps(report_))
-ok(c1_.state == _cr.TRUSTED and c1_.issuer == 'Leica Camera AG' and c1_.generator == 'Leica M11-P' and c1_.actions == ['created'] and c1_.signed_at.startswith('2026-12-02'), 'credentials: who signed, with what, trusted')
-report_['validation_state'] = 'Valid'; report_['validation_status'] = [{'code': 'signingCredential.untrusted'}]
-ok(_cr.parse_report(json.dumps(report_)).state == _cr.INTACT, 'credentials: intact, its signer not in a trust list')
-report_['validation_status'] = [{'code': 'assertion.dataHash.mismatch'}]
-ok(_cr.parse_report(json.dumps(report_)).state == _cr.INVALID, 'credentials: changed since it was signed')
-del report_['validation_status']; report_['validation_state'] = 'Invalid'
-ok(_cr.parse_report(json.dumps(report_)).state == _cr.INVALID and _cr.parse_report('{}') is None and _cr.parse_report('not json') is None, 'credentials: invalid said as such; no manifest, nothing')
-fake_c = cdir_ / 'fake-c2patool'; fake_c.write_text('#!/bin/sh\nprintf \'{"active_manifest":"a","manifests":{"a":{"signature_info":{"issuer":"Sony"}}},"validation_state":"Valid"}\'\n'); fake_c.chmod(0o755)
-os.environ['CARNET_C2PATOOL'] = str(fake_c)
-try:
-    ok(_cr.check(cdir_ / 'signed.jpg', cdir_).issuer == 'Sony' and _cr.check(cdir_ / 'plain.jpg', cdir_) is None, 'credentials: c2patool run on signed files only')
-finally:
-    del os.environ['CARNET_C2PATOOL']
-ok(_cr.tool_model() is None or _cr.tool_model().name.endswith('.tar.gz'), 'credentials: c2patool downloadable for this computer')
-# provenance: the photographer's certificate, and signing with c2patool
-from carnet import provenance as _pv
-pdir_ = Path(tempfile.mkdtemp())
-id_ = _pv.make_certificate(pdir_, 'Erwan Briand')
-from cryptography import x509 as _x509
-from cryptography.x509.oid import ExtendedKeyUsageOID as _EKU
-chain_ = _x509.load_pem_x509_certificates(id_.chain.read_bytes())
-ok(len(chain_) == 2 and chain_[0].issuer == chain_[1].subject and _EKU.EMAIL_PROTECTION in chain_[0].extensions.get_extension_for_class(_x509.ExtendedKeyUsage).value and chain_[1].extensions.get_extension_for_class(_x509.BasicConstraints).value.ca, 'provenance: a root of one\'s own and a signing certificate under it')
-ok(id_.name == 'Erwan Briand' and id_.expires > '2028' and (id_.key.stat().st_mode & 0o777) == 0o600 and (_pv.folder_of(pdir_).stat().st_mode & 0o777) == 0o700, 'provenance: the key readable by its owner only')
-m_ = _pv.manifest(id_, 'p.jpg', 'Erwan Briand', resized=True, parent=True)
-acts_ = [a['action'] for a in m_['assertions'][0]['data']['actions']]
-ok(acts_ == ['c2pa.edited', 'c2pa.resized'] and m_['alg'] == 'es256' and m_['assertions'][1]['data']['author'][0]['name'] == 'Erwan Briand', 'provenance: what is signed: opened from the RAW, developed, resized, by whom')
-try:
-    _pv.import_certificate(pdir_ / 'other', b'nothing', b'nothing'); ok(False, 'bad import')
-except _pv.SigningError:
-    ok(_pv.identity(pdir_ / 'other') is None, 'provenance: an import needs a key and a chain')
-fk_ = pdir_ / 'fake-c2patool'
-fk_.write_text('#!/bin/sh\necho "$@" > "$(dirname "$0")/args.txt"\nwhile [ $# -gt 0 ]; do case "$1" in -o) shift; out="$1";; -m) shift; cp "$1" "$(dirname "$0")/manifest.json";; esac; shift; done\nprintf signed > "$out"\n'); fk_.chmod(0o755)
-copy_ = pdir_ / 'out' / '01_DSC_1.jpg'; copy_.parent.mkdir(); copy_.write_bytes(b'jpeg'); raw_ = pdir_ / 'DSC_1.NEF'; raw_.write_bytes(b'raw')
-os.environ['CARNET_C2PATOOL'] = str(fk_)
-try:
-    _pv.sign(copy_, pdir_, id_, 'Erwan Briand', raw_, False)
-    args_ = (pdir_ / 'args.txt').read_text()
-    ok(copy_.read_bytes() == b'signed' and '-p ' + str(raw_) in args_ and json.loads((pdir_ / 'manifest.json').read_text())['sign_cert'] == str(id_.chain) and not list(copy_.parent.glob('.carnet-sign-*')), 'provenance: the copy signed in place, the RAW as its parent')
-finally:
-    del os.environ['CARNET_C2PATOOL']
-_pv.forget(pdir_)
-ok(_pv.identity(pdir_) is None, 'provenance: a certificate removed')
-# unretouched: the camera's own files keep their extension
+# delivery names: a file keeps its own extension
 from carnet import delivery as _dl3
 nm_ = [d.name for d in _dl3.delivery_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o1', captured_at='2026-12-01T10:00:00'), Path('/x/DSC_1.NEF')), (_Media(None, 1, 'photo', 'b.JPG', 'b.JPG', 1, 'b', uuid='o2', captured_at='2026-12-01T11:00:00'), Path('/x/DSC_2.JPG'))])]
-ok(nm_ == ['01_DSC_1.nef', '02_DSC_2.jpg'] and _ag.agency_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o3'), Path('/x/DSC_1.NEF'))], 'Sahel')[0].name == 'sahel_DSC_1.nef', 'unretouched: a RAW delivered keeps its extension')
+ok(nm_ == ['01_DSC_1.nef', '02_DSC_2.jpg'] and _ag.agency_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o3'), Path('/x/DSC_1.NEF'))], 'Sahel')[0].name == 'sahel_DSC_1.nef', 'delivery names: a RAW keeps its extension')
 # integrity: the files read again, damaged told from rewritten
+from datetime import timedelta as _td
 from carnet import integrity as _ig
 from carnet.media import checksum as _cs
 igd_ = Path(tempfile.mkdtemp())
@@ -1938,6 +3052,7 @@ items_ig = [(mg_, good_), (mb_, bad_), (me_, edit_)]
 ok(len(_ig.due(items_ig, {})) == 3, 'integrity: files never checked are read')
 res_ = {c.uuid: c.state for c in _ig.verify(items_ig)}
 ok(res_ == {'g': 'ok', 'b': 'damaged', 'e': 'rewritten'}, f'integrity: damaged told from rewritten ({res_})')
+ok([c.checksum for c in _ig.verify(items_ig) if c.uuid == 'e'] == [_cs(edit_)], 'integrity: a rewritten file comes with its new checksum (taken as the reference)')
 idb_ = Database(tmp / 'integ' / 'carnet.db')
 now_ = datetime.now(timezone.utc)
 idb_.set_media_checks([(c.uuid, c.size, c.mtime_ns, now_.isoformat(), c.state) for c in _ig.verify(items_ig)])
@@ -2015,6 +3130,17 @@ from datetime import datetime as _vdt
 _vw = _vdt(2026, 12, 4, 14, 32, 5)
 ok(_vm.entry(_vw, 42, ' The convoy leaves at six. ') == '**14:32** · voice memo, 0:42\n\nThe convoy leaves at six.' and 'Not written down: no model' in _vm.entry(_vw, 3, '', 'no model') and _vm.file_name(_vw) == 'Memo 2026-12-04 14.32.05.ogg', 'memo: its time, length and what was said')
 ok(_vm.add_to_body('', 'a') == 'a' and _vm.add_to_body('first\n', 'b') == 'first\n\nb', 'memo: added after the others of the day')
+_vfiles = [types.SimpleNamespace(name=n) for n in ('Memo 2026-12-04 14.32.50.ogg', 'Memo 2026-12-04 14.32.05.ogg', 'Memo 2026-12-05 14.32.00.ogg', 'Mémo 2026-12-05 00.01.10.ogg', 'photo.jpg')]
+_vlines = ['14:32 · voice memo, 0:42', '', 'We left at 14:32 · or so.', '14:32 · mémo vocal, 0:03', '14:32 · voice memo, 0:01', '00:01 · voice memo, 0:05', '09:00 · voice memo, 0:05']
+_vfound = {k: v.name for k, v in _vm.sounds(_vlines, '2026-12-04', _vfiles).items()}
+ok(_vfound == {0: 'Memo 2026-12-04 14.32.05.ogg', 3: 'Memo 2026-12-04 14.32.50.ogg', 5: 'Mémo 2026-12-05 00.01.10.ogg'}, f'memo: its sound found by its day and time ({_vfound})')
+ok(_vm.sounds(_vlines[:1], None, _vfiles) == {}, 'memo: no sound rather than one of another day')
+_vcparts = [(0, 2000, 'We leave at six.'), (2000, 3000, ' Too early? '), (3000, 4000, 'Seven.'), (4000, 5000, 'Seven, *then*.')]
+_vctext = _vm.conversation(_vcparts, [0, 1, -1, 0])
+ok(_vctext == '**Speaker 1**: We leave at six.\n**Speaker 2**: Too early? Seven.\n**Speaker 1**: Seven, \\*then\\*.', f'memo: a line each time another one speaks ({_vctext!r})')
+ok(_vm.conversation(_vcparts, [0, 0, -1, 0]) == '' and _vm.conversation(_vcparts, [-1] * 4) == '', 'memo: one voice, written down as before')
+from carnet.richtext import load as _vcload
+ok([_vm.speaker(b) for b in _vcload(_vm.entry(_vw, 5, _vctext) + '\nA **word**: here', 'markdown')] == ['', '', 'Speaker 1', 'Speaker 2', 'Speaker 1', ''], 'memo: who speaks found again in the note')
 _vm.SOURCE = 'audiotestsrc is-live=true wave=sine volume=0.5'
 _vf = tmp / 'memo.ogg'
 _vr = _vm.Recorder(_vf, lambda level: _vlevels.append(level))
@@ -2036,8 +3162,12 @@ _cms = [_cm('a', '2026-12-03T07:52:00'), _cm('b', '2026-12-03T07:52:00', 3), _cm
 _runs = [[m.uuid for m in r] for r in _cu.bursts(_cms)]
 ok(_runs == [['a', 'b', 'c'], ['e'], ['d', 'g'], ['f']], f'culling: bursts of one camera, less than a second apart ({_runs})')
 ok(_cu.top_of(_cu.bursts(_cms)[0]).uuid == 'b' and _cu.top_of([_cms[0], _cms[2]]).uuid == 'a' and _cu.top_of([_cms[6], _cms[3]]).uuid == 'd', 'culling: a closed burst shows its best, else its first, never a reject first')
-# culling: soft photos found
-if _cu.available():
+# culling: soft photos found (the test photos are drawn with Pillow,
+# which Carnet itself does not need: without it, skipped)
+import importlib.util as _ilu
+if not _ilu.find_spec('PIL'):
+    print('SKIP culling: soft photos found (Pillow, python3-pil, missing)')
+elif _cu.available():
     from PIL import Image as _PI, ImageDraw as _PD, ImageFilter as _PF
     import random as _rnd
     _rnd.seed(4)
@@ -2099,47 +3229,245 @@ _cpm = [_cp.Media(f'u{_i}', f'Photos/P{_i}.NEF', _f.stat().st_size, _f, [_cproot
 _cpm.append(_cp.Media('gone', 'Photos/P9.NEF', 10, None))
 _have, _errs = _cp.copy_missing(_disk, _cpproj, _cpm[:2], {})
 _cdir = _disk.folder(_cpproj)
-ok(_errs == [] and set(_have) == {'u0', 'u1'} and (_cdir / 'Photos' / 'P0.NEF').read_bytes() == _cpf[0].read_bytes() and (_cdir / 'Photos' / 'P0.xmp').exists() and _cdir.name == 'Agadez market', f'copies: copied onto the disk, verified, with the XMP ({_cdir})')
+ok(not _errs and set(_have) == {'u0', 'u1'} and (_cdir / 'Photos' / 'P0.NEF').read_bytes() == _cpf[0].read_bytes() and (_cdir / 'Photos' / 'P0.xmp').exists() and _cdir.name == 'Agadez market', f'copies: copied onto the disk, verified, with the XMP ({_cdir})')
 ok(_cp.scan(_disk, _cpproj, _cpm) == _have, 'copies: a disk looked at again finds what it holds (by size)')
 _cp.set_seen(_cpdb, _disk, _cpproj, _have)
 _cnt = _cp.count(_cpm, {'Server': {'u1', 'gone'}}, {'SSD': _cp.seen(_cpdb, _disk, _cpproj)}, 'Here')
 ok(_cnt.places == {'u0': 2, 'u1': 3, 'u2': 1, 'gone': 1} and sorted(_cnt.alone()) == ['gone', 'u2'] and _cnt.by_place == {'Here': 3, 'SSD': 2, 'Server': 2}, f'copies: how many places hold each media ({_cnt})')
+# the disk of the collection unplugged: its media are still on it, in one place
+def _cpon(path, away):
+    return _cp.Media('u0', 'P0.NEF', 5, path, disk='/run/media/x/ssd', away=away)
+_cin, _cout = [_cp.count([_m], {'Server': {'u0'}}, {'Pool': {'u0': 5}}, 'Here', {'Pool': '/run/media/x/ssd'}) for _m in (_cpon(_cpf[0], False), _cpon(None, True))]
+ok(_cin == _cout and _cout.places == {'u0': 2} and _cout.by_disk == {'/run/media/x/ssd': 1} and 'Here' not in _cout.by_place, f'copies: the same whether the disk of the media is plugged in or not; a copy on that disk is no other place ({_cout})')
+ok(_cp.count([_cp.Media('u0', 'P0.NEF', 5, None)], {}, {}, 'Here').places == {'u0': 0}, 'copies: a file deleted counts nowhere')
 _have2, _ = _cp.copy_missing(_disk, _cpproj, _cpm, _have)
 ok(set(_have2) == {'u0', 'u1', 'u2'}, 'copies: only the missing ones copied, never one not on this computer')
-# the shot list: what the story needs, compared with what was taken
-from carnet import shotlist as _sl
-from carnet.db import Shot as _Shot
-_sdb = Database(tmp / 'sl' / 'carnet.db')
-_spr = _sdb.save_project(Project(None, 'Agadez', '2026-11-28', '2026-12-08'))
-_spid = _sdb.save_person(None, 'Ibrahim Moussa', 'driver')
-_spu = [r['uuid'] for r in _sdb.list_people()][0]
-_sm = [_Media(None, _spr.id, 'photo', f'S{i}.JPG', f'S{i}.JPG', 1, f's{i}', captured_at=t, category=c, rating=r, uuid=f'sl{i}', latitude=16.97, longitude=7.99, people=pp, place='Agadez, Niger', tags=tg)
-       for i, (t, c, r, pp, tg) in enumerate((('2026-12-03T07:52:00', 'portrait', 4, [_spid], ['market']),
-                                             ('2026-12-03T17:45:00', 'cityscape', 2, [], []),
-                                             ('2026-12-03T21:10:00', 'street', -1, [], []),
-                                             ('2026-12-03T21:30:00', 'street', 1, [], ['night'])))]
-ok([_sl.moment_of(m) for m in _sm] == ['', 'golden', 'night', 'night'], f'shot list: the moment from the sun of the place ({[_sl.moment_of(m) for m in _sm]})')
-for _i, (_t, _c, _p, _pl, _mo, _tg) in enumerate((('Portrait of Ibrahim', 'portrait', _spu, '', '', ''),
-        ('The city at golden hour', 'cityscape', '', 'agadez', 'golden', ''),
-        ('A street at night', 'street', '', '', 'night', ''),
-        ('Aerial view', 'drone', '', '', '', ''),
-        ('The market', '', '', '', '', 'market'))):
-    _sdb.save_shot(_Shot(None, _spr.id, _t, _c, _p, _pl, _mo, _tg, position=_i))
-_shots = _sdb.shots(_spr.id)
-ok([x.title for x in _shots][0] == 'Portrait of Ibrahim' and _shots[1].moment == 'golden', 'shot list: kept in the project, in order')
-_cov = _sl.coverage(_shots, _sdb.media(_spr.id) or _sm, {r['uuid']: r['id'] for r in _sdb.list_people()})
-ok([(c.state, len(c.found)) for c in _cov] == [('kept', 1), ('taken', 1), ('taken', 1), ('missing', 0), ('kept', 1)], f'shot list: found, kept or missing; a rejected photo is not the shot ({[(c.state, len(c.found)) for c in _cov]})')
-_smiss = [c.shot.title for c in _sl.missing(_cov)]
-_shots[3].done = True
-ok(_smiss == ['Aerial view'] and _sl.coverage([_shots[3]], _sm, {})[0].state == 'done', 'shot list: what is missing; ticked by hand, done')
-_sdb.save_shot(_shots[3])
-from carnet import backup as _sbk
-_sbz = tmp / 'shots.zip'
-_sbk.export_backup(_sdb, _sbz, [_spr.id])
-_sdb2 = Database(tmp / 'sl2' / 'carnet.db')
-_sbk.import_backup(_sdb2, _sbz)
-_sh2 = _sdb2.shots(_sdb2.list_projects()[0].id)
-ok([(x.title, x.moment, x.done) for x in _sh2] == [(x.title, x.moment, x.done) for x in _sdb.shots(_spr.id)] and _sh2[0].person == _spu, 'shot list: backed up and brought back')
+# the backup disks are filled by themselves (backup_service)
+from carnet import backup_service as _bk, disks as _bkd
+from types import SimpleNamespace as _BSN
+from gi.repository import GLib as _BGL, Gtk as _BGtk
+_bkdb = Database(tmp / 'bk' / 'carnet.db'); _bkroot = Path(tempfile.mkdtemp()); _bkd1 = Path(tempfile.mkdtemp())
+_bkp = _bkdb.save_project(Project(None, 'Auto'))
+_bkm = [_Media(None, _bkp.id, 'photo', f'B{_i}.NEF', f'B{_i}.NEF', 5, f'bk{_i}', '', f'2026-12-0{_i + 1}T10:00:00') for _i in range(4)]
+for _m in _bkm:
+    (_bkroot / _m.rel_path).write_bytes(b'photo')
+(_bkroot / 'B0.xmp').write_text('<one/>')
+_bkdb.save_media(_bkm)
+_bkdisk = _cp.new_disk(str(_bkd1)); _cp.save_disks(_bkdb, [_bkdisk]); _bkto = _bkdisk.folder(_bkp)
+from carnet.activity import ActivityCenter as _BAC
+_bktold = []; _bkshown = []
+_bkapp = _BSN(db=_bkdb, activity=_BAC(), cloud=None, get_windows=lambda: [_bkwin])
+_bkapp.backup = _bks = _bk.BackupService(_bkapp)
+_bkitems = [_BSN(media=m, raw=None, path=_bkroot / m.rel_path, available=True, linked=True) for m in _bkm]
+_bkwin = _BSN(db=_bkdb, project=_bkp, get_application=lambda: _bkapp, toast=_bktold.append,
+              media=_BSN(_items=_bkitems[:3]), dashboard=_BSN(show_copies=lambda: _bkshown.append(1)))
+_bkdelay, _bk.DELAY, _bk.TELL_EVERY = _bk.DELAY, 0, 0
+_bkreal = _cp.copy_verified
+def _bkwait(what, seconds=20):
+    end = time.monotonic() + seconds
+    while not what() and time.monotonic() < end:
+        _BGL.MainContext.default().iteration(False); time.sleep(0.002)
+    return what()
+_bkidle = lambda: not _bks._jobs and not _bks._timer
+_bkhas = lambda: sorted(p.name for p in _bkto.iterdir()) if _bkto.is_dir() else []
+_bkgate = threading.Event(); _bkgate.set(); _bkcopied = []
+def _bkcopy(source, target, *a, **k):
+    if source.suffix == '.NEF':
+        _bkcopied.append(source.name)
+        if len(_bkcopied) == 2:
+            _bkgate.wait(20)
+    return _bkreal(source, target, *a, **k)
+try:
+    _cp.copy_verified = _bkcopy; _bkgate.clear()
+    _bkgui = _BGtk.init_check()
+    if _bkgui:
+        from carnet.copies_dialog import CopiesDialog as _BCD
+        _bkdialog = _BCD(_bkwin)
+    _bks.soon(_bkwin)
+    ok(_bkwait(lambda: (_j := _bks.job(_bkp.uuid)) is not None and _j.copied == 1 and _bkapp.activity.tasks[0].detail == '1 of 3'), f'backup: starts by itself, says how far it is ({_bkcopied})')
+    if _bkgui:
+        _bkl = _bkdialog._copying[_bkdisk.id]
+        ok('1 of 3' in _bkl.get_subtitle() and _bkl.held.get_label() == '1 of 3' and _bkl.bar.get_fraction() > 0.3, f'backup: the copy under way is shown in the dialog ({_bkl.get_subtitle()})')
+    _bkgate.set()
+    ok(_bkwait(_bkidle) and _bkhas() == ['B0.NEF', 'B0.xmp', 'B1.NEF', 'B2.NEF'] and len(_cp.seen(_bkdb, _bkdisk, _bkp)) == 3 and _bkapp.activity.tasks == [] and len(_bktold) == 1 and _bkshown, f'backup: all copied, told once ({_bkhas()}, {_bktold})')
+    if _bkgui:
+        ok(_bkdialog._copying == {} and _bkdialog._disk_state(_bkdisk, None)[1] == '' and _bkdialog._disk_state(_bkdisk, None)[0].startswith('Up to date'), 'backup: then the disk is up to date')
+    _bks.soon(_bkwin)
+    ok(_bkwait(_bkidle) and len(_bkcopied) == 3 and len(_bktold) == 1, 'backup: nothing new, nothing copied nor told')
+    # an import, and a caption written later
+    _bkwin.media._items = _bkitems
+    (_bkroot / 'B0.xmp').write_text('<two/>'); os.utime(_bkroot / 'B0.xmp', (time.time() + 9, time.time() + 9))
+    _bks.written()
+    ok(_bkwait(_bkidle) and _bkcopied[3:] == ['B3.NEF'] and (_bkto / 'B0.xmp').read_text() == '<two/>', 'backup: only the media imported since, the XMP written since follow')
+    # stopped by hand: left alone until asked for
+    (_bkto / 'B1.NEF').unlink(); _bks.stop(_bkdisk.id); _bks._looked.clear(); _bks.soon(_bkwin)
+    ok(_bkwait(_bkidle) and 'B1.NEF' not in _bkhas(), 'backup: stopped, it does not start again by itself')
+    _bks.retry(_bkdisk, _bkwin)
+    ok(_bkwait(_bkidle) and 'B1.NEF' in _bkhas(), 'backup: asked for, it goes on')
+    # another file of the name: never replaced, told, not tried for ever
+    (_bkto / 'B2.NEF').write_bytes(b'other file'); _bks.written(); _bkwait(_bkidle); _bkn = len(_bktold); _bks.written()
+    ok(_bkwait(_bkidle) and (_bkto / 'B2.NEF').read_bytes() == b'other file' and list(_bks.failed(_bkdisk.id, _bkp.uuid)) == [_bkm[2].uuid] and len(_bktold) == _bkn, 'backup: a different file on the disk is kept, the failure told once')
+    # the empty folder where a disk was mounted is not the disk
+    _bkd._keep(_bkdb, [_bkd.Disk('id', 'T7', str(_bkd1))])
+    (_bkto / 'B1.NEF').unlink(); _bks.written()
+    ok(not _cp.load_disks(_bkdb)[0].here and _bkwait(_bkidle) and 'B1.NEF' not in _bkhas(), 'backup: nothing written where the disk is not mounted')
+    ok(_bks.failed(_bkdisk.id, _bkp.uuid) == {}, 'backup: all is tried anew once the disk is back')
+    _bkelse = str(_bkd1) + 'x'
+    _bkd.follow(_bkdb, [_bkd.Volume('id', 'T7', _bkelse)])
+    ok(_cp.load_disks(_bkdb)[0].path == _bkelse, 'backup: a disk mounted elsewhere is followed')
+    ok(_cp.elsewhere([_cp.Media('a', 'a', 1, None, disk='/d'), _cp.Media('b', 'b', 1, None)], _bkd.Disk('i', 'n', '/d'))[0].uuid == 'b', 'backup: not onto the very disk of the media')
+    _bks.close()
+finally:
+    _cp.copy_verified = _bkreal; _bkgate.set(); _bk.DELAY = _bkdelay
+# tasks of the dashboard: those to come are put away under a line
+from carnet import dashboard as _tda
+_tdt = [AgendaItem(None, 1, dbm.TASK, *x) for x in (('late', '2026-12-10'), ('today', '2026-12-22'), ('soon', '2026-12-24'), ('far', '2027-02-01'), ('undated', None))]
+from datetime import datetime as _tdd
+_tdu = lambda day: _tdd.fromisoformat(day + 'T12:00').astimezone(dbm.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+_tdt += [AgendaItem(None, 1, dbm.TASK, *x, done=True, updated_at=_tdu(at)) for *x, at in (('ticked', '2026-12-10', '2026-12-22'), ('ticked undated', None, '2026-12-22'), ('ticked before', '2026-12-10', '2026-12-10'), ('undated before', None, '2026-12-01'))]
+_tds = lambda shown: [[t.title for t in part] for part in _tda.sort_tasks(_tdt, shown, '2026-12-22')]
+ok(_tds('2026-12-22') == [['late'], ['today', 'undated'], [], ['soon', 'far'], ['ticked', 'ticked undated']], 'tasks: those of the days to come apart, the undated ones stay; done, only those ticked that day')
+ok(_tds('2026-12-25') == [[], ['undated'], ['late', 'today', 'soon'], ['far'], []], 'tasks: from a day to come, those due before it apart, none said overdue')
+ok(_tds('2026-12-01') == [['late'], ['today', 'undated'], [], ['soon', 'far'], ['undated before']], "tasks: from a day gone by, today's are never put away; done, those ticked that day")
+# the events to come too, all of them, under a line of their own
+from types import SimpleNamespace as _TSN
+from gi.repository import Gtk as _TGtk
+if _TGtk.init_check():
+    _tdl = []; _tdp = _TSN(coming=_TGtk.Box(), _unfolded=set(), _item_list=lambda items, **_k: (_tdl.append([e.title for e in items]), _TGtk.Box())[1])
+    _tdp._items = [AgendaItem(None, 1, dbm.EVENT, f'e{_i}', f'2026-12-{20 + _i}') for _i in range(9)] + _tdt
+    _tdp._folded = lambda *a: _tda.DashboardPage._folded(_tdp, *a)
+    def _tdc(iso):
+        _tda.DashboardPage._build_coming(_tdp, iso); return _tdp.coming.get_first_child()
+    _tde = _tdc('2026-12-20')
+    ok(_tde.get_label().startswith('8 ') and not _tde.get_expanded() and _tdl == [[f'e{_i}' for _i in range(1, 9)]], 'events to come: all of them, folded, without the tasks')
+    _tde.set_expanded(True)
+    ok(_tdc('2026-12-20').get_expanded() and not _tdc('2026-12-21').get_expanded(), 'events to come: unfolded, the line stays so for that day only')
+    ok(_tdc('2026-12-28') is None, 'events to come: no line when there are none')
+# the daily check of the server: what it found, or why it failed, is told
+from carnet import cloud_page as _vpg
+_vst = {'destination': 'd', 'sent': {'a': 1, 'b': 1}}; _vstop = [False]
+_vsv = _TSN(state=lambda _p: _vst, _end=lambda: _vstop[0], db=_TSN(set_setting=lambda *_a: None), emit=lambda *_a: None, _copies_now=lambda _p: None, _next=lambda _s: False)
+_vrun = lambda report, error='': CloudService._verified(_vsv, _TSN(uuid='u'), _TSN(finish=lambda: None), report, error, 'd')
+_vstop[0] = True; _vrun(None, 'stopped'); _vstop[0] = False
+ok(_vpg._check_text(_vst, 2) == '', 'cloud check: stopped by hand is no failure')
+_vrun(None, 'No route <x>')
+ok('No route <x>' in _vpg._check_text(_vst, 2) and 'right size' not in _vpg._check_text(_vst, 2), 'cloud check: a failure is told, even before any check')
+_vrun(cl.Check(checked=2, listed={'a', 'b'}))
+ok('right size' in _vpg._check_text(_vst, 2) and 'No route' not in _vpg._check_text(_vst, 2), 'cloud check: once it works again, the failure is gone')
+_vrun(None, 'No route')
+ok([('right size' in x, 'No route' in x) for x in _vpg._check_text(_vst, 2).split('\n')] == [(True, False), (False, True)], 'cloud check: the last good check stays above the failure')
+_vrun(cl.Check(checked=2, listed={'a', 'b'}, missing=['a']))
+ok('missing' in _vpg._check_text(_vst, 1) and set(_vst['sent']) == {'b'}, 'cloud check: a missing file is told')
+# a sending under way: each media counts as soon as it is on the server,
+# checked, never before; the dialog follows without reading a file again
+from types import SimpleNamespace as _CSN
+from carnet import cloud_service as _ccs, copies_dialog as _ccd, dashboard as _cda
+from gi.repository import GLib as _CGL, Gtk as _CGtk
+_ccdb = Database(tmp / 'cplive' / 'carnet.db'); _ccroot = Path(tempfile.mkdtemp()); _ccsrv = Path(tempfile.mkdtemp())
+_ccp = _ccdb.save_project(Project(None, 'Live')); _ccdb.set_media_root(_ccp.uuid, str(_ccroot))
+_ccm = [_Media(None, _ccp.id, 'photo', f'L{_i}.NEF', f'L{_i}.NEF', 5, f'live{_i}', '', f'2026-12-0{_i + 1}T10:00:00') for _i in range(4)]
+for _m in _ccm:
+    (_ccroot / _m.rel_path).write_bytes(b'photo')
+_ccdb.save_media(_ccm)
+cl.save_destinations(_ccdb, [cl.Destination('live', 'Live', _ccsrv.as_uri(), False)])
+_ccdb.set_setting(f'cloud:{_ccp.uuid}', _js.dumps({'destination': 'live', 'auto': False}))
+_cctask = _CSN(update=lambda *_a: None, finish=lambda: None)
+_ccapp = _CSN(db=_ccdb, activity=_CSN(add=lambda *_a: _cctask), flush_windows=lambda: None)
+_ccsvc = CloudService(_ccapp); _ccapp.cloud = _ccsvc
+_cctold = []; _ccsvc.connect('copies-changed', lambda _s, u: _cctold.append((u, len(_ccsvc.on_server(_ccp) & {m.uuid for m in _ccm}))))
+def _ccwait(what, seconds=20):
+    end = time.monotonic() + seconds
+    while not what() and time.monotonic() < end:
+        _CGL.MainContext.default().iteration(False); time.sleep(0.002)
+    return what()
+_ccgui = _CGtk.init_check()
+_ccrow = []
+if _ccgui:
+    _ccwin = _CSN(db=_ccdb, project=_ccp, get_application=lambda: _ccapp, dashboard=_CSN(),
+                  media=_CSN(_items=[_CSN(media=m, raw=None, path=_ccroot / m.rel_path, available=True, linked=True) for m in _ccm]))
+    _ccdialog = _ccd.CopiesDialog(_ccwin)
+    _ccdash = _CSN(window=_ccwin, project=_ccp, copies_dialog=_ccdialog, _looked=_ccd.look_at(_ccwin),
+                   exports=_CSN(alone=0, show_alone=lambda: _ccrow.append(_ccdash.exports.alone)))
+    _ccdash._count_alone = lambda: _cda.DashboardPage._count_alone(_ccdash)
+    _ccsvc.connect('copies-changed', lambda s, u: _cda.DashboardPage._sent_more(_ccdash, s, u))
+_ccsent = []; _ccgate = threading.Event()
+_ccreal = (cl.send_file, cl.write_manifest, _ccs.TELL_MS, _ccd.look_at)
+def _ccsend(source, target, *a, **k):
+    if len(_ccsent) == 3:           # the backup and two photos are there
+        _ccsent.append('')
+        _ccgate.wait(30)
+    size = _ccreal[0](source, target, *a, **k)
+    _ccsent.append(source.name)
+    return size
+def _ccmanifest(folder, manifest, *a, **k):
+    if len(manifest.files) > 1:     # the last one: the connection is gone
+        raise cl.CloudError('gone')
+    return _ccreal[1](folder, manifest, *a, **k)
+try:
+    cl.send_file, cl.write_manifest, _ccs.TELL_MS = _ccsend, _ccmanifest, 20
+    def _ccnolook(*_a, **_k): raise AssertionError('files read again')
+    _ccd.look_at = _ccnolook
+    _ccbase = _ccsvc.summary(_ccp); _ccitems = _ccsvc.items
+    _ccsvc._send(_ccp, _ccsvc.settings(_ccp))
+    ok(_ccwait(lambda: _cctold and _cctold[-1] == (_ccp.uuid, 2)) and _ccsvc.running == _ccp.uuid and not _ccsvc.state(_ccp).get('sent'),
+       f'copies: during a sending, the media there counted, not the one on its way ({_cctold})')
+    _ccsvc.items = _ccnolook
+    _ccnow = _ccsvc.followed(_ccp, _ccbase)
+    ok((_ccbase.sent_files, _ccnow.sent_files, _ccnow.sent_bytes, _ccnow.todo_files) == (0, 3, 10, 2), f'cloud: what is sent and left follows the sending, no file read again ({_ccnow})')
+    _ccold = _ccs.replace(_ccbase, waiting={k: ('9:9', s) for k, (_g, s) in _ccbase.waiting.items()})
+    ok(_ccsvc.followed(_ccp, _ccold).sent_files == 0, 'cloud: a file changed since the sending began is still to send')
+    if _ccgui:
+        from carnet import cloud_page as _ccpg
+        _ccpage = _ccpg.CloudPage(_CSN(db=_ccdb, project=_ccp, get_application=lambda: _ccapp, connect=lambda *_a: 0, flush=lambda: None))
+        _ccpage.get_mapped = lambda: True; _ccpage._summary = _ccbase
+        _ccpage._sent_more(_ccsvc, _ccp.uuid)
+        ok(_ccpage.sent_row.get_subtitle() == _ccpg._files(3, 10) and _ccpage.percent.get_label() == '50%' and _ccpg._files(2, 10) in _ccpage.verdict_detail.get_label(), f'cloud: the tab follows the sending ({_ccpage.sent_row.get_subtitle()}, {_ccpage.percent.get_label()})')
+        _ccpage.get_mapped = lambda: False
+    _ccsvc.items = _ccitems
+    if _ccgui:
+        ok(_ccdialog._servers['Live'].get_label() == _ccdialog._held(2) and _ccdialog._summary.get_description() == _ccdialog._told(2) and _ccrow[-1] == 2,
+           f'copies: the dialog and the Dashboard follow the sending, no file read again ({_ccrow})')
+    _ccgate.set()
+    ok(_ccwait(lambda: not _ccsvc.running) and set(_ccsvc.state(_ccp)['sent']) == {'project'} and _ccsvc.state(_ccp)['error'] == 'gone' and _cctold[-1][1] == 0,
+       'copies: the connection lost, only what the server lists is kept')
+    cl.write_manifest = _ccreal[1]
+    _ccsvc._end(); _ccsvc._send(_ccp, _ccsvc.settings(_ccp))
+    ok(_ccwait(lambda: not _ccsvc.running) and len(_ccsvc.state(_ccp)['sent']) == 5 and _cctold[-1][1] == 4 and not _ccsvc._telling
+       and (not _ccgui or (_ccdialog._servers['Live'].get_label() == _ccdialog._held(4) and _ccrow[-1] == 0)), 'copies: all sent, all counted at once')
+finally:
+    cl.send_file, cl.write_manifest, _ccs.TELL_MS, _ccd.look_at = _ccreal; _ccgate.set()
+if _ccsvc._delay:
+    _CGL.source_remove(_ccsvc._delay); _ccsvc._delay = 0
+# the disk of the media unplugged before all was sent: « Copies of the
+# media », the end of the day and the Cloud tab say the same as before
+from carnet import disks as _cud, end_of_day as _cue, end_of_day_window as _cuw
+_cust = _ccsvc.state(_ccp); _culeft = [_ccm[0].uuid, _ccm[2].uuid]
+_custate = lambda sent: _ccdb.set_setting(f'cloud_state:{_ccp.uuid}', _js.dumps({**_cust, 'sent': sent}))
+_cuall = dict(_cust['sent']); _custate({k: v for k, v in _cuall.items() if k not in _culeft})
+_ccdb.set_setting(_cud.SETTING, _js.dumps({'u-cu': {'name': 'media-ssd', 'root': str(_ccroot)}}))
+def _culook(away):
+    win = _CSN(db=_ccdb, project=_ccp, get_application=lambda: _ccapp, media=_CSN(_items=[
+        _CSN(media=m, raw=None, path=_ccroot / m.rel_path, available=not away, linked=True, absence=_CSN(state=_cud.UNPLUGGED if away else _cud.HERE)) for m in _ccm]))
+    f = _cuw.check(win, '2026-12-01'); s = _ccsvc.summary(_ccp)
+    return (len(_ccd.look_at(win).count(_ccd.servers_of(win)).alone()), f.alone, f.sending, f.todo_files, f.todo_bytes, s.local_files, s.sent_files, s.todo_bytes), f, s
+_cumount = _cud.os.path.ismount; _cuaway = _ccroot.with_name(_ccroot.name + '-away')
+try:
+    _cud.os.path.ismount = lambda p: str(p) == str(_ccroot) or _cumount(p)
+    _cuin, _cufi, _cusi = _culook(False)
+    _cud.os.path.ismount = _cumount; _ccroot.rename(_cuaway)
+    _cuout, _cufo, _cuso = _culook(True)
+    ok(_cuin == _cuout and _cuout[:4] == (2, 1, _cue.LEFT, 2), f'unplugged: what is not on the server is said left to send, as when the disk is there ({_cuin}, {_cuout})')
+    ok(_cusi.away == {} and _cufi.can_send and set(_cuso.away) == set(_culeft) and _cufo.unplugged == ['media-ssd'] and not _cufo.can_send and not _cuso.can_send, f'unplugged: the disk to plug in is named, nothing can be sent meanwhile ({_cuso.away})')
+    ok(_ccsvc.items(_ccp, _ccsvc.settings(_ccp), None) == [], 'unplugged: a sending never takes a file that is not there')
+    _custate(_cuall)
+    ok(_culook(True)[0][2:4] == (_cue.SENT, 0) and _ccsvc.summary(_ccp).away == {}, 'unplugged: all sent before, everything is on the server')
+    _custate({k: v for k, v in _cuall.items() if k not in _culeft}); _ccdb.set_setting(_cud.SETTING, '{}')
+    ok(_ccsvc.summary(_ccp).todo_files == 0, 'unplugged: a file deleted from this computer is not left to send')
+finally:
+    _cud.os.path.ismount = _cumount
+    if _cuaway.exists():
+        _cuaway.rename(_ccroot)
+    _custate(_cuall)
 # the facts to check, in what was said and written
 from carnet import facts as _fc
 from carnet.db import FactCheck as _FCk, Transcript as _FTr, Note as _FNo
@@ -2165,10 +3493,21 @@ ok([(c.uuid, c.state, c.note) for c in _fdb2.fact_checks(_fdb2.list_projects()[0
 _fsh = Path(tempfile.mkdtemp()); _fdb3 = Database(tmp / 'fc3' / 'carnet.db')
 sync.synchronize(_fdb, _fsh); sync.synchronize(_fdb3, _fsh)
 ok([c.state for c in _fdb3.fact_checks(_fdb3.find_project_by_uuid(_fpr.uuid).id)] == ['wrong'], 'facts: what was checked, synchronised')
+from carnet import facts as _fx
+_fx_all = _fx.gather(_fdb, _fpr); _fx_done = {c.uuid for c in _fdb.fact_checks(_fpr.id) if c.state}
+_fx_before = _fx.to_check(_fdb, _fpr)
+_fx_one = next(c for c in _fx_all if c.key not in _fx_done)
+_fdb.save_fact_check(_FCk(None, _fpr.id, uuid=_fx_one.key, state=_fx.IRRELEVANT))
+ok(_fx_before == len([c for c in _fx_all if c.key not in _fx_done]) and _fx.to_check(_fdb, _fpr) == _fx_before - 1, 'facts: how many to check; one said irrelevant is no longer to check')
 # what was said, searched by its meaning (the vectors without the model)
 from carnet import meaning as _mn
 _mp = _mn.passages(_fdb, _fpr)
 ok([(p.source, p.who, p.at_ms) for p in _mp][:2] == [('transcript', 'Ibrahim Moussa', 0), ('transcript', 'Speaker 2', 4000)] and any(p.source == 'note' and 'Millet' in p.text for p in _mp), 'meaning: the passages of the interviews (who, when) and notes')
+_mmedia = _fdb.media(_fpr.id)[0]; _mmedia.caption = 'Camels  resting by the well'; _mmedia.place = 'Agadez'; _mmedia.tags = ['market']; _fdb.save_media(_mmedia)
+_mcap = [p for p in _mn.passages(_fdb, _fpr) if p.source == 'caption']
+ok(len(_mcap) == 1 and _mcap[0].text == 'Camels resting by the well' and _mcap[0].document == 'Camels resting by the well (Agadez, market)' and _mcap[0].ref == _mmedia.uuid and _mcap[0].project == _fpr.uuid, 'meaning: the captions searched too, with their place and tags')
+_mkey = _mcap[0].key; _mmedia.tags = ['well']; _fdb.save_media(_mmedia)
+ok([p.key for p in _mn.passages(_fdb, _fpr) if p.source == 'caption'] != [_mkey] and any(p.source == 'caption' for p in _mn.all_passages(_fdb)), 'meaning: a new tag, the caption read again; every project searched')
 _mst = _mn.Store(tmp / 'meaning' / 'meaning.db')
 _mst.put({'a': [1.0, 0.0, 0.0], 'b': [0.0, 1.0, 0.0], 'c': [0.7, 0.7, 0.0]})
 _mv = _mst.get(['a', 'b', 'c', 'zz'])
@@ -2176,6 +3515,9 @@ ok(sorted(_mv) == ['a', 'b', 'c'] and list(_mv['c']) == [0.699999988079071, 0.69
 _mps = [_mn.Passage(k, k, 'note', 'n') for k in ('a', 'b', 'c')]
 ok([p.key for _s, p in _mn.nearest([1.0, 0.1, 0.0], _mps, _mv)] == ['a', 'c'] and _mn.nearest([0.0, 0.0, 1.0], _mps, _mv) == [], 'meaning: the nearest first, nothing when nothing is near')
 _mst.close()
+# a download that fails on the network says why, plainly
+import ssl as _ssl, urllib.error as _ue
+ok(_gn.network_error(_ue.URLError(_ssl.SSLCertVerificationError(1, 'Hostname mismatch')), _gn.URL) == 'Connection not trusted' and _gn.network_error(_ue.URLError('timed out'), _gn.URL) == 'Connection error', 'downloads: a failure on the network told shortly')
 # the rushes sent to DaVinci Resolve (a Resolve of our own)
 from carnet import resolve_rushes as _rr
 class _RItem:
@@ -2237,6 +3579,40 @@ rp_ = _drp.report('2026-12-02', dm_, tx_, nt_, {7: 'Amadou', 8: 'Fatima'}, tk_, 
 ok((rp_.photos, rp_.kept, rp_.rejected, rp_.videos, rp_.sounds, rp_.video_seconds, rp_.transcribed) == (3, 2, 1, 1, 1, 125.0, 1) and [m.uuid for m in rp_.best] == ['d1', 'd3'], 'day report: photos taken, kept, rejected, the best first')
 ok(rp_.people == ['Amadou', 'Fatima'] and rp_.places == ['Kalsaka, Burkina Faso'] and rp_.spent == {'EUR': 4200, 'XOF': 12500} and rp_.notes == ['Rencontre à la mine'] and 9.5 < rp_.km < 10.5, f'day report: people, places, spending, notes, kilometres ({rp_.km:.1f})')
 ok(_drp.report('2026-12-10', dm_, tx_, nt_, {}).empty, 'day report: an empty day says nothing')
+# standing still, the GPS wanders a few metres: that is not a journey
+import random as _rnd
+_rj = _rnd.Random(4)
+jt_ = [(_dtt(2026, 12, 2, 8, i // 60, i % 60, tzinfo=timezone.utc), 13.27 + _rj.uniform(-0.0002, 0.0002), -2.08 + _rj.uniform(-0.0002, 0.0002)) for i in range(600)]
+ok(_drp.report('2026-12-02', [], [], [], {}, jt_).km < 0.1, 'day report: a GPS wandering around a place standing still adds no kilometres')
+wk_ = [(_dtt(2026, 12, 2, 9, 0, i, tzinfo=timezone.utc), 13.27 + i * 0.00002, -2.08) for i in range(60)]
+ok(0.12 < _drp.report('2026-12-02', [], [], [], {}, wk_).km < 0.14, 'day report: a slow walk, a couple of metres at a time, still counts')
+from carnet import geo as _carnet_geo
+# the day of a track point is that of the place, not the computer's
+_gt = _carnet_geo.Track('t', [(_dtt(2026, 7, 2, 12, tzinfo=timezone.utc), 40.7, -74.0), (_dtt(2026, 7, 1, 23, tzinfo=timezone.utc), 40.7, -74.0)])
+if _sun.time_zone(40.7, -74.0) is not None:
+    ok(_carnet_geo.track_offset_minutes([_gt]) == -240 and _carnet_geo.track_offset_minutes([]) is None, 'locating media: the camera time zone proposed is that of the track, summer time included')
+_vn = _carnet_geo.Track('v', [(_dtt(2026, 12, 21, 23, 30, tzinfo=timezone.utc), 47.665, -2.752)])
+if _sun.time_zone(47.665, -2.752, 'FR') is not None:
+    ok(str(_sun.time_zone(47.665, -2.752, 'FR')) == 'Europe/Paris' and _carnet_geo.track_offset_minutes([_vn], lambda la, lo: 'FR') == 60, 'locating media: near Vannes, with its country, the camera is at UTC+1 in winter (not Jersey)')
+    ok(_carnet_geo.local_day(_vn.points[0][0], 47.665, -2.752, {}, lambda la, lo: 'FR') == '2026-12-22', 'track days: half past midnight in Vannes is the next day')
+ok(_carnet_geo.country_near(47.66, -2.75, [(48.86, 2.35, 'FR'), (13.51, 2.11, 'NE')]) == 'FR' and _carnet_geo.country_near(13.5, 2.1, [(48.86, 2.35, 'FR')]) == '', 'time zones: the country of a known place nearby, none too far')
+if _sun.time_zone(40.7, -74.0) is not None:
+    ny_ = [(_dtt(2026, 12, 3, 3, tzinfo=timezone.utc), 40.70, -74.0), (_dtt(2026, 12, 3, 3, 30, tzinfo=timezone.utc), 40.75, -74.0)]
+    ok(_drp.report('2026-12-02', [], [], [], {}, ny_).km > 5 and _drp.report('2026-12-03', [], [], [], {}, ny_).km == 0, 'day report: a walk at 10 pm in New York is on that day, wherever the computer is')
+# the photos a day is shown by: the best rated, one per burst, sharp, the latest first, half an hour apart
+def _pk(u, t, r=0, label='', cam='Z9'):
+    m = _Media(None, 1, 'photo', u + '.NEF', u, 1, u, uuid=u, captured_at='2026-12-02T' + t, rating=r, label=label)
+    m.camera = cam
+    return m
+pk_ = [_pk('a', '08:00:00', 5), _pk('b', '08:00:00.5', 5), _pk('c', '08:00:01', 4),
+       _pk('d', '17:00:00', 5), _pk('d2', '17:10:00', 5, cam='Z6'),
+       _pk('e', '09:00:00', 4), _pk('f', '10:00:00', 4), _pk('g', '16:50:00', 4), _pk('h', '12:00:00', 4),
+       _pk('i', '13:00:00', 2), _pk('j', '14:00:00', 0, 'red'), _pk('k', '15:00:00', 0), _pk('x', '18:00:00', -1)]
+ok([m.uuid for m in _drp.pick(pk_, 5, {'a': 0.6, 'b': 1.4})] == ['d2', 'b', 'h', 'f', 'e'], 'day report: the best rated, one per burst, the sharp one, the latest first, half an hour apart')
+ok([m.uuid for m in _drp.pick(pk_, 20)] == ['d2', 'a', 'h', 'f', 'e', 'i', 'j', 'd', 'g'], 'day report: a colour label counts, the unrated and rejected never; a short day filled by the best left')
+ok([m.uuid for m in _drp.pick([_pk('k', '15:00:00'), _pk('l', '16:00:00'), _pk('m', '17:00:00', -1)], 5, {'k': 0.5})] == ['l', 'k'], 'day report: nothing rated, the sharp ones first')
+tx2_ = tx_ + [_Tx(None, 1, 'expense', '2026-12-02', 'food', 'Thé', 1000, 'XOF'), _Tx(None, 1, 'expense', '2026-12-02', 'fixer', 'Fixeur', 20000, 'XOF')]
+ok(_drp.report('2026-12-02', dm_, tx2_, nt_, {}).by_category == [('fixer', 20000), ('transport', 12500), ('food', 1000)], 'day report: spending by category, in the currency most spent')
 # a Place named once from the GPS is never named again by itself
 pndb_ = Database(tmp / 'pn' / 'carnet.db')
 pndb_.mark_places_named(['m1', 'm2'])
@@ -2257,4 +3633,1868 @@ finally:
 cli_out = "Loading model... |-\\|/\n\n available commands:\n  /exit or Ctrl+C     stop\n\nLoaded media from 'x.jpg'\n\n> Write the caption of a news photograph… Place: Agadez\nHere’s a caption:\n\nAmadou Issa, orpailleur, pose à Agadez.\n\n[ Prompt: 12,3 t/s | Generation: 9,9 t/s ]\n\nExiting...\n"
 ok(_cap.clean(_cap.answer_of_cli(cli_out)) == 'Amadou Issa, orpailleur, pose à Agadez.', 'captions: the answer alone, from llama-cli\'s chat')
 ok(_cap.clean('**Agadez, Niger – 16 novembre 2026** Une vue **aérienne** de la ville.') == 'Une vue aérienne de la ville.', 'captions: no title, no markdown')
+# the end of the day: sorting, notes, sending
+from carnet import end_of_day as _eod
+from carnet.db import Media as _EM, Note as _EN
+md_ = [_EM(None, 1, 'photo', 'a', 'a', 10, 'k1', captured_at='2026-12-04T10:00:00', rating=3),
+       _EM(None, 1, 'photo', 'b', 'b', 10, 'k2', captured_at='2026-12-04T10:01:00', rating=-1),
+       _EM(None, 1, 'photo', 'c', 'c', 10, 'k3', captured_at='2026-12-04T10:02:00', label='red'),
+       _EM(None, 1, 'photo', 'd', 'd', 10, 'k4', captured_at='2026-12-04T10:03:00'),
+       _EM(None, 1, 'video', 'e', 'e', 10, 'k5', captured_at='2026-12-04T10:04:00'),
+       _EM(None, 1, 'photo', 'f', 'f', 10, 'k6', captured_at='2026-12-03T10:00:00')]
+so_ = _eod.sorting(md_, '2026-12-04')
+ok((so_.photos, so_.kept, so_.rejected, so_.chosen, so_.unrated, so_.done) == (4, 1, 1, 2, 1, True), 'end of day: photos kept (3 stars or more), rejected, chosen, without stars')
+so2_ = _eod.sorting(md_, '2026-12-04', kept_from=1)
+ok((so2_.kept, so2_.unrated, so2_.kept_from) == (1, 1, 1) and _eod.sorting(md_, '2026-12-04', kept_from=4).kept == 0, 'end of day: kept follows the stars of the deliveries')
+ok(not _eod.sorting(md_[3:], '2026-12-04').done and _eod.sorting([], '2026-12-04').done, 'end of day: no selection yet; nothing to sort is done')
+md_[0].latitude, md_[0].longitude = 13.5, 2.1
+ok(_eod.unplaced(md_, '2026-12-04') == 3 and _eod.unplaced(md_, '2026-12-05') == 0, 'end of day: the photos of the day without a position (videos and other days left out)')
+ok(_eod.written([_EN(None, 1, '2026-12-04', 'Voice memos', 'x'), _EN(None, 1, '2026-12-04', '', ''), _EN(None, 1, '2026-12-03', 'x', 'y')], '2026-12-04') == 1, 'end of day: the notes of the day, empty ones left out')
+now_ = datetime(2026, 12, 4, 20, 0, tzinfo=timezone.utc)
+ok(_eod.sending_time(1000, 100) == 10 and _eod.sending_time(1000, 0) is None, 'end of day: the time to send at the speed measured')
+ck_ = _eod.Checked(today=3, alone=0, sorting=_eod.Sorting(4, 1, 0, chosen=1), points=0, unplaced=0, sending=_eod.SENT, written=0)
+ok(_eod.left(ck_) == ['track', 'note'], 'end of day: no track today (no photo left without a position) and nothing written: two things left')
+ck_.points, ck_.written, ck_.alone, ck_.sending = 120, 1, 2, _eod.LEFT
+ok(_eod.left(ck_) == ['copies', 'send'], 'end of day: a track and a note done; copies and sending left')
+ck_.sending, ck_.alone, ck_.today = _eod.RUNNING, 0, 0
+ck_.sorting = _eod.Sorting(2, 0, 1)
+ok(_eod.left(ck_) == ['sort'] and _eod.left(_eod.Checked(tracks=False, written=1)) == [], 'end of day: a sending under way is not left to do; no map, no track row')
+eodb_ = Database(tmp / 'eod' / 'carnet.db')
+_eod.remember(eodb_, 'P', _eod.Evening('2026-12-04', ['sort', 'note']))
+ok(_eod.recall(eodb_, 'P', '2026-12-04').todo == ['sort', 'note'] and _eod.recall(eodb_, 'P', '2026-12-05') is None and _eod.recall(eodb_, 'Q', '2026-12-04') is None, 'end of day: the evening remembered for its day only')
+_eod.set_no_note(eodb_, 'P', '2026-12-04')
+ok(_eod.no_note(eodb_, 'P', '2026-12-04') and not _eod.no_note(eodb_, 'P', '2026-12-05') and not _eod.no_note(eodb_, 'Q', '2026-12-04'), 'end of day: a day closed without a note, that day and that project only')
+ok(_eod.left(_eod.Checked(points=1, unwritten=True)) == [] and _eod.left(_eod.Checked(points=1)) == ['note'], 'end of day: no note chosen, nothing left to write')
+_eod.set_no_track(eodb_, 'P', '2026-12-04')
+ok(_eod.no_track(eodb_, 'P', '2026-12-04') and not _eod.no_track(eodb_, 'P', '2026-12-05') and not _eod.no_track(eodb_, 'Q', '2026-12-04'), 'end of day: a day closed without a GPS track, that day and that project only')
+ok(_eod.left(_eod.Checked(written=1, untracked=True)) == [] and _eod.left(_eod.Checked(written=1)) == ['track'], 'end of day: no track chosen, no track left to import')
+# what is left to send tonight: the media; the project's file only when it
+# will not go by itself
+ws_ = Summary(3, 30, 1, 10, waiting={'project': ('T', 5), 'k1': ('s', 15)})
+ok(_eod.to_send(ws_) == (1, 15) and _eod.to_send(ws_, 'why') == (2, 20), "end of day: the project's file is not counted with the media, unless it will not go by itself")
+from carnet import end_of_day_window as _eow0
+_wdb = Database(tmp / 'eodsend' / 'carnet.db'); _wapp = _App(); _wapp.db = _wdb
+_wsvc = CloudService(_wapp); _wapp.cloud = _wsvc
+cl.save_destinations(_wdb, [cl.Destination('w1', 'NAS', 'sftp://nas/x', False)])
+_wp = _wdb.save_project(Project(None, 'Evening'))
+_wset = lambda **k: _wdb.set_setting(f'cloud:{_wp.uuid}', json.dumps({'destination': 'w1', **k}))
+_wstate = lambda **k: _wdb.set_setting(f'cloud_state:{_wp.uuid}', json.dumps({'destination': 'w1', 'sent': {}, 'project_size': 7, **k}))
+_wwin = type('_W', (), {'db': _wdb, 'project': _wp, 'get_application': lambda s: _wapp})()
+_wcheck = lambda: (lambda f: (f.sending, f.todo_files, f.project_waits, f.project_stuck))(_eow0.check(_wwin, '2026-12-04'))
+_wset(); _wstate()
+ok(_wcheck() == (_eod.SENT, 0, True, ''), "end of day: the project's file changed since the last sending is nothing to do")
+_wstate(error='No route to host')
+ok(_wcheck() == (_eod.LEFT, 1, True, 'No route to host'), "end of day: a project's file that could not be sent is left to do, and why")
+_wstate(failed={'project': 'refused'})
+ok(_wcheck()[0::3] == (_eod.LEFT, 'refused'), "end of day: a project's file the server refused is left to do")
+_wstate(verify_error='unreachable')
+ok(_wcheck()[0::3] == (_eod.LEFT, 'unreachable'), 'end of day: a daily check that fails holds the sending: left to do')
+_wset(auto=False); _wstate()
+ok(_wcheck()[:3] == (_eod.LEFT, 1, True) and _wcheck()[3], "end of day: without automatic sending, the project's file is left to do")
+_wstate(sent={'project': _wdb.get_project(_wp.id).updated_at}, error='old')
+ok(_wcheck() == (_eod.SENT, 0, False, ''), "end of day: the project's file on the server, nothing left")
+_wdb.close()
+eodb_.set_setting(_eod.speed_key('srv'), '250000')
+ok(_eod.kept_from(eodb_, 'P') == 3, 'end of day: kept from 3 stars unless changed')
+eodb_.set_setting('deliver_stars:P', '4')
+ok(_eod.kept_from(eodb_, 'P') == 4 and _eod.kept_from(eodb_, 'Q') == 3, 'end of day: kept from the stars of Delivery settings, per project')
+eodb_.set_setting('deliver_stars:P', 'x')
+ok(_eod.kept_from(eodb_, 'P') == 3, 'end of day: a setting unreadable, 3 stars')
+ok(_eod.measured_speed(eodb_, 'srv') == 250000 and _eod.measured_speed(eodb_, 'other') == 0, 'end of day: the speed measured towards a server')
+from carnet import weather as _wx
+at_wx, _days_wx = _wx.from_json('{"at": "2026-12-03T10:00:00", "days": {}}')
+ok(at_wx is not None and at_wx.tzinfo is not None and not _wx.fresh(at_wx, datetime(2026, 12, 4, 20, 0, tzinfo=timezone.utc)), 'weather: a cache dated without a time zone is read as UTC')
+# the interpreter: the request, the answer cleaned, the note, the server
+from carnet import interpreter as _ip
+from datetime import datetime as _ipdt
+t1_ = _ip.Turn(_ip.ME, 'Combien coûte le mil ?', 'fr', 'How much is millet?', 'en', _ipdt(2026, 12, 4, 10, 5))
+t2_ = _ip.Turn(_ip.THEM, 'A third more than last year.', 'en', 'Un tiers de plus que l’an dernier.', 'fr', _ipdt(2026, 12, 4, 10, 6))
+pr_ = _ip.prompt('And   the rice?', 'en', 'fr')
+ok('English sentence below into French' in pr_ and 'English sentence: And the rice?' in pr_ and 'number, quantity, fraction' in pr_ and pr_.rstrip().endswith('<start_of_turn>model'), 'interpreter: the sentence and the languages asked, nothing else')
+ok(_ip.clean('Translation: « Et le riz ? »<end_of_turn>') == 'Et le riz ?' and _ip.clean('\n Et le riz ?\n') == 'Et le riz ?' and _ip.clean('') == '', 'interpreter: the translation alone')
+ok(_ip.first_name(' Mohamed  Ag Alhassane') == 'Mohamed' and _ip.first_name('') == '', 'interpreter: a person called by their first name')
+en_ = _ip.entry([t1_, t2_], {_ip.ME: 'Erwan', _ip.THEM: 'Amadou'})
+ok(en_.startswith('**10:05** · conversation through the interpreter (French – English)') and '**Erwan:** Combien coûte le mil ?\n> How much is millet?' in en_ and '**Amadou:** A third more' in en_ and _ip.entry([]) == '', "interpreter: the conversation for the day's note")
+ok(_ip.add_to_body('', 'b') == 'b' and _ip.add_to_body('a\n', 'b') == 'a\n\nb', 'interpreter: added after the note')
+ok(_ip.heard([(0, 900, ' Et le  riz'), (900, 1500, ' ?'), (1500, 1600, '  ')]) == 'Et le riz ?', 'interpreter: what whisper heard, in one line')
+fake_srv = tmp / 'fake-llama-server'
+fake_srv.write_text("""#!/usr/bin/env python3
+import json, os, sys, socketserver
+from http.server import BaseHTTPRequestHandler
+path = sys.argv[sys.argv.index('--host') + 1]
+class H(BaseHTTPRequestHandler):
+    def address_string(self): return 'local'
+    def log_message(self, *a): pass
+    def _send(self, data):
+        body = json.dumps(data).encode(); self.send_response(200)
+        self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_GET(self): self._send({'status': 'ok'})
+    def do_POST(self):
+        asked = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        assert asked['id_slot'] == 1
+        if not asked.get('stream'): return self._send({'content': ''})
+        self.send_response(200); self.end_headers()
+        for piece in ('Translation: ', '« Et le', ' riz ? »'):
+            self.wfile.write(b'data: ' + json.dumps({'content': piece, 'stop': False}).encode() + b'\\n\\n')
+        if 'cut' not in asked['prompt']: self.wfile.write(b'data: {"content": "", "stop": true}\\n\\n')
+class S(socketserver.UnixStreamServer):
+    def get_request(self):
+        request, _ = super().get_request(); return request, ('local', 0)
+S(path, H).serve_forever()
+""")
+fake_srv.chmod(0o755)
+os.environ['CARNET_LLAMA_SERVER'] = str(fake_srv)
+try:
+    sv_ = _ip.Server(Path('/m.gguf'))
+    try:
+        sv_.wait()
+        sv_.prepare('en', 'fr', _ip.THEM); shown_ = []
+        ok(sv_.translate('And the rice?', 'en', 'fr', _ip.THEM, shown_.append) == 'Et le riz ?', "interpreter: translated by llama.cpp's server on a socket")
+        ok(shown_ == ['Et le', 'Et le riz ?'], 'interpreter: the translation shown as it is written')
+        try:
+            sv_.translate('cut', 'en', 'fr', _ip.THEM); ok(False, 'interpreter: cut')
+        except _ip.InterpreterError:
+            ok(True, 'interpreter: a translation cut half-way is an error, not a translation')
+    finally:
+        folder_ = sv_.folder; sv_.stop()
+    ok(not os.path.exists(folder_), 'interpreter: the server stopped, its socket removed')
+finally:
+    del os.environ['CARNET_LLAMA_SERVER']
+# faces: found, learnt, suggested, shared
+import numpy as _np
+from carnet import faces as _fc
+from carnet.db import MediaFaces as _MF, faces_uuid as _fuuid
+_rng = _np.random.default_rng(7)
+def _vec(base=None, noise=0.0):
+    v = _rng.normal(size=128) if base is None else base + _rng.normal(size=128) * noise
+    return v / _np.linalg.norm(v)
+amadou_, fatima_, other_ = _vec(), _vec(), _vec()
+f1_ = _fc.Face((0.1, 0.2, 0.05, 0.08), 120, _fc.encode_vector(amadou_))
+ok(_fc.similarity(f1_.vector(), amadou_) > 0.999 and len(f1_.vec) == 344, 'faces: a signature kept in 344 characters (half floats)')
+back_ = _fc.parse(_fc.dump([f1_, _fc.Face((0.5, 0.5, 0.01, 0.01), 12)]))
+ok(len(back_) == 2 and back_[0].recognisable and not back_[1].recognisable and back_[1].px == 12, 'faces: written and read again; too small to recognise')
+ok(_fc.parse('[{"box": [0, 0, 1]}, {"box": [0.1, 0.1, 0.2, 0.2], "vec": "nope", "person": "x", "how": "weird"}, 3]') == [_fc.Face((0.1, 0.1, 0.2, 0.2), 0, '', 'x', '')], 'faces: what is not well formed is left out')
+lone_ = [_fc.Face((0.1, 0.2, 0.05, 0.08), 120, _fc.encode_vector(amadou_))]
+ok(_fc.learn(lone_, ['amadou']) and lone_[0].person == 'amadou' and lone_[0].how == _fc.LEARNT, 'faces: one face, one person named: it is them')
+two_ = [_fc.Face((0, 0, .1, .1), 90, _fc.encode_vector(amadou_)), _fc.Face((.5, 0, .1, .1), 90, _fc.encode_vector(fatima_))]
+ok(not _fc.learn(two_, ['amadou']) and not _fc.learn(list(lone_[:0]) + [_fc.Face((0, 0, .1, .1), 90, _fc.encode_vector(fatima_), rejected=['fatima'])], ['fatima']), 'faces: two faces, or a person said not to be them: nothing learnt')
+ok(_fc.forget_untagged(lone_, []) and not lone_[0].person, 'faces: someone no longer named: their learnt face is forgotten')
+known_ = {'amadou': [amadou_], 'fatima': [fatima_]}
+shot_ = [_fc.Face((0, 0, .1, .1), 90, _fc.encode_vector(_vec(amadou_, 0.04))), _fc.Face((.4, 0, .1, .1), 90, _fc.encode_vector(_vec(other_, 0.0))), _fc.Face((.8, 0, .1, .1), 90, _fc.encode_vector(_vec(fatima_, 0.04)), rejected=['fatima'])]
+sug_ = _fc.suggestions(shot_, known_)
+ok(set(sug_) == {0} and sug_[0][0] == 'amadou', f'faces: Amadou suggested; a stranger and a "not them" are not ({sug_})')
+pair_ = [_fc.Face((0, 0, .1, .1), 90, _fc.encode_vector(_vec(amadou_, 0.04))), _fc.Face((.4, 0, .1, .1), 90, _fc.encode_vector(_vec(amadou_, 0.05)))]
+ok(len(_fc.suggestions(pair_, known_)) == 1, 'faces: one person suggested on one face of a photo only')
+fdb = Database(tmp / 'faces_a' / 'carnet.db'); gdb = Database(tmp / 'faces_b' / 'carnet.db')
+fp_ = fdb.save_project(Project(None, 'Visages'))
+fdb.save_media([_Media(None, fp_.id, 'photo', 'v.jpg', 'v.jpg', 1, 'v', uuid='media-1')])
+rec_ = fdb.save_faces(_MF(None, fp_.id, 'media-1', _fc.dump(shot_), _fc.MODEL_ID), touch=False, stamp=True)
+ok(rec_.uuid == _fuuid('media-1') and fdb.faces_of('media-1').faces == _fc.dump(shot_), 'faces: one record a photo, its uuid from the media')
+again_ = fdb.save_faces(_MF(None, fp_.id, 'media-1', '[]', _fc.MODEL_ID))
+ok(again_.id == rec_.id and len(fdb.all_faces(fp_.id)) == 1 and len(fdb.all_faces()) == 1, 'faces: looked at again, the same record')
+fdb.save_faces(_MF(None, fp_.id, 'media-1', _fc.dump(shot_), _fc.MODEL_ID))
+fsh_ = Path(tempfile.mkdtemp())
+sync.synchronize(fdb, fsh_); sync.synchronize(gdb, fsh_)
+got_ = gdb.faces_of('media-1')
+ok(got_ is not None and _fc.parse(got_.faces)[2].rejected == ['fatima'], 'faces: synchronised, "not them" included')
+fz_ = Path(tempfile.mkdtemp()) / 'f.zip'; backup.export_backup(fdb, fz_)
+hdb = Database(tmp / 'faces_c' / 'carnet.db'); backup.import_backup(hdb, fz_)
+ok(hdb.faces_of('media-1') is not None and len(_fc.parse(hdb.faces_of('media-1').faces)) == 3, 'faces: in backups')
+# faces of a removed photo never come back, nor recognise anyone
+fgo_ = gdb.media_by_uuid('media-1')
+fdb.forget_media([fdb.media_by_uuid('media-1').id])
+sync.synchronize(fdb, fsh_)
+ok(fgo_ is not None and fdb.faces_of('media-1') is None, 'faces: removed with their photo, the other computer not yet told')
+sync.synchronize(gdb, fsh_); sync.synchronize(fdb, fsh_); sync.synchronize(gdb, fsh_)
+ok(fdb.faces_of('media-1') is None and gdb.faces_of('media-1') is None and gdb.media_by_uuid('media-1') is None and not any(f.media_uuid == 'media-1' for f in fdb.all_faces() + gdb.all_faces()), 'faces: a removed photo\'s faces gone on every computer, never back')
+# an old backup restored never wins over what was changed since elsewhere
+import time as _time_b
+bka = Database(tmp / 'bk_a' / 'carnet.db'); bkb = Database(tmp / 'bk_b' / 'carnet.db')
+bkp_ = bka.save_project(Project(None, 'Lundi'))
+bkx_ = bka.save_transaction(Transaction(None, bkp_.id, dbm.EXPENSE, '2026-12-01', 'food', 'Riz', 1200, 'XOF'))
+bkv_ = bka.save_agenda_item(AgendaItem(None, bkp_.id, dbm.EVENT, 'Interview', '2026-12-02'))
+bkpid_ = bka.upsert_person('a' * 32, 'Amadou', phone='+227 1')
+bka.save_project(bka.get_project(bkp_.id), person_links=[(bkpid_, '')])
+bksh_ = Path(tempfile.mkdtemp()); sync.synchronize(bka, bksh_); sync.synchronize(bkb, bksh_)
+bkz_ = Path(tempfile.mkdtemp()) / 'monday.zip'; backup.export_backup(bka, bkz_)
+_time_b.sleep(0.01)
+bbp_ = bkb.find_project_by_uuid(bkp_.uuid)
+tx_ = next(t for t in bkb.transactions(bbp_.id)); tx_.amount = 1500; bkb.save_transaction(tx_)
+ag_ = next(a for a in bkb.agenda(bbp_.id)); ag_.title = 'Interview with the mayor'; bkb.save_agenda_item(ag_)
+bkb.upsert_person('a' * 32, 'Amadou', phone='+227 2')
+bbp_.title = 'Mardi'; bkb.save_project(bbp_)
+sync.synchronize(bkb, bksh_)
+bkc = Database(tmp / 'bk_c' / 'carnet.db'); backup.import_backup(bkc, bkz_)
+cp_ = bkc.find_project_by_uuid(bkp_.uuid)
+ok(cp_.updated_at < bkb.find_project_by_uuid(bkp_.uuid).updated_at and next(t for t in bkc.transactions(cp_.id)).updated_at == bkx_.updated_at, 'backups: what is restored keeps its own time')
+sync.synchronize(bkc, bksh_); sync.synchronize(bkb, bksh_)
+got_c = (bkc.find_project_by_uuid(bkp_.uuid).title, [t.amount for t in bkc.transactions(cp_.id)], [a.title for a in bkc.agenda(cp_.id)], bkc.conn.execute('SELECT phone FROM people').fetchone()[0])
+got_b = (bkb.find_project_by_uuid(bkp_.uuid).title, [t.amount for t in bkb.transactions(bbp_.id)], [a.title for a in bkb.agenda(bbp_.id)], bkb.conn.execute('SELECT phone FROM people').fetchone()[0])
+want_ = ('Mardi', [1500], ['Interview with the mayor'], '+227 2')
+ok(got_c == want_ and got_b == want_, f'backups: Monday\'s backup restored, Tuesday\'s changes made elsewhere still win ({got_c}, {got_b})')
+bkd = Database(tmp / 'bk_d' / 'carnet.db')
+_saved_ag = bkd.save_agenda_item
+def _broken(*a, **k): raise OSError('disk full')
+bkd.save_agenda_item = _broken
+try:
+    backup.import_backup(bkd, bkz_); ok(False, 'backups: a failure half way is a BackupError')
+except backup.BackupError:
+    ok(True, 'backups: a failure half way is a BackupError')
+bkd.save_agenda_item = _saved_ag
+backup.import_backup(bkd, bkz_)
+dp2_ = bkd.find_project_by_uuid(bkp_.uuid)
+ok([a.title for a in bkd.agenda(dp2_.id)] == ['Interview'] and dp2_.updated_at > '2000', 'backups: a restoring stopped half way is done again in full')
+# forged or mad times from another computer: never applied
+tza = Database(tmp / 'stamp_a' / 'carnet.db'); tzb = Database(tmp / 'stamp_b' / 'carnet.db')
+tzp_ = tza.save_project(Project(None, 'Horloge'))
+tzx_ = tza.save_transaction(Transaction(None, tzp_.id, dbm.EXPENSE, '2026-12-01', 'food', 'Riz', 1200, 'XOF'))
+tzsh_ = Path(tempfile.mkdtemp()); sync.synchronize(tza, tzsh_); sync.synchronize(tzb, tzsh_)
+tzdev_ = next(d for d in (tzsh_ / sync.DEVICES).iterdir() if (d / sync.STATE).is_file() and json.loads((d / sync.STATE).read_text())['device']['id'] == sync.device_id(tza))
+tzst_ = json.loads((tzdev_ / sync.STATE).read_text())
+tzst_['written_at'] = '2026-12-05T11:00:00.000Z'
+tzst_['records']['transaction'][0].update(updated_at='zzz', amount=99)
+tzst_['deletions'].append({'uuid': tzp_.uuid, 'kind': 'project', 'project': tzp_.uuid, 'deleted_at': 'zzz'})
+(tzdev_ / sync.STATE).write_text(json.dumps(tzst_))
+tzr_ = sync.synchronize(tzb, tzsh_)
+tzbp_ = tzb.find_project_by_uuid(tzp_.uuid)
+ok(tzbp_ is not None and [t.amount for t in tzb.transactions(tzbp_.id)] == [1200] and sum("'zzz'" in e for e in tzr_.errors) == 2, f'sync: a forged time neither deletes a project nor wins a merge, and is said ({tzr_.errors})')
+far_ = '2099-01-01T00:00:00.000Z'
+ok(not sync._newer({'updated_at': far_}, {'updated_at': '2026-12-05T10:00:00.000Z'}) and not dbm.valid_stamp(far_), 'sync: a time years ahead never wins')
+# a backup: its places kept, its forged records left out and said
+plz_ = Path(tempfile.mkdtemp()) / 'places.zip'
+pdb_ = Database(tmp / 'places_a' / 'carnet.db'); pdb_.save_project(Project(None, 'Lieux'))
+backup.export_backup(pdb_, plz_)
+pdata_ = json.loads(zipfile.ZipFile(plz_).read('carnet.json'))
+pdata_['places'] = [{'name': 'Ouagadougou', 'kind': 'city', 'parent': 'Burkina Faso', 'latitude': 12.4, 'longitude': -1.5}]
+pdata_['people'] = [{'uuid': '../../x', 'name': 'Forged'}, {'uuid': 'b' * 32, 'name': 'Awa'}]
+with zipfile.ZipFile(plz_, 'w') as z_:
+    z_.writestr('carnet.json', json.dumps(pdata_))
+with zipfile.ZipFile(plz_) as z_:
+    kept_ = backup._read_data(z_, [])
+ok(kept_['places'][0]['parent'] == 'Burkina Faso', 'backups: places keep their parent region (a name, not an identifier)')
+pres_ = backup.import_backup(Database(tmp / 'places_b' / 'carnet.db'), plz_)
+ok(pres_.left_out == ["uuid '../../x'"], f'backups: a forged record is left out and said ({pres_.left_out})')
+_prow = {r['name']: dict(r) for r in Database(tmp / 'places_b' / 'carnet.db').list_places()}
+ok(_prow.get('Ouagadougou') == {'name': 'Ouagadougou', 'kind': 'city', 'parent': 'Burkina Faso', 'latitude': 12.4, 'longitude': -1.5}, f'backups: places restored with their kind, region and position ({_prow})')
+_pd2 = Database(tmp / 'places_d' / 'carnet.db'); _pd2.complete_place('Ouagadougou', 'capital', None, 12.37, None)
+backup.import_backup(_pd2, plz_)
+ok({r['name']: (r['kind'], r['latitude'], r['longitude']) for r in _pd2.list_places()}['Ouagadougou'] == ('capital', 12.37, -1.5), 'backups: a place known here keeps what it has, gets only what it lacks')
+ok(backup._coordinate(170, 90) is None and backup._coordinate(170, 180) == 170.0 and backup._coordinate(True, 90) is None, 'backups: a latitude past 90° is not one')
+code, out, err = run('import', str(plz_), '--db', str(tmp / 'places_c' / 'carnet.db'))
+ok(code == 0 and "../../x" in err, 'backups: the command line says what was left out')
+# folders and notes made by Carnet: found by their role, whatever the language
+from carnet import roles as _ro
+from carnet.db import Folder as _Fo, Note as _No
+rodb = Database(tmp / 'roles_a' / 'carnet.db'); rodb2 = Database(tmp / 'roles_b' / 'carnet.db')
+rop_ = rodb.save_project(Project(None, 'Langues'))
+old_gps = rodb.save_folder(_Fo(None, rop_.id, None, 'GPS Tracks'))          # before roles
+old_memo = rodb.save_note(_No(None, rop_.id, '2026-12-02', 'Voice memos', 'x'))
+ok(_ro.folder_ids(rodb, rop_.id, _ro.GPS) == {old_gps.id} and _ro.is_of(old_memo, _ro.VOICE), 'roles: those made before roles found by their English name')
+_fr = {'GPS Tracks': 'Traces GPS', 'Voice memos': 'Mémos vocaux', 'Receipts': 'Justificatifs'}
+_ro._ = lambda text: _fr.get(text, text)                               # the interface in French
+try:
+    ok(_ro.folder_for(rodb, rop_, _ro.GPS) == old_gps.id and rodb.folders(rop_.id)[0].role == _ro.GPS, 'roles: in French, the English folder is still the one (and gets its role)')
+    memo_ = _ro.note_of(rodb, rop_.id, '2026-12-02', _ro.VOICE); rodb.save_note(memo_)
+    ok(memo_ is not None and memo_.id == old_memo.id and memo_.role == _ro.VOICE, 'roles: in French, the day\'s English note of memos is still the one')
+    rid_ = _ro.folder_for(rodb, rop_, _ro.RECEIPTS)
+    ok(next(f.name for f in rodb.folders(rop_.id) if f.id == rid_) == 'Justificatifs', 'roles: a new folder named in the language of the interface')
+finally:
+    import gettext as _gt; _ro._ = _gt.gettext
+ok(_ro.folder_for(rodb, rop_, _ro.RECEIPTS) == rid_ and len([f for f in rodb.folders(rop_.id) if f.role == _ro.RECEIPTS]) == 1, 'roles: back in English, the French folder is found, never made twice')
+rosh_ = Path(tempfile.mkdtemp()); sync.synchronize(rodb, rosh_); sync.synchronize(rodb2, rosh_)
+rop2_ = rodb2.find_project_by_uuid(rop_.uuid)
+ok({f.name: f.role for f in rodb2.folders(rop2_.id)} == {'GPS Tracks': 'gps', 'Justificatifs': 'receipts'}, 'roles: synchronised with their folders')
+rz_ = Path(tempfile.mkdtemp()) / 'r.zip'; backup.export_backup(rodb, rz_)
+rodb3 = Database(tmp / 'roles_c' / 'carnet.db'); backup.import_backup(rodb3, rz_)
+rop3_ = rodb3.find_project_by_uuid(rop_.uuid)
+ok({f.role for f in rodb3.folders(rop3_.id)} == {'gps', 'receipts'} and [n.role for n in rodb3.notes(rop3_.id)] == ['voice'], 'roles: kept in backups')
+# a folder of a role moved into another is still the one; finding an
+# old one changes nothing of the project
+rnp_ = rodb.save_project(Project(None, 'Rangé'))
+arch_ = rodb.save_folder(_Fo(None, rnp_.id, None, 'Archives'))
+moved_ = rodb.save_folder(_Fo(None, rnp_.id, arch_.id, 'Traces', role=_ro.GPS))
+day1_ = rodb.save_folder(_Fo(None, rnp_.id, moved_.id, 'Jour 1'))
+ok(_ro.folder_for(rodb, rnp_, _ro.GPS) == moved_.id and len(rodb.folders(rnp_.id)) == 3, 'roles: a folder moved into another is found, never made again')
+ok(_ro.folder_ids(rodb, rnp_.id, _ro.GPS) == {moved_.id, day1_.id}, 'roles: the folders inside it are its too')
+oldr_ = rodb.save_folder(_Fo(None, rnp_.id, None, 'Receipts'))
+_stamp_before = rodb.get_project(rnp_.id).updated_at; time.sleep(0.01)
+ok(_ro.folder_for(rodb, rnp_, _ro.RECEIPTS) == oldr_.id and rodb.get_project(rnp_.id).updated_at == _stamp_before and next(f for f in rodb.folders(rnp_.id) if f.id == oldr_.id).updated_at > oldr_.updated_at, 'roles: an old folder gets its role without changing the project (the folder is synchronised)')
+# hostile data: an identifier or a path from elsewhere never leaves its folder
+from carnet import guards as _gd
+from carnet.media import Placement as _Pl
+ok(_gd.valid_id('0123456789abcdef0123456789abcdef') and _gd.valid_id('demo0001') and not _gd.valid_id('../..') and not _gd.valid_id('a/b') and not _gd.valid_id('') and not _gd.valid_id(None), 'guards: what an identifier is')
+gr_ = Path(tempfile.mkdtemp())
+bad_ = []
+for rel_ in ('/tmp/x', '../x', 'a/../../x', 'a//b', '', 'a\\b', 'a\x00b', './a'):
+    try:
+        _gd.inside(gr_, rel_); bad_.append(rel_)
+    except _gd.UnsafePath:
+        pass
+ok(not bad_ and _gd.inside(gr_, 'Day 1/a.NEF') == gr_ / 'Day 1' / 'a.NEF', f'guards: a relative path stays inside its folder ({bad_})')
+(gr_ / 'out').symlink_to('/tmp')
+try:
+    _gd.inside(gr_, 'out/x'); ok(False, 'guards: a link out of the folder is refused')
+except _gd.UnsafePath:
+    ok(True, 'guards: a link out of the folder is refused')
+pl_ = _Pl({'photo': gr_, 'video': gr_, 'audio': gr_}, [])
+try:
+    pl_('/tmp/x'); ok(False, 'guards: a restored media never goes out of its folder')
+except _gd.UnsafePath:
+    ok(True, 'guards: a restored media never goes out of its folder')
+from carnet import cloud as _cl_g
+from gi.repository import Gio as _Gio_g
+try:
+    _cl_g.remote_file(_Gio_g.File.new_for_path(str(gr_)), '../../etc/passwd'); ok(False, 'guards: a server entry stays in the project')
+except _cl_g.CloudError:
+    ok(True, 'guards: a server entry stays in the project')
+vdb_ = Database(tmp / 'hostile_a' / 'carnet.db'); xdb_ = Database(tmp / 'hostile_b' / 'carnet.db')
+xdb_.save_personal_document(_PDoc(None, 'passport', expires='2030-01-01'))
+hsh_ = Path(tempfile.mkdtemp())
+sync.synchronize(xdb_, hsh_)
+dev_ = next(d for d in (hsh_ / sync.DEVICES).iterdir())
+st_ = json.loads((dev_ / sync.STATE).read_text())
+st_['written_at'] = '2026-12-05T10:00:00.000Z'
+st_['personal_documents'][0].update(uuid='../..', scan='')
+st_['projects'].append({**st_['projects'][0], 'uuid': '../../x'}) if st_.get('projects') else None
+(dev_ / sync.STATE).write_text(json.dumps(st_))
+rep_h = sync.synchronize(vdb_, hsh_)
+ok(vdb_.path.is_file() and vdb_.files_dir.parent.is_dir() and vdb_.personal_documents() == [] and any('../..' in e for e in rep_h.errors), 'guards: a forged document "../.." deletes nothing, it is left out and said')
+try:
+    vdb_.new_stored_name('../..', 'x.txt'); ok(False, 'guards: no stored file out of files/')
+except _gd.UnsafePath:
+    ok(True, 'guards: no stored file out of files/')
+# the one writer of the metadata: gathered, read again from the
+# database when written, one file at a time, never half written
+from carnet.metadata_writer import MetadataWriter
+from carnet import xmp as _xw
+from gi.repository import GdkPixbuf as _PbW
+wdb = Database(tmp / 'writer' / 'carnet.db')
+wp = wdb.save_project(Project(None, 'Writer'))
+wroot = Path(tempfile.mkdtemp()); wdb.set_media_root(wp.uuid, str(wroot))
+(wroot / 'DSC_0001.NEF').write_bytes(b'raw bytes')
+_PbW.Pixbuf.new(_PbW.Colorspace.RGB, False, 8, 64, 48).savev(str(wroot / 'DSC_0002.JPG'), 'jpeg', [], [])
+wn = _Media(None, wp.id, 'photo', 'DSC_0001.NEF', 'DSC_0001.NEF', 9, 'w1', '', '2026-12-02T10:00:00')
+wj = _Media(None, wp.id, 'photo', 'DSC_0002.JPG', 'DSC_0002.JPG', (wroot / 'DSC_0002.JPG').stat().st_size, 'w2', med.checksum(wroot / 'DSC_0002.JPG'), '2026-12-02T10:00:01')
+wv = _Media(None, wp.id, 'video', 'C0001.MP4', 'C0001.MP4', 9, 'w3', '', '2026-12-02T10:00:02')
+wgone = _Media(None, wp.id, 'photo', 'GONE.NEF', 'GONE.NEF', 9, 'w4', '', '2026-12-02T10:00:03')
+wdb.save_media([wn, wj, wv, wgone])
+wn, wj, wv, wgone = (wdb.media_by_uuid(m.uuid) for m in (wn, wj, wv, wgone))
+writer_ = MetadataWriter(wdb)
+told_ = []
+wn.caption = 'First'; wdb.save_media([wn]); writer_.request([wn.uuid])
+wn.caption = 'Second'; wn.rating = 4; wdb.save_media([wn]); writer_.request([wn.uuid, wv.uuid, wgone.uuid], done=told_.append)
+before_ = (wroot / 'DSC_0001.NEF').read_bytes()
+writer_.flush()
+_txt = _xw.sidecar_path(wroot / 'DSC_0001.NEF').read_text()
+ok('Second' in _txt and 'First' not in _txt and (wroot / 'DSC_0001.NEF').read_bytes() == before_, 'metadata writer: asked twice, written once with the values of the database')
+ok(len(told_) == 1 and told_[0].count == 1 and told_[0].skipped == 2 and not told_[0].errors, f'metadata writer: a video and a missing file are not written ({told_})')
+ok(not [x for x in wroot.iterdir() if x.name.endswith('.part')], 'metadata writer: no temporary file left')
+if _xw.gexiv2() is not None:
+    wj.caption = 'Inside'; wdb.save_media([wj]); old_sum = wj.checksum
+    writer_.request([wj.uuid], now=True); writer_.flush()
+    wj2 = wdb.media_by_uuid(wj.uuid)
+    ok(wj2.checksum == old_sum == med.checksum(wroot / 'DSC_0002.JPG') and 'Inside' in _xw.sidecar_path(wroot / 'DSC_0002.JPG').read_text() and not [x for x in wroot.iterdir() if x.name.endswith('.part')], 'metadata writer: a JPEG imported is never written into, its caption goes beside')
+    wdb.forget_media([wj.id])
+    told_.clear(); writer_.request([wj.uuid], now=True, done=told_.append); writer_.flush()
+    ok(told_ and told_[0].count == 0 and not told_[0].errors, 'metadata writer: a media removed meanwhile is not written')
+    # a position written in a JPEG is read again, whatever GExiv2 returns
+    shutil.copy(wroot / 'DSC_0002.JPG', wroot / 'located.jpg')
+    _where = _xw.Fields(caption='A well.', latitude=16.97, longitude=7.99)
+    _xw.write_inside(wroot / 'located.jpg', _where)
+    ok(_xw.holds(wroot / 'located.jpg', _where) and not _xw.holds(wroot / 'located.jpg', _xw.Fields(caption='A well.', latitude=1.0, longitude=2.0)), 'xmp: a photo with a position is known to hold what was written')
+    _gps = lambda *said: _xw.position(types.SimpleNamespace(get_gps_info=lambda: said))
+    ok(_gps(7.99, 16.97, 0.0) == (16.97, 7.99) and _gps(True, 7.99, 16.97, 0.0) == (16.97, 7.99) and _gps(False, 7.99, 16.97, 0.0) is None and _gps(float('nan'), float('nan'), 0.0) is None and _gps(0.0, 0.0, 0.0) is None, 'xmp: the position given by GExiv2 0.16 and by the older ones')
+    # signed by the camera (C2PA): the file stays as it is, a sidecar says it
+    def _c2pa_jpeg(path):
+        """A JPEG with an (empty) C2PA box where a camera puts it."""
+        plain = (wroot / 'DSC_0002.JPG').read_bytes()
+        box = b'JP\x00\x01\x00\x00\x00\x01' + b'\x00\x00\x00\x30jumb\x00\x00\x00\x1ejumdc2pa' + bytes(28)
+        segment = b'\xff\xeb' + (len(box) + 2).to_bytes(2, 'big') + box
+        path.write_bytes(plain[:2] + segment + plain[2:])
+    _c2pa_jpeg(wroot / 'DSC_0005.JPG')
+    wsig = _Media(None, wp.id, 'photo', 'DSC_0005.JPG', 'DSC_0005.JPG', 9, 'w5', med.checksum(wroot / 'DSC_0005.JPG'), '2026-12-02T10:00:04')
+    wdb.save_media([wsig]); wsig = wdb.media_by_uuid(wsig.uuid); wsig.caption = 'Beside'; wdb.save_media([wsig])
+    _whole = (wroot / 'DSC_0005.JPG').read_bytes()
+    told_.clear(); writer_.request([wsig.uuid], now=True, done=told_.append); writer_.flush()
+    ok((wroot / 'DSC_0005.JPG').read_bytes() == _whole and 'Beside' in _xw.sidecar_path(wroot / 'DSC_0005.JPG').read_text() and told_[0].count == 1, 'signed photos: never written into, the caption goes beside')
+    ok(wsig.uuid not in writer_.sweep(), 'signed photos: written once, not at every sweep')
+    writer_.flush()
+    _xsw = _xw.sidecar_path(wroot / 'DSC_0005.JPG'); _xsw.write_text(_xsw.read_text().replace('Beside', 'Edited elsewhere'))
+    from carnet import xmp_watch as _xwa
+    _said = _xwa.look([(wdb.media_by_uuid(wsig.uuid), wroot / 'DSC_0005.JPG')], {}, {str(_xsw): 1})
+    ok(_said and _said[0].values.get('caption') == 'Edited elsewhere', 'signed photos: what another program writes beside is read')
+# changed while its file was being written (synchronisation): written again
+wn = wdb.media_by_uuid(wn.uuid); wn.caption = 'Before'; wdb.save_media([wn])
+writer_.request([wn.uuid], now=True)
+time.sleep(0.01); wn.caption = 'From the other computer'; wdb.save_media([wn])
+writer_.flush()
+ok('From the other computer' in _xw.sidecar_path(wroot / 'DSC_0001.NEF').read_text(), 'metadata writer: a media changed while being written is written again')
+# a caption given on another computer reaches the files here too; a
+# checksum (each computer's own file) does not make a write
+sya = Database(tmp / 'syncw_a' / 'carnet.db'); syb = Database(tmp / 'syncw_b' / 'carnet.db')
+syp = sya.save_project(Project(None, 'Deux postes'))
+sym = _Media(None, syp.id, 'photo', 'X.NEF', 'X.NEF', 3, 'sx', '', '2026-12-02T10:00:00')
+sya.save_media([sym]); sym = sya.media_by_uuid(sym.uuid)
+syshare = Path(tempfile.mkdtemp()); sync.synchronize(sya, syshare); sync.synchronize(syb, syshare)
+sybroot = Path(tempfile.mkdtemp()); syb.set_media_root(syp.uuid, str(sybroot)); (sybroot / 'X.NEF').write_bytes(b'raw')
+time.sleep(0.01); sym.caption = 'Légende du portable'; sya.save_media([sym]); sync.synchronize(sya, syshare)
+_rep = sync.synchronize(syb, syshare)
+ok(_rep.media_written == {sym.uuid}, f'sync: a caption from another computer is to be written into the files ({_rep.media_written})')
+_wb = MetadataWriter(syb); _wb.request(_rep.media_written); _wb.flush()
+ok('Légende du portable' in _xw.sidecar_path(sybroot / 'X.NEF').read_text(), 'sync: and it is, into the XMP of this computer')
+time.sleep(0.01); sym = sya.media_by_uuid(sym.uuid); sym.checksum = 'blake2b:other'; sya.save_media([sym]); sync.synchronize(sya, syshare)
+ok(sync.synchronize(syb, syshare).media_written == set(), 'sync: a checksum only (the other computer\'s file) writes nothing here')
+ok(syb.media_by_uuid(sym.uuid).checksum == '' and syb.media_by_uuid(sym.uuid).caption == 'Légende du portable', 'sync: the checksum of the other computer\'s copy is never taken: each its own (no false damaged or rewritten)')
+syb_m = syb.media_by_uuid(sym.uuid); syb_m.checksum = 'blake2b:mine'; syb.save_media([syb_m], touch=False); sync.synchronize(syb, syshare); sync.synchronize(sya, syshare)
+ok(sya.media_by_uuid(sym.uuid).checksum == 'blake2b:other' and syb.media_by_uuid(sym.uuid).checksum == 'blake2b:mine', 'sync: the same media with two checksums is the same version on both computers')
+time.sleep(0.01); sym = sya.media_by_uuid(sym.uuid); sym.rating = 3; sya.save_media([sym]); sync.synchronize(sya, syshare); sync.synchronize(syb, syshare)
+ok(syb.media_by_uuid(sym.uuid).rating == 3 and syb.media_by_uuid(sym.uuid).checksum == 'blake2b:mine', 'sync: a rating from the other computer, this computer\'s checksum kept')
+# the files' metadata caught up alone: an import, a person renamed, a
+# crash, a disk away, a failure; what a file already says is not
+# written again, nor another computer's file
+swdb = Database(tmp / 'sweep' / 'carnet.db')
+swp = swdb.save_project(Project(None, 'Rattrapage'))
+swroot = Path(tempfile.mkdtemp()); swdb.set_media_root(swp.uuid, str(swroot))
+swdb.set_setting('author_name', 'Erwan B.')
+(swroot / 'A.NEF').write_bytes(b'raw a')
+_PbW.Pixbuf.new(_PbW.Colorspace.RGB, False, 8, 64, 48).savev(str(swroot / 'B.JPG'), 'jpeg', [], [])
+_swp1 = swdb.save_person(None, 'Mariama'); swdb.link_person(swp.id, _swp1)
+swa = _Media(None, swp.id, 'photo', 'A.NEF', 'A.NEF', 5, 'swa', '', '2026-12-02T10:00:00')
+swa.people = [_swp1]
+swb = _Media(None, swp.id, 'photo', 'B.JPG', 'B.JPG', (swroot / 'B.JPG').stat().st_size, 'swb', med.checksum(swroot / 'B.JPG'), '2026-12-02T10:00:01')
+swv = _Media(None, swp.id, 'video', 'C.MP4', 'C.MP4', 9, 'swv', '', '2026-12-02T10:00:02')
+swdb.save_media([swa, swb, swv])
+_A, _B = swa.uuid, swb.uuid
+swa, swb = swdb.media_by_uuid(_A), swdb.media_by_uuid(_B)
+_sww = MetadataWriter(swdb); _swtold = []
+_sww.on_written.append(lambda: _swtold.append(1))
+_swfirst = _sww.sweep(); _swheld = set(_sww.unwritten); _sww.flush()
+_swa_txt = _xw.sidecar_path(swroot / 'A.NEF').read_text()
+ok(_swfirst == {_A, _B} and _swheld == {_A, _B} and 'Erwan B.' in _swa_txt and 'Mariama' in _swa_txt and 'Rattrapage' in _swa_txt, f'sweep: imported photos get their metadata, without a button ({_swfirst})')
+ok(not _sww.unwritten and _swtold and set(swdb.written_digests()) == {_A, _B}, 'sweep: once written, they are let go to the servers, and remembered')
+if _xw.gexiv2() is not None:
+    ok(swdb.media_by_uuid(_B).checksum == med.checksum(swroot / 'B.JPG') and _xw.holds(swroot / 'B.JPG', _xw.fields_for(swdb.media_by_uuid(_B), 'Rattrapage', {_swp1: 'Mariama'}, 'Erwan B.', ''), False), 'sweep: the sidecars of a JPEG say it all, the JPEG is as it was')
+_swm = {p: p.stat().st_mtime_ns for p in swroot.iterdir()}
+ok(_sww.sweep() == set() and {p: p.stat().st_mtime_ns for p in swroot.iterdir()} == _swm, 'sweep: nothing written twice')
+# a person renamed (the media itself unchanged): written again
+swdb.save_person(_swp1, 'Mariama Issa')
+ok(_sww.sweep() == {_A}, 'sweep: a person renamed rewrites her photos')
+_sww.flush()
+ok('Mariama Issa' in _xw.sidecar_path(swroot / 'A.NEF').read_text(), 'sweep: with her new name')
+# the project retitled and the author changed: every photo
+swp = swdb.get_project(swp.id); swp.title = 'Rattrapage 2'; swdb.save_project(swp)
+swdb.set_setting('copyright', '© Erwan')
+ok(_sww.sweep() == {_A, _B}, 'sweep: a project retitled, a copyright given: every photo again')
+_sww.flush()
+ok('Rattrapage 2' in _xw.sidecar_path(swroot / 'A.NEF').read_text() and '© Erwan' in _xw.sidecar_path(swroot / 'A.NEF').read_text(), 'sweep: with the new title and copyright')
+# a crash: changed, never written, Carnet started again
+swa = swdb.media_by_uuid(_A); swa.caption = 'Avant la panne'; swdb.save_media([swa])
+del _sww
+_sww = MetadataWriter(swdb)
+ok(_sww.sweep() == {_A}, 'sweep: what was not written before a crash is found again')
+_sww.flush()
+ok('Avant la panne' in _xw.sidecar_path(swroot / 'A.NEF').read_text(), 'sweep: and written')
+# a disk away: kept for later, written once back
+swa.caption = 'Disque débranché'; swdb.save_media([swa])
+_swaway = Path(tempfile.mkdtemp()); (swroot / 'A.NEF').rename(_swaway / 'A.NEF')
+_swd0 = swdb.written_digests()[_A]
+_sww.sweep(); _sww.flush()
+ok(swdb.written_digests()[_A] == _swd0 and not _sww.unwritten, 'sweep: a file away is not taken as written, nor held')
+(_swaway / 'A.NEF').rename(swroot / 'A.NEF')
+ok(_sww.sweep() == {_A}, 'sweep: the disk back, the file is written')
+_sww.flush()
+ok('Disque débranché' in _xw.sidecar_path(swroot / 'A.NEF').read_text() and swdb.written_digests()[_A] != _swd0, 'sweep: and remembered')
+# a failure: tried again at the next sweep
+swa = swdb.media_by_uuid(_A); swa.caption = 'Échec puis réussite'; swdb.save_media([swa])
+_swxmp = _xw.sidecar_path(swroot / 'A.NEF'); _swxmp.unlink(); _swxmp.mkdir()
+_swout = []
+_sww.request([_A], done=_swout.append); _sww.flush()
+_swd1 = swdb.written_digests()[_A]
+_swxmp.rmdir()
+ok(_swout and _swout[0].errors and _sww.sweep() == {_A}, 'sweep: a file that could not be written is tried again')
+_sww.flush()
+ok('Échec puis réussite' in _swxmp.read_text() and swdb.written_digests()[_A] != _swd1, 'sweep: and written then')
+# already right (written before this was remembered): left as it is
+swdb.conn.execute('DELETE FROM metadata_written'); swdb.conn.commit()
+_swm = {p: p.stat().st_mtime_ns for p in swroot.iterdir()}
+_swagain = _sww.sweep(); _sww.flush()
+ok(_swagain == {_A, _B} and {p: p.stat().st_mtime_ns for p in swroot.iterdir()} == _swm and set(swdb.written_digests()) == {_A, _B}, 'sweep: a file that already says it all is not rewritten, only remembered')
+# another computer's file (a mirror): never written here
+swb = swdb.media_by_uuid(_B); swb.caption = 'Du portable'; swdb.save_media([swb])
+_sww.others = lambda uuids: uuids & {_B}
+_swm = _xw.sidecar_path(swroot / 'B.JPG').stat().st_mtime_ns
+ok(_sww.sweep() == set() and not _sww.unwritten, 'sweep: another computer\'s file is left to it')
+_sww.flush()
+ok(_xw.sidecar_path(swroot / 'B.JPG').stat().st_mtime_ns == _swm and _sww.sweep() == set(), 'sweep: and not looked at again')
+_sww.others = lambda uuids: set()
+ok(_sww.sweep() == {_B}, 'sweep: once the other computer no longer has it, written here')
+_sww.flush()
+from carnet.xmp_watch import file_values as _swfv
+ok('Du portable' in _swfv(swroot / 'B.JPG').get('caption', '') if _xw.gexiv2() is not None else True, 'sweep: with what Carnet knows')
+# written by hand only: the sweep stays away
+swa.caption = 'À la main'; swdb.save_media([swa]); swdb.set_setting('write_metadata_auto', '0')
+ok(_sww.sweep() == set(), 'sweep: none when the metadata are written by hand')
+swdb.set_setting('write_metadata_auto', '1')
+# what a file already says is never written over: taken into Carnet
+# first (a colleague's JPEG, darktable's stars), then written
+from carnet import xmp_watch as _xwt
+kpdb = Database(tmp / 'keep' / 'carnet.db')
+kpp = kpdb.save_project(Project(None, 'Garder'))
+kproot = Path(tempfile.mkdtemp()); kpdb.set_media_root(kpp.uuid, str(kproot))
+kpdb.set_setting('author_name', 'Erwan B.')
+(kproot / 'D.NEF').write_bytes(b'raw d')
+_xw.write_sidecar(kproot / 'D.NEF', _xw.Fields(caption='Déjà là', tags=['Agadez'], rating=2))
+kpe = _Media(None, kpp.id, 'photo', 'E.NEF', 'E.NEF', 5, 'kpe', '', '2026-12-02T10:00:01', caption='La mienne', tags=['Moi'])
+(kproot / 'E.NEF').write_bytes(b'raw e')
+_xw.write_sidecar(kproot / 'E.NEF', _xw.Fields(caption='La leur', tags=['Eux'], place='Zinder'))
+kpd = _Media(None, kpp.id, 'photo', 'D.NEF', 'D.NEF', 5, 'kpd', '', '2026-12-02T10:00:00')
+kpmedia = [kpd, kpe]
+if _xw.gexiv2() is not None:
+    _PbW.Pixbuf.new(_PbW.Colorspace.RGB, False, 8, 64, 48).savev(str(kproot / 'F.JPG'), 'jpeg', [], [])
+    _xw.write_inside(kproot / 'F.JPG', _xw.Fields(caption='Légende du confrère', tags=['Niamey'], rating=3, people=['Aïcha'], author='Un confrère', rights='© Confrère'))
+    kpf = _Media(None, kpp.id, 'photo', 'F.JPG', 'F.JPG', (kproot / 'F.JPG').stat().st_size, 'kpf', med.checksum(kproot / 'F.JPG'), '2026-12-02T10:00:02')
+    kpmedia.append(kpf)
+kpdb.save_media(kpmedia)
+from carnet.metadata_writer import NEW as _NEW
+if len(kpmedia) == 3:
+    kpdb.set_written({kpf.uuid: _NEW})         # as an import does
+    _kpfb = (kproot / 'F.JPG').read_bytes()
+_kpw = MetadataWriter(kpdb); _kptold = []
+_kpw.on_taken.append(lambda projects, people: _kptold.append((projects, people)))
+_kpw.sweep(); _kpw.flush()
+kpd, kpe = kpdb.media_by_uuid(kpd.uuid), kpdb.media_by_uuid(kpe.uuid)
+ok((kpd.caption, kpd.tags, kpd.rating) == ('Déjà là', ['Agadez'], 2) and 'Déjà là' in _xw.sidecar_path(kproot / 'D.NEF').read_text() and 'Erwan B.' in _xw.sidecar_path(kproot / 'D.NEF').read_text(), f'keep: a sidecar already there is taken into Carnet, not written over ({kpd.caption!r}, {kpd.tags})')
+ok((kpe.caption, sorted(kpe.tags), kpe.place) == ('La mienne', ['Eux', 'Moi'], 'Zinder') and 'La mienne' in _xw.sidecar_path(kproot / 'E.NEF').read_text(), f'keep: what Carnet has stays, what it lacks is added ({kpe.caption!r}, {kpe.tags}, {kpe.place!r})')
+ok(_kptold and kpp.uuid in _kptold[0][0], 'keep: the media page is told, and shows them again')
+if _xw.gexiv2() is not None:
+    kpf = kpdb.media_by_uuid(kpf.uuid)
+    _kpnames = {r['id']: r['name'] for r in kpdb.project_people(kpp.id)}
+    _kpfv = _xwt.file_values(kproot / 'F.JPG')
+    ok((kpf.caption, kpf.tags, kpf.rating) == ('Légende du confrère', ['Niamey'], 3) and [_kpnames.get(p) for p in kpf.people] == ['Aïcha'], f'keep: a JPEG\'s caption, keywords, stars and people are taken ({kpf.caption!r}, {kpf.tags}, {kpf.rating}, {kpf.people})')
+    ok(_kpfv.get('caption') == 'Légende du confrère' and _kpfv.get('people') == ['Aïcha'] and _kpfv.get('author') == 'Erwan B.' and (kproot / 'F.JPG').read_bytes() == _kpfb, f'keep: and written beside, the JPEG as it was, signed with the name of the photographer here ({_kpfv})')
+_kpm = {p: p.stat().st_mtime_ns for p in kproot.iterdir()}
+ok(_kpw.sweep() == set() and {p: p.stat().st_mtime_ns for p in kproot.iterdir()} == _kpm, 'keep: then nothing more to write')
+# darktable changes the stars after Carnet wrote: taken, never lost
+_kpdt = _xw.darktable_sidecar_path(kproot / 'D.NEF')
+_kpdt.write_text(_xw.update_sidecar_text(_kpdt.read_text(), _xw.Fields(caption='Déjà là', tags=['Agadez'], rating=5)))
+os.utime(_kpdt, ns=(time.time_ns() + 5 * 10**9,) * 2)
+kpdb.set_setting('copyright', '© Erwan')        # Carnet writes them all again
+ok(_kpw.sweep() >= {kpd.uuid}, 'darktable: a copyright given, the photos are to be written again')
+_kpw.flush()
+ok(kpdb.media_by_uuid(kpd.uuid).rating == 5 and _xwt.sidecar_fields(_kpdt, True).get('rating') == 5 and _xwt.sidecar_fields(_xw.sidecar_path(kproot / 'D.NEF')).get('rating') == 5 and '© Erwan' in _kpdt.read_text(), 'darktable: its five stars are taken first, then everything is written')
+# Lightroom changes the stars inside a JPEG Carnet wrote: taken too
+if _xw.gexiv2() is not None:
+    kpf = kpdb.media_by_uuid(kpf.uuid)
+    _lrf = _xw.fields_for(kpf, 'Garder', {p: n for p, n in ((r['id'], r['name']) for r in kpdb.project_people(kpp.id))}, 'Erwan B.', '© Erwan')
+    _lrf.rating = 5
+    _xw.write_inside(kproot / 'F.JPG', _lrf); os.utime(kproot / 'F.JPG', ns=(time.time_ns() + 7 * 10**9,) * 2)
+    _lrst = {p: m for f in kpdb.written_files().values() for p, m in f.items()}
+    _lrseen = {}
+    _lrsaid = kpdb.read_inside()
+    ok(_lrsaid[kpf.uuid].get('rating') == 3, f'JPEG: what it says inside is noted ({_lrsaid})')
+    _lrout = _xwt.look([(kpf, kproot / 'F.JPG')], _lrseen, _lrst, _lrsaid)
+    ok(len(_lrout) == 1 and _lrout[0].values == {'rating': 5} and _xwt.look([(kpf, kproot / 'F.JPG')], _lrseen, _lrst, _lrsaid) == [], f'Lightroom: the stars it put inside a JPEG are seen ({[o.values for o in _lrout]})')
+    kpdb.set_setting('copyright', '© Erwan Briand')
+    _kpw.sweep(); _kpw.flush()
+    ok(kpdb.media_by_uuid(kpf.uuid).rating == 5 and _xwt.file_values(kproot / 'F.JPG').get('rating') == 5, 'Lightroom: its five stars win over the three of Carnet, then the sidecar is written')
+    # changed in Carnet since, the JPEG only touched, moved, or received
+    # by another computer: what it still says inside never comes back
+    kpf = kpdb.media_by_uuid(kpf.uuid); kpf.rating = 0; kpf.caption = 'Corrigée'; kpdb.save_media([kpf])
+    _kpw.sweep(); _kpw.flush()
+    os.utime(kproot / 'F.JPG', ns=(time.time_ns() + 9 * 10**9,) * 2)
+    _lrst = {p: m for f in kpdb.written_files().values() for p, m in f.items()}
+    ok(_xwt.look([(kpdb.media_by_uuid(kpf.uuid), kproot / 'F.JPG')], {}, _lrst, kpdb.read_inside()) == [], 'JPEG: touched only, its old stars are not taken')
+    (kproot / 'sub').mkdir(); shutil.move(kproot / 'F.JPG', kproot / 'sub' / 'F.JPG')
+    kpdb.set_media_paths({kpf.uuid: str(kproot / 'sub' / 'F.JPG')})
+    kpdb.set_setting('copyright', '© E. Briand'); _kpw.sweep(); _kpw.flush()
+    _kpn = kpdb.media_by_uuid(kpf.uuid)
+    ok((_kpn.rating, _kpn.caption) == (0, 'Corrigée') and 'Corrigée' in (kproot / 'sub' / 'F.xmp').read_text(), 'JPEG: moved, its old stars are not taken')
+    kpdb.conn.execute('DELETE FROM metadata_written'); kpdb.conn.commit()
+    (kproot / 'sub' / 'F.xmp').unlink(); _kpw.sweep(); _kpw.flush()
+    _kpn = kpdb.media_by_uuid(kpf.uuid)
+    ok((_kpn.rating, _kpn.caption) == (0, 'Corrigée') and (kproot / 'sub' / 'F.xmp').is_file(), 'JPEG: received from another computer, its old stars are not taken')
+# a RAW and a JPEG of the same name: each its own sidecars
+_twr = Path(tempfile.mkdtemp())
+for _n in ('T.NEF', 'T.JPG', 'solo.JPG', 'clip.MOV', 'clip.HEIC'):
+    (_twr / _n).write_bytes(b'x')
+_twn = lambda n, *style: [p.name for p in _xw.sidecar_paths(_twr / n, *style)]
+ok(_twn('T.NEF') == ['T.xmp', 'T.NEF.xmp'] and _twn('T.JPG') == ['T.JPG.xmp'] and _twn('T.JPG', _xw.ADOBE) == ['T.JPG.xmp'] and _twn('solo.JPG', _xw.ADOBE) == ['solo.xmp'] and _twn('clip.HEIC') == ['clip.HEIC.xmp'], 'RAW+JPEG: T.xmp is the RAW\'s, T.JPG.xmp the JPEG\'s')
+ok(_xw.without_short_name(['a/T.NEF', 'a/T.JPG', 'b/T.JPG']) == {'a/T.JPG'}, 'RAW+JPEG: told from the names in the project too')
+twdb = Database(tmp / 'twins' / 'carnet.db'); twp = twdb.save_project(Project(None, 'Paires'))
+twdb.set_media_root(twp.uuid, str(_twr)); (_twr / 'T.NEF').rename(_twr / 'later')
+twj = _Media(None, twp.id, 'photo', 'T.JPG', 'T.JPG', 1, 'twj', '', '2026-12-02T10:00:00', rating=2)
+twn = _Media(None, twp.id, 'photo', 'T.NEF', 'T.NEF', 1, 'twn', '', '2026-12-02T10:00:00', rating=5)
+twdb.save_media([twj]); _tww = MetadataWriter(twdb); _tww.sweep(); _tww.flush()
+ok((_twr / 'T.xmp').is_file(), 'RAW+JPEG: a JPEG alone has T.xmp')
+(_twr / 'later').rename(_twr / 'T.NEF'); time.sleep(_xw.LISTED + 0.1)
+twdb.save_media([twn]); _tww.sweep(); _tww.flush(); _tww.sweep(); _tww.flush()
+_twv = lambda n: _xw.read_values(_twr / n).get('rating')
+ok((_twv('T.xmp'), _twv('T.NEF.xmp'), _twv('T.JPG.xmp')) == (['5'], ['5'], ['2']) and [twdb.media_by_uuid(m.uuid).rating for m in (twj, twn)] == [2, 5] and _tww.sweep() == set(), f'RAW+JPEG: the RAW come later, each has its own stars ({_twv("T.xmp")}, {_twv("T.JPG.xmp")})')
+ok((_twr / 'T.JPG').read_bytes() == b'x' and sorted(n for _p, n in vault.project_files(twdb, twp)) == ['T.JPG', 'T.JPG.xmp', 'T.NEF', 'T.NEF.xmp', 'T.xmp'], 'RAW+JPEG: each saved with its own, once')
+# the watch of the media page: a sidecar as Carnet wrote it is Carnet's
+_kpst = {p: m for f in kpdb.written_files().values() for p, m in f.items()}
+_kpold = kpdb.media_by_uuid(kpe.uuid); _kpold.updated_at = '2000-01-01T00:00:00.000Z'
+ok(_xwt.look([(_kpold, kproot / 'E.NEF')], {}, _kpst) == [] and str(_xw.sidecar_path(kproot / 'E.NEF')) in _kpst, 'xmp watch: a sidecar as Carnet wrote it is not another program\'s')
+_kpold.caption = 'Autre chose'
+ok(_xwt.look([(_kpold, kproot / 'E.NEF')], {}, {}) != [], 'xmp watch: without what Carnet wrote, the time still tells')
+# taken in RAW+JPEG: one photo, whose two files say the same
+from carnet.media import pairs as _pairs, one_each as _one_each
+_prdb = Database(tmp / 'pairs' / 'carnet.db'); _prp = _prdb.save_project(Project(None, 'RAW+JPEG'))
+_prroot = Path(tempfile.mkdtemp()); _prdb.set_media_root(_prp.uuid, str(_prroot))
+_prm = lambda name, at='2026-12-02T10:00:00', **kw: _Media(None, _prp.id, 'photo', name, name, 1, name, '', at, camera='NIKON Z 6', **kw)
+_prj = _prm('P.JPG', rating=2, caption='Du JPEG'); _prdb.save_media(_prj)
+_prr = _prm('P.NEF', place='Agadez'); ok(_prdb.save_media(_prr) == {_prj.uuid}, 'pair: the JPEG follows the RAW that joins it')
+_prg = lambda m: _prdb.media_by_uuid(m.uuid)
+ok((_prg(_prr).rating, _prg(_prr).caption, _prg(_prj).place, _prg(_prj).caption) == (2, 'Du JPEG', 'Agadez', 'Du JPEG'), 'pair: joined, each fills what the other lacks')
+_prsolo = _prm('Q.JPG', '2026-12-02T10:00:01'); _prother = _prm('P.JPG', '2026-12-05T10:00:00'); _prother.rel_path = 'b/P.JPG'; _prdb.save_media([_prsolo, _prother])
+_prall = _prdb.media(_prp.id)
+ok(_pairs(_prall) == {_prj.uuid: _prr.uuid} and {m.uuid for m in _one_each(_prall)} == {_prr.uuid, _prsolo.uuid, _prother.uuid}, 'pair: the same name and time; another card, a JPEG alone are not one')
+ok(_pairs([*_prall, _prm('P.DNG', uuid='dng')]) == {}, 'pair: two RAWs that fit, nothing is said')
+_prw = _prdb.save_person(None, 'Aïcha'); _prdb.link_person(_prp.id, _prw)
+_prx = _prg(_prj); _prx.tags = ['seul']; _prdb.save_media([_prx], touch=False)
+_prx = _prg(_prr); _prx.rating = 5; _prx.tags = ['marché']; _prx.people = [_prw]; _prdb.save_media([_prx])
+_pry = _prg(_prj)
+ok((_pry.rating, sorted(_pry.tags), _pry.people, _pry.caption) == (5, ['marché', 'seul'], [_prw], 'Du JPEG'), f'pair: stars, keywords, people of the RAW go to the JPEG, its own stay ({_pry.rating}, {_pry.tags})')
+ok(_prdb.person_media_counts(_prp.id) == {_prw: 1}, 'pair: someone in it is in one photo')
+_pry.rating = 0; _prdb.save_media([_pry]); ok(_prg(_prr).rating == 0, 'pair: and from the JPEG to the RAW')
+_pry = _prg(_prj); _pry.rating = 4; _prdb.save_media([_pry], touch=False); ok(_prg(_prr).rating == 0, 'pair: a synchronisation gives each its own')
+_prdb.save_media([_prg(_prr)]); ok(_prg(_prj).rating == 4, 'pair: nothing changed, nothing follows')
+for _n in ('P.NEF', 'P.JPG'):
+    (_prroot / _n).write_bytes(b'x')
+_prx = _prg(_prr); _prx.rating = 3; _prdb.save_media([_prx]); _prmw = MetadataWriter(_prdb); _prmw.sweep(); _prmw.flush()
+ok([_xw.read_values(_prroot / n).get('rating') for n in ('P.xmp', 'P.NEF.xmp', 'P.JPG.xmp')] == [['3']] * 3, 'pair: the stars are in the XMP of both files')
+# the stars RapidRAW gives to one of the files reach the other
+_prs = _prroot / 'P.JPG.xmp'; _prs.write_text(_prs.read_text().replace('>3<', '>1<')); os.utime(_prs, ns=(time.time_ns() + 5 * 10**9,) * 2)
+_prmw.request([_prj.uuid]); _prmw.flush()
+ok((_prg(_prr).rating, _prg(_prj).rating, _xw.read_values(_prroot / 'P.xmp').get('rating')) == (1, 1, ['1']), 'pair: stars given to the JPEG by another program reach the RAW')
+# the disk of the photos plugged in after the first sweep
+# (its windows need the compiled resources: only this method is taken)
+import ast as _prast
+_prsrc = (Path(_xw.__file__).parent / 'application.py').read_text()
+_prfn = next(n for n in _prast.walk(_prast.parse(_prsrc)) if isinstance(n, _prast.FunctionDef) and n.name == '_on_mount_added')
+_prns = {}; exec(compile(_prast.Module([_prfn], []), 'application.py', 'exec'), _prns)
+_prsw = []; _prns['_on_mount_added'](types.SimpleNamespace(db=_prdb, writer=types.SimpleNamespace(sweep_soon=lambda *a: _prsw.append(a))), None, None)
+_prns['_on_mount_added'](types.SimpleNamespace(db=None, writer=None), None, None)
+_prgone = _prroot.with_name(_prroot.name + '-away'); _prx = _prg(_prr); _prx.rating = 2; _prdb.save_media([_prx]); _prroot.rename(_prgone)
+_prmw.sweep(); _prmw.flush(); _prgone.rename(_prroot); _prmw.sweep(); _prmw.flush()
+ok(_prsw == [()] and _xw.read_values(_prroot / 'P.JPG.xmp').get('rating') == ['2'], 'XMP: a disk plugged in is looked at, what was sorted without it is written')
+from carnet.export_page import ExportCard as _PrExport
+from carnet.delivery import Selection as _PrSel, find_developed as _prfind
+_prdb.save_media([_prg(_prr)]); _prc = types.SimpleNamespace(db=_prdb, project=_prp, _selection=lambda: _PrSel(), _developed={}, _camera_jpegs={}, with_camera=True)
+_prch = {m.uuid: p for m, p in _PrExport.chosen(_prc)}
+ok(set(_prch) == {_prr.uuid, _prsolo.uuid, _prother.uuid} and _PrExport._developed_jpegs(_prc, _prr, _prch[_prr.uuid]) == [_prroot / 'P.JPG'], 'pair: delivered once, the JPEG of the camera when none is developed')
+# the caption of the PDF is the one delivered, whatever the format
+import dataclasses as _dc
+from carnet import delivery as _wldel0
+_prset, _prcapt = {'author_name': 'Eva', 'caption_language': 'es'}, []
+_prm = _dc.replace(_prr, caption='The market opens.', place='Agadez, Niger', captured_at='2026-12-03T07:52:00', people=[7])
+_prx2 = types.SimpleNamespace(db=types.SimpleNamespace(get_setting=lambda k, d='': _prset.get(k, d)), project=types.SimpleNamespace(title='Sahel'), window=types.SimpleNamespace(media=types.SimpleNamespace(people_names=lambda: {7: 'Ibrahim'})), deliverable=lambda story=None: [(_prm, _prroot / 'P.JPG')])
+_prx2._captioned = types.MethodType(_PrExport._captioned, _prx2)
+for _prform in (None, '{CITY}: {caption} ({people})', '{caption}'):
+    if _prform: _prset['caption_template'] = _prform
+    _pritems, _prcsv, _prfields = _PrExport.prepare(_prx2, _wldel0.delivery_names(_prx2.deliverable()))
+    _prcapt.append(([p.caption for p in _PrExport.pitch_photos(_prx2)], [i.media.caption for i in _pritems], [f.caption for f in _prfields.values()]))
+ok(all(a == b == c for a, b, c in _prcapt) and _prcapt[0][0][0] == 'The market opens. — Agadez, Niger, 3 dic 2026 (Eva)' and _prcapt[1][0] == ['AGADEZ: The market opens. (Ibrahim)'] and _prcapt[2][0] == ['The market opens.'] and _prm.caption == 'The market opens.', f'captions: the same in the PDF and in the photos delivered, in the format of the Preferences ({_prcapt})')
+_prc._developed = {_prr.uuid: [Path('/dev/P-dev.jpg')]}
+ok(_PrExport._developed_jpegs(_prc, _prr, _prch[_prr.uuid]) == [Path('/dev/P-dev.jpg')], 'pair: the developed JPEG first')
+# the JPEG of the camera is delivered, but never said to be developed
+class _CrRow:
+    def __init__(self): self.sub, self.seen = '', True
+    def set_subtitle(self, text): self.sub = text
+    def set_visible(self, seen): self.seen = seen
+    def __getattr__(self, _name): return lambda *_a: None
+def _crshow(developed, photos, wanted=True):
+    card = types.SimpleNamespace(db=_prdb, project=_prp, _expanded=[], _developed=developed, _camera_jpegs={}, with_camera=wanted, _finding=False, _folder=lambda: Path('/'), chosen=lambda *_a: photos, _selection=lambda: _PrSel(),
+                                 **{n: _CrRow() for n in ('chosen_row', 'found_row', 'camera_row', 'missing_row')}, card_rows={k: _CrRow() for k in ('deliver', 'pitch', 'agency')})
+    card._developed_jpegs = lambda m, p: _PrExport._developed_jpegs(card, m, p)
+    import carnet.export_page as page
+    whole, page.Adw = page.Adw, types.SimpleNamespace(ActionRow=lambda **_k: None)
+    try:
+        _PrExport._show(card)
+    finally:
+        page.Adw = whole
+    _crcard.append(card)
+    return [r.sub.split()[0] for r in (card.found_row, card.camera_row, card.missing_row)], card.camera_row.seen
+_crcard = []
+_crp = [(_Media(None, _prp.id, 'photo', n, n, 1, n, uuid=n), _prroot / n) for n in ('P.JPG', 'P.NEF')]
+ok(_crshow({}, _crp) == (['0', '1', '1'], True), f'export: a JPEG of the camera is not called developed ({_crshow({}, _crp)})')
+ok(_crshow({'P.JPG': [Path('/dev/P.jpg')]}, _crp) == (['1', '0', '1'], False), 'export: once retouched, it is')
+# the wall shows the retouched photo: told once when it changes
+_rttold = []
+_rtcard = types.SimpleNamespace(_retouched={}, emit=_rttold.append)
+for _rtnow in ({}, {'u': (Path('/dev/P.jpg'), 1)}, {'u': (Path('/dev/P.jpg'), 1)}, {'u': (Path('/dev/P.jpg'), 2)}):
+    _PrExport._know_retouched(_rtcard, _rtnow)
+ok(len(_rttold) == 2 and _PrExport.retouch(_rtcard, 'u') == (Path('/dev/P.jpg'), 2) and _PrExport.retouch(_rtcard, 'v') is None, 'wall: a photo retouched, or exported again, is shown')
+# Notes: a voice memo heard from its note, which is not changed
+from carnet.richeditor import RichTextView as _VpView
+from carnet.memo_player import MemoPlayer as _VpPlayer
+from carnet.richtext import load as _vpload, to_markdown as _vpmd
+_vpfile = types.SimpleNamespace(name='Memo 2026-12-04 14.32.05.ogg', stored_name='x/memo.ogg')
+_vptoasts, _vppath = [], [None]
+_vpview = _VpView()
+_vpplay = _VpPlayer(_vpview, types.SimpleNamespace(files=lambda _p: [_vpfile], stored_path=lambda _s: _vppath[0]), _vptoasts.append)
+_vpbody = _vm.entry(_vw, 42, 'The convoy leaves at six.')
+_vpnote = Note(None, 1, '2026-12-04', 'Voice memos', _vpbody, body_format='markdown', role='voice')
+def _vpturn(done):
+    _end = time.time() + 10
+    while not done() and time.time() < _end:
+        GLib.MainContext.default().iteration(False); time.sleep(.005)
+    return done()
+_vpview.set_blocks(_vpload(_vpbody, 'markdown')); _vpplay.show(_vpnote)
+ok(_vpturn(lambda: list(_vpview.line_widgets) == [0]) and _vpmd(_vpview.get_blocks()) == _vpbody, 'memo: a button to hear it in the note, whose text is the same')
+_vpbutton = _vpview.line_widgets[0]; _vpbutton.emit('clicked')
+ok(_vptoasts == ['The recording is not on this computer'] and not _vpplay.playing, 'memo: said when its sound is not here')
+_vppath[0] = _vf; _vpbutton.emit('clicked')
+ok(_vpplay.stream.get_playing() and _vpbutton.get_icon_name() == 'media-playback-pause-symbolic', 'memo: one click and it is heard')
+_vpview.buffer.insert(_vpview.buffer.get_start_iter(), 'Before\n')
+ok(_vpturn(lambda: list(_vpview.line_widgets) == [1]) and _vpview.line_widgets[1] is _vpbutton and _vpplay.stream.get_playing(), 'memo: its button follows it, still heard, while the note is written')
+_vpbutton.emit('clicked')
+ok(not _vpplay.stream.get_playing() and _vpbutton.get_icon_name() == 'media-playback-start-symbolic', 'memo: another click, paused')
+_vpbutton.emit('clicked'); _vpplay.show(Note(None, 1, '2026-12-04', 'Mine', _vpbody, body_format='markdown'))
+ok(_vpturn(lambda: not _vpview.line_widgets) and not _vpbutton.get_visible() and _vpplay.stream is None, 'memo: silent, and no button, in another note')
+_vpplay.show(_vpnote)
+ok(_vpturn(lambda: list(_vpview.line_widgets) == [1]) and _vpview.line_widgets[1] is _vpbutton and _vpbutton.get_visible() and len(_vpview._widget_places) == 1, 'memo: back in its note, one button, not one more over the others')
+# Notes: who speaks in a memo, named in one go, in that memo only
+from carnet.memo_voices import MemoVoices as _VcVoices
+_vcview = _VpView(); _vcvoices = _VcVoices(_vcview, lambda: ['Amadou'])
+_vcbody = _vm.add_to_body(_vm.entry(_vw, 5, _vctext), _vm.entry(_vw, 5, _vctext))
+_vcedits = []; _vcview.connect('edited', lambda _v: _vcedits.append(1))
+_vcview.set_blocks(_vpload(_vcbody, 'markdown')); _vcvoices.show(_vpnote)
+ok(_vpturn(lambda: list(_vcvoices.names) == [2, 3, 4, 8, 9, 10]) and _vpmd(_vcview.get_blocks()) == _vcbody and not _vcedits, 'memo: its voices found and coloured, the note the same')
+_vcvoices.rename(4, ' Amadou: ')
+_vcwant = _vcbody.replace('Speaker 1', 'Amadou', 2)
+ok(_vpmd(_vcview.get_blocks()) == _vcwant and _vcedits, 'memo: a voice named everywhere in its memo, not in the next one')
+_vpturn(lambda: _vcvoices.names[2] == 'Amadou'); _vcvoices.rename(3, 'Amadou', False)
+ok(_vpmd(_vcview.get_blocks()) == _vcwant.replace('Speaker 2', 'Amadou', 1), 'memo: one line given to another voice')
+_vcview.buffer.undo()
+ok(''.join(_vcview.lines()) == ''.join(b.text for b in _vpload(_vcwant, 'markdown')), 'memo: undone, the names back')
+_vcvoices.show(Note(None, 1, '2026-12-04', 'Mine', _vcbody, body_format='markdown'))
+ok(_vpturn(lambda: not _vcvoices.names), 'memo: no voices in another note')
+# Offer to an editor: a change is saved, drawn again, and its page shown
+from carnet.pitch_dialog import PitchDialog as _OfDialog
+_ofset = {'pitch_email': 'a@example.org'}
+_ofcard = types.SimpleNamespace(project=types.SimpleNamespace(id=_prp.id, uuid='of', title='Sahel', pitch_title='', summary='Bref.', start_date='2026-12-02', end_date=''),
+                                db=types.SimpleNamespace(get_setting=lambda k, d='': _ofset.get(k, d), set_setting=_ofset.__setitem__, set_pitch=lambda *a: _ofset.__setitem__('pitch', a)),
+                                app=types.SimpleNamespace(transcriber=types.SimpleNamespace(models_folder=Path('/nowhere'))), pitch_photos=lambda *_a: [pt.Photo(p) for p in (_pvland, _pvland, _pvup)])
+for _ofn in ('make_pitch', 'pitch_layout', 'set_pitch_layout', '_subtitle', '_tell'):
+    setattr(_ofcard, _ofn, types.MethodType(getattr(_PrExport, _ofn), _ofcard))
+_ofd = _OfDialog(_ofcard)
+def _ofpages():
+    _end = time.time() + 20
+    while time.time() < _end:
+        GLib.MainContext.default().iteration(False); time.sleep(.005)
+        if not (_ofd.preview._waiting or _ofd.preview._working):
+            break
+    return [v.label.get_label() for v in _ofd.preview.views]
+_ofseen = [_ofpages()]
+_ofd.format.buttons[pt.LANDSCAPE].set_active(True); _ofseen.append(_ofpages())
+_ofd.captions.buttons[pt.PAGE].set_active(True); _ofseen.append(_ofpages())
+ok([len(x) for x in _ofseen] == [4, 5, 6] and _ofseen[2][-1] == 'Captions', f'offer: the preview follows the layout chosen ({_ofseen})')
+ok(json.loads(_ofset['pitch_layout:of'])['page'] == pt.LANDSCAPE and all(p.landscape for p in _ofd.cover.pictograms), 'offer: the layout is kept, the pictograms turn with the pages')
+# the file: how far it is, then the file made, in the dialog
+_offile = out_dir / 'offer.pdf'; _oftoasts = []
+_ofcard.app.activity = types.SimpleNamespace(add=lambda *_a: types.SimpleNamespace(update=lambda *_a: None, finish=lambda: None))
+_ofcard.window = types.SimpleNamespace(toast=_oftoasts.append, toast_overlay=types.SimpleNamespace(add_toast=lambda t: _oftoasts.append(t.get_title())))
+_ofcard._pitched = types.MethodType(_PrExport._pitched, _ofcard)
+def _ofsave(target, done):
+    _PrExport._on_pitch_target(_ofcard, types.SimpleNamespace(save_finish=lambda _r: types.SimpleNamespace(get_path=lambda: str(target))), None, _ofd)
+    _state = _ofd.bar.get_visible_child_name(); _end = time.time() + 20
+    while not done() and time.time() < _end:
+        GLib.MainContext.default().iteration(False); time.sleep(.005)
+    return _state, _ofd.bar.get_visible_child_name()
+_ofbar = _ofd.bar
+ok(_ofsave(_offile, lambda: _ofbar.get_visible_child_name() == 'made') == ('making', 'made') and _offile.is_file() and _ofbar.open.get_visible() and 'offer.pdf' in _ofbar.title.get_label() and '6 page' in _ofbar.detail.get_label() and not _oftoasts, f'offer: the dialog stays, says how far the PDF is, then offers to open it ({_ofbar.detail.get_label()}, {_oftoasts})')
+_ofd.title_row.set_text('Agadez')
+ok(_ofbar.get_visible_child_name() == 'ready', 'offer: once something is changed, the PDF is to be made again')
+_ofsave(out_dir / 'nowhere' / 'offer.pdf', lambda: _ofbar.get_visible_child_name() == 'made')
+ok(not _ofbar.open.get_visible() and _ofbar.detail.get_label(), f'offer: a failure is told in the dialog ({_ofbar.detail.get_label()})')
+# from a wall: a text for each chapter, or one for the project
+from carnet import wall as _tcwall
+_tcch = [_tcwall.Chapter('The town', [_tcwall.Piece('photo', media='a')]), _tcwall.Chapter('Empty'), _tcwall.Chapter('Dawn', [_tcwall.Piece('photo', media='b')], text='The **market** opens.')]
+ok(_tcwall.parse(_tcwall.dump(_tcch)) == _tcch and 'text' not in json.loads(_tcwall.dump(_tcch))[0] and _tcwall.parse('[{"title": "x", "text": 3}]')[0].text == '' and _tcwall.places(_tcch) == {'a': 0, 'b': 2}, 'wall: the text of a chapter is kept')
+_tcpages = pt.preview(pt.Pitch('T', photos=[pt.Photo(_pvland), pt.Photo(_pvland, chapter=2), pt.Photo(_pvland, chapter=2)], chapters=[(c.title, c.text) for c in _tcch] + [('Words', 'Only words.')]), {})
+ok([(p.kind, p.numbers) for p in _tcpages] == [('cover', ()), ('chapter', (1,)), ('photos', (1,)), ('chapter', (3,)), ('photos', (2, 3)), ('chapter', (4,))], f'PDF: each chapter opens with its title and text, photos never share a page across chapters ({[(p.kind, p.numbers) for p in _tcpages]})')
+ok(len(pt.preview(pt.Pitch('T', photos=[pt.Photo(_pvland, chapter=n) for n in (0, 1)]), {})) == 2, 'PDF: without texts of chapters, the pages are as before')
+_tcset = dict(_ofset); _ofset.pop('pitch_layout:of'); _tckept = []
+_tcd = _OfDialog(_ofcard, ['b'], _tcch[2:], None, False)
+ok(_tcd.by_chapter and _tcd.content().chapters == [('Dawn', 'The **market** opens.')], 'offer: a chapter alone comes with its own text')
+_tcd.emit('closed')
+_tcd = _OfDialog(_ofcard, ['a', 'b'], _tcch, lambda texts: _tckept.append(list(texts)))
+ok(not _tcd.by_chapter and _tcd.content().summary == 'Bref.', 'offer: the whole wall comes with the text of the project, whatever was chosen before')
+_tcd.whose.buttons['chapters'].set_active(True)
+ok(_tcd.by_chapter and _tcd.content().summary == '' and _tcd.content().chapters[2] == ('Dawn', 'The **market** opens.'), 'offer: the texts of the chapters, when chosen')
+_tcd.chapter.set_selected(2); _tcwas = _tcd.view.get_blocks()[0].runs[0][0]; _tcd.chapter.set_selected(1); _tcd.view.set_blocks(_vpload('Nothing yet', 'markdown')); _tcd.view.emit('edited')
+_tcd.whose.buttons['project'].set_active(True)
+ok(_tcwas == 'The ' and _tcd.texts[1:] == ['Nothing yet', 'The **market** opens.'] and _tcd.content().chapters == [] and _tcd.content().summary == 'Bref.', 'offer: each chapter keeps its own text, the project keeps its')
+_tcd.emit('closed'); ok(_tckept[-1] == _tcd.texts and _ofcard.project.summary == 'Bref.', 'offer: the texts are given back to the wall')
+_ofset.clear(); _ofset.update(_tcset); _ofcard.project.pitch_title = ''
+_ofd.emit('closed')
+_ofsave(_offile, lambda: _oftoasts)
+ok(len(_oftoasts) == 1, f'offer: a toast once the dialog is closed ({_oftoasts})')
+ok(_ofset['pitch'][1:] == ('Agadez', 'Bref.') and _ofd.preview.closed, 'offer: the title typed is saved when the window closes')
+# or left out altogether: said, listed still, and nothing to export
+_crout = _crshow({}, _crp, False); _crc = _crcard[-1]
+ok(_crout == (['0', '1', '1'], True) and 'not exported' in _crc.camera_row.sub and _PrExport.deliverable(_crc) == [], f'export: the JPEGs of the camera can be left out ({_crout}, {_crc.camera_row.sub})')
+_crshow({'P.JPG': [Path('/dev/P.jpg')]}, _crp, False)
+ok(_PrExport.deliverable(_crcard[-1]) == [(_crp[0][0], Path('/dev/P.jpg'))], 'export: the developed ones still go')
+# an agency can get the RAW files of the photos not developed, untouched
+from carnet import agency as _RwAg, agency_send as _RwSend
+_rwd = Path(tempfile.mkdtemp()); _rwraw, _rwjpg = _rwd / 'DSC_1.NEF', _rwd / 'DSC_2.jpg'
+_rwraw.write_bytes(b'RAW' * 900); _rwjpg.write_bytes((big_.read_bytes()))
+_rwm = [_Media(None, _prp.id, 'photo', p.name, p.name, 1, p.name, uuid=p.name, captured_at=f'2026-12-24T10:00:0{i}', rating=5, caption='Une légende') for i, p in enumerate((_rwraw, _rwjpg))]
+_rwc = types.SimpleNamespace(chosen=lambda *_a: [(_rwm[0], _rwraw), (_rwm[1], _rwjpg), (_rwm[0], _rwd / 'gone.NEF')], _developed={}, _camera_jpegs={}, with_camera=True)
+_rwc._developed_jpegs = lambda m, p: _PrExport._developed_jpegs(_rwc, m, p)
+ok(_PrExport.undeveloped_raws(_rwc) == [(_rwm[0], _rwraw)], 'agency: the RAW files not developed, those on this computer')
+_rwc._developed = {'DSC_1.NEF': [_rwjpg]}
+ok(_PrExport.undeveloped_raws(_rwc) == [], 'agency: never the RAW of a developed photo')
+ok(_RwAg.signature('u', _rwraw, 0) == _RwAg.signature('u', _rwraw, 1600) and _RwAg.signature('u', _rwjpg, 0) != _RwAg.signature('u', _rwjpg, 1600), 'agency: another size never sends a RAW again')
+_rwftp = Path(tempfile.mkdtemp()) / 'in'; _rwa = _RwAg.Agency('rw', 'Agence', _rwftp.as_uri(), 1600)
+_rwitems = _RwAg.agency_names(list(zip(_rwm, (_rwraw, _rwjpg))), 'Sahel'); _rwtoasts, _rwbefore = [], _rwraw.stat().st_mtime_ns
+_rwcard = types.SimpleNamespace(db=_prdb, project=_prp, app=types.SimpleNamespace(activity=types.SimpleNamespace(add=lambda *_a: types.SimpleNamespace(update=lambda *_a: None, finish=lambda: None))),
+                                window=types.SimpleNamespace(toast=_rwtoasts.append), prepare=lambda items: (items, '', {i.name: _xw.fields_for(_dc.replace(i.media, rating=0), 'Sahel', {}) for i in items}))
+_RwSend.send(_rwcard, _rwa, _rwitems, 1600)
+_rwend = time.time() + 30
+while not _rwtoasts and time.time() < _rwend:
+    GLib.MainContext.default().iteration(False); time.sleep(.01)
+_rwthere = sorted(p.name for p in _rwftp.iterdir())
+ok(_rwthere == ['sahel_DSC_1.nef', 'sahel_DSC_1.xmp', 'sahel_DSC_2.jpg'] and (_rwftp / 'sahel_DSC_1.nef').read_bytes() == _rwraw.read_bytes(), f'agency: the RAW arrives whole, with its sidecar ({_rwthere}, {_rwtoasts})')
+_rwside = (_rwftp / 'sahel_DSC_1.xmp').read_text()
+ok('Une légende' in _rwside and 'Rating' not in _rwside, 'agency: the caption in the sidecar, never the stars')
+ok(_rwraw.stat().st_mtime_ns == _rwbefore and sorted(p.name for p in _rwd.iterdir()) == ['DSC_1.NEF', 'DSC_2.jpg'], 'agency: the RAW of the photographer untouched, nothing beside it')
+ok(set(_RwAg.sent(_prdb, _rwa, _prp.uuid)) == {'sahel_DSC_1.nef', 'sahel_DSC_2.jpg'} and '2 photos' in _rwtoasts[0], f'agency: photos counted and remembered, not the sidecars ({_rwtoasts})')
+# another program writing the file while Carnet does: its writing stays
+_rcp = Path(tempfile.mkdtemp()) / 'R.NEF'; _rcp.write_bytes(b'r')
+_rcs = _xw.sidecar_path(_rcp); _rcs.write_text(_xw.update_sidecar_text('', _xw.Fields(rating=1)))
+_rcorig = _xw.update_sidecar_text
+def _rcracing(existing, fields):
+    _xw.update_sidecar_text = _rcorig
+    _rcs.write_text(_rcorig(existing, _xw.Fields(rating=4)))
+    os.utime(_rcs, ns=(time.time_ns() + 10**9,) * 2)
+    return _rcorig(existing, fields)
+_xw.update_sidecar_text = _rcracing
+try:
+    _xw.write_sidecar(_rcp, _xw.Fields(caption='Carnet'), _xw.ADOBE); _rcraised = False
+except OSError:
+    _rcraised = True
+_xw.update_sidecar_text = _rcorig
+ok(_rcraised and _xwt.sidecar_fields(_rcs).get('rating') == 4 and 'Carnet' not in _rcs.read_text() and not [x for x in _rcp.parent.iterdir() if x.name.endswith('.part')], 'race: a sidecar another program writes meanwhile is not replaced')
+# a rating given in the light table never brings back an old caption
+from types import SimpleNamespace as _RnNs
+from carnet.media_page import MediaPage as _RnPage
+_rnm = kpdb.media_by_uuid(kpe.uuid); _rnitem = _RnNs(media=kpdb.media_by_uuid(kpe.uuid))
+_rnm.caption = 'Venue de l\'autre ordinateur'; kpdb.save_media([_rnm])
+_RnPage.renew(_RnNs(db=kpdb), [_rnitem])
+ok(_rnitem.media.caption == 'Venue de l\'autre ordinateur', 'media page: a media is read again before one of its fields is changed')
+# a position and a town given in another program's sidecar are taken
+_gpdb = Database(tmp / 'keepgps' / 'carnet.db'); _gpp = _gpdb.save_project(Project(None, 'Lieux'))
+_gproot = Path(tempfile.mkdtemp()); _gpdb.set_media_root(_gpp.uuid, str(_gproot))
+(_gproot / 'G.NEF').write_bytes(b'raw g')
+_xw.write_sidecar(_gproot / 'G.NEF', _xw.Fields(latitude=13.512, longitude=2.1125, city='Niamey', country='Niger'), _xw.DARKTABLE)
+_gpt = _xw.darktable_sidecar_path(_gproot / 'G.NEF')
+_gpm = _Media(None, _gpp.id, 'photo', 'G.NEF', 'G.NEF', 5, 'gp', '', '2026-12-02T10:00:00'); _gpdb.save_media([_gpm])
+_gpw = MetadataWriter(_gpdb); _gpw.sweep(); _gpw.flush()
+_gpm = _gpdb.media_by_uuid(_gpm.uuid)
+ok(abs((_gpm.latitude or 0) - 13.512) < 1e-5 and abs((_gpm.longitude or 0) - 2.1125) < 1e-5 and 'GPSLatitude' in _gpt.read_text() and _gpm.place == 'Niamey, Niger', f'keep: a position and a town in a sidecar is taken, never removed ({_gpm.latitude}, {_gpm.longitude}, {_gpm.place!r})')
+ok(_xwt._coordinate('13,30.72N') == 13.512 and _xwt._coordinate('13,30,43.2S') == -13.512 and _xwt._coordinate('2.5E') == 2.5 and _xwt._coordinate('x') is None, 'keep: XMP coordinates read in their three forms')
+from carnet.media import author_name as _aun
+_audb = Database(tmp / 'author' / 'carnet.db')
+ok(_aun(_audb) == '' and (_audb.set_setting('author_name', ' Erwan B. ') or _aun(_audb) == 'Erwan B.'), 'author: only the one of the Preferences, nothing taken from the session')
+from carnet.media import first_author as _fau
+_audb2 = Database(tmp / 'author2' / 'carnet.db')
+ok(_aun(_audb2) == '' and _fau(_audb2, ' Erwan Briand ') == 'Erwan Briand' and _aun(_audb2) == 'Erwan Briand' and (_audb2.set_setting('author_name', '') or _fau(_audb2, 'Erwan Briand') == '') and _aun(_audb2) == '' and (_audb2.set_setting('author_name', 'E. B.') or _fau(_audb2, 'X') == 'E. B.'), 'author: the session name only fills the first opening of the Preferences, emptied it stays empty')
+# two writers of the same sidecar never share their temporary file
+import concurrent.futures as _cf
+_sc = Path(tempfile.mkdtemp()) / 'X.NEF'; _sc.write_bytes(b'r')
+with _cf.ThreadPoolExecutor(8) as _ex:
+    def _sc_write(i):
+        try:
+            return _xw.write_sidecar(_sc, _xw.Fields(caption=f'c{i}'))
+        except OSError:         # written meanwhile by another: left to it
+            return None
+    _res = list(_ex.map(_sc_write, range(40)))
+ok(_xw.sidecar_path(_sc).read_text().count('xmpmeta') == 2 and not [x for x in _sc.parent.iterdir() if x.name.endswith('.part')], 'XMP: written at the same time, the sidecar stays whole' + (' (one written)' if any(_res) else ''))
+# a vault names where its media come back: never a hidden or system folder
+ok(_gd.restorable_folder(Path.home() / 'Images' / 'Carnet') and _gd.restorable_folder('/media/disk/Reportages') and not _gd.restorable_folder(Path.home() / '.config' / 'autostart') and not _gd.restorable_folder('/etc/cron.d') and not _gd.restorable_folder('relative/dir') and not _gd.restorable_folder(Path.home()) and not _gd.restorable_folder(None) and _gd.restorable_folder('/srv/Photos/2026', ['/srv/Photos']) and not _gd.restorable_folder('/srv/Photos/.x', ['/srv/Photos']), 'guards: media come back only into the person\'s folders or a disk')
+# a media linked again elsewhere (moved, renamed) goes into the vault
+# under its name in the project
+vfdb = Database(tmp / 'vfiles' / 'carnet.db'); vfp = vfdb.save_project(Project(None, 'Coffre'))
+vfroot = Path(tempfile.mkdtemp()); vfdb.set_media_root(vfp.uuid, str(vfroot))
+(vfroot / 'J1').mkdir(); (vfroot / 'J1' / 'a.NEF').write_bytes(b'a'); (vfroot / 'J1' / 'a.xmp').write_bytes(b'x')
+vfelse = Path(tempfile.mkdtemp()); (vfelse / 'renamed.NEF').write_bytes(b'b'); (vfelse / 'renamed.NEF.xmp').write_bytes(b'y')
+vfa = _Media(None, vfp.id, 'photo', 'J1/a.NEF', 'a.NEF', 1, 'v1', '', '2026-12-02T10:00:00')
+vfb = _Media(None, vfp.id, 'photo', 'J1/b.NEF', 'b.NEF', 1, 'v2', '', '2026-12-02T10:00:01')
+vfdb.save_media([vfa, vfb]); vfdb.set_media_paths({vfb.uuid: str(vfelse / 'renamed.NEF')})
+_vf = sorted((str(p_), n_) for p_, n_ in vault.project_files(vfdb, vfdb.get_project(vfp.id)))
+ok(_vf == sorted([(str(vfroot / 'J1' / 'a.NEF'), 'J1/a.NEF'), (str(vfroot / 'J1' / 'a.xmp'), 'J1/a.xmp'), (str(vfelse / 'renamed.NEF'), 'J1/b.NEF'), (str(vfelse / 'renamed.NEF.xmp'), 'J1/b.NEF.xmp')]), f'border: a media linked again elsewhere is in the vault too ({_vf})')
+# real RAW files that are not TIFF (CR3, RAF from raw.pixls.us, CC0),
+# kept outside the repository: ~/Carnet-demo/RAW-samples
+_samples = Path(os.environ.get('CARNET_RAW_SAMPLES', Path.home() / 'Carnet-demo' / 'RAW-samples'))
+_expect = {'Canon_EOS_R6.CR3': ('Canon EOS R6', '2021-05-12T12:16:33', (5472, 3648)),
+           'Fujifilm_X-T4.RAF': ('Fujifilm X-T4', '2020-05-08T11:18:49', (4416, 2944))}
+if all((_samples / n).is_file() for n in _expect):
+    from carnet import thumbnails as _th, culling as _cu
+    for _n, (_cam, _when, _size) in _expect.items():
+        _f = _samples / _n
+        _pv = exif.raw_preview(_f); _md = exif.read_metadata(_f)
+        ok(_pv is not None and exif._jpeg_size(_pv) == _size and _md['camera'] == _cam and _md['captured_at'] == _when, f'{_f.suffix}: the preview at full size, camera and date ({_md})')
+        _tdir = Path(tempfile.mkdtemp())
+        ok(_th.make_thumbnail(_f, 'photo', _tdir, 'u' + _n[:5]) is not None and _cu.sharpness(_f) is not None, f'{_f.suffix}: a thumbnail, and a sharpness for the light table')
+    # held upright: the orientation is read (CR3: in CMT1; RAF: in the EXIF of its JPEG)
+    for _n, _marker in (('Canon_EOS_R6.CR3', b'CMT1'), ('Fujifilm_X-T4.RAF', b'Exif\x00\x00')):
+        _copy = Path(tempfile.mkdtemp()) / _n
+        _buf = bytearray((_samples / _n).read_bytes())
+        _at = _buf.find(_marker) + (4 if _marker == b'CMT1' else 6)
+        _t = exif._Tiff(bytes(_buf[_at:_at + 65536])); _i0, _nx = _t.ifd(_t.first)
+        _entry = _i0[exif.ORIENTATION][2]
+        struct.pack_into(_t.order + 'H', _buf, _at + _entry, 6)
+        _copy.write_bytes(bytes(_buf))
+        _mu = exif.read_metadata(_copy)
+        ok(exif.orientation(_copy) == 6 and _mu['width'] < _mu['height'], f'{_copy.suffix}: a photo held upright is shown upright ({_mu["width"]}x{_mu["height"]})')
+else:
+    print(f'SKIP real CR3 and RAF files (none in {_samples})')
+# a restored project's folder: never one that stays empty
+from carnet.media import restored_folder as _rf
+_rfdb = Database(tmp / 'restored_folder' / 'carnet.db'); _rfdb.set_setting('default_media_base', '/data/Carnet')
+_chosen = Path('/home/x/Restored/Sahel')
+ok(_rf(_rfdb, 'Sahel', _chosen, {'photo': Path('/lib/Photos'), 'video': _chosen, 'audio': Path('/lib/Sons')}) == _chosen, 'restore: the folder chosen is the project\'s when a kind comes back into it')
+ok(_rf(_rfdb, 'Le Sahel', _chosen, {'photo': Path('/lib/Photos'), 'video': Path('/lib/Videos'), 'audio': Path('/lib/Sons')}) == Path('/data/Carnet') / med.project_slug('Le Sahel'), 'restore: every kind in its folder, the project\'s folder is the one made here for it')
+# currencies: wherever one is asked, it is chosen in a list, never typed
+import ast as _ast
+_INPUTS = {'EntryRow', 'PasswordEntryRow', 'TokenEntryRow', 'Entry', 'SearchEntry', 'Text', 'EditableLabel', 'TextView', 'SpinRow', 'SpinButton', 'ComboRow', 'DropDown', 'CurrencyRow'}
+def _widget(call):
+    f = call.func
+    return f.attr if isinstance(f, _ast.Attribute) else f.id if isinstance(f, _ast.Name) else ''
+def _texts(call):
+    for arg in [*call.args, *(k.value for k in call.keywords)]:
+        for sub in _ast.walk(arg):
+            if isinstance(sub, _ast.Constant) and isinstance(sub.value, str):
+                yield sub.value
+def _target(node):
+    return node.attr if isinstance(node, _ast.Attribute) else node.id if isinstance(node, _ast.Name) else ''
+_cur_asked = {}   # (file, line): widget
+for _py in sorted((Path(__file__).resolve().parent.parent / 'src').glob('*.py')):
+    _tree = _ast.parse(_py.read_text(), str(_py))
+    for _n in _ast.walk(_tree):
+        if isinstance(_n, _ast.Call) and _widget(_n) in _INPUTS and any('currenc' in t.lower() for t in _texts(_n)):
+            _cur_asked[(_py.name, _n.lineno)] = _widget(_n)
+        if isinstance(_n, _ast.Assign) and isinstance(_n.value, _ast.Call) and _widget(_n.value) in _INPUTS and any('currenc' in _target(t).lower() for t in _n.targets):
+            _cur_asked[(_py.name, _n.value.lineno)] = _widget(_n.value)
+_cur_typed = sorted(f'{f}:{n} ({w})' for (f, n), w in _cur_asked.items() if w != 'CurrencyRow')
+ok(not _cur_typed, 'currencies: never typed, always chosen in a list: ' + ', '.join(_cur_typed))
+ok({f for f, _l in _cur_asked} >= {'budget_page.py', 'project_dialog.py', 'preferences.py'} and len(_cur_asked) >= 4, f'currencies: every place that asks for one is found (budget line, reference, project, preferences: {sorted(_cur_asked)})')
+gi.require_version('Adw', '1')
+from gi.repository import Adw, Gtk
+if Gtk.init_check():
+    Adw.init()
+    from carnet.budget import DEFAULT_CURRENCY as _DC, is_currency as _isc
+    from carnet.budget_page import CurrencyRow as _CR, RatesDialog as _RD, TransactionDialog as _TD
+    _cr = _CR('Currency', 'xof', first=['USD', 'EUR', 'USD', 'dollar', 'eur'])
+    _items = [_cr.get_model().get_string(i) for i in range(_cr.get_model().get_n_items())]
+    ok(_cr.code == 'XOF' and [i.split(' – ')[0] for i in _items[:3]] == ['USD', 'EUR', 'AED'], f'currency list: the chosen one selected, those of the project first, then every currency ({_items[:3]})')
+    ok(len(_items) > 150 and len(set(_items)) == len(_items) and all(_isc(i.split(' – ')[0]) for i in _items) and 'XOF – ' in _items[_cr.get_selected()], 'currency list: only currencies, each once, with its name')
+    ok(all(_isc(_cr._codes[i]) for i in range(len(_items))) and all((_cr.set_selected(i), _cr.code)[1] == _items[i].split(' – ')[0] for i in (0, 1, 50, len(_items) - 1)), 'currency list: whatever is chosen is a currency code')
+    _cr.set_code('XOF'); _cr.set_selected(Gtk.INVALID_LIST_POSITION)
+    ok(_cr.code == 'XOF', 'currency list: a currency is always chosen, never none')
+    _cr.set_code('dollars'); _bad = _cr.code; _cr.set_code(''); _empty = _cr.code; _cr.set_code('xyz')
+    ok(_bad == _DC and _empty == _DC and _cr.code == 'XYZ' and _cr.get_model().get_n_items() == len(_items) + 1, 'currency list: what is not a code gives the default, a code iso-codes lacks is kept')
+    ok(_cr.get_enable_search() and _cr.get_search_match_mode() == Gtk.StringFilterMatchMode.SUBSTRING, 'currency list: searchable')
+    _flt = Gtk.StringFilter.new(_cr.get_expression()); _flt.set_match_mode(_cr.get_search_match_mode()); _flt.set_ignore_case(True)
+    def _found(text):
+        _flt.set_search(text)
+        return [_cr.get_model().get_string(i).split(' – ')[0] for i in range(_cr.get_model().get_n_items()) if _flt.match(_cr.get_model().get_item(i))]
+    ok('XOF' in _found('CFA') and 'XAF' in _found('cfa') and _found('xof') == ['XOF'] and 'EUR' in _found('euro'), 'currency list: found by part of its code or of its name')
+    _saved = []
+    _td = _TD(1, 'expense', date(2026, 12, 2), 'gbp', _saved.append, _saved.append, currencies=['XOF', 'EUR'])
+    _td.amount_row.set_text('12,50')
+    ok(isinstance(_td.currency_row, _CR) and _td.currency_row.code == 'GBP' and _td.validate() and _td.collect().currency == 'GBP', 'budget line: its currency chosen in the list')
+    _td.currency_row.set_code('XOF')
+    ok(_td.collect().currency == 'XOF' and _td.currency_row.get_model().get_string(0).startswith('XOF'), 'budget line: the currencies of the project first')
+    _rd = _RD('EUR', ['XOF', 'USD'], {}, lambda *a: None)
+    ok(isinstance(_rd.reference, _CR) and _rd._ref() == 'EUR', 'reference currency: chosen in the list')
+    _rd.reference.set_code('USD')
+    ok(_rd._ref() == 'USD', 'reference currency: changed in the list')
+    from carnet.project_dialog import ProjectDialog as _PD
+    _pdb = Database(tmp / 'currency_dialogs' / 'carnet.db'); _pdb.set_setting('default_currency', 'CHF')
+    _pd = _PD(_pdb, lambda p: None)
+    ok(isinstance(_pd.currency_row, _CR) and _pd.currency_row.code == 'CHF', 'new project: its currency chosen in the list, the one of Preferences first')
+    _pd2 = _PD(_pdb, lambda p: None, project=_pdb.save_project(Project(None, 'Kyiv', currency='UAH')))
+    ok(_pd2.currency_row.code == 'UAH', 'edit project: its currency selected in the list')
+    # Preferences › General: the folder and names of each kind, folded
+    from carnet.preferences import PreferencesDialog as _PrefD
+    class _Prefs(_PrefD):       # its General page alone, no service
+        def __init__(self, db):
+            Adw.PreferencesDialog.__init__(self); self.db, self.app = db, None
+            self.add(self._general_page())
+    def _under(w, kind):
+        c = w.get_first_child()
+        while c is not None:
+            if isinstance(c, kind):
+                yield c
+            yield from _under(c, kind)
+            c = c.get_next_sibling()
+    _gdb = Database(tmp / 'prefs_general' / 'carnet.db'); _gd = _Prefs(_gdb)
+    _gk = _gd.kinds_row
+    ok(not _gk.get_expanded() and all(r.is_ancestor(_gk) for r in _gd.default_templates.values()) and not _gd.base_row.is_ancestor(_gk) and not _gd.developed_row.is_ancestor(_gk), 'preferences: folders and names of each kind folded, the base directory and the exported JPEGs always seen')
+    ok([g.get_title() for g in _under(_gd.get_visible_page(), Adw.PreferencesGroup)][-1] == 'Budget', 'preferences: Budget at the bottom of General')
+    class _Privacy(_PrefD):     # its Privacy page alone, no service
+        def __init__(self, db):
+            Adw.PreferencesDialog.__init__(self); self.db = db
+            self.app = types.SimpleNamespace(guard=types.SimpleNamespace(enabled=False))
+            self.add(self._privacy_page())
+        def _load_calendars(self):
+            pass
+    _vd = _Privacy(_gdb)
+    ok([[g.get_title() for g in _under(p.get_visible_page(), Adw.PreferencesGroup)].count('GNOME Calendar') for p in (_gd, _vd)] == [0, 1], 'preferences: GNOME Calendar in Privacy, no longer in General')
+    ok(not _gd.kinds_warning.get_visible() and 'usual' in _gk.get_subtitle(), 'preferences: nothing of its own, the folded row says so')
+    _glib = tmp / 'R&D <lib>'; _glib.mkdir()
+    next(r for r in _under(_gk, Adw.ActionRow) if r.get_title() == 'Photos folder').set_path(str(_glib))
+    ok(_gdb.get_setting('default_folder_photo') == str(_glib) and _gk.get_subtitle() == f'Photos: {_glib}' and not _gd.kinds_warning.get_visible(), 'preferences: a folder of its own shows on the folded row')
+    _gd.default_templates['video'].set_text('rush/{name}{ext}'); _gd._on_template(_gd.default_templates['video'], 'video')
+    ok(_gk.get_subtitle().endswith('Videos: file names changed'), 'preferences: file names of its own show on the folded row')
+    _glib.rmdir(); _gd._show_kinds()
+    ok(_gd.kinds_warning.get_visible() and _gk.get_subtitle().startswith('The folder of the media is not there') and str(_glib) in _gk.get_subtitle(), 'preferences: a folder that is not there is told on the folded row')
+    _gd2 = _Prefs(_gdb)
+    ok(not _gd2.kinds_row.get_expanded() and _gd2.kinds_warning.get_visible(), 'preferences: opened again, folded, and still told')
+    _gdb.close()
+else:
+    print('SKIP currency lists and preferences (no display)')
+# contacts: a machine with an older version (one free contact) and one with the three fields
+from carnet import sync as _sync_c
+_cn = Database(tmp / 'contacts_new' / 'carnet.db'); _csh = Path(tempfile.mkdtemp())
+_cid = _cn.save_person(None, 'Haoua', phone='+227 90 11 22 33', email='haoua@example.org', social='@haoua')
+_sync_c.synchronize(_cn, _csh)
+_cstate = json.loads(next(_csh.glob('devices/*/state.json')).read_text())
+_cp = next(p for p in _cstate['people'] if p['name'] == 'Haoua')
+ok((_cp['phone'], _cp['email'], _cp['social'], _cp['contact']) == ('+227 90 11 22 33', 'haoua@example.org', '@haoua', '+227 90 11 22 33 · haoua@example.org · @haoua'), f'synchronization: the three fields, and one line for older versions ({_cp})')
+_old_dir = _csh / 'devices' / 'oldmachine'; _old_dir.mkdir(parents=True)
+_old_state = dict(_cstate, people=[{'uuid': 'b' * 32, 'name': 'Boubacar', 'role': '', 'contact': 'boubacar@example.org / +223 76 00 00 00', 'notes': '', 'updated_at': '2026-12-01T00:00:00.000Z'}], projects=[], personal_documents=[], deletions=[], records={k: [] for k in _cstate['records']})
+(_old_dir / 'state.json').write_text(json.dumps(_old_state))
+_sync_c.synchronize(_cn, _csh)
+_cb = next(r for r in _cn.list_people() if r['name'] == 'Boubacar')
+ok((_cb['phone'], _cb['email'], _cb['social']) == ('+223 76 00 00 00', 'boubacar@example.org', ''), f'synchronization: a person from an older version gets their contact sorted ({dict(_cb)})')
+_cz = Path(tempfile.mkdtemp()) / 'c.zip'; backup.export_backup(_cn, _cz)
+_cr_db = Database(tmp / 'contacts_restored' / 'carnet.db'); backup.import_backup(_cr_db, _cz)
+ok({(r['name'], r['phone'], r['email'], r['social']) for r in _cr_db.list_people()} == {('Haoua', '+227 90 11 22 33', 'haoua@example.org', '@haoua'), ('Boubacar', '+223 76 00 00 00', 'boubacar@example.org', '')}, 'backups: phone, email and social kept')
+# one person recorded twice (two projects, two computers): found, made one everywhere
+from carnet.db import Media as _TwMedia, MediaFaces as _TwFaces
+_tw = Database(tmp / 'twins_a' / 'carnet.db'); _twsh = Path(tempfile.mkdtemp())
+_twp1 = _tw.save_project(Project(None, 'Agadez 2025')); _twp2 = _tw.save_project(Project(None, 'Niamey 2026'))
+_tw1 = _tw.save_person(None, 'Moussa Ag Ahmed', 'fixeur', 'connaît la gare', phone='+227 90 12 34 56', language='fr')
+_tw2 = _tw.save_person(None, 'moussa ag  ahmed', '', 'cousin du chauffeur', phone='90123456', email='moussa@example.org', anonymous=True)
+_tw3 = _tw.save_person(None, 'Moussa Ag Ahmed', phone='+227 96 00 00 00')
+_tw4 = _tw.save_person(None, 'Haoua', email='haoua@example.org'); _tw5 = _tw.save_person(None, 'Haoua', email='HAOUA@example.org')
+_tw.add_to_project(_twp1.id, _tw1, 'fixeur'); _tw.add_to_project(_twp2.id, _tw2, 'guide'); _tw.add_to_project(_twp2.id, _tw3)
+_tw.add_to_project(_twp2.id, _tw4); _tw.add_to_project(_twp2.id, _tw5)
+_twm = _TwMedia(None, _twp2.id, 'photo', 'Photos/m.jpg', 'm.jpg', 1, 'm.jpg|1', 'b:1', '2026-01-02T10:00:00', people=[_tw2]); _tw.save_media(_twm)
+_tw_uuid = {r['id']: r['uuid'] for r in _tw.list_people()}
+_tw.save_faces(_TwFaces(None, _twp2.id, _twm.uuid, json.dumps([{'box': [0, 0, 1, 1], 'px': 40, 'vec': '', 'person': _tw_uuid[_tw2], 'how': 'confirmed'}, {'box': [0, 0, 1, 1], 'px': 40, 'vec': '', 'not': [_tw_uuid[_tw2]]}])))
+_twg = _tw.duplicate_people()
+ok([sorted(r['id'] for r in g) for g in _twg] == [[_tw4, _tw5], [_tw1, _tw2]], f'twins: same name and same number (with or without its code) or address; not the same name with another number ({[[r["id"] for r in g] for g in _twg]})')
+_sync_c.synchronize(_tw, _twsh)
+_twb = Database(tmp / 'twins_b' / 'carnet.db'); _sync_c.synchronize(_twb, _twsh)
+_tw.set_distinct([_tw_uuid[_tw4], _tw_uuid[_tw5]])
+ok([sorted(r['id'] for r in g) for g in _tw.duplicate_people()] == [[_tw1, _tw2]], 'twins: those said to be different people are not offered again')
+_tw.merge_people(_tw1, [_tw2])
+_twk = next(r for r in _tw.list_people() if r['id'] == _tw1)
+ok(_tw.person_id(_tw_uuid[_tw2]) is None and (_twk['phone'], _twk['email'], _twk['language'], _twk['anonymous']) == ('+227 90 12 34 56', 'moussa@example.org', 'fr', 1) and _twk['notes'] == 'connaît la gare\ncousin du chauffeur', f'twins made one: what one lacks taken from the other, protection kept ({dict(_twk)})')
+ok(sorted(_tw.person_projects(_tw1)) == ['Agadez 2025', 'Niamey 2026'] and next(p for p in _tw.project_people(_twp2.id) if p['id'] == _tw1)['role'] == 'guide' and _tw.media(_twp2.id)[0].people == [_tw1], 'twins made one: every project (with its role there) and photo')
+_twf = json.loads(_tw.faces_of(_twm.uuid).faces)
+ok(_twf[0]['person'] == _tw_uuid[_tw1] and _twf[1]['not'] == [_tw_uuid[_tw1]] and _tw.merged_into(_tw_uuid[_tw2]) == _tw_uuid[_tw1] and not _tw.duplicate_people(), 'twins made one: faces named as them; remembered as merged')
+_sync_c.synchronize(_tw, _twsh); _sync_c.synchronize(_twb, _twsh)
+_twbm = {r['uuid']: r for r in _twb.list_people()}
+_twbp2 = _twb.find_project_by_uuid(_twp2.uuid)
+ok(_tw_uuid[_tw2] not in _twbm and _twbm[_tw_uuid[_tw1]]['email'] == 'moussa@example.org' and _twb.media(_twbp2.id)[0].people == [_twb.person_id(_tw_uuid[_tw1])] and _twb.merged_into(_tw_uuid[_tw2]) == _tw_uuid[_tw1], 'twins: made one on the other computer too')
+(_twsh / 'devices' / 'oldmachine').mkdir(parents=True, exist_ok=True)
+(_twsh / 'devices' / 'oldmachine' / 'state.json').write_text(json.dumps(dict(_old_state, people=[{'uuid': _tw_uuid[_tw2], 'name': 'Moussa Ag Ahmed', 'role': '', 'contact': '90123456', 'notes': '', 'updated_at': '2099-01-01T00:00:00.000Z'}])))
+_sync_c.synchronize(_tw, _twsh)
+ok(_tw.person_id(_tw_uuid[_tw2]) is None and len([r for r in _tw.list_people() if textutils.fold(r['name']).startswith('moussa')]) == 2, 'twins: a computer that never heard of it does not bring the merged one back')
+_twz = Path(tempfile.mkdtemp()) / 'old.zip'; backup.export_backup(_twb, _twz)
+_twc = Database(tmp / 'twins_c' / 'carnet.db'); _sync_c.synchronize(_twc, _twsh)
+backup.import_backup(_twc, _twz)
+ok(_twc.person_id(_tw_uuid[_tw2]) is None and sorted(_twc.person_projects(_twc.person_id(_tw_uuid[_tw1]))) == ['Agadez 2025', 'Niamey 2026'], 'twins: a backup restored does not bring the merged one back')
+# twins merged on two computers, each keeping the other record: the one
+# with the smaller uuid is kept everywhere, and edits travel again
+_xa = Database(tmp / 'cross_a' / 'carnet.db'); _xb = Database(tmp / 'cross_b' / 'carnet.db'); _xsh = Path(tempfile.mkdtemp())
+_xp = _xa.save_project(Project(None, 'Zinder'))
+_x1 = _xa.save_person(None, 'Ibrahim', phone='+227 90 11 22 33'); _x2 = _xa.save_person(None, 'Ibrahim', phone='90 11 22 33', notes='second')
+_xa.add_to_project(_xp.id, _x2, 'chauffeur')
+_sync_c.synchronize(_xa, _xsh); _sync_c.synchronize(_xb, _xsh)
+_xu = {r['id']: r['uuid'] for r in _xa.list_people()}
+_xbid = {r['uuid']: r['id'] for r in _xb.list_people()}
+_xa.merge_people(_x1, [_x2]); _xb.merge_people(_xbid[_xu[_x2]], [_xbid[_xu[_x1]]])
+for _ in range(2):
+    _sync_c.synchronize(_xa, _xsh); _sync_c.synchronize(_xb, _xsh)
+_xkeep = min(_xu[_x1], _xu[_x2])
+ok([r['uuid'] for r in _xa.list_people()] == [_xkeep] and [r['uuid'] for r in _xb.list_people()] == [_xkeep], f'twins merged on both computers, each keeping another: the same one kept everywhere ({[r["uuid"] for r in _xa.list_people()]} / {[r["uuid"] for r in _xb.list_people()]})')
+_xbp = _xb.find_project_by_uuid(_xp.uuid)
+ok([p['uuid'] for p in _xa.project_people(_xp.id)] == [_xkeep] and [p['uuid'] for p in _xb.project_people(_xbp.id)] == [_xkeep], 'twins merged on both computers: their projects follow the one kept')
+_xa.upsert_person(_xkeep, 'Ibrahim Moussa', notes='changé sur A')
+for _ in range(2):
+    _sync_c.synchronize(_xa, _xsh); _sync_c.synchronize(_xb, _xsh)
+ok([(r['name'], r['notes']) for r in _xb.list_people()] == [('Ibrahim Moussa', 'changé sur A')], 'twins merged on both computers: a change made afterwards reaches the other')
+# a computer still on the older version changes a person: what it sends
+# back (one 'contact' line) does not undo the three fields
+_oa = Database(tmp / 'oldv_a' / 'carnet.db'); _osh = Path(tempfile.mkdtemp())
+_o1 = _oa.save_person(None, 'Alice', phone='+33 6 12 34 56 78', email='alice@example.org', social='WhatsApp: +227 96 00 00 00, @alice@mastodon.social')
+_sync_c.synchronize(_oa, _osh)
+_ost = json.loads((_osh / 'devices' / _sync_c.device_id(_oa) / 'state.json').read_text())
+_oper = {k: v for k, v in _ost['people'][0].items() if k not in ('phone', 'email', 'social')}
+time.sleep(0.01); _oper.update(notes='vue au marché', updated_at=dbm.now_iso())
+(_osh / 'devices' / 'oldversion').mkdir()
+(_osh / 'devices' / 'oldversion' / 'state.json').write_text(json.dumps(dict(_ost, people=[_oper], projects=[], records={}, deletions=[])))
+_sync_c.synchronize(_oa, _osh)
+_or = _oa.list_people()[0]
+ok((_or['phone'], _or['email'], _or['social'], _or['notes']) == ('+33 6 12 34 56 78', 'alice@example.org', 'WhatsApp: +227 96 00 00 00, @alice@mastodon.social', 'vue au marché'), f'older version: its change kept, the fields it could not hold untouched ({dict(_or)})')
+# a backup that fails half way changes nothing
+_ia = Database(tmp / 'atomic_a' / 'carnet.db'); _ip = _ia.save_project(Project(None, 'Tahoua'))
+_ia.save_note(Note(None, _ip.id, '2026-12-01', 'Ici', 'à garder'))
+_iz = Path(tempfile.mkdtemp()) / 'b.zip'; backup.export_backup(_ia, _iz)
+_ia.save_note(Note(None, _ip.id, '2026-12-02', 'Après', 'aussi'))
+_iorig = backup._import_content
+def _iboom(*_a, **_k):
+    raise RuntimeError('cut short')
+backup._import_content = _iboom
+try:
+    backup.import_backup(_ia, _iz, overwrite=True); ok(False, 'a failing backup raises')
+except backup.BackupError:
+    pass
+finally:
+    backup._import_content = _iorig
+ok(sorted(n.title for n in _ia.notes(_ip.id)) == ['Après', 'Ici'], 'a backup failing half way: the project is as it was')
+_izd = json.loads(zipfile.ZipFile(_iz).read('carnet.json'))
+_izd['projects'][0]['updated_at'] = '2099-01-01T00:00:00.000Z'
+_izd['projects'][0]['exchange_rates'] = {}
+_izd['projects'][0]['media'] = [{'uuid': 'm' * 32, 'kind': 'photo', 'rel_path': 'Photos/x.jpg', 'name': 'x.jpg', 'size': float('inf'), 'source_key': 'x', 'hash': 'h'}]
+_izb = _iz.with_name('inf.zip')
+with zipfile.ZipFile(_izb, 'w') as _zw:
+    _zw.writestr('carnet.json', json.dumps(_izd))
+_ib = Database(tmp / 'atomic_b' / 'carnet.db')
+try:
+    backup.import_backup(_ib, _izb); _ibok = True
+except backup.BackupError:
+    _ibok = True
+ok(_ibok, 'a backup with an infinite number: restored or refused, never a crash')
+# a vault's archive must be the project its manifest names
+_vx = Database(tmp / 'vexp' / 'carnet.db'); _vxp = _vx.save_project(Project(None, 'Maradi'))
+_vx.save_note(Note(None, _vxp.id, '2026-12-01', 'Garder', 'x'))
+_vz = Path(tempfile.mkdtemp()) / 'v.zip'; backup.export_backup(_vx, _vz, [_vxp.id])
+try:
+    backup.import_backup(_vx, _vz, overwrite=True, expect='f' * 32); ok(False, 'a vault naming another project is refused')
+except backup.BackupError:
+    pass
+ok([n.title for n in _vx.notes(_vxp.id)] == ['Garder'], 'a vault whose archive is another project: refused, that project untouched')
+ok(backup.import_backup(_vx, _vz, overwrite=True, expect=_vxp.uuid) is not None, 'a vault whose archive is its own project: restored')
+# synchronising through a server: the names of its folders never lead
+# out of the cache
+from carnet import cloud as _cl2, cloud_sync as _cs2
+_ss = Path(tempfile.mkdtemp()); _sd = _cl2.Destination('evil', 'E', _ss.as_uri(), False)
+_sdev = _ss / 'Carnet' / 'sync' / 'devices'
+_outside = Path(tempfile.mkdtemp())
+for _sn in ('a b', 'zz'):
+    (_sdev / _sn).mkdir(parents=True)
+    (_sdev / _sn / 'state.json').write_text('{}')
+    (_sdev / _sn / 'index').write_text(json.dumps({'files': {'state.json': {'remote': 'state.json', 'size': 2}}}))
+_scache = Path(tempfile.mkdtemp())
+(_scache / 'devices').mkdir(); (_scache / 'devices' / 'zz').symlink_to(_outside)
+_cs2.pull(_sd, None, _scache, 'me')
+ok(not (_scache / 'devices' / 'a b').exists() and not list(_outside.iterdir()), 'sync via a server: a folder that is no computer id, or leads out of the cache, is left alone')
+# media: only plain files are imported, never what a link points to (a
+# key, a document of the computer), nor a pipe or a device that never end
+import os as _os, ast as _ast2
+from carnet import folder_watch as _fw2
+_lf = Path(tempfile.mkdtemp()); _lout = Path(tempfile.mkdtemp()) / 'id_rsa'; _lout.write_bytes(b'PRIVATE KEY')
+shutil.copy(next(p for p in Path(__file__).resolve().parent.parent.rglob('*.png')), _lf / 'real.png')
+(_lf / 'IMG_0001.JPG').symlink_to(_lout); _os.mkfifo(_lf / 'ZOOM0001.WAV'); (_lf / 'zero.MOV').symlink_to('/dev/zero')
+_lscan = [p.path.name for p in med.scan(_lf)]
+ok(_lscan == ['real.png'], f'import: links, pipes and devices are not media ({_lscan})')
+ok([p.name for p in _fw2.media_files(_lf)] == ['real.png'], 'media folder: links, pipes and devices are not adopted')
+try:
+    med.copy_verified(_lf / 'IMG_0001.JPG', Path(tempfile.mkdtemp()) / 'x.jpg'); ok(False, 'a link is never copied')
+except OSError:
+    ok(True, 'copy: a link put in place of a media is never followed')
+# every window of Carnet is one of the application's: hidden when it locks
+_nowin = []
+for _py in sorted((Path(__file__).resolve().parent.parent / 'src').glob('*.py')):
+    for _c in _ast2.walk(_ast2.parse(_py.read_text())):
+        if isinstance(_c, _ast2.ClassDef) and any(getattr(b, 'attr', '') in ('Window', 'ApplicationWindow') for b in _c.bases):
+            _kw = [k.arg for n in _ast2.walk(_c) if isinstance(n, _ast2.Call) and getattr(n.func, 'attr', '') == '__init__' and isinstance(n.func.value, _ast2.Call) and getattr(n.func.value.func, 'id', '') == 'super' for k in n.keywords]
+            if 'application' not in _kw and not any(getattr(b, 'attr', '') == 'ApplicationWindow' for b in _c.bases):
+                _nowin.append(f'{_py.name}:{_c.name}')
+ok(not _nowin, f'lock: every window belongs to the application, so that locking hides it ({_nowin})')
+# the map reads each GPS track once, until its file changes
+if Gtk.init_check():
+    from types import SimpleNamespace as _SN
+    from carnet import map_page as _mp3, geo as _geo3
+    _g3 = Path(tempfile.mkdtemp()) / 'route.gpx'; shutil.copy(gpx, _g3)
+    _reads = []; _orig_read = _geo3.read_gpx
+    _geo3.read_gpx = lambda p: (_reads.append(p), _orig_read(p))[1]
+    try:
+        _fake = _SN(_gpx={}, _gpx_days={}, _country_at=lambda la, lo: '')
+        _t1 = _mp3.MapPage._track(_fake, _g3, None); _t2 = _mp3.MapPage._track(_fake, _g3, '2026-12-02'); _t3 = _mp3.MapPage._track(_fake, _g3, '2026-12-02')
+        _n_once = len(_reads)
+        _g3.write_text(_g3.read_text().replace('Niamey-Agadez', 'Niamey-Zinder')); _os.utime(_g3, ns=(1, 1))
+        _t4 = _mp3.MapPage._track(_fake, _g3, None)
+    finally:
+        _geo3.read_gpx = _orig_read
+    ok(_n_once == 1 and len(_t1.points) == 3 and _t2 is _t3 and _t4.name == 'Niamey-Zinder' and len(_reads) == 2, f'map: a GPS track is read once, again only when its file changes ({len(_reads)} reads)')
+# a day without a position: the map goes to the area of the reportage
+if Gtk.init_check():
+    from types import SimpleNamespace as _SN
+    from carnet import map_page as _mp4
+    _where4 = lambda la, lo: _SN(media=_SN(latitude=la, longitude=lo))
+    _pt4 = _SN(points=[(None, 47.9, -3.1)])
+    def _map4(shown=(), items=(), tracks=(), place=None):
+        return _mp4.MapPage._area(_SN(_coordinates=lambda: list(shown), _stored_tracks=lambda: [(None, t) for t in tracks],
+                                      window=_SN(media=_SN(_items=list(items)), dashboard=_SN(first_place=lambda: place))))
+    _near4 = _map4(place=(48.1, -1.7, 'FR', 'Rennes'))
+    ok(_map4(shown=[(1, 2)], items=[_where4(47.6, -2.9)]) == [(1, 2)]
+       and _map4(items=[_where4(47.6, -2.9), _where4(None, None)], tracks=[_pt4]) == [(47.6, -2.9), (47.9, -3.1)]
+       and len(_near4) == 2 and _near4[0][0] < 48.1 < _near4[1][0] and _map4() == [],
+       'map: a day without a position shows the area of the reportage')
+# end of the day: the track imported there opens « Locate the media » at
+# once, on the media of today it can place; nothing is written before
+if Gtk.init_check():
+    from types import SimpleNamespace as _SN
+    from datetime import datetime as _dt5, timezone as _tz5
+    from carnet import end_of_day_window as _eow, geo as _geo5, map_page as _mp5
+    _m5 = lambda u, when, la=None: _SN(media=_SN(uuid=u, captured_at=when, day=when[:10], latitude=la))
+    _trk5 = _geo5.Track('t', [(_dt5(2026, 12, d, 9, 20, tzinfo=_tz5.utc), 13.5, 2.1) for d in (2, 3)], [])
+    def _evening5(*items):
+        said, shown, again, saved = [], [], [], []
+        page = _SN(window=_SN(media=_SN(_items=list(items))), _stored_tracks=lambda: [(None, _trk5)], proposed_offset=lambda _t: 0,
+                   offer_locating=lambda uuids, message: said.append((uuids, message)), apply_locations=saved.append)
+        page.placeable = lambda uuids=None: _mp5.MapPage.placeable(page, uuids)
+        def _dialog(day=''):
+            dialog = _mp5.LocateDialog(page, [_trk5], day)
+            dialog.present = lambda _w: shown.append(dialog)
+            return dialog
+        page.locate_dialog = _dialog
+        page.window.map = page
+        _eow.EndOfDayDialog._track_imported(_SN(window=page.window, day='2026-12-03', _again_after=again.append), 'told')
+        return said, shown, again, saved
+    _said5, _shown5, _again5, _saved5 = _evening5(_m5('today', '2026-12-03T09:20:00'), _m5('before', '2026-12-02T09:20:00'), _m5('own', '2026-12-03T09:20:00', 13.0))
+    ok(len(_shown5) == 1 and _again5 == _shown5 and list(_shown5[0].collect()) == ['today'] and _said5 == [({'before'}, 'told')] and not _saved5,
+       'end of the day: a track imported opens « Locate the media » on today, the other days in the toast, nothing written')
+    _shown5[0].replace.set_active(True)
+    ok(sorted(_shown5[0].collect()) == ['own', 'today'], 'end of the day: replacing positions there keeps to today')
+    _said5, _shown5, _a5, _s5 = _evening5(_m5('own', '2026-12-03T09:20:00', 13.0), _m5('late', '2026-12-03T20:00:00'), _m5('before', '2026-12-02T09:20:00'))
+    ok(not _shown5 and _said5 == [({'before'}, 'told')], 'end of the day: nothing opens when the track places no media of today')
+# photos taken after the track stopped: the map tells they have no
+# position, and an export already there says when it ends
+ok(_geo.local_time(_dt.fromisoformat('2026-12-22T17:01:06+00:00'), 47.648, -2.916, lambda *_a: 'FR').strftime('%d %H:%M') == '22 18:01', 'track: its end told in the time of the place')
+if Gtk.init_check():
+    from types import SimpleNamespace as _SN
+    from carnet import map_page as _mp6
+    _m6 = lambda u, la=None, day='2026-12-22': _SN(raw=None, media=_SN(uuid=u, day=day, latitude=la, longitude=la))
+    def _summary6(items, day='2026-12-22'):
+        said = []
+        shown = [i for i in items if i.media.latitude is not None and day in (None, i.media.day)]
+        page = _SN(db=_SN(get_setting=lambda *_a: '0'), map=_SN(set_map_source=lambda _s: None), offline=_SN(set_revealed=lambda _r: None),
+                   _fill_photos=lambda: None, _fill_pins=lambda: None, _fill_tracks=lambda: None, _fill_lists=lambda: None, _photo_items=shown,
+                   _pins=[], _tracks=[], day=day, window=_SN(media=_SN(_items=items)), summary=_SN(set_label=said.append), locate=_SN(set_sensitive=lambda _s: None))
+        _mp6.MapPage.refresh(page)
+        return said[0]
+    _i6 = [_m6('a', 47.5), _m6('b', 47.5), _m6('c'), _m6('d', day='2026-12-21')]
+    ok(_summary6(_i6).startswith('2 located media that day · 1 without a position · ') and _summary6(_i6, None).startswith('2 located media · 2 without a position · ')
+       and 'without' not in _summary6(_i6[:2]), f'map: the media without a position are told beside those located ({_summary6(_i6)})')
+    _said6 = []
+    _g6 = tmp / 'evening6.gpx'
+    _g6.write_text('<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="47.648" lon="-2.916"><time>2026-12-22T17:01:06Z</time></trkpt></trkseg></trk></gpx>')
+    _kept6 = _geo.read_gpx(_g6); _kept6.merged = True
+    _mp6.MapPage.import_gpx(_SN(project=_SN(id=1, start_date='2026-12-21', end_date='2026-12-29'), _stored_tracks=lambda: [(None, _kept6)],
+                                db=_SN(pins=lambda _p: []), _country_at=lambda *_a: 'FR'), _g6, _said6.append)
+    ok(len(_said6) == 1 and _said6[0].startswith('Nothing new') and _said6[0].endswith('18:01'), f'map: a track already there says when it ends ({_said6})')
+# the time zone a camera writes in its photos, used to locate them
+def _exif_zone(zone, order='<', tag=0x9011):
+    text = zone.encode() + b'\0'
+    tiff = (b'II' if order == '<' else b'MM') + struct.pack(order + 'HI', 42, 8)
+    tiff += struct.pack(order + 'HHHIII', 1, 0x8769, 4, 1, 26, 0)
+    tiff += struct.pack(order + 'HHHIII', 1, tag, 2, len(text), 44, 0) + text
+    return tiff
+def _zone_file(name, data):
+    path = tmp / name; path.write_bytes(data); return path
+_jpeg_zone = lambda zone: b'\xff\xd8\xff\xe1' + struct.pack('>H', len(_exif_zone(zone)) + 8) + b'Exif\0\0' + _exif_zone(zone) + b'\xff\xd9'
+from carnet import exif as _exz, geo as _gz
+ok([_exz.utc_offset(_zone_file('z.nef', _exif_zone(z, o, t))) for z, o, t in (('+01:00', '<', 0x9011), ('-03:30', '>', 0x9011), ('+05:45', '<', 0x9010), ('+00:00', '<', 0x9011), ('   :  ', '<', 0x9011), ('+99:00', '<', 0x9011))] == [60, -210, 345, 0, None, None]
+   and _exz.utc_offset(_zone_file('z.jpg', _jpeg_zone('+02:00'))) == 120 and _exz.utc_offset(_zone_file('z0.jpg', b'\xff\xd8\xff\xd9')) is None and _exz.utc_offset(tmp / 'nowhere.jpg') is None,
+   'EXIF: the time zone of the camera, none when it did not say')
+from datetime import datetime as _dtz, timedelta as _tdz, timezone as _tzz
+def _drive(year, month, day, lat, lon, hours=12):     # from 7 am UTC, a point a minute, 30 km/h
+    start = _dtz(year, month, day, 7, tzinfo=_tzz.utc)
+    return _gz.Track('t', [(start + _tdz(minutes=i), lat + i * 0.0045, lon) for i in range(hours * 60 + 1)])
+_MZ = lambda u, when, cam='Z fc': _Media(None, 1, 'photo', u, u, 1, u, uuid=u, captured_at=when, camera=cam)
+_where_z = lambda la, lo: 'BF' if la < 30 else 'FR'
+if _sun.time_zone(12.4, -1.5, 'BF') is not None:
+    _bf = _drive(2026, 12, 2, 12.37, -1.52)
+    _mz = [_MZ('paris', '2026-12-02T11:00:00'), _MZ('local', '2026-12-02T10:00:00', 'Z 6'), _MZ('silent', '2026-12-02T10:00:00', 'Zoom')]
+    _oz = {'paris': 60, 'local': 0}
+    _zz = _gz.camera_zones(_mz, _oz, [_bf], _where_z)
+    ok([(z.camera, z.offset, z.place_offset, z.country, z.uuids) for z in _zz] == [('Z fc', 60, 0, 'BF', {'paris'})], 'camera zones: only the camera left on the time of Paris is told, in Burkina Faso')
+    _fz = _gz.locate([(m.uuid, m.captured_at) for m in _mz], [_bf], 0, offsets=_oz)
+    ok(_fz['paris'] == _fz['local'] == _fz['silent'], 'locating media: two cameras on two time zones, at the same place at the same moment')
+    _fr = [_drive(2026, 7, 2, 47.6, 2.0), _drive(2026, 11, 20, 47.6, 2.0)]
+    _sz = [_MZ('july', '2026-07-02T12:00:00'), _MZ('november', '2026-11-20T12:00:00'), _MZ('winter', '2026-11-20T11:00:00')]
+    ok([(z.offset, z.place_offset, z.uuids) for z in _gz.camera_zones(_sz, {'july': 120, 'november': 120, 'winter': 60}, _fr, _where_z)] == [(120, 60, {'november'})], 'camera zones: summer time is that of the day of the photos')
+    ok(_gz.camera_zones([_MZ('far', '2026-12-09T11:00:00')], {'far': 60}, [_bf], _where_z) == [] and _gz.camera_zones(_mz, _oz, [], _where_z) == [], 'camera zones: nothing told far from the tracks')
+    if Gtk.init_check():
+        from types import SimpleNamespace as _SN
+        from carnet import map_page as _mpz
+        _files_z = {'paris': _zone_file('p.nef', _exif_zone('+01:00')), 'local': _zone_file('l.nef', _exif_zone('+00:00')), 'silent': None}
+        def _page_z(media, tracks, proposed):
+            page = _SN(window=_SN(media=_SN(_items=[_SN(media=m, path=_files_z.get(m.uuid)) for m in media])), _stored_tracks=lambda: [(None, t) for t in tracks],
+                       proposed_offset=lambda _t: proposed, _country_at=_where_z, apply_locations=lambda _f: None)
+            return page, _mpz.LocateDialog(page, tracks)
+        _pz, _dz = _page_z(_mz, [_bf], 0)
+        ok(len(_dz.cameras) == 1 and _dz.cameras[0][1].get_visible() and _dz.zone.get_visible() and _dz.collect() == _fz and _mpz.MapPage.placeable(_pz) == 3, 'locate dialog: the camera left on Paris time has its row, its own zone chosen')
+        _row_z = _dz.cameras[0][1]; _row_z.set_selected(_dz._offsets.index(0))
+        ok(_dz.collect()['paris'] != _fz['paris'] and _dz.collect()['local'] == _fz['local'], 'locate dialog: back to the zone of the track, for that camera alone')
+        _row_z.set_selected(_dz._offsets.index(60)); _dz.zone.set_selected(_dz._offsets.index(60))
+        ok(_dz.collect()['paris'] == _fz['paris'] and _dz.collect()['local'] == _dz.collect()['silent'] != _fz['local'], 'locate dialog: « Camera time zone » still moves the other media')
+        _pz, _dz = _page_z(_mz[1:], [_bf], 0)
+        ok(_dz.cameras == [] and _dz.zone.get_visible() and set(_dz.collect()) == {'local', 'silent'}, 'locate dialog: nothing more when camera and track agree')
+        _pz, _dz = _page_z(_mz[:1], [_bf], 0)
+        ok(not _dz.zone.get_visible() and _dz.collect() == {'paris': _fz['paris']}, 'locate dialog: one camera, one time zone row')
+# every project stores its media where the Preferences say; those it
+# already has stay where they are, a disk unplugged is told
+from carnet import disks as _dk
+_sdb = Database(tmp / 'storage' / 'carnet.db'); _sp = _sdb.save_project(Project(None, 'Bretagne'))
+_sold = Path(tempfile.mkdtemp()); _snew = Path(tempfile.mkdtemp()); _slib = Path(tempfile.mkdtemp())
+def _smedia(name, kind='photo'):
+    return _Media(None, _sp.id, kind, name, Path(name).name, 1, name, '', '2026-12-21T10:00:00')
+_s1, _s2, _s3 = _smedia('Photos/a.JPG'), _smedia('Photos/never.JPG'), _smedia('Photos/elsewhere.JPG')
+_sdb.save_media([_s1, _s2, _s3]); (_sold / 'Photos').mkdir(); (_sold / 'Photos' / 'a.JPG').write_bytes(b'a')
+_sdb.set_media_root(_sp.uuid, str(_sold)); _sdb.set_kind_root(_sp.uuid, 'photo', str(_sold)); _sdb.set_media_paths({_s3.uuid: '/x/elsewhere.JPG'})
+_sdb.set_setting('default_media_base', str(_snew)); _sdb.set_setting('default_folder_video', str(_slib))
+ok(med.follow_preferences(_sdb, _sp) and _sdb.kind_roots(_sp.uuid) == {'photo': str(_snew / 'Bretagne'), 'video': str(_slib), 'audio': str(_snew / 'Bretagne')} and not med.follow_preferences(_sdb, _sp),
+   'storage: a project made with other folders follows the Preferences')
+ok(_sdb.media_paths([_s1, _s2, _s3]) == {_s1.uuid: str(_sold / 'Photos' / 'a.JPG'), _s3.uuid: '/x/elsewhere.JPG'}, 'storage: the media already there stay where they are')
+_sdb.set_setting('default_media_base', '/run/media/nobody/away/Pool'); med.follow_preferences(_sdb, _sp); _sdb.set_setting('default_media_base', str(_snew)); med.follow_preferences(_sdb, _sp)
+ok(_sdb.media_paths([_s2]) == {_s2.uuid: '/run/media/nobody/away/Pool/Bretagne/Photos/never.JPG'}, 'storage: on a disk that is not there, noted where it was')
+_away = _dk.Disks(_sdb, []).absence('/run/media/nobody/away/Pool/x.JPG')
+_vol = _dk.Volume('U1', 'away', '', object())
+ok((_away.state, _away.name) == (_dk.UNPLUGGED, 'away') and _dk.Disks(_sdb, [_vol]).absence('/run/media/nobody/away/Pool/x.JPG').state == _dk.UNMOUNTED and _dk.Disks(_sdb, []).absence(str(_snew / 'gone.JPG')).state == _dk.HERE,
+   'disks: unplugged, plugged in but not mounted, or there without the file')
+_sdb.set_setting(_dk.SETTING, '{"U1": {"name": "SSD", "root": "/mnt/ssd"}}'); _sdb.set_setting('default_media_base', '/mnt/ssd/Pool'); _sdb.set_setting('default_folder_audio', '/mnt/ssd2/Sons'); _sdb.set_media_paths({_s3.uuid: '/mnt/ssd/Pool/e.JPG'})
+ok(_dk.Disks(_sdb, [_dk.Volume('U2', 'SSD', '')]).absence('/mnt/ssd/Pool/e.JPG').state == _dk.UNPLUGGED, 'disks: known by its identifier, not by its name')
+ok(_dk.follow(_sdb, [_dk.Volume('U1', 'SSD', '/mnt/other')]) == [('/mnt/ssd', '/mnt/other')] and _sdb.media_paths([_s3])[_s3.uuid] == '/mnt/other/Pool/e.JPG' and _sdb.get_setting('default_media_base') == '/mnt/other/Pool' and _sdb.get_setting('default_folder_audio') == '/mnt/ssd2/Sons' and _dk.follow(_sdb, [_dk.Volume('U1', 'SSD', '/mnt/other')]) == [],
+   'disks: one mounted elsewhere is followed, the Preferences and the media with it')
+_sdb.set_setting('default_folder_audio', ''); _sdb.set_setting('default_media_base', '/run/media/nobody/away/Pool'); _pr1 = _dk.storage_problem(_sdb, disks=_dk.Disks(_sdb, []))
+_pr2 = _dk.storage_problem(_sdb, ['video'], _dk.Disks(_sdb, [])); _sdb.set_setting('default_media_base', str(_snew / 'no')); _pr3 = _dk.storage_problem(_sdb, disks=_dk.Disks(_sdb, []))
+_sdb.set_setting('default_media_base', str(_snew)); _pr4 = _dk.storage_problem(_sdb, disks=_dk.Disks(_sdb, []))
+ok(_pr1.state == _dk.UNPLUGGED and _pr2 is None and _pr3.state == _dk.GONE and _pr4 is None and not (_snew / 'no').exists(), 'storage: folders that cannot be written into are told, never made')
+_sdone = []; _sroot = _snew / 'unplugged'
+_sjob = importer.ImportJob(found_files[:1], _sroot, templates, mp, thumbs, {}, lambda p: None, lambda m: None, _sdone.append)
+_sjob._run()
+ok(not _sroot.exists() and len(_sjob.result.errors) == 1 and _sjob.result.imported == 0, 'import: nothing is copied once the folder is gone')
+ok(med.free_name('P/a.JPG', {'P/a.JPG', 'P/a_2.JPG'}) == 'P/a_3.JPG' and med.free_name('P/b.JPG', {'P/a.JPG'}) == 'P/b.JPG', 'storage: a name given once in a project')
+# a sealed file that is empty, or not even its header, is cut short
+for _cut in (b'', _cl2.MAGIC[:5]):
+    try:
+        _cl2.Opener(_cl2.Keys(b'k' * 32)).feed(_cut, last=True); ok(False, 'an empty sealed file is refused')
+    except _cl2.CloudError:
+        ok(True, f'cloud: a sealed file of {len(_cut)} bytes is cut short, never taken for an empty one')
+# a file gone from the server is left for next time; the rest comes down
+_ms = Path(tempfile.mkdtemp()); _md = _cl2.Destination('gone', 'G', _ms.as_uri(), False)
+_mdev = _ms / 'Carnet' / 'sync' / 'devices' / 'other'; _mdev.mkdir(parents=True)
+(_mdev / 'state.json').write_text('{}')
+(_mdev / 'index').write_text(json.dumps({'files': {'covers/gone.jpg': {'remote': 'covers/gone.jpg', 'size': 3}, 'state.json': {'remote': 'state.json', 'size': 2}}}))
+_mcache = Path(tempfile.mkdtemp())
+_mfail = _cs2.pull(_md, None, _mcache, 'me')
+ok(len(_mfail) == 1 and 'gone.jpg' in _mfail[0] and (_mcache / 'devices' / 'other' / 'state.json').read_text() == '{}', f'sync via a server: a file gone from it does not stop the others ({_mfail})')
+# twins said to be different people on one computer are not offered on the other
+_da = Database(tmp / 'dist_a' / 'carnet.db'); _db2 = Database(tmp / 'dist_b' / 'carnet.db'); _dsh = Path(tempfile.mkdtemp())
+_da1 = _da.save_person(None, 'Hamza', phone='+227 90 00 11 22'); _da2 = _da.save_person(None, 'Hamza', phone='90 00 11 22')
+_sync_c.synchronize(_da, _dsh); _sync_c.synchronize(_db2, _dsh)
+_offered = len(_db2.duplicate_people())
+_da.set_distinct(r['uuid'] for r in _da.list_people())
+_sync_c.synchronize(_da, _dsh); _sync_c.synchronize(_db2, _dsh)
+ok(_offered == 1 and not _db2.duplicate_people(), 'twins: « Different people » said on one computer holds on the other')
+# calling codes: wherever one is asked, it is chosen in a list, never typed
+_cc_asked = {}   # (file, line): (class, widget) of what asks for a calling code
+for _py in sorted((Path(__file__).resolve().parent.parent / 'src').glob('*.py')):
+    for _cls in [None, *(_c for _c in _ast.walk(_ast.parse(_py.read_text(), str(_py))) if isinstance(_c, _ast.ClassDef))]:
+        _body = _ast.parse(_py.read_text(), str(_py)) if _cls is None else _cls
+        for _n in _ast.walk(_body):
+            if isinstance(_n, _ast.Call) and (_widget(_n) in _INPUTS | {'__init__', 'PhoneCodeButton'}) and any(w in t.lower() for t in _texts(_n) for w in ('country code', 'calling code', 'indicatif')):
+                _cc_asked[(_py.name, _n.lineno)] = (_cls.name if _cls else '', _widget(_n))
+            if isinstance(_n, _ast.Assign) and isinstance(_n.value, _ast.Call) and _widget(_n.value) in _INPUTS | {'PhoneCodeButton'} and any(w in _target(t).lower() for t in _n.targets for w in ('country', 'calling')):
+                _cc_asked[(_py.name, _n.value.lineno)] = (_cls.name if _cls else '', _widget(_n.value))
+_cc_typed = sorted(f'{f}:{n} {c}.{w}' for (f, n), (c, w) in _cc_asked.items() if not (c == 'PhoneCodeButton' or w == 'PhoneCodeButton'))
+ok(_cc_asked and not _cc_typed and any(w == 'PhoneCodeButton' for _c, w in _cc_asked.values()) and 'class PhoneCodeButton(Gtk.DropDown)' in (Path(__file__).resolve().parent.parent / 'src' / 'people_page.py').read_text(), f'calling codes: chosen in a list, never typed ({_cc_typed})')
+if Gtk.init_check():
+    from carnet.people_page import PhoneCodeButton as _PCR, PersonDialog as _PDlg, country_of_places as _cop
+    _pcr = _PCR('ne')
+    _pitems = [_pcr.get_model().get_string(i) for i in range(_pcr.get_model().get_n_items())]
+    ok(_pcr.country == 'NE' and len(_pitems) == len(ct.CALLING_CODES) + 1 and len(set(_pitems)) == len(_pitems) and _pitems[_pcr.get_selected()] == ct.country_label('NE'), 'calling code list: every country once, the chosen one selected')
+    _pcr.set_country('xx'); _none = _pcr.country; _pcr.set_selected(Gtk.INVALID_LIST_POSITION)
+    ok(_none == '' and _pcr.country == '' and _pcr.get_enable_search(), 'calling code list: none or a country, never typed; searchable')
+    _pflt = Gtk.StringFilter.new(_pcr.get_expression()); _pflt.set_match_mode(_pcr.get_search_match_mode()); _pflt.set_ignore_case(True)
+    def _pfound(text):
+        _pflt.set_search(text)
+        return [_pcr._countries[i] for i in range(_pcr.get_model().get_n_items()) if _pflt.match(_pcr.get_model().get_item(i))]
+    ok('NE' in _pfound('niger') and _pfound('+227') == ['NE'] and 'FR' in _pfound('+33'), 'calling code list: found by country name or by code')
+    ok(_cop(['Sahel', 'Agadez (Niger)']) == 'NE' and _cop(['Mali']) == 'ML' and _cop(['Sahel']) == '', 'calling code: a new number gets the country of the project')
+    _pvals = []
+    _pdlg = _PDlg(None, None, _pvals.append, lambda p: None, country='NE')
+    _pdlg.name.set_text('Issa'); _pdlg.phone.set_text('+223 76 00 00 00')
+    ok(_pdlg.country.country == 'ML' and _pdlg.phone.get_text() == '76 00 00 00', 'person: a number pasted with its code sets the list')
+    _pdlg.email.set_text('issa@'); _bad_email = _pdlg.validate(); _pdlg.email.set_text('issa@example.org')
+    ok(_pdlg.country.get_parent() is not None and _pdlg.country.get_ancestor(Adw.EntryRow) is _pdlg.phone, 'person: the calling code on the line of the number')
+    ok([r.network for r in _pdlg.social_rows] == ['whatsapp'] and _pdlg.social_rows[0].get_title() == 'WhatsApp', 'person: one social account to fill, WhatsApp first')
+    _pdlg.social_rows[0].network = 'instagram'; _pdlg.social_rows[0].set_text('@issa'); _pdlg._add_social('signal', '+223 76 00 00 00'); _pdlg._add_social('', '')
+    _pc = _pdlg.collect()
+    ok(not _bad_email and _pdlg.validate() and (_pc['phone'], _pc['email'], _pc['social']) == ('+223 76 00 00 00', 'issa@example.org', 'Instagram: @issa, Signal: +223 76 00 00 00'), f"person: phone, email (checked) and social accounts saved ({_pc['social']!r})")
+    ok(_pdlg.email.get_index() < _pdlg.phone.get_index() and _pdlg.phone.get_index() < _pdlg.social_rows[0].get_index(), 'person: email first, then phone, then social accounts')
+    _pdlg.language.set_selected(_pdlg.languages.index('taq') + 1)
+    ok(_pdlg.collect()['language'] == 'taq' and isinstance(_pdlg.language.get_model().get_string(1), str) and _pdlg.language.get_enable_search(), 'person: every living language offered (Tamasheq)')
+    ok('TEL;TYPE=CELL:+223 76 00 00 00' in _pdlg.card() and 'X-LANGUAGE:Tamasheq' in _pdlg.card() and 'notes' not in _pdlg.card().lower(), 'person: exported as a contact card, without the notes')
+    _pdlg._remove_social(_pdlg.social_rows[0])
+    _pdlg2 = _PDlg({'id': 1, 'name': 'Issa', 'role': '', 'notes': '', 'phone': '+223 76 00 00 00', 'email': '', 'social': 'Instagram: @issa, fb.com/issa, @issa@mastodon.social'}, None, _pvals.append, lambda p: None)
+    ok([(r.network, r.get_text()) for r in _pdlg2.social_rows] == [('instagram', '@issa'), ('facebook', 'fb.com/issa'), ('mastodon', '@issa@mastodon.social')] and len(_pdlg.social_rows) == 2 and _pdlg2.country.country == 'ML', 'person: each account on its line, with its network')
+    _icons = Path(__file__).resolve().parent.parent / 'src' / 'icons' / 'scalable' / 'actions'
+    _gres = (Path(__file__).resolve().parent.parent / 'src' / 'carnet.gresource.xml').read_text()
+    ok(all((_icons / f'{ct.social_icon(k)}.svg').is_file() and f'{ct.social_icon(k)}.svg' in _gres for k, _n, _h in ct.SOCIAL_NETWORKS if k not in ct.NO_LOGO), 'social networks: each logo shipped and in the resources')
+    from carnet.people_page import TwinsDialog as _TwD
+    _twu = Database(tmp / 'twins_ui' / 'carnet.db')
+    _twu1 = _twu.save_person(None, 'Ali', phone='+227 90 00 00 01'); _twu2 = _twu.save_person(None, 'Ali', phone='90000001')
+    _twu3 = _twu.save_person(None, 'Awa', email='awa@example.org'); _twu4 = _twu.save_person(None, 'Awa', email='awa@example.org')
+    _twcalls = []
+    _twd = _TwD(_twu, _twu.duplicate_people(), lambda: _twcalls.append(1))
+    _twgroups = _twu.duplicate_people()
+    _twd._decide(Adw.PreferencesGroup(), _twgroups[0], True); _twd.page.add(Adw.PreferencesGroup())
+    ok(len(_twu.list_people()) == 3 and _twcalls == [1] and [[r['name'] for r in g] for g in _twu.duplicate_people()] == [['Awa', 'Awa']], 'twins dialog: « Same person » makes them one')
+    _twd._decide(Adw.PreferencesGroup(), _twu.duplicate_people()[0], False)
+    ok(not _twu.duplicate_people() and len(_twu.list_people()) == 3, 'twins dialog: « Different people » keeps both, never offered again')
+else:
+    print('SKIP calling code list (no display)')
+# quitting: the timers that came due during a last long synchronisation
+# do not run on the closed database (in a process and a home of its own)
+if Gtk.init_check():
+    import os, subprocess
+    _qhome = tmp / 'quit_home'; _qhome.mkdir()
+    _qcode = """
+import time
+import gi
+gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1')
+from gi.repository import Gio, GLib
+from pathlib import Path
+import carnet
+from carnet import calendar_service, cloud_service, lock_window
+Gio.resources_register(Gio.Resource.load(str(Path(carnet.__file__).parent.parent / 'carnet.gresource')))
+calendar_service.CHECK_SECONDS = cloud_service.PLACE_SECONDS = lock_window.CHECK_SECONDS = 1
+from carnet.application import CarnetApplication
+
+class App(CarnetApplication):
+    def do_command_line(self, _line):
+        self.sync.run_before_quitting = lambda: time.sleep(2)
+        self.hold()
+        # As the last window closed: not quit(), which runs nothing more.
+        GLib.timeout_add(100, lambda: (self.release(), False)[1])
+        GLib.timeout_add_seconds(1, lambda: (print('LATE TIMER'), False)[1])
+        return 0
+
+app = App()
+app.set_flags(Gio.ApplicationFlags.NON_UNIQUE | Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+app.run(['carnet'])
+print('LEFT')
+"""
+    _qenv = {**os.environ, 'HOME': str(_qhome), 'PYTHONPATH': os.pathsep.join(p for p in sys.path if p),
+             **{f'XDG_{k}_HOME': str(_qhome / k.lower()) for k in ('DATA', 'CACHE', 'CONFIG')}}
+    _qenv.pop('CARNET_DB', None)        # never the real one
+    _q = subprocess.run([sys.executable, '-c', _qcode], env=_qenv, capture_output=True, text=True, timeout=60)
+    ok('LEFT' in _q.stdout and 'LATE TIMER' not in _q.stdout and 'closed database' not in _q.stderr,
+       f'quitting: no timer runs once the database is closed {(_q.stdout + _q.stderr)[-3000:]}')
+else:
+    print('SKIP quitting (no display)')
+# a project's window closed: nothing tells it anything any more (a sending
+# that goes on, a disk plugged in), though Python still holds it
+if Gtk.init_check():
+    _whome = tmp / 'closed_home'; _whome.mkdir()
+    _wcode = """
+import sys, time, traceback
+import gi
+gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1')
+from gi.repository import Gio, GLib
+from pathlib import Path
+import carnet
+Gio.resources_register(Gio.Resource.load(str(Path(carnet.__file__).parent.parent / 'carnet.gresource')))
+from carnet.application import CarnetApplication
+from carnet.db import Project
+
+def spin(seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        GLib.MainContext.default().iteration(False); time.sleep(0.002)
+
+class App(CarnetApplication):
+    def do_command_line(self, _line):
+        try:
+            self.check()
+        except Exception:
+            traceback.print_exc()
+        self.quit()
+        return 0
+
+    def check(self):
+        project = self.db.get_project(self.db.save_project(Project(None, 'Closed')).id)
+        self.open_project(project)
+        window = self.get_windows()[0]
+        window.stack.set_visible_child_name('cloud'); spin(0.5)
+        told = []
+        follow = window.cloud.service.followed
+        self.cloud.followed = lambda *a: (told.append(1), follow(*a))[1]
+        self.cloud.running = project.uuid
+        window.set_visible(False); window.present(); spin(0.3)    # locked, unlocked
+        told.clear(); self.cloud.emit('copies-changed', project.uuid)
+        print('OPEN', len(told))
+        self.show_manager(); spin(0.3)
+        print('CLOSED', window.get_application())
+        told.clear()
+        self.cloud.emit('copies-changed', project.uuid); self.cloud.emit('changed', project.uuid)
+        self.faces.emit('changed', project.uuid)
+        window.media._monitor.emit('volume-removed', None)
+        spin(0.3)
+        print('TOLD', len(told))
+        self.cloud.running = ''
+
+app = App()
+app.set_flags(Gio.ApplicationFlags.NON_UNIQUE | Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+app.run(['carnet'])
+print('LEFT')
+"""
+    _wenv = {**os.environ, 'HOME': str(_whome), 'PYTHONPATH': os.pathsep.join(p for p in sys.path if p),
+             **{f'XDG_{k}_HOME': str(_whome / k.lower()) for k in ('DATA', 'CACHE', 'CONFIG')}}
+    _wenv.pop('CARNET_DB', None)        # never the real one
+    _w = subprocess.run([sys.executable, '-c', _wcode], env=_wenv, capture_output=True, text=True, timeout=60)
+    ok(all(x in _w.stdout for x in ('OPEN 1', 'CLOSED None', 'TOLD 0', 'LEFT')) and 'Traceback' not in _w.stderr,
+       f"closed window: a sending or a disk no longer tells it anything {(_w.stdout + _w.stderr)[-3000:]}")
+else:
+    print('SKIP closed window (no display)')
+# quitting: a server that does not answer is not waited for without end
+from carnet import sync_service as _lss
+_ldb = dbm.Database(tmp / 'lastsync.db'); _lx = Path(tempfile.mkdtemp())
+cl.save_destinations(_ldb, [cl.Destination('ls', 'LS', _lx.as_uri(), False)]); _ldb.set_setting('sync_destination', 'ls')
+_lsvc = _lss.SyncService(type('_A', (), {'db': _ldb, 'flush_windows': lambda self: None})())
+_lreal, _lwait = _lss.synchronise, _lss.QUIT_WAIT_SECONDS
+try:
+    _lss.synchronise = lambda db, _d, _p: ('told', db is not _ldb)
+    ok(_lsvc.run_before_quitting() == ('told', True), 'quitting: what the last synchronisation brought is returned')
+    import threading as _lth
+    _lfree = _lth.Event(); _lss.QUIT_WAIT_SECONDS = 0.3; _lss.synchronise = lambda *_a: _lfree.wait(30)
+    _lt = time.monotonic(); _lgot = _lsvc.run_before_quitting(); _lt = time.monotonic() - _lt; _lfree.set()
+    ok(_lgot is None and _lt < 5, f'quitting: a server that does not answer is given up ({_lt:.1f} s)')
+finally:
+    _lss.synchronise, _lss.QUIT_WAIT_SECONDS = _lreal, _lwait
+# light table: big pictures, read ahead
+from carnet import images as _pim, pictures as _ppi
+from gi.repository import GdkPixbuf as _PPB, GLib as _PGL
+_pd = Path(tempfile.mkdtemp()); _prow = bytes((x * k) % 256 for x in range(900) for k in (3, 5, 7))
+_ppix = _PPB.Pixbuf.new_from_bytes(_PGL.Bytes.new(_prow * 601), _PPB.Colorspace.RGB, False, 8, 900, 601, 2700)
+_pwant = _ppix.scale_simple(500, 334, _PPB.InterpType.BILINEAR); _pgot = _pim._fit(_ppix, 500)
+_pline = lambda p: [bytes(p.get_pixels())[y * p.get_rowstride():y * p.get_rowstride() + p.get_width() * 3] for y in range(p.get_height())]
+ok(_pline(_pgot) == _pline(_pwant), 'pictures: downscaled in bands, the very same pixels as in one go')
+_seg = lambda m, body: bytes([0xFF, m]) + struct.pack('>H', len(body) + 2) + body
+_sof = _seg(0xC0, bytes([8, 0, 9, 0, 9, 3]) + bytes(9))
+ok(_pim._is_plain_jpeg(b'\xff\xd8' + _seg(0xE1, b'Exif') + _sof), "pictures: a camera's JPEG goes to GTK")
+ok(not _pim._is_plain_jpeg(b'\xff\xd8' + _seg(0xE2, b'ICC_PROFILE\0\1\1xx') + _sof), 'pictures: a JPEG with a colour profile stays with glycin')
+ok(not any(map(_pim._is_plain_jpeg, (b'', b'\xff\xd8', b'\x89PNG', b'\xff\xd8' + _seg(0xC0, bytes([8, 0, 9, 0, 9, 4]) + bytes(12))))), 'pictures: anything else too (CMYK, cut, not a JPEG)')
+import threading as _pth
+_pread, _plog, _pgate, _pready = _ppi.read, [], _pth.Event(), []
+def _pslow(path, side):
+    _plog.append(path.name); _pgate.wait(10)
+    return None if path.name == 'bad' else _ppix
+def _pspin(until):
+    _pend = time.monotonic() + 10
+    while not until() and time.monotonic() < _pend:
+        _PGL.MainContext.default().iteration(False); time.sleep(0.002)
+try:
+    _ppi.read = _pslow
+    _pp = _ppi.Pictures(2560, 3, 1, _pready.append); _pw = lambda *n: _pp.want([(x, Path(x)) for x in n])
+    _pw('a', 'b'); _pw('c', 'bad', 'd'); _pgate.set(); _pspin(lambda: not _pp._reading and len(_plog) == 4)
+    ok(_plog == ['a', 'c', 'bad', 'd'] and _pready == ['a', 'c', 'd'], f'pictures: the most urgent first, what is no longer wanted is not read ({_plog})')
+    _pw('d', 'e'); _pspin(lambda: _pp.get('e') is not None)
+    ok(_pp.get('a') is None and _pp.get('d') and _plog[4:] == ['e'] and len(_pp._kept) == 3, 'pictures: the last ones kept, not read twice')
+    _pw('bad'); _pspin(lambda: not _pp._reading)
+    ok(_plog[5:] == ['bad'], 'pictures: one that could not be read is tried again when it comes back')
+    _pp.close(); _pw('z')
+    ok(not _pp._reading and _pp.get('d') is None, 'pictures: closed, nothing is read or kept')
+finally:
+    _ppi.read = _pread
+# colours: photos taken in Adobe RGB, shown in sRGB
+from carnet import colours as _pcol, thumbnails as _pth2
+import os as _pos
+def _pifd(entries, at, big=False):
+    out = struct.pack('<H', len(entries))
+    for tag, kind, count, value in entries:
+        out += struct.pack('<HHI', tag, kind, count) + (value if isinstance(value, bytes) else struct.pack('<HH' if kind == 3 else '<I', *((value, 0) if kind == 3 else (value,))))
+    return out + bytes(4)
+def _pexif(space, index=None, note=b''):
+    """A TIFF block: IFD0, the EXIF IFD at 26, the interoperability IFD at 80, a maker note at 98."""
+    entries = ([(0xA001, 3, 1, space)] if space else []) + ([(0xA005, 4, 1, 80)] if index else []) + ([(0x927C, 7, len(note), 98)] if note else [])
+    block = b'II*\0' + struct.pack('<I', 8) + _pifd([(0x8769, 4, 1, 26)], 8)
+    block = (block + _pifd(entries, 26)).ljust(80, b'\0')
+    return (block + _pifd([(1, 2, 4, (index or 'R98').encode() + b'\0')], 80)).ljust(98, b'\0') + note
+def _pjpeg(name, block):
+    path = _pd / name; path.write_bytes(b'\xff\xd8' + _seg(0xE1, b'Exif\0\0' + block) + b'\xff\xd9'); return path
+def _pnikon(space):
+    return b'Nikon\0\2\x11\0\0II*\0' + struct.pack('<I', 8) + _pifd([(0x1E, 3, 1, space)], 8)
+ok(exif.is_adobe_rgb(_pjpeg('a.jpg', _pexif(0xFFFF, 'R03'))) and not exif.is_adobe_rgb(_pjpeg('b.jpg', _pexif(1, 'R98'))) and not exif.is_adobe_rgb(_pjpeg('_c.jpg', _pexif(0xFFFF, 'R98'))), 'colours: a JPEG in Adobe RGB is told by its EXIF data')
+ok(exif.is_adobe_rgb(_pjpeg('_d.jpg', _pexif(0xFFFF))) and not exif.is_adobe_rgb(_pjpeg('d.jpg', _pexif(0xFFFF))) and not exif.is_adobe_rgb(_pd / 'missing.jpg'), 'colours: else by its name, as cameras name them')
+for _pspace, _pname in ((2, 'n2.nef'), (1, 'n1.nef')):
+    (_pd / _pname).write_bytes(_pexif(None, None, _pnikon(_pspace)))
+ok(exif.is_adobe_rgb(_pd / 'n2.nef') and not exif.is_adobe_rgb(_pd / 'n1.nef'), "colours: a NEF, by Nikon's own data")
+if _pcol._library() is None:
+    print('SKIP colours: LittleCMS is not installed')
+else:
+    _pin = bytes([128, 128, 128, 200, 100, 50, 0, 0, 255, 255, 255, 255, 0, 0, 0, 9, 9, 9]) * 5
+    _pout = _pcol.adobe_to_srgb(_pin, 2, 5, 18, 3)
+    ok(all(abs(a - b) <= 1 for a, b in zip(_pout[:6], (129, 129, 129, 227, 100, 42))) and _pout[:6] == _pout[-18:-12] and len(_pout) == 90, f'colours: Adobe RGB to sRGB, greys kept, in bands ({list(_pout[:6])})')
+_pth2.mark_colours(_pd); _pold = _pd / 'old.jpg'; _pold.write_bytes(b'x'); _pos.utime(_pold, (1, 1))
+ok(_pth2.has_old_colours(_pold, _pd / 'a.jpg') and _pth2.has_old_colours(_pold, _pd / 'a.jpg'), 'colours: the thumbnail of an Adobe RGB photo made before is made again')
+ok(not _pth2.has_old_colours(_pold, _pd / 'gone.jpg') and _pold.stat().st_mtime == 1, 'colours: its photo missing, it is looked at another time')
+ok(not _pth2.has_old_colours(_pold, _pd / 'b.jpg') and not _pth2.has_old_colours(_pold, _pd / 'a.jpg'), 'colours: any other is looked at once, and kept')
+# the times of an event: hours and minutes, typed in one go
+if Gtk.init_check():
+    Adw.init()
+    from carnet.dashboard import AgendaDialog as _AgD
+    from carnet.datepicker import TimeRow as _TR
+    _tr, _tr2 = _TR('Start time'), _TR('End time')
+    _trb = Gtk.ListBox(); _trb.append(_tr); _trb.append(_tr2)
+    _trw = Gtk.Window(child=_trb)
+    def _type(keys, row=_tr):
+        """Type in the row from its hours, as the keyboard would."""
+        row.set_value(None); row.hours.grab_focus()
+        for key in keys:
+            _trw.get_focus().emit('insert-at-cursor', key)
+        try:
+            return row.value
+        except ValueError:
+            return 'bad'
+    _typed = {k: _type(k) for k in ('1430', '930', '0930', '14:30', '9h30', '1:30', '21.05', '14', '9', '0', '', '2575', '1275', 'abc')}
+    ok(_typed == {'1430': '14:30', '930': '09:30', '0930': '09:30', '14:30': '14:30', '9h30': '09:30', '1:30': '01:30', '21.05': '21:05', '14': '14:00', '9': '09:00', '0': '00:00', '': None, '2575': 'bad', '1275': 'bad', 'abc': None}, f'event times: typed in one go ({_typed})')
+    ok(_type(['14:30']) == '14:30' and _type(['0930']) == '09:30' and _type(['lunch']) is None, 'event times: a whole time pasted')
+    _type('14'); _to_minutes = _trw.get_focus() is _tr.minutes.get_delegate()
+    _tr.hours.grab_focus(); _tr.hours.select_region(2, 2); _trw.get_focus().emit('backspace')
+    ok(_to_minutes and _tr.hours.get_text() == '1' and _trw.get_focus() is _tr.hours.get_delegate(), 'event times: the minutes take over once the hours are complete, not when they are erased')
+    _type('9'); _tr._complete()
+    ok((_tr.hours.get_text(), _tr.minutes.get_text()) == ('09', '00'), 'event times: shown in full once left')
+    _tr.clear.emit('clicked')
+    ok(_tr.value is None and not _tr.clear.get_sensitive(), 'event times: cleared')
+    _agsaved = []
+    _agd = _AgD(1, 'event', date(2026, 12, 2), _agsaved.append, _agsaved.append)
+    _agd.title_row.set_text('Interview')
+    ok(_agd.validate() and (_agd.collect().start_time, _agd.collect().end_time) == (None, None), 'event times: none for the whole day')
+    _agd.start_row.set_value('14:30'); _agd.end_row.set_value('13:00'); _before = _agd.validate()
+    _agd.end_row.set_value('16:00')
+    ok(not _before and _agd.save_button.get_sensitive() and (_agd.collect().start_time, _agd.collect().end_time) == ('14:30', '16:00'), 'event times: an end before the start is refused')
+    _agi = _agd.collect()
+    _agd2 = _AgD(1, 'event', date(2026, 12, 2), _agsaved.append, _agsaved.append, item=_agi)
+    ok((_agd2.start_row.value, _agd2.end_row.value) == ('14:30', '16:00'), 'event times: those of an event are shown to edit it')
+    _agd2.start_row.set_value(None)
+    ok(not _agd2.validate(), 'event times: an end alone is refused')
+    _trw.destroy()
+# import: the card read is the one chosen under From, however it was opened
+if Gtk.init_check():
+    Adw.init()
+    from carnet import import_dialog as _imd
+    _imdb = Database(Path(tempfile.mkdtemp()) / 'import.db')
+    _imwin = types.SimpleNamespace(db=_imdb, project=_imdb.save_project(Project(None, 'Import', '2026-12-01')), toast=print)
+    _imcard, _imssd, _imdir = (Path(tempfile.mkdtemp()) for _n in range(3))
+    _imfound, _imread = _imd.removable_sources, []
+    _imselect = _imd.ImportDialog._select_source
+    _imd.removable_sources = lambda _library: [('card', _imcard, True), ('ssd', _imssd, False)]
+    _imd.ImportDialog._select_source = lambda self, folder: _imread.append(folder) or _imselect(self, folder)
+    try:
+        def _imopen(source):
+            _imread.clear()
+            dialog = _imd.ImportDialog(_imwin, print, source=source)
+            dialog._scan_cancel.set()
+            return [c.get_active() for c in dialog._source_checks], list(_imread), dialog.other_row.get_subtitle()
+        _imnone, _imbanner, _imsecond, _imother = (_imopen(s) for s in (None, _imcard, _imssd, _imdir))
+    finally:
+        _imd.removable_sources, _imd.ImportDialog._select_source = _imfound, _imselect
+    ok(_imnone[:2] == _imbanner[:2] == ([True, False, False], [_imcard]) and _imsecond[:2] == ([False, True, False], [_imssd]),
+       'import: the card of the banner is shown as chosen, and read once')
+    ok(_imother == ([False, False, True], [_imdir], str(_imdir)), 'import: a folder that is no card is shown as the other folder')
+# media linked again though none is missing (their storage was moved)
+_lkold, _lknew = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+_lkfiles = {'a/DSC_1.NEF': b'one', 'b/DSC_1.NEF': b'two', 'c.NEF': b'three', 'd.NEF': b'four', 'e.NEF': b'five'}
+_lkmedia = []
+for _lkname, _lkdata in _lkfiles.items():
+    (_lkold / _lkname).parent.mkdir(exist_ok=True); (_lkold / _lkname).write_bytes(_lkdata)
+    _lkmedia.append(_Media(None, 0, 'photo', _lkname, Path(_lkname).name, len(_lkdata), '', med.checksum(_lkold / _lkname)))
+for _lkm in _lkmedia:
+    _lkm.uuid = _lkm.rel_path
+_lka, _lkb, _lkc, _lkd, _lke = _lkmedia
+(_lknew / 'sorted').mkdir(); (_lknew / 'sorted' / 'DSC_1.NEF').write_bytes(b'two')
+(_lknew / 'c.NEF').write_bytes(b'three'); (_lknew / 'd.NEF').write_bytes(b'another photo')
+_lkplace, _lkfound = med.find_media(_lkmedia, _lknew, same_size=True)
+ok(_lkplace == 1 and _lkfound == {_lkb.uuid: _lknew / 'sorted' / 'DSC_1.NEF'}, 'link again: two media of the same name and size are told apart, another file of the same name is not taken')
+if Gtk.init_check():
+    _lkset, _lktold = {}, []
+    _lkpage = types.SimpleNamespace(
+        db=types.SimpleNamespace(set_media_paths=_lkset.update), refresh=lambda: None,
+        window=types.SimpleNamespace(toast=_lktold.append, get_application=lambda: True),
+        _items=[types.SimpleNamespace(media=m, available=m is not _lke) for m in _lkmedia])
+    _lkpage._linked = lambda *a: _RnPage._linked(_lkpage, *a)
+    def _lkrun(everything):
+        _lkset.clear(); _lktold.clear()
+        _RnPage.link_in(_lkpage, _lknew, everything)
+        _lkend = time.time() + 10
+        while len(_lktold) < 2 and time.time() < _lkend:
+            GLib.MainContext.default().iteration(False)
+        return dict(_lkset)
+    ok(_lkrun(True) == {_lkb.uuid: str(_lknew / 'sorted' / 'DSC_1.NEF'), _lkc.uuid: str(_lknew / 'c.NEF')} and _lktold[1].startswith('2 ') and '3 ' in _lktold[1], f'link again: every media found follows, the others stay where they were ({_lktold})')
+    ok(_lkrun(False) == {}, 'link again: from the banner, only the missing media are looked for')
+    from carnet import disks as _lkdisks0
+    # Link media… is greyed while every file is found
+    _lkact, _lkbtn = Gio.SimpleAction(name='link'), Gtk.Button()
+    _lkgrey = types.SimpleNamespace(_link_action=_lkact, link_button=_lkbtn, missing_banner=Adw.Banner(), _absence=None)
+    _lkgrey._allow_link = lambda allowed: _RnPage._allow_link(_lkgrey, allowed)
+    _lkstates = []
+    for _lkmiss in ([], [types.SimpleNamespace(absence=_lkdisks0.Absence(), linked=True)], []):
+        _RnPage._tell_missing(_lkgrey, _lkmiss)
+        _lkstates.append((_lkact.get_enabled(), _lkbtn.get_tooltip_text().startswith('All the media')))
+    ok(_lkstates == [(False, True), (True, False), (False, True)], f'link again: greyed while every media is found ({_lkstates})')
+    # the disk of the Preferences unplugged: asked for only if media are on it
+    from carnet import disks as _lkdisks
+    _lkbanner = types.SimpleNamespace(set_title=lambda t: None, set_button_label=lambda t: None, set_revealed=lambda v: _lkshown.append(v))
+    _lkshown, _lkaway = [], _lkdisks.Absence(_lkdisks.UNPLUGGED, 'SSD')
+    def _lkstorage(items, problem=_lkaway, asked=''):
+        _lkshown.clear(); _lkproblem = _lkdisks.storage_problem
+        _lkdisks.storage_problem = lambda *_a, **_k: problem
+        try:
+            _RnPage._tell_storage(types.SimpleNamespace(db=None, storage_banners=(_lkbanner,), _absence=_lkdisks.Absence(name=asked), _items=[types.SimpleNamespace(absence=a) for a in items]))
+        finally:
+            _lkdisks.storage_problem = _lkproblem
+        return _lkshown[0]
+    _lkhere = _lkdisks.Absence()
+    ok(not _lkstorage([_lkhere, _lkhere]) and _lkstorage([_lkhere, _lkaway]) and not _lkstorage([_lkaway], asked='SSD') and _lkstorage([]), 'link again: the disk of the Preferences is no longer asked for once no media is on it')
+    ok(_lkstorage([_lkhere], _lkdisks.Absence(_lkdisks.GONE, path='/x')), 'link again: a folder of the Preferences that is gone is still told')
+# border mode: the fields of the decoy never vanish while typing
+if _ccgui:
+    from carnet import border as _bd
+    _bddb = Database(Path(tempfile.mkdtemp()) / 'carnet.db')
+    _bdp = _bddb.save_project(Project(None, 'Real'))
+    _bdwin = types.SimpleNamespace(db=_bddb, project=_bdp)
+    ok(not _bd.BorderDialog(_bdwin).decoy_row.get_sensitive(), 'border mode: no decoy without another project')
+    _bddb.save_project(Project(None, 'Harmless'))
+    _bdd = _bd.BorderDialog(_bdwin)
+    _bdrows = (_bdd.decoy_first, _bdd.decoy_again)
+    def _bdstate():
+        return [(r.get_visible(), r.get_sensitive()) for r in _bdrows]
+    _bdbefore = _bdstate()
+    _bdd.first.set_text('a long passphrase'); _bdd.again.set_text('a long passphrase')
+    ok(_bdbefore == _bdstate() == [(True, False)] * 2 and _bdd.go.get_sensitive(), f'border mode: the decoy passphrase stays there, greyed until a project is chosen ({_bdbefore}, {_bdstate()})')
+    _bdd.decoy_row.set_selected(1)
+    ok(_bdstate() == [(True, True)] * 2 and not _bdd.go.get_sensitive(), 'border mode: a project chosen, its passphrase is asked for')
+    for _r in _bdrows:
+        _r.set_text('the decoy passphrase')
+    ok(_bdd.go.get_sensitive() and _bdd._decoy().title == 'Harmless', 'border mode: ready with its decoy')
+    _bdd.decoy_row.set_selected(0)
+    ok(_bdstate() == [(True, False)] * 2 and _bdd._decoy() is None, 'border mode: no project, no decoy')
+# veiled photos, walls and photographed notes: data
+from carnet import wall as _wl, photo_notes as _pn, delivery as _wldel, day_report as _wldr, end_of_day as _wleod, sync as _wlsync, backup as _wlbk
+from carnet.db import PHOTO, Wall as _Wall, FOUND as _FOUND, NOTE as _NOTE, NOT_NOTE as _NOT_NOTE
+_wltmp = Path(tempfile.mkdtemp()); _wldb = Database(_wltmp / 'a' / 'carnet.db'); _wlp = _wldb.save_project(Project(None, 'Wall'))
+def _wlm(db, pid, name, at='2026-12-03T10:00:00', **kw):
+    one = Media(None, pid, PHOTO, name, name, 5, name + ':5', captured_at=at, **kw); db.save_media(one)
+    return db.media_by_uuid(one.uuid)
+_wla, _wlb, _wlc = (_wlm(_wldb, _wlp.id, f'P{n}.JPG', f'2026-12-03T1{n}:00:00', rating=3, camera='Z6') for n in range(3))
+_wlraw = _wlm(_wldb, _wlp.id, 'R1.NEF', '2026-12-03T15:00:00', camera='Z6'); _wljpg = _wlm(_wldb, _wlp.id, 'R1.JPG', '2026-12-03T15:00:00', camera='Z6')
+_wlraw.veiled = True; _wldb.save_media(_wlraw)
+ok(_wldb.media_by_uuid(_wljpg.uuid).veiled is True, 'veiled: both files of a RAW+JPEG photo')
+_wlb.veiled = True; _wldb.save_media(_wlb)
+_wlc.note, _wlc.note_read = _NOTE, _pn.dump(_pn.Read([_pn.Name('Hadiza A.', 'millet', True, 'u1', [_wla.uuid])], [(0.1, 0.1, 0.5, 0.05)])); _wldb.save_media(_wlc)
+_wlsel = _wldel.Selection(3)
+ok([_wlsel.wants(m) for m in (_wla, _wlb, _wlc)] == [True, True, False], 'deliver: a veiled photo leaves as it is, a note never')
+_wlday = _wldr.report('2026-12-03', [_wla, _wlb, _wlc], [], [], {}, [])
+ok(_wlday.photos == 2 and _wlday.veiled == 1 and [m.uuid for m in _wlday.best] == [_wla.uuid], 'day report: the veiled photo counted, not shown; the note is no photo')
+ok(_wleod.sorting([_wla, _wlb, _wlc], '2026-12-03', 3).photos == 2, 'end of the day: a note is not to sort')
+_wlnames = [d.media.uuid for d in _wldel.delivery_names([(_wla, Path('/P0.JPG')), (_wlb, Path('/P1.JPG'))], story=[_wlb.uuid, _wla.uuid])]
+ok(_wlnames == [_wlb.uuid, _wla.uuid] and [d.media.uuid for d in _wldel.delivery_names([(_wlb, Path('/P1.JPG')), (_wla, Path('/P0.JPG'))])] == [_wla.uuid, _wlb.uuid], 'deliver: in the order of the wall, else as taken')
+# the wall: read, written, its order
+_wlch = [_wl.Chapter('One', [_wl.Piece('photo', 500, 18, 200, 'b'), _wl.Piece('photo', 200, 60, 200, 'a'), _wl.Piece('quote', 400, 0, 230, 'v', 'Said', 'Ibrahim', 1000, 2000)]), _wl.Chapter('Two', [_wl.Piece('slip', 200, 0, 180, text='To do'), _wl.Piece('photo', 300, 0, 200, 'c'), _wl.Piece('photo', 600, 0, 200, 'a')])]
+ok(_wl.photos(_wlch) == ['a', 'b', 'c'] and [(c.media, c.start, c.end, c.who) for c in _wl.clips(_wlch)] == [('v', 1000, 2000, 'Ibrahim')], 'wall: chapters from the top, prints from the left, each once')
+ok(_wl.dump(_wl.parse(_wl.dump(_wlch))) == _wl.dump(_wlch), 'wall: read as it was written')
+_wlbad = json.dumps([3, {'title': 4, 'items': [{'kind': 'photo'}, {'kind': 'x'}, 7, {'kind': 'photo', 'media': 'm', 'x': -9, 'y': 'no', 'w': 1e99}, {'kind': 'quote', 'media': 'v', 'text': 'a', 'start': 5, 'end': 2}]}])
+ok([(p.media, p.x, p.y, p.w) for c in _wl.parse(_wlbad) for p in c.pieces] == [('m', _wl.LEFT, _wl.GAP, _wl.WIDEST)] and _wl.parse('{') == _wl.parse('null') == [], 'wall: what is not well formed is left out')
+_wl.tidy(_wlch[0]); ok([p.x for p in _wlch[0].ordered()] == [180, 398, 646] and _wl.photos(_wlch)[:2] == ['a', 'b'], 'wall: tidied, in the same order')
+_wlw = _wldb.save_wall(_Wall(None, _wlp.id, ' The story ', _wl.dump(_wlch)))
+ok([w.title for w in _wldb.walls(_wlp.id)] == ['The story'], 'wall: kept')
+# notes: what Gemma answers, and what is kept
+_pnn = _pn.names_of('Here it is:\n- PERSON | Ibrahim Moussa | 34 ans, chauffeur\n**Person | Hadiza A.** | vend du mil, pas de photo de face !!\nPERSON | ibrahim moussa | again\nPERSON | Paul | -\nPERSON | Alhassane OUMAROU - Secrétaire général | \nPRODUCT | Mil | 350 F / kg\nPLACE | Agadez\nMil | 350 F\nNONE\n')
+ok([(n.name, n.about, n.anonymous) for n in _pnn] == [('Ibrahim Moussa', '34 ans, chauffeur', False), ('Hadiza A.', 'vend du mil, pas de photo de face !!', True), ('Paul', '', False), ('Alhassane OUMAROU', 'Secrétaire général', False)] and _pn.names_of('NONE') == [] == _pn.names_of('PERSON | NONE'), f'notes: names, what is said, who asked for anonymity; goods and places are not people ({_pnn})')
+ok(_pn.names_of('PERSON | Rue Victor Hugo\nPERSON | École Jean Jaurès | \nPERSON | Martin Luther King Street\nPERSON | Boulevard de la République') == [] and [n.name for n in _pn.names_of('PERSON | Placide Rueda\nPERSON | Hugo Pontier\nPERSON | Victor Street-Hall')] == ['Placide Rueda', 'Hugo Pontier', 'Victor Street-Hall'], 'notes: a street named after someone is not a person')
+# llama-cli repeats the request before the answer: nothing of it is a name
+def _pncli(answer): return _pn.names_of(_cap.answer_of_cli(f"build: 1\n\n> {_pn.PROMPT}\n\n{answer}\n\n[ Prompt: 1 t/s ]\n\nExiting...\n"))
+ok('\n' not in _pn.PROMPT and _pncli('NONE') == [] and [n.name for n in _pncli('PERSON | Hadiza A. | vend du mil')] == ['Hadiza A.'], 'notes: nothing of the request is read as a name')
+ok(all(_pn.asks_to_hide(t) for t in ('visage flouté', 'flouter le visage', 'ne veut pas être reconnue', 'ne pas citer', "ne pas l'identifier", 'pas de prénom', 'ne veut pas être photographiée', 'do not identify', 'off the record', 'photo refusée', "refuse d'être filmé", "don't show")), 'notes: other ways to ask not to be shown')
+ok(all(_pn.asks_to_hide(t) for t in ('ne pas nommer', 'veut rester anonyme', 'no name please', 'do not show face', 'sans visage', 'nom changé')) and not any(_pn.asks_to_hide(t) for t in ('photographe, 41 ans', 'no phone', 'pas le temps le lundi', 'sans emploi, photographe', '34 ans, chauffeur, 2 enfants', 'Paris Match', 'nommé en 2019')), 'notes: "no photo", "do not name" are seen, not more')
+ok(_pn.clean('{"names": [{"name": 4}, {"name": "A", "photos": ["x", 3]}], "lines": [[0, 0, 2, 1], [0, 0, 1, 1]]}') == '{"names":[{"name":"A","about":"","anonymous":false,"person":"","photos":["x"]}],"lines":[[0.0,0.0,1.0,1.0]]}' and _pn.clean('[') == _pn.dump(_pn.Read()) and _pn.clean('') == '', 'notes: checked when they come from elsewhere')
+ok(not _pn.looks_like_note([(0, 0, .9, .1)]) and not _pn.looks_like_note([(0, 0, .1, .02)] * 3) and _pn.looks_like_note([(0, 0, .4, .1)] * 2), 'notes: a sign or a brand is not a note')
+_pnnear = _pn.around(_wlc, [_wla, _wlb, _wlc, _wlraw])
+ok([(a, [m.uuid for m in r]) for a, r in _pnnear] == [(-7200, [_wla.uuid]), (-3600, [_wlb.uuid]), (10800, [_wlraw.uuid])], 'notes: the photos taken around it')
+ok([(m.uuid, n.name) for m, n in _pn.named_by(_wla.uuid, [_wla, _wlc])] == [(_wlc.uuid, 'Hadiza A.')], 'notes: a photo knows the note that named it')
+# another computer, an older Carnet, a backup
+_wldir = _wltmp / 'sync'; _wldir.mkdir(); _wlo = Database(_wltmp / 'b' / 'carnet.db')
+_wlsync.synchronize(_wldb, _wldir); _wlsync.synchronize(_wlo, _wldir)
+_wlgot = _wlo.media_by_uuid(_wlc.uuid); _wlgp = _wlo.list_projects()[0]
+ok(_wlgot.note == _NOTE and _wlgot.note_read == _wlc.note_read and _wlo.media_by_uuid(_wlb.uuid).veiled, 'sync: veils and notes follow')
+ok([(w.title, w.content) for w in _wlo.walls(_wlgp.id)] == [('The story', _wl.dump(_wlch))], 'sync: walls follow')
+ok(_wlsync._marks({}, _wlb) == (True, '', '') and _wlsync._marks({}, None) == (False, '', '') and _wlsync._marks({'veiled': 1, 'note': 'x', 'note_read': 3}, _wlb) == (False, '', ''), 'sync: an older Carnet does not lift a veil; unknown values left out')
+_wldb.delete_wall(_wlw.id); _wlsync.synchronize(_wldb, _wldir); _wlsync.synchronize(_wlo, _wldir)
+ok(_wlo.walls(_wlgp.id) == [], 'sync: a wall deleted is deleted everywhere')
+_wlw = _wldb.save_wall(_Wall(None, _wlp.id, 'Again', _wl.dump(_wlch)))
+_wlzip = _wltmp / 'b.zip'; _wlbk.export_backup(_wldb, _wlzip); _wlr = Database(_wltmp / 'c' / 'carnet.db'); _wlbk.import_backup(_wlr, _wlzip)
+_wlrp = _wlr.list_projects()[0]
+ok([(w.title, w.content, w.uuid) for w in _wlr.walls(_wlrp.id)] == [('Again', _wl.dump(_wlch), _wlw.uuid)] and _wlr.media_by_uuid(_wlc.uuid).note_read == _wlc.note_read and _wlr.media_by_uuid(_wlb.uuid).veiled, 'backup: walls, veils and notes come back')
+if Gtk.init_check():
+    # the wall in full screen: F11 or F, Escape goes back before closing
+    from gi.repository import Gdk as _wfGdk
+    from carnet.wall_window import WallWindow as _WfWall
+    _wfsaid = []
+    _wffake = types.SimpleNamespace(
+        full=False, _loupe_uuid='', _selected=[], get_visible_dialog=lambda: None,
+        is_fullscreen=lambda: _wffake.full, close=lambda: _wfsaid.append('close'),
+        _close_loupe=lambda: (_wfsaid.append('loupe'), setattr(_wffake, '_loupe_uuid', '')),
+        fullscreen=lambda: setattr(_wffake, 'full', True),
+        unfullscreen=lambda: setattr(_wffake, 'full', False))
+    _wffake._toggle_fullscreen = lambda: _WfWall._toggle_fullscreen(_wffake)
+    def _wfkey(key):
+        _WfWall._on_key(_wffake, None, key, 0, _wfGdk.ModifierType(0))
+        return _wffake.full
+    _wfstates = [_wfkey(k) for k in (_wfGdk.KEY_F11, _wfGdk.KEY_F11, _wfGdk.KEY_f)]
+    _wffake._loupe_uuid = 'x'
+    _wfstates += [_wfkey(k) for k in (_wfGdk.KEY_F11, _wfGdk.KEY_F11, _wfGdk.KEY_Escape, _wfGdk.KEY_Escape, _wfGdk.KEY_Escape)]
+    ok(_wfstates == [True, False, True, False, True, True, False, False] and _wfsaid == ['loupe', 'close'], f'wall: full screen with F11, left by Escape ({_wfstates}, {_wfsaid})')
+    # opened from Media, the wall and the light table are in full screen
+    # (never shown here: `present` only says how they would be)
+    from carnet import media_page as _wfmp
+    _wfapp = Adw.Application(application_id='org.example.CarnetWalls', flags=Gio.ApplicationFlags.NON_UNIQUE)
+    _wfapp.register(None)
+    _wfapp.guard = types.SimpleNamespace(watch=lambda _w: None)
+    _wfpage = Gtk.Box()
+    _wfpage.db, _wfpage.project, _wfpage._items, _wfpage._day = _wldb, _wlp, [], None
+    _wfpage.window = Adw.ApplicationWindow(application=_wfapp)
+    _wfpage.window.dashboard = types.SimpleNamespace(exports=types.SimpleNamespace(
+        connect=lambda *_a: 1, disconnect=lambda _h: None, look_again=lambda: None, retouch=lambda _u: None))
+    _wfpage.people_names = dict
+    _wfpage.protected_names = lambda *_a: set()
+    _wfopen = []
+    def _wfpresent(window): _wfopen.append((type(window).__name__, window.is_fullscreen())); window.close()
+    _wftable, _wfitems = _wfmp.LightTable, _wfmp.table_items
+    _WfWall.present = _wftable.present = _wfpresent
+    _wfmp.table_items = lambda _items: True
+    try:
+        _wfmp.MediaPage.open_wall(_wfpage); _wfmp.MediaPage.open_light_table(_wfpage)
+    finally:
+        del _WfWall.present, _wftable.present
+        _wfmp.table_items = _wfitems
+    _wfpage.window.destroy()
+    ok(_wfopen == [('WallWindow', True), ('LightTable', True)], f'wall, light table: opened in full screen ({_wfopen})')
+# packaging: every module of src/ is installed by meson
+_mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
+_mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
+ok(all(f"'{m}'," in _mb for m in _mods), 'packaging: every module listed in src/meson.build: ' + ', '.join(m for m in _mods if f"'{m}'," not in _mb))
 print('ALL OK')

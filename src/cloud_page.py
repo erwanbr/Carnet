@@ -19,7 +19,9 @@ from gettext import ngettext
 
 from gi.repository import Adw, GLib, Gtk
 
+from . import disks
 from .cloud_service import PHOTOS
+from .widgets import follow
 
 
 def _files(count: int, size: int) -> str:
@@ -36,6 +38,39 @@ def _when(stamp: str) -> str:
     return moment.astimezone().strftime('%x %H:%M')
 
 
+def _check_text(state: dict, sound: int) -> str:
+    """What the daily check of the server found (each file there, at its
+    size: its content is not read), and the last one if it failed."""
+    lines = []
+    checked = _when(state.get('verified_at') or '')
+    found = state.get('verified') or {}
+    if not isinstance(found, dict):
+        found = {}
+    bad = (found.get('missing') or 0) + (found.get('wrong') or 0)
+    # Only what was sent is checked: what is left to send is not.
+    # What was sent since was checked as it went (its size, there):
+    # the count is the sent one now, not the one of that check.
+    if checked:
+        lines.append(
+            ngettext('%(when)s: %(count)d file was missing from the server '
+                     'or of the wrong size, sent again',
+                     '%(when)s: %(count)d files were missing from the '
+                     'server or of the wrong size, sent again', bad)
+            % {'when': checked, 'count': bad} if bad else
+            ngettext('%(when)s: the %(count)d file sent is on the server, '
+                     'at the right size',
+                     '%(when)s: the %(count)d files sent are on the '
+                     'server, at the right size', sound)
+            % {'when': checked, 'count': sound})
+    failed = _when(state.get('verify_failed_at') or '')
+    if failed:
+        lines.append(_('%(when)s: the check failed, it will be tried '
+                       'again (%(error)s)')
+                     % {'when': failed,
+                        'error': state.get('verify_error') or '?'})
+    return '\n'.join(lines)
+
+
 class CloudPage(Adw.Bin):
     """A project's copy on a server."""
 
@@ -43,6 +78,7 @@ class CloudPage(Adw.Bin):
         super().__init__(**kwargs)
         self.window = window
         self._loading = False
+        self._summary = None        # as last read, the files looked at
         page = Adw.PreferencesPage()
         page.add(self._settings_group())
         page.add(self._verdict_group())
@@ -50,8 +86,8 @@ class CloudPage(Adw.Bin):
         self.set_child(page)
         service = self.service
         if service is not None:
-            handler = service.connect('changed', self._on_changed)
-            window.connect('destroy', lambda _w: service.disconnect(handler))
+            follow(window, service, 'changed', self._on_changed)
+            follow(window, service, 'copies-changed', self._sent_more)
         self.connect('map', lambda _w: self.refresh())
 
     @property
@@ -156,6 +192,7 @@ class CloudPage(Adw.Bin):
                                       css_classes=['property'])
         # Once a day, what the server holds is looked at (see cloud).
         self.verified_row = Adw.ActionRow(title=_('Last checked'),
+                                          use_markup=False,
                                           css_classes=['property'])
         self.error_row = Adw.ActionRow(title=_('Problem'),
                                        css_classes=['property', 'error'],
@@ -163,8 +200,8 @@ class CloudPage(Adw.Bin):
         self.failed_row = Adw.ExpanderRow(title=_('Not sent'))
         self._failed: list[Gtk.Widget] = []
         for row in (self.local_row, self.sent_row, self.todo_row,
-                    self.last_row, self.verified_row, self.error_row,
-                    self.failed_row):
+                    self.last_row, self.verified_row,
+                    self.error_row, self.failed_row):
             group.add(row)
         buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER,
                           margin_top=18)
@@ -213,6 +250,29 @@ class CloudPage(Adw.Bin):
             return
         self._show_state()
 
+    def _sent_more(self, _service, uuid: str) -> None:
+        """Files arrived on the server (a sending goes on): counted
+        without looking at those of this computer again."""
+        service = self.service
+        if uuid != self.project.uuid or service.running != uuid or \
+                self._summary is None or not self.get_mapped():
+            return      # once it is over, `changed` shows it all
+        summary = service.followed(self.project, self._summary)
+        self._show_sent(summary)
+        self._show_verdict(True, True, summary, '', '')
+
+    def _show_sent(self, summary) -> None:
+        text = _files(summary.sent_files, summary.sent_bytes)
+        older = len(summary.older)
+        if older:
+            text += '\n' + ngettext(
+                '%d more in an earlier version, to be updated',
+                '%d more in an earlier version, to be updated',
+                older) % older
+        self.sent_row.set_subtitle(text)
+        self.level.set_value(summary.fraction)
+        self.percent.set_label(f'{summary.fraction:.0%}')
+
     def _show_state(self) -> None:
         service = self.service
         project = self.project
@@ -222,13 +282,11 @@ class CloudPage(Adw.Bin):
             row.set_sensitive(active)
         running = service.running == project.uuid
         state = service.state(project)
-        summary = service.summary(project)
+        self._summary = service.summary(project)
+        summary = service.followed(project, self._summary)
         self.local_row.set_subtitle(_files(summary.local_files,
                                            summary.local_bytes))
-        self.sent_row.set_subtitle(_files(summary.sent_files,
-                                          summary.sent_bytes))
-        self.level.set_value(summary.fraction)
-        self.percent.set_label(f'{summary.fraction:.0%}')
+        self._show_sent(summary)
         todo, size = summary.todo_files, summary.todo_bytes
         waiting = service.why_waiting()
         if running:
@@ -241,25 +299,19 @@ class CloudPage(Adw.Bin):
         else:
             self.bar.set_visible(False)
             text = _files(todo, size)
+            if not waiting and summary.away:
+                waiting = disks.plug_to_send(set(summary.away.values()))
             self.todo_row.set_subtitle(
                 f'{text} — {waiting}' if waiting and todo else text)
-        self._show_verdict(active, running, summary,
-                           state.get('error') or '', waiting)
+        # Under way again: what the last sending said is no longer so.
+        error = '' if running else state.get('error') or ''
+        self._show_verdict(active, running, summary, error, waiting)
         self.last_row.set_subtitle(_when(state.get('at') or '')
                                    or _('Never'))
-        checked = _when(state.get('verified_at') or '')
-        found = state.get('verified') or {}
-        bad = (found.get('missing') or 0) + (found.get('wrong') or 0) \
-            if isinstance(found, dict) else 0
+        checked = _check_text(
+            state, summary.sent_files + len(summary.older))
         self.verified_row.set_visible(bool(checked))
-        self.verified_row.set_subtitle(
-            ngettext('%(when)s: %(count)d file was missing or damaged on '
-                     'the server, sent again',
-                     '%(when)s: %(count)d files were missing or damaged '
-                     'on the server, sent again', bad)
-            % {'when': checked, 'count': bad} if bad else
-            _('%s: every file is on the server') % checked)
-        error = state.get('error') or ''
+        self.verified_row.set_subtitle(checked)
         self.error_row.set_visible(bool(error))
         self.error_row.set_subtitle(error)
         for child in self._failed:
@@ -278,7 +330,7 @@ class CloudPage(Adw.Bin):
             self.failed_row.add_row(row)
             self._failed.append(row)
         self.send_button.set_visible(not running)
-        self.send_button.set_sensitive(active and todo > 0)
+        self.send_button.set_sensitive(active and summary.can_send)
         self.stop_button.set_visible(running)
 
     def _show_verdict(self, active: bool, running: bool, summary,
@@ -303,9 +355,13 @@ class CloudPage(Adw.Bin):
             detail = _('They will be tried again; see below why.')
         elif todo:
             style = 'warning'
+            absent = todo - len(summary.older)
+            # Changed here since they were sent: a copy is there.
             text = ngettext('%d file is not on the server yet',
                             '%d files are not on the server yet',
-                            todo) % todo
+                            absent) % absent if absent else ngettext(
+                '%d file on the server is to be updated',
+                '%d files on the server are to be updated', todo) % todo
             detail = waiting or (
                 _('They are sent automatically, or with “Send now”.')
                 if self.auto_row.get_active()

@@ -4,17 +4,22 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Exports, a card of the dashboard: what leaves Carnet for others.
+"""Export and Actions, two cards of the dashboard.
+
+Export is what leaves Carnet for others:
 
 - The delivery of the chosen photos, as developed in a RAW editor (see
   `delivery`): which photos, where the editor exports them, which are
   developed and which are still to develop, then a folder with
   their captions written in and a CSV.
-- A PDF to offer the reportage to an editor (see `pitch`).
-- The exports found elsewhere: expense report, backup, border mode.
+- A PDF to offer the reportage to an editor (see `pitch` and
+  `pitch_dialog`).
 
-The card has one line per export; their settings (which photos, where
-the developed ones are, the PDF's summary and contact)
+Actions, above it, is the rest: the facts to check, the copies of the
+media, the border mode.
+
+The cards have one line per entry; the settings of the exports (which
+photos, where the developed ones are, the PDF's summary and contact)
 are in a dialog. The folder of developed photos is remembered per
 project and computer. Long work runs in a thread and shows in the
 activity button.
@@ -26,25 +31,23 @@ import dataclasses
 import json
 import sys
 import threading
+from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
-from . import credentials, delivery, locator_map, provenance
+from . import delivery
+from .agency import load_agencies
 from .agency_send import SendDialog
-from .backup import export_backup
-from .dates import format_date, format_month, upper_first
+from .dates import caption_date, format_month, upper_first
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
-from .media import author_name, developed_folder
-from .pitch import (FULL, HALF, LANDSCAPE, PAGE, PORTRAIT, UNDER, Photo,
-                    Pitch, write_pitch)
-from .richeditor import FormatBar, RichTextView
-from .richtext import MARKDOWN, to_markdown
-from .richtext import load as load_blocks
+from .media import author_name, developed_folder, is_raw, one_each, pairs
+from .pitch import FULL, PORTRAIT, UNDER, Photo, Pitch, write_pitch
+from .pitch_dialog import PitchDialog
 from .xmp import fields_for, split_place, strip_sorting
 from .widgets import anonymity_sign
 from .xmp import write as write_xmp
@@ -58,7 +61,16 @@ def _open(widget: Gtk.Widget, path: Path) -> None:
 
 
 class ExportCard(Gtk.Box):
-    """The dashboard's card of exports, and its settings dialog."""
+    """The dashboard's card of exports, and its settings dialog.
+
+    `actions` is the card of the other actions, for the dashboard to
+    place: its rows are kept here with those of the exports.
+    'retouched' is emitted when the developed photos are no longer the
+    same (one more, or exported again): see `retouch`."""
+
+    __gsignals__ = {
+        'retouched': (GObject.SignalFlags.RUN_FIRST, None, ()),
+    }
 
     def __init__(self, window, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL,
@@ -66,6 +78,8 @@ class ExportCard(Gtk.Box):
                          **kwargs)
         self.window = window
         self._developed: dict[str, list[Path]] = {}
+        # Media uuid → its last developed JPEG, and when it was written.
+        self._retouched: dict[str, tuple[Path, int]] = {}
         self._finding = False
         # The settings, shown in a dialog (kept between openings).
         self.settings = Adw.PreferencesPage(title=_('Delivery'),
@@ -79,7 +93,7 @@ class ExportCard(Gtk.Box):
     def _build_card(self) -> None:
         top = Gtk.Box(spacing=6, margin_start=14, margin_end=8,
                       margin_top=10, margin_bottom=4)
-        top.append(Gtk.Label(label=_('Actions'), xalign=0, hexpand=True,
+        top.append(Gtk.Label(label=_('Export'), xalign=0, hexpand=True,
                              css_classes=['heading']))
         tune = Gtk.Button(icon_name='emblem-system-symbolic',
                           tooltip_text=_('Delivery settings'),
@@ -88,56 +102,105 @@ class ExportCard(Gtk.Box):
         top.append(tune)
         self.append(top)
         self.card_rows = {}
+        self.actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                               css_classes=['card'],
+                               overflow=Gtk.Overflow.HIDDEN)
+        self.actions.append(Gtk.Label(label=_('Actions'), xalign=0,
+                                      margin_start=14, margin_end=14,
+                                      margin_top=14, margin_bottom=8,
+                                      css_classes=['heading']))
         # What reaches the others (photos, a PDF), then the rest.
-        for heading_text, entries in (
-                (None, (
+        for card, entries in (
+                (self, (
                     ('deliver', 'document-send-symbolic',
-                     _('Deliver the photos…'), self._deliver),
-                    ('agency', 'network-transmit-symbolic',
-                     _('Send to an agency…'),
-                     lambda: SendDialog(self).present(self.window)),
+                     _('Deliver the photos…'),
+                     lambda: self.deliver()),
                     ('pitch', 'x-office-document-symbolic',
                      _('Offer to an editor…'),
-                     lambda: PitchDialog(self).present(self.window)),
+                     lambda: self.offer()),
+                    ('agency', 'network-transmit-symbolic',
+                     _('Send to an agency…'),
+                     lambda: self.warn_veiled(lambda: SendDialog(
+                         self).present(self.window))),
                     ('resolve', 'video-x-generic-symbolic',
                      _('Send to DaVinci Resolve…'), self._resolve))),
-                (_('More'), (
-                    ('meaning', 'system-search-symbolic',
-                     _('What was said…'), self._meaning),
+                (self.actions, (
                     ('facts', 'object-select-symbolic',
                      _('Facts to check…'), self._facts),
                     ('copies', 'drive-harddisk-symbolic',
                      _('Copies of the media…'),
                      lambda: self.window.dashboard._open_copies()),
-                    ('backup', 'document-save-symbolic',
-                     _('Backup of this project…'), self._backup),
                     ('border', 'channel-secure-symbolic', _('Border mode…'),
                      lambda: self.window.activate_action('win.border'))))):
-            if heading_text:
-                self.append(Gtk.Label(label=heading_text, xalign=0,
-                                      margin_start=14, margin_top=4,
-                                      css_classes=['heading']))
-            actions = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
-                                  css_classes=['navigation-sidebar'],
-                                  margin_bottom=6)
+            rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
+                               css_classes=['navigation-sidebar'],
+                               margin_bottom=6)
             for key, icon, title, action in entries:
                 row = Adw.ActionRow(title=title, activatable=True)
                 row.add_prefix(Gtk.Image(icon_name=icon))
                 row.connect('activated', lambda _r, a=action: a())
-                actions.append(row)
+                rows.append(row)
                 self.card_rows[key] = row
-            self.append(actions)
+            card.append(rows)
+        self.update_actions()
         self.card_rows['border'].set_subtitle(
             _('Encrypt and hide it before a checkpoint'))
 
-    def open_settings(self) -> None:
+    alone = 0               # media in one place only (dashboard)
+    copying = ''            # a backup disk being filled (dashboard)
+
+    def show_alone(self) -> None:
+        if self.copying:
+            self._row_note('copies', self.copying, False)
+            return
+        self._row_note('copies', ngettext(
+            '%d media in one place only', '%d media in one place only',
+            self.alone) % self.alone if self.alone else '', self.alone > 0)
+
+    def update_actions(self) -> None:
+        """Grey out what has nothing to work on yet: the copies without
+        media, the facts without anything said or written to read; say
+        how many facts are to check, how many media in one place only."""
+        from . import facts
+        db, project = self.db, self.project
+        has_media = bool(db.media(project.id))
+        claims = facts.gather(db, project)
+        has_facts = bool(claims)
+        done = {c.uuid for c in db.fact_checks(project.id) if c.state}
+        todo = sum(1 for claim in claims if claim.key not in done)
+        self._row_note('facts', ngettext('%d to check', '%d to check',
+                                         todo) % todo if todo else '',
+                       todo > 0)
+        self.show_alone()
+        for key, usable, why in (
+                ('copies', has_media, _('No media in this project yet')),
+                ('facts', has_facts, _('No figure, date or institution in '
+                                       'the transcripts and notes'))):
+            row = self.card_rows.get(key)
+            if row is not None:
+                row.set_sensitive(usable)
+                row.set_tooltip_text(None if usable else why)
+
+    def _row_note(self, key: str, text: str, warn: bool) -> None:
+        """A row of Actions says what waits there (a count, in colour)."""
+        row = self.card_rows.get(key)
+        if row is None:
+            return
+        row.set_subtitle(GLib.markup_escape_text(text))
+        if warn:
+            row.add_css_class('action-waiting')
+        else:
+            row.remove_css_class('action-waiting')
+
+    def open_settings(self, over: Adw.Window | None = None) -> None:
+        self.refresh()          # the folder may have changed since
         dialog = Adw.PreferencesDialog(title=_('Delivery settings'),
                                        search_enabled=False)
         dialog.add(self.settings)
         # The page outlives the dialog: it is taken back when it closes.
         dialog.connect('closed', lambda d: (self.flush(),
                                             d.remove(self.settings)))
-        dialog.present(self.window)
+        dialog.present(over or self.window)
 
     @property
     def db(self):
@@ -187,29 +250,6 @@ class ExportCard(Gtk.Box):
         self.anonymous_row.connect('notify::active',
                                    lambda *_a: self._on_choice())
         group.add(self.anonymous_row)
-        # Writing a caption into a signed photo (C2PA) breaks its
-        # signature: those are delivered as they are, captions in the CSV.
-        self.c2pa_row = Adw.SwitchRow(
-            title=_('Keep content credentials'),
-            subtitle=_('Photos signed by the camera or the editing program '
-                       'are delivered untouched; their caption is in the '
-                       'table only'), active=True)
-        self.c2pa_row.connect('notify::active',
-                              lambda r, _p: self.db.set_setting(
-                                  self._key('deliver_keep_c2pa'),
-                                  '1' if r.get_active() else '0'))
-        group.add(self.c2pa_row)
-        # Unretouched: the camera's own files, whose signature (C2PA)
-        # stays valid; nothing written, resized nor signed again.
-        self.originals_row = Adw.SwitchRow(
-            title=_('Unretouched'),
-            subtitle=_('The JPEG the camera made beside each RAW (else '
-                       'the RAW), untouched: the camera\'s content '
-                       'credentials stay valid; captions in the table '
-                       'only'))
-        self.originals_row.connect('notify::active',
-                                   lambda *_a: self._on_choice())
-        group.add(self.originals_row)
         group.add(self.chosen_row)
         return group
 
@@ -230,74 +270,37 @@ class ExportCard(Gtk.Box):
                             str(self.label_row.get_selected()))
         self.db.set_setting(self._key('deliver_anonymous'),
                             '0' if self.anonymous_row.get_active() else '1')
-        self.db.set_setting(self._key('deliver_originals'),
-                            '1' if self.originals_row.get_active() else '0')
-        self._camera = None
+        self.with_camera = self.camera_check.get_active()
+        self.db.set_setting(self._key('deliver_camera'),
+                            '1' if self.with_camera else '0')
         self._show()
 
-    def signer(self, resized: bool = False):
-        # (None too when the camera's own files go, untouched.)
-        """A function signing a delivered copy (C2PA, the RAW as its
-        origin), or None when signing is off or impossible. Made in the
-        main thread: the work thread never reads the database."""
-        if self.db.get_setting('c2pa_sign') != '1' or self.originals():
-            return None
-        service = self.app.transcriber
-        found = provenance.identity(service.data_dir)
-        if found is None:
-            return None
-        folder, author = service.models_folder, author_name(self.db)
-        raws = {media.uuid: path for media, path in self.chosen()}
-        window = self.window
-        told = []
+    with_camera = True      # the JPEGs of the camera are exported too
+    _camera_jpegs: dict[str, Path] = {}     # of the RAW+JPEG photos, by RAW
 
-        def sign(item, copy: Path) -> None:
-            try:
-                provenance.sign(copy, folder, found, author,
-                                raws.get(item.media.uuid), resized)
-            except provenance.SigningError as error:
-                print(f'carnet: {copy.name} not signed: {error}',
-                      file=sys.stderr)
-                if not told:
-                    told.append(error)
-                    GLib.idle_add(window.toast, _(
-                        'Photos delivered without signature: %s') % error)
-        return sign
-
-    def originals(self) -> bool:
-        """The camera's own files are delivered, untouched."""
-        return self.db.get_setting(self._key('deliver_originals')) == '1'
-
-    def _camera_jpegs(self) -> dict[tuple[str, str], Path]:
-        """The JPEGs the camera made, by name and time taken."""
-        if getattr(self, '_camera', None) is None:
-            media = self.db.media(self.project.id)
-            roots = self.db.kind_roots(self.project.uuid)
-            paths = self.db.media_paths(media)
-            found = {}
-            for item in media:
-                if item.kind != PHOTO or \
-                        Path(item.rel_path).suffix.lower() not in JPEG:
-                    continue
-                path = self.db.locate(item, roots, paths)
-                if path is not None and path.is_file():
-                    found[(Path(item.rel_path).stem.casefold(),
-                           item.captured_at[:19])] = path
-            self._camera = found
-        return self._camera
-
-    def keeps_credentials(self) -> bool:
-        return self.db.get_setting(self._key('deliver_keep_c2pa'),
-                                   '1') == '1'
-
-    def chosen(self) -> list[tuple[Media, Path | None]]:
-        """The chosen photos and where their file is on this computer."""
+    def chosen(self, story: list[str] | None = None
+               ) -> list[tuple[Media, Path | None]]:
+        """The chosen photos and where their file is on this computer.
+        A `story` (uuids, from a wall) is a choice of its own: neither
+        stars nor colours count, only what must never leave."""
         media = self.db.media(self.project.id)
         root = self.db.kind_roots(self.project.uuid)
         paths = self.db.media_paths(media)
         selection = self._selection()
+        if story is not None:
+            selection = delivery.Selection(0, (), selection.left_out)
+        # Taken in RAW+JPEG: one photo, the JPEG kept for its RAW.
+        raw_of = pairs(media)
+        self._camera_jpegs = {}
+        for m in media:
+            path = self.db.locate(m, root, paths) if m.uuid in raw_of \
+                else None
+            if path is not None and path.suffix.lower() in JPEG:
+                self._camera_jpegs[raw_of[m.uuid]] = path
         return [(m, self.db.locate(m, root, paths)) for m in media
-                if m.kind == PHOTO and selection.wants(m)]
+                if m.uuid not in raw_of and m.kind == PHOTO
+                and (story is None or m.uuid in story)
+                and selection.wants(m)]
 
     # -- developed photos ---------------------------------------------------
 
@@ -325,6 +328,15 @@ class ExportCard(Gtk.Box):
         group.add(self.folder_row)
         self.found_row = Adw.ExpanderRow(title=_('Developed'))
         group.add(self.found_row)
+        # Delivered too, but nobody worked on them: said apart.
+        self.camera_row = Adw.ExpanderRow(
+            title=_('JPEGs of the camera, not retouched'))
+        self.camera_check = Gtk.CheckButton(
+            active=True, valign=Gtk.Align.CENTER,
+            tooltip_text=_('Export them too'))
+        self.camera_check.connect('toggled', lambda *_a: self._on_choice())
+        self.camera_row.add_prefix(self.camera_check)
+        group.add(self.camera_row)
         self.missing_row = Adw.ExpanderRow(title=_('Still to develop'))
         group.add(self.missing_row)
         self._expanded: list[tuple[Adw.ExpanderRow, Gtk.Widget]] = []
@@ -363,9 +375,9 @@ class ExportCard(Gtk.Box):
         self.label_row.set_selected(int(label) if label.isdigit() else 0)
         self.anonymous_row.set_active(
             self.db.get_setting(self._key('deliver_anonymous'), '0') != '1')
-        self.c2pa_row.set_active(self.keeps_credentials())
-        self.originals_row.set_active(self.originals())
-        self._camera = None
+        self.with_camera = self.db.get_setting(
+            self._key('deliver_camera'), '1') != '0'
+        self.camera_check.set_active(self.with_camera)
         self._loading = False
         self._find()
 
@@ -379,53 +391,67 @@ class ExportCard(Gtk.Box):
         self.folder_row.set_subtitle(text)
         if folder is None or self._finding:
             self._developed = {}
+            if folder is None:
+                self._know_retouched({})
             self._show()
             return
-        raws = [m for m in self.db.media(self.project.id)
+        raws = [m for m in one_each(self.db.media(self.project.id))
                 if m.kind == PHOTO]
         self._finding = True
+        if not self._developed:     # what is developed is not known yet
+            self.card_rows['agency'].set_sensitive(False)
         task = self.app.activity.add(_('Looking for developed photos'))
 
         def work() -> None:
-            found = {}
+            found, retouched = {}, {}
             try:
                 found = delivery.find_developed(
                     raws, folder, lambda n: GLib.idle_add(
                         task.update, -1, ngettext('%d file read',
                                                   '%d files read', n) % n))
+                retouched = {uuid: (paths[0], paths[0].stat().st_mtime_ns)
+                             for uuid, paths in found.items()}
             except OSError as error:
                 print(f'carnet: cannot read {folder}: {error}',
                       file=sys.stderr)
-            GLib.idle_add(self._found, found, task)
+            GLib.idle_add(self._found, found, retouched, task)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _found(self, found: dict, task) -> bool:
+    def _found(self, found: dict, retouched: dict, task) -> bool:
         task.finish()
         self._finding = False
         self._developed = found
-        self._show()
+        if self.window.get_application() is not None:   # still open
+            self._show()
+            self._know_retouched(retouched)
         return GLib.SOURCE_REMOVE
+
+    def _know_retouched(self, retouched: dict) -> None:
+        if retouched != self._retouched:
+            self._retouched = retouched
+            self.emit('retouched')
+
+    def retouch(self, uuid: str) -> tuple[Path, int] | None:
+        """The last developed JPEG of a photo and when it was written, for
+        the wall to show; never the camera's own."""
+        return self._retouched.get(uuid)
+
+    def look_again(self) -> None:
+        """Look for developed photos, unless this is being done."""
+        if not self._finding:
+            self._find()
 
     def _developed_jpegs(self, media: Media,
                          path: Path | None) -> list[Path]:
         """What is delivered for a photo: its developed JPEGs, or the
-        photo itself when the camera made a JPEG; unretouched, the
-        camera's JPEG beside the RAW, else the RAW."""
-        if self.originals():
-            twin = self._camera_jpegs().get(
-                (Path(media.rel_path).stem.casefold(),
-                 media.captured_at[:19]))
-            original = twin or path
-            return [original] if original is not None and \
-                original.is_file() else []
+        photo itself when the camera made a JPEG (alone, or beside its
+        RAW), unless these are not wanted."""
         developed = self._developed.get(media.uuid)
         if developed:
             return developed
-        if path is not None and path.suffix.lower() in JPEG and \
-                path.is_file():
-            return [path]
-        return []
+        jpeg = _jpeg(self._camera_jpegs.get(media.uuid, path))
+        return [jpeg] if jpeg is not None and self.with_camera else []
 
     def _show(self) -> None:
         chosen = self.chosen()
@@ -434,7 +460,7 @@ class ExportCard(Gtk.Box):
         selection = self._selection()
         if selection.left_out:
             kept = dataclasses.replace(selection, left_out=frozenset())
-            out = sum(1 for m in self.db.media(self.project.id)
+            out = sum(1 for m in one_each(self.db.media(self.project.id))
                       if kept.wants(m) and not selection.wants(m))
             if out:
                 text += ' · ' + ngettext(
@@ -445,25 +471,39 @@ class ExportCard(Gtk.Box):
             row.remove(child)
         self._expanded = []
         ready = [(m, p) for m, p in chosen if self._developed_jpegs(m, p)]
-        missing = [(m, p) for m, p in chosen
-                   if not self._developed_jpegs(m, p)]
-        self.found_row.set_subtitle(ngettext(
-            '%d photo', '%d photos', len(ready)) % len(ready))
-        self.missing_row.set_subtitle(ngettext(
-            '%d photo', '%d photos', len(missing)) % len(missing))
-        for row, items in ((self.found_row, ready),
+        developed = [(m, p) for m, p in ready if self._developed.get(m.uuid)]
+        # Listed even when left out, to be taken back.
+        camera = [(m, _jpeg(self._camera_jpegs.get(m.uuid, p)))
+                  for m, p in chosen if not self._developed.get(m.uuid)]
+        camera = [(m, p) for m, p in camera if p is not None]
+        others = {m.uuid for m, _p in developed + camera}
+        missing = [(m, p) for m, p in chosen if m.uuid not in others]
+        self.camera_row.set_visible(bool(camera))
+        for row, items in ((self.found_row, developed),
+                           (self.camera_row, camera),
                            (self.missing_row, missing)):
+            text = ngettext('%d photo', '%d photos', len(items)) % len(items)
+            if row is self.camera_row and not self.with_camera:
+                # Translators: such as "3 photos · not exported".
+                text = _('%s · not exported') % text
+            row.set_subtitle(text)
             row.set_enable_expansion(bool(items))
             for media, path in items[:200]:
-                jpegs = self._developed_jpegs(media, path)
+                jpegs = [path] if row is self.camera_row \
+                    else self._developed_jpegs(media, path)
                 child = Adw.ActionRow(
                     title=Path(media.rel_path).name, use_markup=False,
                     subtitle=' · '.join(j.name for j in jpegs)
                     or media.caption)
                 row.add_row(child)
                 self._expanded.append((row, child))
-        for key in ('deliver', 'agency', 'pitch'):
+        for key in ('deliver', 'pitch'):
             self.card_rows[key].set_sensitive(bool(ready))
+        # An agency may get the RAW files, straight from the camera (not
+        # while the developed photos are looked for: see SendDialog).
+        agency = bool(ready) or (not self._finding
+                                 and bool(load_agencies(self.db)))
+        self.card_rows['agency'].set_sensitive(agency)
         # What each action makes; why it cannot, when it cannot.
         if ready:
             deliver = _('Developed photos, captioned, in a folder, '
@@ -474,25 +514,147 @@ class ExportCard(Gtk.Box):
         elif self._folder() is None:
             deliver = pitch = _('Choose the folder of developed photos '
                                 '(settings)')
+        elif camera:
+            deliver = pitch = _('Only JPEGs of the camera, which are not '
+                                'exported (settings)')
         else:
             deliver = pitch = _('None of the chosen photos is developed '
                                 'yet')
         # No subtitle (the column is narrow): why it cannot, as a tip.
-        for key, why in (('deliver', deliver), ('agency', deliver),
-                         ('pitch', pitch)):
-            self.card_rows[key].set_tooltip_text(None if ready else why)
+        for key, usable, why in (
+                ('deliver', ready, deliver), ('pitch', ready, pitch),
+                ('agency', agency, _('Add the FTP server of your agency in '
+                                     'Preferences › Cloud › Agencies.'))):
+            self.card_rows[key].set_tooltip_text(None if usable else why)
 
-    def deliverable(self) -> list[tuple[Media, Path]]:
-        return [(media, jpeg) for media, path in self.chosen()
+    def show_agencies(self) -> None:
+        """An agency was added or removed in the preferences."""
+        self._show()
+
+    def deliverable(self, story: list[str] | None = None
+                    ) -> list[tuple[Media, Path]]:
+        return [(media, jpeg) for media, path in self.chosen(story)
                 for jpeg in self._developed_jpegs(media, path)]
+
+    @property
+    def looking(self) -> bool:
+        """Whether the developed photos are still looked for."""
+        return self._finding
+
+    def undeveloped_raws(self) -> list[tuple[Media, Path]]:
+        """The RAW files of the chosen photos that have no JPEG to
+        export, neither developed nor of the camera (when wanted): an
+        agency can get them."""
+        return [(media, path) for media, path in self.chosen()
+                if path is not None and is_raw(path.name)
+                and not self._developed_jpegs(media, path)
+                and path.is_file()]
+
+    # `over`: the window (a wall) the dialogs are shown on, when it is not
+    # the project's: they would be hidden behind it.
+
+    def deliver(self, story: list[str] | None = None,
+                over: Adw.Window | None = None) -> None:
+        """Deliver the chosen photos, or those of a `story`, in its
+        order."""
+        self._warn_missing(lambda: self._deliver(story, over), story, over)
+
+    def offer(self, story: list[str] | None = None,
+              over: Adw.Window | None = None, chapters: list = (),
+              keep: Callable[[list[str]], None] | None = None,
+              whole: bool = True) -> None:
+        """The PDF of the chosen photos, or of a `story`, whose `chapters`
+        (of a wall, the `whole` of it or one) can have their texts, given
+        to `keep` when written."""
+        self._warn_missing(
+            lambda: PitchDialog(self, story, chapters, keep, whole)
+            .present(over or self.window), story, over)
+
+    def _tell(self, toast: Adw.Toast, over: Adw.Window | None) -> None:
+        """On the window where it was asked, if it is still there."""
+        overlay = over.toasts if over is not None and over.get_visible() \
+            else self.window.toast_overlay
+        overlay.add_toast(toast)
+
+    def warn_veiled(self, then: Callable[[], None],
+                    story: list[str] | None = None,
+                    over: Adw.Window | None = None) -> None:
+        """A veil is only for the screen of Carnet: say that hard photos
+        leave as they are."""
+        count = sum(1 for media, _path in self.chosen(story)
+                    if media.veiled)
+        if not count:
+            then()
+            return
+        dialog = Adw.AlertDialog(
+            heading=ngettext('%d of the chosen photos is veiled',
+                             '%d of the chosen photos are veiled',
+                             count) % count,
+            body=_('The veil is only on your screen: whoever receives '
+                   'them sees them as they are. You may want to warn '
+                   'them first.'))
+        dialog.add_response('cancel', _('Cancel'))
+        dialog.add_response('go', _('Go on'))
+        dialog.set_response_appearance('go',
+                                       Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_close_response('cancel')
+        dialog.connect('response', lambda _d, answer: then()
+                       if answer == 'go' else None)
+        dialog.present(over or self.window)
+
+    def _warn_missing(self, then: Callable[[], None],
+                      story: list[str] | None = None,
+                      over: Adw.Window | None = None) -> None:
+        """Say which chosen photos stay behind, not being developed, and
+        go on with the others if the user agrees."""
+        chosen = self.chosen(story)
+        missing = [Path(m.rel_path).name for m, p in chosen
+                   if not self._developed_jpegs(m, p)]
+        if not missing:
+            self.warn_veiled(then, story, over)
+            return
+        ready = len(chosen) - len(missing)
+        names, more = ', '.join(missing[:4]), len(missing) - 4
+        if more > 0:
+            names = ngettext('%(names)s and %(count)d other',
+                             '%(names)s and %(count)d others', more) \
+                % {'names': names, 'count': more}
+        dialog = Adw.AlertDialog(
+            heading=ngettext('%d chosen photo is not developed',
+                             '%d chosen photos are not developed',
+                             len(missing)) % len(missing),
+            body=ngettext('It will be left out: %s.',
+                          'They will be left out: %s.',
+                          len(missing)) % names)
+        dialog.add_response('cancel', _('Cancel'))
+        dialog.add_response('list', _('See the list'))
+        dialog.add_response('go', ngettext(
+            'Go on with %d photo', 'Go on with %d photos', ready) % ready)
+        dialog.set_response_enabled('go', ready > 0)
+        dialog.set_response_appearance('go',
+                                       Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('go')
+        dialog.set_close_response('cancel')
+
+        def answered(_dialog, response: str) -> None:
+            if response == 'go':
+                self.warn_veiled(then, story, over)
+            elif response == 'list':
+                self.missing_row.set_expanded(True)
+                self.open_settings(over)
+        dialog.connect('response', answered)
+        dialog.present(over or self.window)
 
     # -- delivery ---------------------------------------------------------
 
-    def _deliver(self) -> None:
+    def _deliver(self, story: list[str] | None = None,
+                 over: Adw.Window | None = None) -> None:
         dialog = Gtk.FileDialog(title=_('Folder to deliver into'))
-        dialog.select_folder(self.window, None, self._on_target)
+        dialog.select_folder(over or self.window, None, self._on_target,
+                             story, over)
 
-    def _on_target(self, dialog, result) -> None:
+    def _on_target(self, dialog, result, story: list[str] | None = None,
+                   over: Adw.Window | None = None) -> None:
         try:
             chosen = dialog.select_folder_finish(result)
         except GLib.Error:
@@ -500,27 +662,20 @@ class ExportCard(Gtk.Box):
         name = _('%s – photos') % self.project.title
         target = Path(chosen.get_path()) / name
         items, text, fields = self.prepare(
-            delivery.delivery_names(self.deliverable()))
+            delivery.delivery_names(self.deliverable(story), story=story))
         title = self.project.title
-        untouched = self.originals()
-        sign = None if untouched else self.signer()
-        keep = self.keeps_credentials() and sign is None
         stop = threading.Event()
         task = self.app.activity.add(_('Delivering %s') % title, stop.set)
 
         def write(item, copy: Path) -> None:
             if stop.is_set():
                 raise InterruptedError
-            if untouched or keep and credentials.has_manifest(copy):
-                return              # as the camera made it, or signed
             try:
                 write_xmp(copy, fields[item.name])
                 strip_sorting(copy)
             except (OSError, GLib.Error, ValueError) as error:
                 print(f'carnet: cannot write into {copy}: {error}',
                       file=sys.stderr)
-            if sign is not None:    # captioned, then signed by you
-                sign(item, copy)
 
         def work() -> None:
             made, error = None, ''
@@ -532,44 +687,56 @@ class ExportCard(Gtk.Box):
                 error = _('Stopped')
             except OSError as failure:
                 error = str(failure)
-            GLib.idle_add(self._delivered, task, made, len(items), error)
+            GLib.idle_add(self._delivered, task, made, len(items), error,
+                          over)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def prepare(self, items: list[delivery.Delivered]
-                ) -> tuple[list[delivery.Delivered], str, dict]:
-        """The photos with their caption as delivered (Preferences ›
-        Metadata › Captions), the CSV of the captions, and the fields
-        written into each copy (by name)."""
+    def _captioned(self, items: list[delivery.Delivered]
+                   ) -> list[delivery.Delivered]:
+        """The photos with their caption as it leaves Carnet (Preferences ›
+        Metadata › Captions): the same delivered, sent and in the PDF."""
         people = self.window.media.people_names()
         author = author_name(self.db)
-        rights = self.db.get_setting('copyright')
         agency = self.db.get_setting('agency_name')
-        credit = f'{author} / {agency}' if author and agency \
-            else (author or agency or rights)
-        title = self.project.title
-        template = self.db.get_setting('caption_template')
-        headlines = {}
+        credit = delivery.credit_line(author, agency,
+                                      self.db.get_setting('copyright'))
+        template = delivery.caption_template(self.db)
+        language = delivery.caption_language(self.db)
         captioned = []
         for item in items:
             media = item.media
-            headlines[item.name] = media.caption.split('.')[0][:120] \
-                if media.caption else title
             city, country = split_place(media.place)
             day = media.captured_at[:10]
             values = {
                 'caption': media.caption, 'place': media.place,
                 'city': city, 'country': country,
-                'date': format_date(date.fromisoformat(day))
+                'date': caption_date(date.fromisoformat(day), language)
                 if len(day) == 10 else '',
                 'people': ', '.join(people[p] for p in media.people
                                     if p in people),
                 'author': author, 'agency': agency, 'credit': credit,
-                'title': title}
+                'title': self.project.title}
             media = dataclasses.replace(
                 media, caption=delivery.caption_text(template, media,
                                                      values))
             captioned.append(dataclasses.replace(item, media=media))
+        return captioned
+
+    def prepare(self, items: list[delivery.Delivered]
+                ) -> tuple[list[delivery.Delivered], str, dict]:
+        """The photos with their caption as delivered, the CSV of the
+        captions, and the fields written into each copy (by name)."""
+        people = self.window.media.people_names()
+        author = author_name(self.db)
+        rights = self.db.get_setting('copyright')
+        agency = self.db.get_setting('agency_name')
+        credit = delivery.credit_line(author, agency, rights)
+        title = self.project.title
+        headlines = {
+            item.name: item.media.caption.split('.')[0][:120]
+            if item.media.caption else title for item in items}
+        captioned = self._captioned(items)
         headers = {'file': _('File'), 'caption': _('Caption'),
                    'date': _('Date'), 'place': _('Place'),
                    'people': _('People'), 'credit': _('Credit'),
@@ -587,18 +754,19 @@ class ExportCard(Gtk.Box):
             value.city, value.country = split_place(item.media.place)
         return captioned, text, fields
 
-    def _delivered(self, task, made: Path | None, count: int,
-                   error: str) -> bool:
+    def _delivered(self, task, made: Path | None, count: int, error: str,
+                   over: Adw.Window | None = None) -> bool:
         task.finish()
         if made is None:
-            self.window.toast(_('The delivery failed: %s') % error)
+            self._tell(Adw.Toast(title=GLib.markup_escape_text(
+                _('The delivery failed: %s') % error)), over)
             return GLib.SOURCE_REMOVE
         toast = Adw.Toast(title=ngettext('%d photo delivered',
                                          '%d photos delivered', count)
                           % count, button_label=_('Show'))
         toast.connect('button-clicked', lambda _t: _open(
             self, made if made.is_dir() else made.parent))
-        self.window.toast_overlay.add_toast(toast)
+        self._tell(toast, over)
         return GLib.SOURCE_REMOVE
 
     # -- pitch ------------------------------------------------------------
@@ -642,40 +810,28 @@ class ExportCard(Gtk.Box):
                 when = f'{start} – {format_month(last)}'
         return when
 
-    def pitch(self, title: str) -> None:
-        """Ask where, then make the PDF (title and text: PitchDialog)."""
-        self._pitch_title = title.strip() or self.project.title
-        dialog = Gtk.FileDialog(title=_('Offer to an editor'),
-                                initial_name=f'{title or self.project.title}'
-                                '.pdf'.replace('/', '-'))
-        dialog.save(self.window, None, self._on_pitch_target)
-
-    def _on_pitch_target(self, dialog, result) -> None:
-        try:
-            target = Path(dialog.save_finish(result).get_path())
-        except GLib.Error:
-            return
-        project = self.project
-        people = self.window.media.people_names()
-        author = author_name(self.db)
-        credit = self.db.get_setting('copyright') or author
-        photos = []
-        for item in delivery.delivery_names(self.deliverable()):
+    def pitch_photos(self, story: list[str] | None = None,
+                     places: dict[str, int] | None = None) -> list[Photo]:
+        """The photos of the PDF, with what is written about them; `places`
+        says the chapter of each (its index)."""
+        photos, seen = [], set()
+        for item in self._captioned(delivery.delivery_names(
+                self.deliverable(story), story=story)):
             media = item.media
-            if any(p.media.uuid == media.uuid for p in photos):
+            if media.uuid in seen:
                 continue            # one version of each photo
-            details = [media.place] if media.place else []
-            names = [people[p] for p in media.people if p in people]
-            details += [', '.join(names)] if names else []
-            details += [f'© {credit}'] if credit and \
-                not credit.startswith('©') else [credit] if credit else []
-            photo = Photo(item.source, media.caption, ' · '.join(details))
+            seen.add(media.uuid)
+            photo = Photo(item.source, media.caption,
+                          chapter=(places or {}).get(media.uuid, 0))
             if media.latitude is not None and media.longitude is not None:
                 photo.position = (media.longitude, media.latitude)
-            photo.media = media
             photos.append(photo)
-        title = getattr(self, '_pitch_title', project.title)
-        layout = self.pitch_layout()
+        return photos
+
+    def make_pitch(self, photos: list[Photo], title: str, summary: str,
+                   email: str, layout: dict,
+                   chapters: list[tuple[str, str]] = ()) -> Pitch:
+        """What goes into the PDF, for the file and for its preview."""
         # The cover photo chosen on the disk, not among the pages; else
         # the first photo of the selection.
         cover = Path(layout['cover_file']) if layout['cover_file'] \
@@ -684,10 +840,10 @@ class ExportCard(Gtk.Box):
             photos = [p for p in photos if not _same_file(p.path, cover)]
         else:
             cover = None
-        pitch = Pitch(
-            title, self._subtitle(layout['month']), project.summary,
-            cover, photos, author,
-            self.db.get_setting('pitch_email').strip(),
+        return Pitch(
+            title.strip() or self.project.title,
+            self._subtitle(layout['month']), summary, cover, photos,
+            author_name(self.db), email.strip(),
             {'Captions': _('Captions'), 'Contact Sheet': _('Contact sheet'),
              'Map': _('Map'),
              # Translators: under the map of the PDF.
@@ -696,32 +852,67 @@ class ExportCard(Gtk.Box):
              'byline': _('Photographs and text by %s')},
             page=layout['page'], cover_style=layout['cover'],
             captions=layout['captions'], contact_sheet=layout['sheet'],
+            chapters=list(chapters),
             map_folder=self.app.transcriber.models_folder
             if layout['map'] else None)
+
+    def pitch(self, title: str, follower) -> None:
+        """Ask where, then make the PDF (title and text: PitchDialog).
+
+        `follower`, the dialog, gives the `content()` of the PDF and is
+        told how it goes: `making()`, `progress(f)`, then
+        `made(target, pages, error)`, which says whether it was still
+        there to show it; if not, a toast does."""
+        dialog = Gtk.FileDialog(title=_('Save the PDF'),
+                                accept_label=_('Create the PDF'),
+                                initial_name=f'{title or self.project.title}'
+                                '.pdf'.replace('/', '-'))
+        over = follower.get_root()
+        dialog.save(over, None, self._on_pitch_target, follower,
+                    over if over is not self.window else None)
+
+    def _on_pitch_target(self, dialog, result, follower,
+                         over: Adw.Window | None = None) -> None:
+        try:
+            target = Path(dialog.save_finish(result).get_path())
+        except GLib.Error:
+            return
+        follower.making()
+        pitch = follower.content()
         task = self.app.activity.add(_('Making the PDF of %s')
-                                     % project.title)
+                                     % self.project.title)
+
+        def advance(fraction: float) -> bool:
+            task.update(fraction)
+            follower.progress(fraction)
+            return GLib.SOURCE_REMOVE
 
         def work() -> None:
             pages, error = 0, ''
             try:
                 pages = write_pitch(target, pitch, lambda f: GLib.idle_add(
-                    task.update, f))
+                    advance, f))
             except Exception as failure:  # noqa: BLE001 - cairo errors too
                 error = str(failure)
-            GLib.idle_add(self._pitched, task, target, pages, error)
+            GLib.idle_add(self._pitched, task, target, pages, error,
+                          follower, over)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _pitched(self, task, target: Path, pages: int, error: str) -> bool:
+    def _pitched(self, task, target: Path, pages: int, error: str,
+                 follower, over: Adw.Window | None = None) -> bool:
         task.finish()
+        if follower.made(target, pages, error):
+            return GLib.SOURCE_REMOVE
         if error:
-            self.window.toast(_('The PDF could not be made: %s') % error)
+            self._tell(Adw.Toast(title=GLib.markup_escape_text(
+                _('The PDF could not be made: %s') % error)), over)
             return GLib.SOURCE_REMOVE
         toast = Adw.Toast(title=ngettext('PDF of %d page made',
                                          'PDF of %d pages made', pages)
                           % pages, button_label=_('Open'))
         toast.connect('button-clicked', lambda _t: _open(self, target))
-        self.window.toast_overlay.add_toast(toast)
+        self._tell(toast, over)
         return GLib.SOURCE_REMOVE
 
     # -- other exports ----------------------------------------------------
@@ -730,32 +921,16 @@ class ExportCard(Gtk.Box):
         from .resolve_dialog import ResolveDialog
         ResolveDialog(self.window).present(self.window)
 
-    def _meaning(self) -> None:
-        from .meaning_window import MeaningWindow
-        MeaningWindow(self.window).present()
-
     def _facts(self) -> None:
         from .facts_window import FactsWindow
         FactsWindow(self.window).present()
 
-    def _backup(self) -> None:
-        dialog = Gtk.FileDialog(
-            title=_('Backup of this project'),
-            initial_name=_('%s – Carnet backup.zip') % self.project.title)
-        dialog.save(self.window, None, self._on_backup)
 
-    def _on_backup(self, dialog, result) -> None:
-        try:
-            target = dialog.save_finish(result).get_path()
-        except GLib.Error:
-            return
-        self.window.flush()
-        try:
-            export_backup(self.db, target, [self.project.id])
-        except OSError as error:
-            self.window.toast(_('The backup failed: %s') % error)
-            return
-        self.window.toast(_('Project saved'))
+def _jpeg(path: Path | None) -> Path | None:
+    """The path of a JPEG that is there."""
+    if path is not None and path.suffix.lower() in JPEG and path.is_file():
+        return path
+    return None
 
 
 def _same_file(a: Path, b: Path) -> bool:
@@ -763,198 +938,3 @@ def _same_file(a: Path, b: Path) -> bool:
         return a.samefile(b)
     except OSError:
         return False
-
-
-class PitchDialog(Adw.Dialog):
-    """Offer to an Editor: the title and text of the PDF, then make it.
-
-    The title and text belong to the project (synchronised, backed up),
-    and are saved as they are typed: they are found again whatever
-    happens. The layout is a setting of this computer.
-    """
-
-    def __init__(self, card: ExportCard):
-        super().__init__(title=_('Offer to an editor'), content_width=640,
-                         content_height=720)
-        self.card = card
-        project = card.project
-        page = Adw.PreferencesPage()
-        head = Adw.PreferencesGroup()
-        self.title_row = Adw.EntryRow(title=_('Title'))
-        self.title_row.set_text(project.pitch_title or project.title)
-        self._pending = 0
-        self.title_row.connect('changed', lambda _r: self._later())
-        head.add(self.title_row)
-        self.email_row = Adw.EntryRow(title=_('Email'))
-        self.email_row.set_input_purpose(Gtk.InputPurpose.EMAIL)
-        self.email_row.set_text(card.db.get_setting('pitch_email'))
-        head.add(self.email_row)
-        page.add(head)
-        text = Adw.PreferencesGroup(title=_('Text'))
-        self.view = RichTextView(top_margin=10, bottom_margin=10,
-                                 left_margin=12, right_margin=12,
-                                 vexpand=True)
-        self.view.set_blocks(load_blocks(project.summary, MARKDOWN))
-        self.view.connect('edited', lambda _v: self._later())
-        bar = FormatBar(self.view, margin_bottom=6)
-        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                        css_classes=['card'], overflow=Gtk.Overflow.HIDDEN)
-        frame.append(Gtk.ScrolledWindow(
-            child=self.view, min_content_height=260,
-            hscrollbar_policy=Gtk.PolicyType.NEVER))
-        text.add(bar)
-        text.add(frame)
-        page.add(text)
-        layout = card.pitch_layout()
-        self.layout = layout
-        front = Adw.PreferencesGroup(title=_('Cover'))
-        self.cover_row = Adw.ActionRow(title=_('Photo'))
-        self.cover_clear = Gtk.Button(
-            icon_name='edit-clear-symbolic', valign=Gtk.Align.CENTER,
-            css_classes=['flat'],
-            tooltip_text=_('One of the chosen photos'))
-        self.cover_clear.connect('clicked', lambda _b: self._set_cover(''))
-        choose = Gtk.Button(icon_name='folder-open-symbolic',
-                            valign=Gtk.Align.CENTER, css_classes=['flat'],
-                            tooltip_text=_('Choose a photo'))
-        choose.connect('clicked', lambda _b: self._choose_cover())
-        self.cover_row.add_suffix(self.cover_clear)
-        self.cover_row.add_suffix(choose)
-        front.add(self.cover_row)
-        front.add(self._combo('cover', _('Size'), (
-            (FULL, _('Whole page')), (HALF, _('Top half')))))
-        front.add(self._switch('month', _('Month on the cover'),
-                               _('Never the days nor the places')))
-        page.add(front)
-        self._show_cover()
-        inside = Adw.PreferencesGroup(title=_('Pages'))
-        inside.add(self._combo('page', _('Orientation'), (
-            (PORTRAIT, _('Portrait')), (LANDSCAPE, _('Landscape')))))
-        inside.add(self._combo('captions', _('Captions'), (
-            (UNDER, _('Under the photos')),
-            (PAGE, _('On a page at the end')))))
-        inside.add(self._switch(
-            'sheet', _('Contact sheet'),
-            _('Every photo, small and numbered, at the end')))
-        inside.add(self._map_row())
-        count = len({m.uuid for m, _p in card.deliverable()})
-        inside.add(Adw.ActionRow(
-            title=_('Photos'), css_classes=['property'],
-            subtitle=ngettext('%d developed photo', '%d developed photos',
-                              count) % count))
-        page.add(inside)
-        create = Gtk.Button(label=_('Create the PDF…'),
-                            halign=Gtk.Align.CENTER, margin_top=6,
-                            margin_bottom=18,
-                            css_classes=['suggested-action', 'pill'])
-        create.connect('clicked', lambda _b: self._create())
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        box.append(page)
-        box.append(create)
-        view = Adw.ToolbarView(content=box)
-        view.add_top_bar(Adw.HeaderBar())
-        self.set_child(view)
-        self.connect('closed', lambda _d: self._save())
-
-    def _combo(self, key: str, title: str,
-               options: tuple[tuple[str, str], ...]) -> Adw.ComboRow:
-        row = Adw.ComboRow(title=title, model=Gtk.StringList.new(
-            [label for _v, label in options]))
-        values = [value for value, _l in options]
-        row.set_selected(values.index(self.layout[key])
-                         if self.layout[key] in values else 0)
-        row.connect('notify::selected', self._on_choice, key, values)
-        return row
-
-    def _switch(self, key: str, title: str,
-                subtitle: str) -> Adw.SwitchRow:
-        row = Adw.SwitchRow(title=title, subtitle=subtitle,
-                            active=bool(self.layout[key]))
-        row.connect('notify::active', self._on_switch, key)
-        return row
-
-    def _map_row(self) -> Adw.SwitchRow:
-        """A map of where the photos were taken, before them: drawn
-        from data downloaded once into the folder of the AI models
-        (Preferences › AI models)."""
-        here = locator_map.available(self.card.app.transcriber.models_folder)
-        row = self._switch(
-            'map', _('Map'),
-            _('Where the photos were taken, numbered, before them')
-            if here else _('Download the map data first, in Preferences '
-                           '› AI models'))
-        row.set_sensitive(here)
-        if not here:
-            row.set_active(False)
-        return row
-
-    def _show_cover(self) -> None:
-        path = self.layout['cover_file']
-        here = bool(path) and Path(path).is_file()
-        self.cover_row.set_subtitle(
-            Path(path).name if here else _('One of the chosen photos'))
-        self.cover_clear.set_visible(bool(path))
-
-    def _set_cover(self, path: str) -> None:
-        self.layout['cover_file'] = path
-        self.card.set_pitch_layout(self.layout)
-        self._show_cover()
-
-    def _choose_cover(self) -> None:
-        images = Gtk.FileFilter(name=_('Images'))
-        images.add_mime_type('image/jpeg')
-        images.add_mime_type('image/png')
-        images.add_mime_type('image/tiff')
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(images)
-        dialog = Gtk.FileDialog(title=_('Cover photo'), filters=filters)
-        current = self.layout['cover_file']
-        if current and Path(current).parent.is_dir():
-            dialog.set_initial_folder(
-                Gio.File.new_for_path(str(Path(current).parent)))
-
-        def chosen(source, result) -> None:
-            try:
-                self._set_cover(source.open_finish(result).get_path())
-            except GLib.Error:
-                return
-        dialog.open(self.get_root(), None, chosen)
-
-    def _on_choice(self, row: Adw.ComboRow, _param, key: str,
-                   values: list[str]) -> None:
-        self.layout[key] = values[row.get_selected()]
-        self.card.set_pitch_layout(self.layout)
-
-    def _on_switch(self, row: Adw.SwitchRow, _param, key: str) -> None:
-        self.layout[key] = row.get_active()
-        self.card.set_pitch_layout(self.layout)
-
-    def _later(self) -> None:
-        """Save a moment after typing stops."""
-        if self._pending:
-            GLib.source_remove(self._pending)
-        self._pending = GLib.timeout_add(800, self._save_now)
-
-    def _save_now(self) -> bool:
-        self._pending = 0
-        self._save()
-        return GLib.SOURCE_REMOVE
-
-    def _save(self) -> None:
-        if self._pending:
-            GLib.source_remove(self._pending)
-            self._pending = 0
-        db, project = self.card.db, self.card.project
-        db.set_setting('pitch_email', self.email_row.get_text().strip())
-        title = self.title_row.get_text().strip()
-        title = '' if title == project.title else title
-        text = to_markdown(self.view.get_blocks()).strip()
-        if (title, text) != (project.pitch_title, project.summary):
-            db.set_pitch(project.id, title, text)
-            project.pitch_title, project.summary = title, text
-
-    def _create(self) -> None:
-        self._save()
-        title = self.title_row.get_text()
-        self.close()
-        self.card.pitch(title)

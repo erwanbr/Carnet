@@ -79,7 +79,7 @@ def available() -> bool:
     return True
 
 
-def sharpness(path: Path, raw: bool = False) -> float | None:
+def sharpness(path: Path) -> float | None:
     """How sharp a photo is (higher: sharper); None if it cannot be
     read or numpy is missing."""
     try:
@@ -87,18 +87,13 @@ def sharpness(path: Path, raw: bool = False) -> float | None:
         import gi
         gi.require_version('GdkPixbuf', '2.0')
         from gi.repository import GLib
-        from . import exif, images
+        from . import images
     except (ImportError, ValueError):
         return None
     try:
-        if raw:
-            preview = exif.raw_preview(path)
-            if preview is None:
-                return None
-            pixbuf = images.load_scaled_bytes(preview, SHARP_SIDE,
-                                              exif.orientation(path))
-        else:
-            pixbuf = images.load_scaled(str(path), SHARP_SIDE)
+        pixbuf = images.load_photo(path, SHARP_SIDE)
+        if pixbuf is None:
+            return None
     except (GLib.Error, OSError, ValueError):
         return None
     width, height = pixbuf.get_width(), pixbuf.get_height()

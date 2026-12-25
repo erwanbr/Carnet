@@ -546,16 +546,6 @@ popover listview > header > separator {
   margin: 4px 0;
 }
 
-/* "I'm safe": orange when the check-in is near, red when late. */
-.checkin-card.soon {
-  color: var(--warning-fg-color);
-  background-color: var(--warning-bg-color);
-}
-.checkin-card.late {
-  color: var(--destructive-fg-color);
-  background-color: var(--destructive-bg-color);
-}
-
 /* Who speaks, in a transcript: a colour per speaker. */
 .speaker-chip { font-weight: bold; padding: 0 6px; min-height: 0; }
 .speaker-chip.speaker-0 { color: var(--accent-blue, #3584e4); }
@@ -574,6 +564,58 @@ popover listview > header > separator {
   font-weight: normal;
 }
 .report-photo { padding: 0; border-radius: 8px; }
+/* Folded: a line and a strip, the whole card a way to unfold it. */
+button.report-summary {
+  padding: 14px 18px 16px;
+  border-radius: 0;
+  font-weight: normal;
+}
+button.report-summary.unfolded { padding-bottom: 12px; }
+.report-more {
+  color: var(--accent-color);
+  font-weight: bold;
+  font-size: 0.9em;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: alpha(var(--accent-bg-color), 0.12);
+}
+.report-thumb { border-radius: 6px; }
+.report-rest {
+  border-radius: 6px;
+  background: alpha(var(--accent-bg-color), 0.1);
+  color: var(--accent-color);
+}
+/* Unfolded: the day as a page of a journal. */
+.report-hero {
+  padding: 28px 16px 12px;
+  background: linear-gradient(to bottom, transparent,
+                              rgba(0, 0, 0, 0.65));
+  color: white;
+}
+.report-hero-when { font-size: 0.85em; opacity: 0.85; }
+.report-hero-caption { font-size: 1.15em; font-weight: bold; }
+button.report-tile {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: alpha(currentColor, 0.06);
+  font-weight: normal;
+}
+button.report-tile:hover { background: alpha(currentColor, 0.1); }
+.report-number { font-size: 1.45em; font-weight: 800; }
+.report-what { font-size: 0.9em; }
+.report-under { font-size: 0.85em; opacity: 0.6; }
+.report-section {
+  font-size: 0.8em;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.6;
+}
+button.report-person { padding: 3px 10px 3px 3px; border-radius: 999px;
+                       font-weight: normal;
+                       background: alpha(currentColor, 0.06); }
+button.report-line { padding: 4px 8px; font-weight: normal; }
+button.report-bar { padding: 0; min-height: 0; border-radius: 3px; }
 
 /* A destructive line of a context menu (Remove from the project…). */
 button.menu-destructive {
@@ -588,6 +630,216 @@ button.menu-destructive:hover {
 }
 
 /* A voice memo being recorded. */
+/* Listening to a memo, after its time and length in the note. */
+button.memo-play {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  color: var(--accent-color);
+}
+
 .memo-recording {
   color: var(--destructive-color);
+}
+
+/* The end of the day, under the date of today. */
+/* The end of the day, under the date of today: easy to find. */
+button.evening-pill {
+  padding: 10px 22px 10px 18px;
+}
+
+button.evening-pill .evening-title {
+  font-size: 1.2em;
+  font-weight: bold;
+}
+
+button.evening-pill .evening-state {
+  font-weight: normal;
+}
+
+/* The interpreter: the translation large, for the other person. */
+.interpreter-big {
+  font-size: 2.4em;
+  font-weight: 700;
+}
+
+.interpreter-said {
+  font-size: 1.15em;
+}
+
+button.interpreter-voice {
+  padding: 14px 24px;
+  font-size: 1.1em;
+}
+
+/* Recording: filled, not the pale red that looks switched off. */
+button.interpreter-voice.destructive-action {
+  background-color: var(--destructive-bg-color);
+  color: var(--destructive-fg-color);
+}
+
+/* A face cut from a photo, in the media's panel. */
+picture.face-crop {
+  border-radius: 999px;
+}
+
+/* A photo found by its caption, in the search. */
+.near-thumb {
+  border-radius: 6px;
+}
+
+/* Where media will be placed by hand. */
+.map-choice {
+  color: @accent_bg_color;
+  -gtk-icon-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+/* A row of Actions with something waiting: its count in colour. */
+row.action-waiting .subtitle {
+  color: @warning_color;
+  opacity: 1;
+}
+
+/* The tools of the Dashboard's map: an icon, its name under it. */
+button.map-tool {
+  padding: 4px 8px;
+}
+
+/* Offer to an editor: a layout chosen by its pictogram. */
+button.pitch-choice {
+  padding: 0;
+  font-weight: normal;
+}
+
+button.pitch-choice:checked {
+  background-image: none;
+  background-color: alpha(@accent_bg_color, 0.12);
+  outline: 2px solid @accent_bg_color;
+  outline-offset: -2px;
+}
+
+/* The styles of its text, in a narrow column. */
+.pitch-format button {
+  min-width: 22px;
+  padding-left: 5px;
+  padding-right: 5px;
+}
+
+/* The pages of its preview, on a desk; the one a change is about is
+ * outlined for a moment. */
+.pitch-preview {
+  background-color: alpha(currentColor, 0.06);
+}
+
+.pitch-page {
+  background-color: white;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  outline: 3px solid transparent;
+  outline-offset: 3px;
+  transition: outline-color 250ms;
+}
+
+.pitch-page.shown {
+  outline-color: @accent_bg_color;
+}
+
+/* A hard photo, blurred on the screen only. */
+.veiled {
+  filter: blur(16px) saturate(0.5) brightness(0.85);
+}
+.map-photo .veiled,
+.near-thumb .veiled {
+  filter: blur(6px) saturate(0.5);
+}
+.loupe .veiled {
+  filter: blur(60px) saturate(0.5) brightness(0.7);
+}
+.veil-mark {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background-color: rgba(0, 0, 0, 0.6);
+  color: white;
+  font-size: 0.85em;
+  font-weight: 600;
+}
+
+/* The wall: chapters, prints, sentences and slips of paper. */
+.wall-band {
+  border-radius: 14px;
+  background-color: rgba(255, 255, 255, 0.05);
+}
+.wall-band.current {
+  background-color: rgba(255, 255, 255, 0.085);
+}
+.wall-title {
+  padding: 2px 6px;
+}
+.wall-chapter {
+  color: #f2f2f2;
+  font-weight: 800;
+}
+.wall-count {
+  margin-left: 6px;
+  color: #a8a8a8;
+}
+.wall-words {
+  color: #a8a8a8;
+  font-weight: normal;
+}
+.wall .print {
+  padding: 5px;
+}
+.wall .print.chosen,
+.wall-quote.chosen,
+.wall-slip.chosen {
+  box-shadow: 0 0 0 4px #e5243b, 0 8px 18px rgba(0, 0, 0, 0.45);
+}
+.wall-quote,
+.wall-slip {
+  padding: 10px 12px;
+  border-radius: 3px;
+  color: #2b2620;
+  background-color: #f4eedd;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5), 0 8px 18px rgba(0, 0, 0, 0.35);
+}
+.wall-slip {
+  color: #3a3110;
+  background-color: #f9e58b;
+}
+.wall-who {
+  font-weight: 700;
+  opacity: 0.65;
+}
+.wall-gone {
+  color: #77767b;
+}
+.wall-tray {
+  padding: 4px 16px;
+  color: #e8e8e8;
+  background-color: #232323;
+}
+
+/* A photo that is a note, and the check of its names. */
+.note-badge {
+  padding: 1px 9px;
+  border-radius: 999px;
+  background-color: #f6d32d;
+  color: #241f31;
+  font-size: 0.8em;
+  font-weight: 800;
+}
+.note-photo {
+  padding: 4px;
+}
+.note-photo:checked .near-thumb {
+  box-shadow: 0 0 0 3px var(--accent-bg-color);
+}
+.note-check {
+  padding: 3px;
+  border-radius: 999px;
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+}
+.note-photo-large {
+  background-color: #1e1e1e;
 }

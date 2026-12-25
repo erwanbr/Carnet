@@ -43,6 +43,9 @@ except ImportError:             # Carnet still starts; encryption cannot
     class InvalidTag(Exception):
         pass
 
+from .guards import UnsafePath, inside
+from .xmp import sidecar_paths
+
 MAGIC = b'CARNETV1'
 CHUNK = 1024 * 1024
 N, R, P = 2 ** 15, 8, 1
@@ -237,6 +240,9 @@ def _manifest(content: VaultContent) -> dict:
         'project': content.project_uuid, 'media_root': content.media_root,
         'kind_roots': content.kind_roots,
         'files': {name: _digest(path) for path, name in content.files},
+        # To the nanosecond: the tar keeps them as a float.
+        'times': {name: path.stat().st_mtime_ns
+                  for path, name in content.files},
         'backup': _digest(content.backup),
     }
 
@@ -376,7 +382,9 @@ def open_vault(source: Path, passphrase: str, backup_target: Path,
     """Decrypt a vault: the project's backup to `backup_target`, its
     media where `media_target(manifest)` says: under a folder, or where
     a function of their relative path puts each (nowhere if None).
-    Returns the manifest. Existing files are never overwritten.
+    Returns the manifest. Existing files are never overwritten; those
+    written have the time they had when put away (what is sent to a
+    server is recognised by it: nothing is sent again).
     """
     manifest = None
     place = None
@@ -390,14 +398,14 @@ def open_vault(source: Path, passphrase: str, backup_target: Path,
         elif member.name == 'project.zip':
             _copy(handle, backup_target)
         elif member.name.startswith('media/') and place is not None:
-            relative = member.name[6:]
-            if relative.startswith('/') or '..' in relative.split('/'):
-                continue
-            destination = place(relative)
+            try:
+                destination = place(member.name[6:])
+            except UnsafePath:
+                continue                # never out of its folder
             if destination.exists():
                 continue
             destination.parent.mkdir(parents=True, exist_ok=True)
-            _copy(handle, destination)
+            _copy(handle, destination, _time_of(member, manifest))
             progress(member.size)
     if manifest is None:
         raise VaultError('not a Carnet vault')
@@ -408,14 +416,29 @@ def placing(target: Target) -> Callable[[str], Path] | None:
     """Where each file goes, from a folder or a function."""
     if target is None or callable(target):
         return target
-    return lambda relative: Path(target) / relative
+    return lambda relative: inside(target, relative)
 
 
-def _copy(handle, destination: Path) -> None:
+def _time_of(member: tarfile.TarInfo, manifest: dict) -> int:
+    """When a media was last written (ns): as the manifest says, else
+    (an earlier vault) as the tar does, some hundred ns off."""
+    times = manifest.get('times')
+    noted = times.get(member.name[6:]) if isinstance(times, dict) else None
+    if isinstance(noted, int) and not isinstance(noted, bool):
+        return noted
+    return round(member.mtime * 1_000_000_000)
+
+
+def _copy(handle, destination: Path, time_ns: int | None = None) -> None:
     partial = destination.with_name(f'.{destination.name}.part')
     with open(partial, 'wb') as out:
         while chunk := handle.read(CHUNK):
             out.write(chunk)
+    if time_ns is not None:
+        try:
+            os.utime(partial, ns=(time_ns, time_ns))
+        except (OSError, OverflowError):
+            pass                    # only sent again
     os.replace(partial, destination)
 
 
@@ -428,12 +451,35 @@ def media_files(root: Path, relative_paths: Iterable[str],
         if not path.is_file():
             continue
         found.append((path, relative))
-        for sidecar in (path.with_suffix('.xmp'),
-                        path.with_name(path.name + '.xmp')):
+        for sidecar in sidecar_paths(path):
             if sidecar.is_file():
                 name = str(Path(relative).parent / sidecar.name)
                 if (sidecar, name) not in found:
                     found.append((sidecar, name))
+    return found
+
+
+def project_files(db, project) -> list[tuple[Path, str]]:
+    """The project's media files on this computer (and their XMP), with
+    their name in the vault: from the folder of each kind, or where a
+    media was linked again (moved, renamed) — it comes back under its
+    name in the project."""
+    items = db.media(project.id)
+    roots = db.kind_roots(project.uuid)
+    paths = db.media_paths(items)
+    found: list[tuple[Path, str]] = []
+    for item in items:
+        path = db.locate(item, roots, paths)
+        if path is None or not path.is_file():
+            continue
+        relative = item.rel_path
+        named = [(path, relative)]
+        for sidecar in sidecar_paths(path):
+            name = relative + '.xmp' if sidecar.name == path.name + '.xmp' \
+                else str(Path(relative).with_suffix('.xmp'))
+            if sidecar.is_file():
+                named.append((sidecar, name))
+        found += [entry for entry in named if entry not in found]
     return found
 
 

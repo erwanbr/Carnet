@@ -5,7 +5,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """The facts to check of a reportage (see `facts`): ticked, flagged as
-wrong, commented; each leads back to where it was said or written."""
+wrong or as not worth checking, commented; each leads back to where it
+was said or written."""
 
 from __future__ import annotations
 
@@ -39,20 +40,26 @@ class FactsWindow(Adw.Window):
     def __init__(self, window):
         super().__init__(application=window.get_application(),
                          transient_for=window, modal=False,
-                         default_width=720, default_height=600,
+                         default_width=880, default_height=640,
                          title=_('Facts to check'))
         self.window = window
         self._show = 'todo'
         header = Adw.HeaderBar()
         self.title_widget = Adw.WindowTitle(title=_('Facts to check'))
         header.set_title_widget(self.title_widget)
-        which = Adw.ToggleGroup()
-        for name, label in (('todo', _('To check')), ('wrong', _('Wrong')),
-                            ('true', _('True')), ('all', _('All'))):
-            which.add(Adw.Toggle(name=name, label=label))
-        which.set_active_name('todo')
-        which.connect('notify::active-name', self._on_which)
-        header.pack_start(which)
+        # What is left to check, apart; what was decided, together.
+        self.todo_button = Gtk.ToggleButton(label=_('To check'),
+                                            active=True)
+        self.todo_button.connect('toggled', self._on_todo)
+        self.which = Adw.ToggleGroup()
+        for name, label in (('all', _('All')), ('true', _('True')),
+                            ('wrong', _('Wrong')),
+                            ('irrelevant', _('Irrelevant'))):
+            self.which.add(Adw.Toggle(name=name, label=label))
+        self.which.set_active(Gtk.INVALID_LIST_POSITION)
+        self.which.connect('notify::active', self._on_which)
+        header.pack_start(self.todo_button)
+        header.pack_start(self.which)
         self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
                                 css_classes=['boxed-list'])
         self.list.set_header_func(self._header)
@@ -94,6 +101,8 @@ class FactsWindow(Adw.Window):
                 continue
             if self._show == 'true' and state != facts.CHECKED:
                 continue
+            if self._show == 'irrelevant' and state != facts.IRRELEVANT:
+                continue
             self.list.append(self._row(claim))
             shown += 1
         todo = sum(1 for c in self.claims
@@ -102,9 +111,29 @@ class FactsWindow(Adw.Window):
         self.title_widget.set_subtitle(
             ngettext('%d to check', '%d to check', todo) % todo)
         self.stack.set_visible_child_name('list' if shown else 'empty')
+        if not shown and self.claims:
+            self.empty.set_title({
+                'todo': _('Everything is checked'),
+                'true': _('No fact checked yet'),
+                'wrong': _('No fact found wrong'),
+                'irrelevant': _('No fact set aside'),
+            }.get(self._show, _('Nothing to check')))
+            self.empty.set_description(None)
+
+    def _on_todo(self, button) -> None:
+        if button.get_active():
+            self.which.set_active(Gtk.INVALID_LIST_POSITION)
+            self._show = 'todo'
+            self.refresh()
+        elif self.which.get_active() == Gtk.INVALID_LIST_POSITION:
+            button.set_active(True)     # one of them always shown
 
     def _on_which(self, group, _param) -> None:
-        self._show = group.get_active_name()
+        name = group.get_active_name()
+        if not name:
+            return
+        self._show = name
+        self.todo_button.set_active(False)
         self.refresh()
 
     def _header(self, row, before) -> None:
@@ -139,7 +168,7 @@ class FactsWindow(Adw.Window):
         text = Gtk.Label(xalign=0, wrap=True,
                          wrap_mode=Pango.WrapMode.WORD_CHAR)
         text.set_markup(markup(claim))
-        if state == facts.CHECKED:
+        if state in (facts.CHECKED, facts.IRRELEVANT):
             text.add_css_class('dim-label')
         words.append(text)
         if claim.source == 'transcript':
@@ -166,6 +195,16 @@ class FactsWindow(Adw.Window):
         wrong.connect('toggled', lambda b: self._set(
             claim, facts.WRONG if b.get_active() else ''))
         box.append(wrong)
+        # Not worth checking ("the 3 children of the family").
+        idle = Gtk.ToggleButton(icon_name='action-unavailable-symbolic',
+                                active=state == facts.IRRELEVANT,
+                                valign=Gtk.Align.START,
+                                tooltip_text=_('Irrelevant: not worth '
+                                               'checking'),
+                                css_classes=['flat'])
+        idle.connect('toggled', lambda b: self._set(
+            claim, facts.IRRELEVANT if b.get_active() else ''))
+        box.append(idle)
         box.append(self._comment(claim, check))
         row.set_child(box)
         return row
@@ -199,6 +238,9 @@ class FactsWindow(Adw.Window):
             check.note = note
         self.db.save_fact_check(check)
         GLib.idle_add(lambda: (self.refresh(), False)[1])
+        dashboard = getattr(self.window, 'dashboard', None)
+        if dashboard is not None:       # the count on Actions' row
+            dashboard.exports.update_actions()
 
     def _open(self, _list, row) -> None:
         claim = row.claim

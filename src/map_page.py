@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date
 from gettext import gettext as _
 from gettext import ngettext
@@ -32,19 +32,18 @@ gi.require_version('Graphene', '1.0')
 from gi.repository import (Adw, Gdk, GLib, Graphene, Gtk,  # noqa: E402
                            Pango, Shumate)
 
-from . import geo  # noqa: E402
-from .dates import format_date  # noqa: E402
-from .db import Pin  # noqa: E402
+from . import exif, geo, roles  # noqa: E402
+from .dates import format_date, format_day, upper_first  # noqa: E402
+from .db import PHOTO, TRACK, Pin  # noqa: E402
 from .files_store import add_file  # noqa: E402
+from .places import country_names  # noqa: E402
 from .widgets import (RecordDialog, clear_box, heading,  # noqa: E402
-                      plain_row, section_separators, sectioned_model)
+                      plain_row, section_separators, sectioned_model,
+                      veil)
 
 USER_AGENT = 'Carnet/0.1 (GNOME; reportage notebook)'
 TRACK_COLOURS = ('#e01b24', '#3584e4', '#2ec27e', '#e66100', '#9141ac')
-
-
-def tracks_folder() -> str:
-    return _('GPS Tracks')
+PLACE_SPAN = 0.25       # degrees shown around a place known by its name
 
 
 class SquareThumb(Gtk.Widget):
@@ -84,14 +83,21 @@ class MapPage(Gtk.Box):
     """The map, and beside it the pins and tracks of the project.
 
     `compact`: the card of the dashboard, a small toolbar above the map
-    and a button opening the whole map in its own window.
+    and a button opening the whole map in its own window. `pick`: the
+    map alone, a click gives its position to `pick(lat, lon)` (placing
+    media by hand, `PlaceDialog`).
     """
 
-    def __init__(self, window, compact: bool = False, **kwargs):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL if compact
-                         else Gtk.Orientation.HORIZONTAL, **kwargs)
+    def __init__(self, window, compact: bool = False,
+                 pick: Callable[[float, float], None] | None = None,
+                 **kwargs):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL
+                         if compact or pick else Gtk.Orientation.HORIZONTAL,
+                         **kwargs)
         self.window = window
         self.compact = compact
+        self.pick = pick
+        self.focus: tuple[float, float, float] | None = None
         self.day: str | None = None     # only the media of that day
         self._adding = False
         self._fitted = False
@@ -105,6 +111,13 @@ class MapPage(Gtk.Box):
         self.photo_layer = Shumate.MarkerLayer.new(self.viewport)
         self.pin_layer = Shumate.MarkerLayer.new(self.viewport)
         self._path_layers: list = []
+        # What the photos' thumbnails listen to, let go at each filling
+        # (else every refresh adds to the media's handlers, for good).
+        self._texture_handlers: list = []
+        # Tracks read once: path -> (size and time of the file, track),
+        # (path, its size and time, day) -> the part of that day.
+        self._gpx: dict[str, tuple] = {}
+        self._gpx_days: dict[tuple, geo.Track] = {}
         self.map.add_overlay_layer(self.photo_layer)
         self.map.add_overlay_layer(self.pin_layer)
         click = Gtk.GestureClick()
@@ -115,34 +128,48 @@ class MapPage(Gtk.Box):
 
         # The side: what is on the map, and what can be added.
         def button(icon: str, label: str, tip: str = '',
-                   toggle: bool = False) -> Gtk.Button:
+                   toggle: bool = False, short: str = '') -> Gtk.Button:
             kind = Gtk.ToggleButton if toggle else Gtk.Button
             if compact:
-                return kind(icon_name=icon, tooltip_text=tip or label,
-                            css_classes=['flat'])
+                return kind(child=_tool(icon, short or label),
+                            tooltip_text=tip or label,
+                            css_classes=['flat', 'map-tool'])
             return kind(child=Adw.ButtonContent(icon_name=icon, label=label),
                         tooltip_text=tip or None)
 
         self.add_pin = button('mark-location-symbolic', _('Add a pin'),
-                              _('Add a pin, then click on the map'), True)
+                              _('Add a pin, then click on the map'), True,
+                              _('Pin'))
         self.add_pin.connect('toggled', self._on_add_toggled)
         import_track = button('document-open-symbolic',
-                              _('Import a GPS track…'))
+                              _('Import a GPS track…'),
+                              short=_('Import track'))
         import_track.connect('clicked', lambda _b: self._choose_gpx())
         self.locate = button(
             'find-location-symbolic', _('Locate the media…'),
-            _('Place the photos, videos and sounds recorded without GPS, '
-              'with the tracks of the phone, and write their position into '
-              'the files'))
+            short=_('Locate'), tip=_(
+                'Place the photos, videos and sounds recorded without GPS, '
+                'with the tracks of the phone, and write their position '
+                'into the files'))
         self.locate.connect('clicked', lambda _b: self._locate_dialog())
         self.summary = Gtk.Label(xalign=0, wrap=True,
                                  css_classes=['dim-label', 'caption'])
         self.lists = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                              spacing=12)
+        if pick is not None:
+            self.choice_layer = Shumate.MarkerLayer.new(self.viewport)
+            self.map.add_overlay_layer(self.choice_layer)
+            self.map.get_map().set_cursor_from_name('crosshair')
+            self.append(self.offline)
+            self.append(self.map)
+            self.connect('map', lambda _w: self._fit_once())
+            self.refresh()
+            return
         if compact:
-            expand = Gtk.Button(icon_name='view-fullscreen-symbolic',
+            expand = Gtk.Button(child=_tool('view-fullscreen-symbolic',
+                                            _('Enlarge')),
                                 tooltip_text=_('The whole map'),
-                                css_classes=['flat'])
+                                css_classes=['flat', 'map-tool'])
             expand.connect('clicked', lambda _b: self._expand())
             bar = Gtk.Box(spacing=2, margin_start=12, margin_end=6,
                           margin_top=6, margin_bottom=6)
@@ -207,37 +234,92 @@ class MapPage(Gtk.Box):
                           '%d located media that day', located)
                  if self.day else ngettext('%d located media',
                                            '%d located media', located))
+        media %= located
+        # Those the map cannot show: else its count passes for all the
+        # media of the day.
+        waiting = sum(1 for item in self.window.media._items
+                      if item.raw is None
+                      and (self.day is None or item.media.day == self.day)
+                      and (item.media.latitude is None
+                           or item.media.longitude is None))
+        if waiting:
+            media += ' · ' + ngettext('%d without a position',
+                                      '%d without a position',
+                                      waiting) % waiting
         pins = ngettext('%d pin', '%d pins', len(self._pins)) \
             % len(self._pins)
         tracks = ngettext('%d track', '%d tracks', len(self._tracks)) \
             % len(self._tracks)
-        self.summary.set_label(f'{media % located} · {pins} · {tracks}')
+        self.summary.set_label(f'{media} · {pins} · {tracks}')
         self.locate.set_sensitive(bool(self._tracks))
         self._fill_lists()
 
     def _fill_photos(self) -> None:
         """Every located media (photos, videos, sounds), as a thumbnail."""
         self.photo_layer.remove_all()
+        self._release_textures()
         self._photo_items = [
             item for item in self.window.media._items
-            if item.media.latitude is not None
+            if item.raw is None         # a RAW+JPEG photo: once
+            and item.media.latitude is not None
             and item.media.longitude is not None
             and (self.day is None or item.media.day == self.day)]
         for item in self._photo_items:
             picture = SquareThumb(44, item.texture)
+            veil(picture, item.media.veiled)
             frame = Gtk.Box(css_classes=['map-photo'],
+                            overflow=Gtk.Overflow.HIDDEN,
                             tooltip_text=Path(item.media.rel_path).name)
             frame.append(picture)
-            item.connect('notify::texture', lambda i, _p, pic=picture:
-                         pic.set_paintable(i.texture))
+            self._texture_handlers.append((item, item.connect(
+                'notify::texture', lambda i, _p, pic=picture:
+                pic.set_paintable(i.texture))))
             self.window.media.loader.request(item)
             marker = Shumate.Marker(child=frame)
             marker.set_location(item.media.latitude, item.media.longitude)
-            click = Gtk.GestureClick()
-            click.connect('released', lambda *_a, uuid=item.media.uuid:
-                          self._show_photo(uuid))
-            frame.add_controller(click)
+            if self.pick is None:
+                click = Gtk.GestureClick()
+                click.connect('released', lambda *_a, uuid=item.media.uuid:
+                              self._show_photo(uuid))
+                frame.add_controller(click)
             self.photo_layer.add_marker(marker)
+
+    def _release_textures(self) -> None:
+        for item, handler in self._texture_handlers:
+            if item.handler_is_connected(handler):
+                item.disconnect(handler)
+        self._texture_handlers = []
+
+    def _track(self, path: Path, day: str | None) -> geo.Track | None:
+        """A GPX file's track (the part of `day`, if given), read again
+        only once the file changed. None if it is no track."""
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        key = str(path)
+        signature = (stat.st_size, stat.st_mtime_ns)
+        known = self._gpx.get(key)
+        if known is None or known[0] != signature:
+            try:
+                track = geo.read_gpx(path)
+            except ValueError:
+                track = None
+            known = self._gpx[key] = (signature, track)
+            self._gpx_days = {k: v for k, v in self._gpx_days.items()
+                              if k[0] != key}
+        track = known[1]
+        if track is None or day is None:
+            return track
+        part = self._gpx_days.get((key, signature, day))
+        if part is None:            # the part of that day, there
+            zones: dict = {}
+            part = self._gpx_days[(key, signature, day)] = geo.Track(
+                track.name, [point for point in track.points
+                             if geo.local_day(*point, zones,
+                                              self._country_at) == day],
+                track.waypoints)
+        return part
 
     def _fill_pins(self) -> None:
         self.pin_layer.remove_all()
@@ -252,9 +334,11 @@ class MapPage(Gtk.Box):
                                      css_classes=['map-pin-label'],
                                      ellipsize=Pango.EllipsizeMode.END,
                                      max_width_chars=22))
-            click = Gtk.GestureClick()
-            click.connect('released', lambda *_a, p=pin: self._edit_pin(p))
-            box.add_controller(click)
+            if self.pick is None:
+                click = Gtk.GestureClick()
+                click.connect('released',
+                              lambda *_a, p=pin: self._edit_pin(p))
+                box.add_controller(click)
             marker = Shumate.Marker(child=box)
             marker.set_location(pin.latitude, pin.longitude)
             self.pin_layer.add_marker(marker)
@@ -264,26 +348,16 @@ class MapPage(Gtk.Box):
             self.map.remove_overlay_layer(layer)
         self._path_layers = []
         self._tracks = []
-        folder_name = tracks_folder().casefold()
-        folders = {f.id: f.name.casefold()
-                   for f in self.db.folders(self.project.id)}
+        tracks = roles.folder_ids(self.db, self.project.id, roles.GPS)
         for stored in self.db.files(self.project.id):
-            if folders.get(stored.folder_id) != folder_name and \
+            if stored.folder_id not in tracks and \
                     not stored.name.lower().endswith('.gpx'):
                 continue
             path = self.db.stored_path(stored)
             if path is None or not path.is_file():
                 continue
-            try:
-                track = geo.read_gpx(path)
-            except ValueError:
-                continue
-            if self.day is not None:     # the part of that day
-                track = geo.Track(track.name, [
-                    point for point in track.points
-                    if point[0].astimezone().date().isoformat()
-                    == self.day], track.waypoints)
-            if not track.points:
+            track = self._track(path, self.day)
+            if track is None or not track.points:
                 continue
             colour = Gdk.RGBA()
             colour.parse(TRACK_COLOURS[len(self._tracks)
@@ -298,13 +372,14 @@ class MapPage(Gtk.Box):
             self._tracks.append((stored, track))
 
     def set_day(self, day: str | None) -> None:
-        """Show only the media (and track) of a day, and go there."""
+        """Show only the media (and track) of a day, and go there (a day
+        without any: to the area of the reportage)."""
         if day == self.day:
             return
         self.day = day
         self.refresh()
         if self.get_mapped():
-            self._fit(self._coordinates())
+            self._fit(self._area())
         else:
             self._fitted = False
 
@@ -357,13 +432,39 @@ class MapPage(Gtk.Box):
             found += [(p[1], p[2]) for p in track.points]
         return found
 
+    def _area(self) -> list[tuple[float, float]]:
+        """Where to look: what the map shows, else (a day without a
+        position) all that the reportage has, else its first place known
+        to GeoNames. Empty: nowhere, the map shows the world."""
+        found = self._coordinates()
+        if found:
+            return found
+        found = [(i.media.latitude, i.media.longitude)
+                 for i in self.window.media._items
+                 if i.media.latitude is not None
+                 and i.media.longitude is not None]
+        for _stored, track in self._stored_tracks():
+            found += [(p[1], p[2]) for p in track.points]
+        if found:
+            return found
+        dashboard = getattr(self.window, 'dashboard', None)
+        place = dashboard.first_place() if dashboard is not None else None
+        if place is None:
+            return []
+        lat, lon = place[0], place[1]
+        return [(lat - PLACE_SPAN, lon - PLACE_SPAN),
+                (lat + PLACE_SPAN, lon + PLACE_SPAN)]
+
     def _fit_once(self) -> None:
         if not self._fitted:
             self._fitted = True
             GLib.idle_add(self._fit_later)
 
     def _fit_later(self) -> bool:
-        self._fit(self._coordinates())
+        if self.focus is not None:
+            self._go_to(*self.focus)
+        else:
+            self._fit(self._area())
         return GLib.SOURCE_REMOVE
 
     def _fit(self, coordinates: list[tuple[float, float]]) -> None:
@@ -405,6 +506,12 @@ class MapPage(Gtk.Box):
 
     def _on_map_click(self, gesture, n_press: int, x: float,
                       y: float) -> None:
+        if self.pick is not None:
+            lat, lon = self.viewport.widget_coords_to_location(
+                self.map.get_map(), x, y)
+            self.show_choice(lat, lon)
+            self.pick(lat, lon)
+            return
         if not self._adding:
             return
         lat, lon = self.viewport.widget_coords_to_location(
@@ -412,6 +519,15 @@ class MapPage(Gtk.Box):
         self.add_pin.set_active(False)
         PinDialog(Pin(None, self.project.id, lat, lon), self._save_pin,
                   None).present(self.get_root())
+
+    def show_choice(self, lat: float, lon: float) -> None:
+        """Where the media will be placed (picking)."""
+        self.choice_layer.remove_all()
+        image = Gtk.Image(icon_name='mark-location-symbolic',
+                          pixel_size=36, css_classes=['map-choice'])
+        marker = Shumate.Marker(child=image)
+        marker.set_location(lat, lon)
+        self.choice_layer.add_marker(marker)
 
     def _edit_pin(self, pin: Pin) -> None:
         PinDialog(pin, self._save_pin,
@@ -429,47 +545,142 @@ class MapPage(Gtk.Box):
     # -- tracks ---------------------------------------------------------
 
     def _choose_gpx(self) -> None:
+        self.choose_gpx()
+
+    def choose_gpx(self, then: Callable[[], None] | None = None,
+                   offer: Callable[[str], None] | None = None) -> None:
+        """Ask for a GPX file and import it; `then` once it is in;
+        `offer`: see `import_gpx`."""
         tracks = Gtk.FileFilter(name=_('GPS tracks (GPX)'))
         tracks.add_pattern('*.gpx')
         tracks.add_pattern('*.GPX')
         dialog = Gtk.FileDialog(title=_('Import a GPS track'),
                                 default_filter=tracks)
-        dialog.open(self.get_root(), None, self._on_gpx_chosen)
+        dialog.open(self.get_root() or self.window, None,
+                    self._on_gpx_chosen, (then, offer))
 
-    def _on_gpx_chosen(self, dialog, result) -> None:
+    def _on_gpx_chosen(self, dialog, result, after) -> None:
+        then, offer = after
         try:
             path = Path(dialog.open_finish(result).get_path())
         except GLib.Error:
             return
-        self.import_gpx(path)
+        self.import_gpx(path, offer)
+        if then is not None:
+            then()
 
-    def _stored_tracks(self) -> list[tuple[object, geo.Track]]:
-        """The project's GPS tracks (files) and what they hold."""
-        folder_name = tracks_folder().casefold()
-        folders = {f.id: f.name.casefold()
-                   for f in self.db.folders(self.project.id)}
-        found = []
+    def day_points(self, day: str) -> int:
+        """How many points of the project's GPS tracks were recorded on
+        `day` (where they were); the files are read once, until they
+        change."""
+        tracks = roles.folder_ids(self.db, self.project.id, roles.GPS)
+        count = 0
         for stored in self.db.files(self.project.id):
-            if folders.get(stored.folder_id) != folder_name and \
+            if stored.folder_id not in tracks and \
                     not stored.name.lower().endswith('.gpx'):
                 continue
             path = self.db.stored_path(stored)
             if path is None or not path.is_file():
                 continue
-            try:
-                found.append((stored, geo.read_gpx(path)))
-            except ValueError:
+            track = self._track(path, day)
+            if track is not None:
+                count += len(track.points)
+        return count
+
+    def _country_at(self, latitude: float, longitude: float) -> str:
+        dashboard = getattr(self.window, 'dashboard', None)
+        return dashboard.country_at(latitude, longitude) \
+            if dashboard is not None else ''
+
+    def proposed_offset(self, tracks: list[geo.Track]) -> int:
+        """The camera time zone proposed: where the tracks were (the
+        camera set to the local time), not this computer's: located back
+        home, they are wrong."""
+        offset = geo.track_offset_minutes(tracks, self._country_at)
+        if offset is None:
+            offset = geo.local_offset_minutes(
+                self.project.start_date or date.today().isoformat())
+        return offset
+
+    def placeable(self, uuids: set[str] | None = None) -> int:
+        """How many media without a position (`uuids`: only those) the
+        project's tracks would place, in the time zone their camera wrote
+        or, without one, the one proposed."""
+        tracks = [t for _s, t in self._stored_tracks()]
+        items = [i for i in getattr(self.window.media, '_items', [])
+                 if uuids is None or i.media.uuid in uuids]
+        captured = geo.to_locate(i.media for i in items)
+        if not tracks or not captured:
+            return 0
+        waiting = {uuid for uuid, _when in captured}
+        return geo.placeable(
+            captured, tracks, self.proposed_offset(tracks),
+            offsets=camera_offsets(
+                [i for i in items if i.media.uuid in waiting], tracks))
+
+    def offer_locating(self, uuids: set[str] | None = None,
+                       message: str = '') -> None:
+        """After an import: if the tracks would place media without a
+        position (`uuids`: only those), offer it, in a toast whose button
+        opens « Locate the media » (where the time zone and the clock are
+        checked). Nothing is written without that. `message`: the toast
+        to show anyway."""
+        count = self.placeable(uuids)
+        if not count:
+            if message:
+                self._toast(message)
+            return
+        found = ngettext('%d media without a position can be placed on '
+                         'the GPS track',
+                         '%d media without a position can be placed on '
+                         'the GPS track', count) % count
+        toast = Adw.Toast(title=f'{message} · {found}' if message
+                          else found,
+                          button_label=ngettext('Locate %d media',
+                                                'Locate %d media', count)
+                          % count, timeout=10)
+        toast.connect('button-clicked', lambda _t: self.locate_dialog()
+                      .present(self.get_root() or self.window))
+        # In the window the map is in (the big map's, or the project's).
+        root = self.get_root()
+        overlay = getattr(root, 'toasts', None) or self.window.toast_overlay
+        overlay.add_toast(toast)
+
+    def locate_dialog(self, day: str = '') -> 'LocateDialog':
+        """The dialog placing the media (`day`: those of that day only)
+        with all the project's tracks (not only the day shown on the
+        map)."""
+        return LocateDialog(self, [t for _s, t in self._stored_tracks()],
+                            day)
+
+    def _stored_tracks(self) -> list[tuple[object, geo.Track]]:
+        """The project's GPS tracks (files) and what they hold."""
+        tracks = roles.folder_ids(self.db, self.project.id, roles.GPS)
+        found = []
+        for stored in self.db.files(self.project.id):
+            if stored.folder_id not in tracks and \
+                    not stored.name.lower().endswith('.gpx'):
                 continue
+            path = self.db.stored_path(stored)
+            if path is None or not path.is_file():
+                continue
+            track = self._track(path, None)
+            if track is not None:
+                found.append((stored, track))
         return found
 
-    def import_gpx(self, path: Path) -> None:
+    def import_gpx(self, path: Path,
+                   offer: Callable[[str], None] | None = None) -> None:
         """Add a GPX file to the project's track.
 
         The project keeps one track, which each import completes: points
         already there are not added again (the same day can be exported
         and imported several times), nor those out of the reportage's
-        dates. Its new waypoints become pins.
+        dates. Its new waypoints become pins. Then the media it can place
+        are offered: by a toast or, given what to tell of the import, by
+        `offer` (a file refused offers nothing).
         """
+        offer = offer or (lambda told: self.offer_locating(message=told))
         try:
             track = geo.read_gpx(path)
         except ValueError as error:
@@ -479,27 +690,32 @@ class MapPage(Gtk.Box):
         project = self.project
         stored = self._stored_tracks()
         kept = [(s, t) for s, t in stored if t.merged]
-        others = [t for _s, t in stored if not t.merged]
-        current = None
-        for _s, older in kept:       # two computers made one each
-            current = geo.merge(current, [], older).track
         days = [date.fromisoformat(d) if d else None
                 for d in (project.start_date, project.end_date)]
         pins = [(p.title, p.latitude, p.longitude)
                 for p in self.db.pins(project.id)]
-        result = geo.merge(current, others, track, days[0], days[1], pins)
+        result = geo.import_track([t for _s, t in stored], track,
+                                  days[0], days[1], pins)
         if not result.added and not result.waypoints:
-            self._toast(_('No point of this track is within the dates of '
-                          'the reportage') if result.outside
-                        and not result.known
-                        else _('Nothing new: this track is already there'))
+            if result.outside and not result.known:
+                self._toast(_('No point of this track is within the dates '
+                              'of the reportage'))
+            else:   # already there: its media may still wait for it
+                message = _('Nothing new: this track is already there')
+                if track.points:    # why it places none of the last ones
+                    end = geo.local_time(*track.points[-1],
+                                         self._country_at)
+                    message += ' · ' + _('it ends on %(day)s at %(time)s') \
+                        % {'day': format_date(end.date()),
+                           'time': end.strftime('%H:%M')}
+                offer(message)
             return
         result.track.name = project.title
         try:
             with tempfile.TemporaryDirectory() as folder:
                 merged = Path(folder) / 'track.gpx'
                 geo.write_gpx(result.track, merged)
-                add_file(self.db, project, merged, tracks_folder(),
+                add_file(self.db, project, merged, roles.GPS,
                          name=_('%s – GPS Track.gpx') % project.title,
                          tags=[_('GPS')])
         except OSError as error:
@@ -513,14 +729,17 @@ class MapPage(Gtk.Box):
             self.db.save_pin(Pin(None, project.id, lat, lon, name))
         self.window.files.refresh()
         self.refresh()
-        self._fit(self._coordinates())
+        self._fit(self._area())
+        dashboard = getattr(self.window, 'dashboard', None)
+        if dashboard is not None:
+            dashboard.evening_changed()     # today's track
         message = ngettext('%d new point added', '%d new points added',
                            result.added) % result.added
         if result.known:
             message += ' · ' + ngettext('%d already there',
                                         '%d already there',
                                         result.known) % result.known
-        self._toast(message)
+        offer(message)
 
     def _locate_dialog(self) -> None:
         LocateDialog(self, [t for _s, t in self._tracks]).present(
@@ -529,9 +748,11 @@ class MapPage(Gtk.Box):
     def apply_locations(self, found: dict[str, tuple[float, float]]) -> None:
         items = [item for item in self.window.media._items
                  if item.media.uuid in found]
+        self.window.media.renew(items)
         for item in items:
             item.media.latitude, item.media.longitude = found[
                 item.media.uuid]
+            item.media.position_source = TRACK
         if items:
             # The town and country too, where none was given; then the
             # positions go into the files at once (XMP, JPEG).
@@ -539,7 +760,7 @@ class MapPage(Gtk.Box):
             self.window.media.fill_places([item.media for item in items])
             self.window.media.save(items, write=True)
         self.refresh()
-        self._fit(self._coordinates())
+        self._fit(self._area())
         self._toast(ngettext('%d media located and written',
                              '%d media located and written',
                              len(items)) % len(items))
@@ -624,37 +845,93 @@ class PinDialog(RecordDialog):
         return self._pin
 
 
-class LocateDialog(RecordDialog):
-    """Place the photos without position with the GPS tracks."""
+_offsets_read: dict[str, int | None] = {}     # by path: it never changes
 
-    def __init__(self, page: MapPage, tracks: list[geo.Track]):
+
+def camera_offsets(items: Iterable, tracks: list[geo.Track]
+                   ) -> dict[str, int]:
+    """The time zone the camera wrote in the photos of `items` (by uuid,
+    minutes from UTC). Only photos taken around the days of the tracks
+    are read: no other can be placed."""
+    times = [p[0] for t in tracks for p in t.points]
+    if not times:
+        return {}
+    first = (min(times) - geo.DATE_MARGIN).date().isoformat()
+    last = (max(times) + geo.DATE_MARGIN).date().isoformat()
+    found = {}
+    for item in items:
+        media, path = item.media, getattr(item, 'path', None)
+        if path is None or media.kind != PHOTO or \
+                not first <= media.day <= last:
+            continue
+        key = str(path)
+        if key not in _offsets_read:
+            if not path.is_file():      # its disk may come back
+                continue
+            _offsets_read[key] = exif.utc_offset(path)
+        offset = _offsets_read[key]
+        if offset is not None:
+            found[media.uuid] = offset
+    return found
+
+
+class LocateDialog(RecordDialog):
+    """Place the photos without position with the GPS tracks (`day`:
+    those of that day only, named in the dialog).
+
+    The time zone a camera wrote in its photos is used. When it is not
+    the track's, a row at the top says so, one for each camera; its zone
+    may be wrong too (a clock set by hand), so the track's is one click
+    away."""
+
+    def __init__(self, page: MapPage, tracks: list[geo.Track],
+                 day: str = ''):
         super().__init__(_('Locate the media'), False,
                          lambda found: page.apply_locations(found))
         self.save_button.set_label(_('Locate'))
         self._page = page
         self._tracks = tracks
-        project = page.project
-        offset = geo.local_offset_minutes(project.start_date
-                                          or date.today().isoformat())
-        self._offsets = list(range(-12 * 60, 14 * 60 + 1, 30))
+        self._day = day
+        # Where the tracks were (the camera set to the local time), not
+        # this computer's time zone: located back home, they are wrong.
+        offset = page.proposed_offset(tracks)
+        self._proposed = offset
+        items = [i for i in page.window.media._items
+                 if not day or i.media.day == day]
+        self._written = camera_offsets(items, tracks)
+        zones = geo.camera_zones([i.media for i in items], self._written,
+                                 tracks, page._country_at) \
+            if self._written else []
+        self._offsets = sorted({*range(-12 * 60, 14 * 60 + 1, 30), offset,
+                                *(z.offset for z in zones),
+                                *(z.place_offset for z in zones)})
+        self.cameras = [(zone, self._camera_row(zone)) for zone in zones]
         self.zone = Adw.ComboRow(
             title=_('Camera time zone'),
-            subtitle=_('The time its clock was set to'),
+            subtitle=_('For the other media') if zones else
+            _('The time its clock was set to'),
             model=Gtk.StringList.new([_utc(m) for m in self._offsets]))
-        self.zone.set_selected(min(range(len(self._offsets)), key=lambda i:
-                                   abs(self._offsets[i] - offset)))
+        self.zone.set_selected(self._offsets.index(offset))
         self.error = Adw.SpinRow.new_with_range(-180, 180, 1)
+        self.error.set_value(0)     # else it starts at its minimum
         self.error.set_title(_('Camera clock ahead by (minutes)'))
         self.error.set_subtitle(_('Negative if it was late'))
+        # Off: a position of their own (a GPS in the camera or the phone,
+        # one placed by hand) is better than one read on the track. On:
+        # every media is placed again (a wrong time zone, a camera clock).
         self.replace = Adw.SwitchRow(
-            title=_('Also media already located'),
-            subtitle=_('By their own GPS, or before'))
+            title=_('Replace positions already set'),
+            subtitle=_('Media placed by their own GPS or earlier get the '
+                       'track’s position instead'))
         group = Adw.PreferencesGroup(description=_(
             'Each photo, video and sound is placed where the phone was when '
             'it was recorded (within ten minutes), and its position is '
             'written into its file (XMP), for Lightroom, darktable and the '
             'agencies.'))
-        for row in (self.zone, self.error, self.replace):
+        if day:
+            group.set_title(upper_first(format_day(date.fromisoformat(day))))
+        for row in (*(row for _z, row in self.cameras), self.zone,
+                    self.error, self.replace):
             group.add(row)
             row.connect('notify', lambda *_a: self.refresh())
         self.result = Gtk.Label(wrap=True, xalign=0,
@@ -663,15 +940,58 @@ class LocateDialog(RecordDialog):
         self.content.append(self.result)
         self.refresh()
 
+    def _camera_row(self, zone: geo.CameraZone) -> Adw.ComboRow:
+        """A camera that was not on the time of the place: its own time
+        zone chosen, the place's in one click."""
+        values = {'camera': _utc(zone.offset),
+                  'track': _utc(zone.place_offset),
+                  'country': country_names().get(zone.country, '')}
+        row = Adw.ComboRow(
+            use_markup=False, title=zone.camera or _('Camera'),
+            subtitle=(_('Camera set to %(camera)s, track in %(country)s '
+                        '(%(track)s)') if values['country'] else
+                      _('Camera set to %(camera)s, track in %(track)s'))
+            % values,
+            model=Gtk.StringList.new([_utc(m) for m in self._offsets]))
+        row.add_prefix(Gtk.Image(icon_name='dialog-warning-symbolic',
+                                 css_classes=['warning']))
+        row.set_selected(self._offsets.index(zone.offset))
+        place = self._offsets.index(zone.place_offset)
+        back = Gtk.Button(label=_('Use %s') % values['track'],
+                          valign=Gtk.Align.CENTER, css_classes=['flat'],
+                          tooltip_text=_('Use the time zone of the track'))
+        back.connect('clicked', lambda _b: row.set_selected(place))
+        row.connect('notify::selected', lambda *_a: back.set_sensitive(
+            row.get_selected() != place))
+        row.add_suffix(back)
+        return row
+
+    def _own_offsets(self) -> dict[str, int]:
+        """The time zone of the media that have one: written by their
+        camera (moved with « Camera time zone » if it is changed), or
+        chosen in the row of that camera."""
+        moved = self._offsets[self.zone.get_selected()] - self._proposed
+        own = {uuid: offset + moved
+               for uuid, offset in self._written.items()}
+        for zone, row in self.cameras:
+            own.update(dict.fromkeys(
+                zone.uuids, self._offsets[row.get_selected()]))
+        return own
+
     def _found(self) -> dict[str, tuple[float, float]]:
-        replace = self.replace.get_active()
-        photos = [(i.media.uuid, i.media.captured_at)
-                  for i in self._page.window.media._items
-                  if i.media.captured_at
-                  and (replace or i.media.latitude is None)]
+        photos = geo.to_locate(
+            [i.media for i in self._page.window.media._items
+             if not self._day or i.media.day == self._day],
+            self.replace.get_active())
+        # Only the rows that say something of the media to place.
+        left = {uuid for uuid, _when in photos}
+        for zone, row in self.cameras:
+            row.set_visible(not left.isdisjoint(zone.uuids))
+        apart = {uuid for zone, _row in self.cameras for uuid in zone.uuids}
+        self.zone.set_visible(not left or not left <= apart)
         return geo.locate(photos, self._tracks,
                           self._offsets[self.zone.get_selected()],
-                          int(self.error.get_value()))
+                          int(self.error.get_value()), self._own_offsets())
 
     def validate(self) -> bool:
         if not hasattr(self, 'result'):
@@ -686,6 +1006,14 @@ class LocateDialog(RecordDialog):
 
     def collect(self) -> dict[str, tuple[float, float]]:
         return self._found()
+
+
+def _tool(icon: str, label: str) -> Gtk.Widget:
+    """A tool of the Dashboard's map: its icon, its name under it."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    box.append(Gtk.Image(icon_name=icon, pixel_size=16))
+    box.append(Gtk.Label(label=label, css_classes=['caption']))
+    return box
 
 
 def _utc(minutes: int) -> str:
@@ -715,3 +1043,86 @@ class MapWindow(Adw.Window):
         # What changed here shows on the dashboard's map.
         self.connect('close-request', lambda _w: (
             window.dashboard.map.refresh(), False)[1])
+
+
+class PlaceDialog(Adw.Dialog):
+    """Media recorded without GPS nor track placed by hand: a click on
+    the map, among the project's pins, tracks and located media."""
+
+    def __init__(self, media_page, items: list):
+        count = len(items)
+        super().__init__(
+            title=ngettext('Place %d media on the map',
+                           'Place %d media on the map', count) % count,
+            content_width=980, content_height=700)
+        self.media_page = media_page
+        self.items = items
+        self.chosen: tuple[float, float] | None = None
+        window = media_page.window
+        self.page = MapPage(window, pick=self._picked, vexpand=True)
+        located = [(i.media.latitude, i.media.longitude) for i in items
+                   if i.media.latitude is not None
+                   and i.media.longitude is not None]
+        if located:
+            # Where they are now.
+            lat = sorted(p[0] for p in located)[len(located) // 2]
+            lon = sorted(p[1] for p in located)[len(located) // 2]
+            self.page.focus = (lat, lon, 14)
+        elif not self.page._coordinates():
+            # Nothing on the map yet: where the reportage is.
+            where = window.dashboard._where(date.today())
+            if where is not None:
+                self.page.focus = (where[0], where[1], 10)
+
+        header = Adw.HeaderBar()
+        self.gazetteer = window.dashboard._gazetteer()
+        if self.gazetteer is not None:
+            self.search = Gtk.SearchEntry(
+                placeholder_text=_('Search'), width_chars=28)
+            self.search.connect('activate', self._go_to_town)
+            header.set_title_widget(self.search)
+        self.place_button = Gtk.Button(
+            label=_('Confirm'), sensitive=False,
+            css_classes=['suggested-action'])
+        self.place_button.connect('clicked', self._place)
+        header.pack_end(self.place_button)
+
+        already = len(located)
+        self.note = Gtk.Label(wrap=True, xalign=0, margin_top=10,
+                              margin_bottom=10, margin_start=14,
+                              margin_end=14)
+        self._hint = _('Click where it was recorded.') if count == 1 \
+            else _('Click where they were recorded.')
+        if already:
+            self._hint += ' ' + ngettext(
+                '%d already has a position: it will be replaced.',
+                '%d already have a position: it will be replaced.',
+                already) % already
+            self.note.add_css_class('warning')
+        self.note.set_label(self._hint)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        content.append(self.page)
+        content.append(Gtk.Separator())
+        content.append(self.note)
+        view = Adw.ToolbarView(content=content)
+        view.add_top_bar(header)
+        self.set_child(view)
+
+    def _go_to_town(self, entry) -> None:
+        found = self.gazetteer.find(entry.get_text())
+        if found is None:
+            self.note.set_label(_('No town of that name'))
+            return
+        self.note.set_label(self._hint)
+        self.page._go_to(found[0], found[1], 12)
+
+    def _picked(self, lat: float, lon: float) -> None:
+        self.chosen = (lat, lon)
+        self.place_button.set_sensitive(True)
+        self.note.set_label(f'{self._hint} ({lat:.5f}, {lon:.5f})')
+
+    def _place(self, _button) -> None:
+        if self.chosen is None:
+            return
+        self.close()
+        self.media_page.place_items(self.items, *self.chosen)

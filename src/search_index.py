@@ -4,7 +4,8 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Searching everything, in every project, with SQLite's full text search.
+"""Searching everything, in every project or one, with SQLite's full text
+search.
 
 The index is a temporary table of the connection, rebuilt from the data
 when it is out of date: nothing more is stored, and no migration is
@@ -20,6 +21,7 @@ from dataclasses import dataclass
 from gi.repository import GLib
 
 from .db import Database
+from .media import one_each
 from .richtext import to_plain
 
 KINDS = ('project', 'note', 'agenda', 'transaction', 'file', 'media',
@@ -91,7 +93,7 @@ class SearchIndex:
                 translated = transcript.translated() or ('', [])
                 said[transcript.media_uuid] = ' '.join(
                     [transcript.text, *translated[1]])
-            for item in db.media(project.id):
+            for item in one_each(db.media(project.id)):
                 name = item.rel_path.rpartition('/')[2]
                 rows.append(('media', item.uuid, uuid, name, ' '.join(
                     [item.caption, item.place, item.camera, *item.tags,
@@ -107,21 +109,31 @@ class SearchIndex:
                 'VALUES (?, ?, ?, ?, ?)', rows)
         self._version = version
 
-    def search(self, text: str, limit: int = 200) -> list[Hit]:
-        """Records matching every word of `text`, best first."""
+    def search(self, text: str, limit: int = 200,
+               project=None) -> list[Hit]:
+        """Records matching every word of `text`, best first; only those
+        of `project` (and its people) when given."""
         words = _WORD_RE.findall(text)
         if not words:
             return []
         self.refresh()
         query = ' '.join(f'"{word}"*' for word in words)
         titles = {p.uuid: p.title for p in self.db.list_projects()}
+        where, args = '', [query]
+        if project is not None:
+            people = [row['uuid']
+                      for row in self.db.project_people(project.id)]
+            where = (' AND (project = ? OR (kind = \'person\' AND uuid '
+                     f'IN ({", ".join("?" * len(people)) or "NULL"})))')
+            args += [project.uuid, *people]
         rows = self.db.conn.execute(
             'SELECT kind, uuid, project, title, '
             f"snippet(search, 4, '{MARK_START}', '{MARK_END}', '…', 12) "
-            'AS snippet FROM temp.search WHERE search MATCH ? '
+            f'AS snippet FROM temp.search WHERE search MATCH ?{where} '
             'ORDER BY bm25(search, 0, 0, 0, 5.0, 1.0) LIMIT ?',
-            (query, limit))
-        return [Hit(row['kind'], row['uuid'], row['project'],
+            (*args, limit))
+        return [Hit(row['kind'], row['uuid'],
+                    row['project'] or (project.uuid if project else ''),
                     titles.get(row['project'], ''), row['title'],
                     row['snippet']) for row in rows]
 

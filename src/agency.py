@@ -12,9 +12,10 @@ smaller if the connection is poor (a satellite terminal), then sent one
 by one under a temporary name, renamed once their size is checked
 (`cloud.send_file`). What was sent is remembered for each agency and
 project: sending again, after a cut connection or new photos, only sends
-what is missing or has changed. Passwords stay in GNOME's keyring, saved
-when connecting from the preferences (`cloud.mount`). This module does
-not import GTK.
+what is missing or has changed. A photo not developed yet can go as its RAW
+file, untouched, its caption in an XMP sidecar. Passwords stay in
+GNOME's keyring, saved when connecting from the preferences
+(`cloud.mount`). This module does not import GTK.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ from gi.repository import Gio
 from .cloud import (Cancelled, CloudError, Throttle, _make_dirs, mount,
                     send_file)
 from .delivery import Delivered
+from .media import is_raw
+from .xmp import sidecar_path
 
 SIZES = (0, 3000, 1600)             # longest side; 0: as developed
 
@@ -93,7 +96,9 @@ def remember(db, agency: Agency, project_uuid: str,
 
 
 def signature(updated_at: str, source: Path, longest: int) -> str:
-    """Changes when the caption, the developed JPEG or the size do."""
+    """Changes when the caption, the developed JPEG or the size do (a
+    RAW file is always sent whole)."""
+    longest = 0 if is_raw(source.name) else longest
     try:
         stat = source.stat()
         made = f'{stat.st_size}:{int(stat.st_mtime)}'
@@ -156,3 +161,21 @@ def agency_names(items: list[tuple], title: str) -> list[Delivered]:
         seen.add(name)
         named.append(Delivered(media, path, name))
     return named
+
+
+def files_to_send(items: list[Delivered], folder: Path,
+                  ) -> list[tuple[str, Path]]:
+    """What leaves for these photos (name there, file here): the copies
+    prepared in `folder`, or the RAW files themselves (never copied nor
+    written into), each after its sidecar so that a RAW that arrived has
+    its caption."""
+    files = []
+    for item in items:
+        if not is_raw(item.source.name):
+            files.append((item.name, folder / item.name))
+            continue
+        sidecar = sidecar_path(folder / item.name)
+        if sidecar.is_file():
+            files.append((sidecar.name, sidecar))
+        files.append((item.name, item.source))
+    return files

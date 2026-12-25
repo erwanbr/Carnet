@@ -10,31 +10,37 @@ from __future__ import annotations
 
 import shutil
 import threading
+from datetime import date
 from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
-from .budget import DEFAULT_CURRENCY, is_currency
-from .budget_page import currency_row
+from .budget import DEFAULT_CURRENCY
+from .budget_page import CurrencyRow
 from .cloud_prefs import CloudPrefs
 from . import gnome_calendar
 from .gnome_calendar import EVENTS, TASKS, CalendarError
-from . import (caption_suggest, credentials, geonames, locator_map,
-               meaning, provenance, speakers, transcription, translation)
+from . import (caption_suggest, faces, geonames, locator_map, meaning,
+               photo_notes, speakers, transcription, translation)
 from .transcript_window import language_name
-from .db import AUDIO, PHOTO, VIDEO
-from .checkin_ui import CheckinGroup, GuardGroup
+from .dates import caption_date
+from .db import AUDIO, PHOTO, VIDEO, Media
+from .delivery import (CAPTION_ALONE, DATELINE, SCENE_FIRST,
+                       caption_language, caption_template, caption_text,
+                       credit_line, unknown_fields)
+from .disks import storage_problem, storage_text
 from .documents_ui import PersonalDocumentsGroup
-from .media import (TemplateError, author_name, base_directory,
+from .media import (TemplateError, base_directory,
+                    first_author,
                     caption_codes, set_caption_codes,
-                    check_template, default_kind_root, project_slug,
-                    template_default)
+                    check_template, default_kind_root, default_template,
+                    project_slug, template_default)
 from .lock_window import DELAYS, PasswordDialog
 from .opening import (ASK, KINDS, applications, default_application,
                       other_applications)
-from .xmp import ADOBE, BOTH, DARKTABLE
+from .xmp import ADOBE, BOTH, DARKTABLE, split_place
 from .opening import kind_title as open_kind_title
 from .widgets import (FolderRow, kind_folder_title, mark_invalid,
                       section_separators, sectioned_model, template_preview)
@@ -66,8 +72,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
         safety = Adw.PreferencesPage(title=_('Safety'),
                                      icon_name='security-high-symbolic')
         safety.add(PersonalDocumentsGroup(self))
-        safety.add(CheckinGroup(self))
-        safety.add(GuardGroup(self))
         self.add(safety)
         # Copies on a server, mirror of the media, and synchronisation
         # between computers: one page.
@@ -85,16 +89,32 @@ class PreferencesDialog(Adw.PreferencesDialog):
             (app.transcriber, app.transcriber.connect(
                 'download', lambda *_a: self._show_models())),
         ]
+        # A disk plugged in or removed: whether the folders are there.
+        monitor = Gio.VolumeMonitor.get()
+        self._handlers += [
+            (monitor, monitor.connect(signal, lambda *_a: self._show_kinds()))
+            for signal in ('mount-added', 'mount-removed',
+                           'volume-added', 'volume-removed')]
+        self.cloud_prefs.follow()
         self.connect('closed', self._on_closed)
+        self.connect('destroy', lambda _d: self._let_go())
 
-    def _on_closed(self, _dialog) -> None:
+    def _let_go(self) -> None:
+        """No handler of a service left pointing at this dialog (once:
+        closed, then destroyed)."""
         for service, handler in self._handlers:
             service.disconnect(handler)
+        self._handlers = []
+        self.cloud_prefs.unfollow()
+
+    def _on_closed(self, _dialog) -> None:
+        self._let_go()
         self.cloud_prefs.save_name()
         for row, key in ((self.author_row, 'author_name'),
                          (self.rights_row, 'copyright'),
                          (self.agency_row, 'agency_name')):
             self.db.set_setting(key, row.get_text().strip())
+        self._keep_template()
 
     # -- general ----------------------------------------------------------
 
@@ -103,8 +123,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
                                    icon_name='preferences-system-symbolic')
         defaults = Adw.PreferencesGroup(
             title=_('Media'),
-            description=_('Where they are sorted when imported. A project '
-                          'keeps the folders it was created with.'))
+            description=_('Where they are sorted when imported, for every '
+                          'project. Media already imported stay where they '
+                          'are.'))
         self.base_row = Adw.ActionRow(
             title=_('Base directory'), use_markup=False,
             activatable=True, subtitle_selectable=True)
@@ -112,9 +133,15 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.base_row.connect('activated', lambda _row: self._choose_base())
         defaults.add(self.base_row)
         self._show_base()
+        # Where each kind goes, folded: seldom changed once chosen. What
+        # is not the usual shows on the folded row (`_show_kinds`).
+        self.kinds_row = Adw.ExpanderRow(
+            title=_('Folder and file names of each kind'), use_markup=False)
+        self.kinds_warning = Gtk.Image(icon_name='dialog-warning-symbolic',
+                                       css_classes=['warning'])
+        self.kinds_row.add_suffix(self.kinds_warning)
+        defaults.add(self.kinds_row)
         page.add(defaults)
-        # Apart from the Base Directory: where each kind goes.
-        defaults = Adw.PreferencesGroup()
         self.default_templates = {}
         for kind, title in ((PHOTO, _('Photos go to')),
                             (VIDEO, _('Videos go to')),
@@ -125,34 +152,33 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 kind_folder_title(kind), default_kind_root(self.db, kind),
                 _("In the project's folder"),
                 lambda path, k=kind, r=row: (self.db.set_setting(
-                    f'default_folder_{k}', path), r.emit('changed')))
-            defaults.add(folder)
+                    f'default_folder_{k}', path), r.emit('changed'),
+                    self._show_kinds()))
+            self.kinds_row.add_row(folder)
             row.set_text(template_default(self.db, kind))
             row.connect('apply', self._on_template, kind)
-            defaults.add(row)
+            self.kinds_row.add_row(row)
             self.default_templates[kind] = row
             template_preview(row, kind, lambda: (_('Reportage'), None),
                              lambda f=folder: f.path or str(
                                  Path(base_directory(self.db))
                                  / project_slug(_('Reportage'))))
-        page.add(defaults)
+        self._show_kinds()
         # Where the RAW editors export: next to where the media go, apart.
         developed = Adw.PreferencesGroup()
         developed.add(self._developed_row())
         page.add(developed)
         page.add(self._watch_group())
 
+        page.add(self._open_with_group())
+
         budget = Adw.PreferencesGroup(title=_('Budget'))
-        self.default_currency = currency_row(_('Currency of new projects'))
-        self.default_currency.set_show_apply_button(True)
-        self.default_currency.set_text(
+        self.default_currency = CurrencyRow(
+            _('Currency of new projects'),
             self.db.get_setting('default_currency') or DEFAULT_CURRENCY)
-        self.default_currency.connect('apply', self._on_currency)
+        self.default_currency.connect('notify::selected', self._on_currency)
         budget.add(self.default_currency)
         page.add(budget)
-
-        page.add(self._open_with_group())
-        page.add(self._calendar_group())
         return page
 
     def _author_page(self) -> Adw.PreferencesPage:
@@ -162,7 +188,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         author = Adw.PreferencesGroup(title=_('Author'))
         self.author_row = Adw.EntryRow(title=_('Author'),
                                        show_apply_button=True)
-        self.author_row.set_text(author_name(self.db))
+        self.author_row.set_text(first_author(self.db))
         self.author_row.connect('apply', lambda r: self.db.set_setting(
             'author_name', r.get_text().strip()))
         author.add(self.author_row)
@@ -182,21 +208,20 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(author)
         files = Adw.PreferencesGroup(
             title=_('IPTC/XMP'),
-            description=_('RAW files, videos and sounds are never '
-                          'modified: their metadata go into a small XMP '
-                          'file beside them.'))
-        for key, title, subtitle, default in (
-                ('write_metadata_auto', _('Write it with the media'),
-                 _('As soon as you change a caption, tags, place, people '
-                   'or a rating'), '1'),
-                ('write_inside', _('Inside JPEG files'),
-                 _('As agencies expect. Off: in an XMP file beside the '
-                   'JPEG, which stays as it was'), '1')):
-            row = Adw.SwitchRow(title=title, subtitle=subtitle)
-            row.set_active(self.db.get_setting(key, default) == '1')
-            row.connect('notify::active', lambda r, _p, k=key: (
-                self.db.set_setting(k, '1' if r.get_active() else '0')))
-            files.add(row)
+            description=_('Photos only. The files imported, RAW or JPEG, '
+                          'are never modified: their metadata go into a '
+                          'small XMP file beside them, and into the JPEGs '
+                          'delivered. Videos and sounds keep theirs in '
+                          'Carnet.'))
+        row = Adw.SwitchRow(
+            title=_('Write it with the media'),
+            subtitle=_('As soon as you change a caption, tags, place, '
+                       'people or a rating'))
+        row.set_active(self.db.get_setting('write_metadata_auto',
+                                           '1') == '1')
+        row.connect('notify::active', lambda r, _p: self.db.set_setting(
+            'write_metadata_auto', '1' if r.get_active() else '0'))
+        files.add(row)
         styles = (BOTH, ADOBE, DARKTABLE)
         style_row = Adw.ComboRow(
             title=_('XMP files'),
@@ -216,8 +241,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(self._places_group())
         page.add(_line())
         page.add(self._captions_group())
-        page.add(_line())
-        page.add(self._credentials_group())
         return page
 
     def _places_group(self) -> Adw.PreferencesGroup:
@@ -263,7 +286,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         """A row downloading data into the folder of the AI models:
         `where(folder)` is its path once there (else None),
         `download(folder, progress, stop)`, `remove(folder)`."""
-        row = Adw.ActionRow(title=title)
+        # Its subtitle may be an error message: shown as it is.
+        row = Adw.ActionRow(title=title, use_markup=False, subtitle_lines=3)
         bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER, width_request=120,
                               visible=False)
         button = Gtk.Button(valign=Gtk.Align.CENTER)
@@ -307,6 +331,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
                     download(folder, moved, stop)
                 except failure as problem:
                     error = str(problem)
+                except Exception as problem:  # noqa: BLE001 - always say
+                    error = f'{type(problem).__name__}: {problem}'
                 GLib.idle_add(finished, error)
 
             def finished(error: str) -> bool:
@@ -319,185 +345,75 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
         button.connect('clicked', clicked)
         show()
+
+        def start() -> None:
+            if state['stop'] is None and \
+                    where(self.app.transcriber.models_folder) is None:
+                clicked(button)
+
+        def finished_too(*_args) -> None:
+            self._show_everything()
+
+        button.connect_after('clicked', finished_too)
+        if not hasattr(self, '_data_downloads'):
+            self._data_downloads = []
+        self._data_downloads.append((
+            size, lambda: state['stop'] is None and where(
+                self.app.transcriber.models_folder) is None, start))
         return row
-
-    def _credentials_group(self) -> Adw.PreferencesGroup:
-        """c2patool, to check the content credentials of the media."""
-        group = Adw.PreferencesGroup(
-            title=_('Content credentials'),
-            description=_('Recent cameras and programs sign what they make '
-                          '(C2PA). Carnet shows who signed a photo and '
-                          'whether it changed since, with c2patool (Content '
-                          'Authenticity Initiative, on GitHub), downloaded '
-                          'once into the folder of the models.'))
-        self.c2pa_row = Adw.ActionRow(title='c2patool', subtitle_lines=3)
-        self.c2pa_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
-                                        width_request=120, visible=False)
-        self.c2pa_button = Gtk.Button(valign=Gtk.Align.CENTER)
-        self.c2pa_button.connect('clicked', lambda _b: self._on_c2pa())
-        self.c2pa_row.add_suffix(self.c2pa_bar)
-        self.c2pa_row.add_suffix(self.c2pa_button)
-        group.add(self.c2pa_row)
-        # One's certificate, to sign the delivered photos.
-        self.cert_row = Adw.ActionRow(title=_('Signing certificate'),
-                                      subtitle_lines=3)
-        for label, action in ((_('Create…'), self._create_certificate),
-                              (_('Import…'), self._import_certificate),
-                              (_('Remove'), self._forget_certificate)):
-            button = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
-            button.connect('clicked', lambda _b, a=action: a())
-            self.cert_row.add_suffix(button)
-            setattr(self, f'_cert_{action.__name__}', button)
-        group.add(self.cert_row)
-        self.sign_row = Adw.SwitchRow(
-            title=_('Sign the delivered photos'),
-            subtitle=_('With your certificate, the RAW as their origin: '
-                       'its own credentials (the camera\'s) come along'))
-        self.sign_row.set_active(self.db.get_setting('c2pa_sign') == '1')
-        self.sign_row.connect('notify::active', lambda r, _p: (
-            self.db.set_setting('c2pa_sign',
-                                '1' if r.get_active() else '0')))
-        group.add(self.sign_row)
-        self._show_c2pa()
-        self._show_certificate()
-        return group
-
-    def _show_certificate(self) -> None:
-        found = provenance.identity(self.app.transcriber.data_dir)
-        if found is None:
-            self.cert_row.set_subtitle(_('None: create one (shown as not '
-                                         'in a trust list) or import the '
-                                         'one of an authority'))
-        else:
-            self.cert_row.set_subtitle(_('%(name)s, until %(date)s') % {
-                'name': found.name or '?', 'date': found.expires or '?'})
-        self._cert__forget_certificate.set_visible(found is not None)
-        self._cert__create_certificate.set_visible(found is None)
-        self._cert__import_certificate.set_visible(found is None)
-        self.sign_row.set_sensitive(found is not None)
-
-    def _create_certificate(self) -> None:
-        dialog = Adw.AlertDialog(
-            heading=_('Create a signing certificate'),
-            body=_('Carnet makes a root of your own and a certificate '
-                   'under it, valid three years, kept on this computer '
-                   'only. Verifiers show the chain intact, the signer as '
-                   'not in a trust list.'))
-        name = Adw.EntryRow(title=_('Name on the certificate'))
-        name.set_text(author_name(self.db))
-        box = Adw.PreferencesGroup()
-        box.add(name)
-        dialog.set_extra_child(box)
-        dialog.add_response('cancel', _('Cancel'))
-        dialog.add_response('create', _('Create'))
-        dialog.set_response_appearance('create',
-                                       Adw.ResponseAppearance.SUGGESTED)
-
-        def answered(_dialog, response: str) -> None:
-            if response != 'create':
-                return
-            try:
-                provenance.make_certificate(self.app.transcriber.data_dir,
-                                            name.get_text())
-            except (provenance.SigningError, OSError) as error:
-                self.add_toast(Adw.Toast(title=str(error)))
-            self._show_certificate()
-        dialog.connect('response', answered)
-        dialog.present(self)
-
-    def _import_certificate(self) -> None:
-        files = Gtk.FileFilter(name=_('Certificates and keys (PEM)'))
-        for pattern in ('*.pem', '*.crt', '*.key', '*.cer'):
-            files.add_pattern(pattern)
-        dialog = Gtk.FileDialog(title=_('The certificate chain, then its '
-                                        'private key'),
-                                default_filter=files)
-
-        def chosen(source, result) -> None:
-            try:
-                picked = source.open_multiple_finish(result)
-            except GLib.Error:
-                return
-            paths = [Path(f.get_path()) for f in picked]
-            key = next((p for p in paths
-                        if b'PRIVATE KEY' in p.read_bytes()), None)
-            chain = next((p for p in paths
-                          if b'CERTIFICATE' in p.read_bytes()), None)
-            try:
-                if key is None or chain is None:
-                    raise provenance.SigningError(
-                        _('Choose both the certificate chain and its '
-                          'private key'))
-                provenance.import_certificate(
-                    self.app.transcriber.data_dir, key.read_bytes(),
-                    chain.read_bytes())
-            except (provenance.SigningError, OSError) as error:
-                self.add_toast(Adw.Toast(title=str(error)))
-            self._show_certificate()
-        dialog.open_multiple(self.get_root(), None, chosen)
-
-    def _forget_certificate(self) -> None:
-        provenance.forget(self.app.transcriber.data_dir)
-        self.db.set_setting('c2pa_sign', '0')
-        self.sign_row.set_active(False)
-        self._show_certificate()
-
-    def _show_c2pa(self) -> None:
-        if not hasattr(self, 'c2pa_row'):
-            return
-        service = self.app.transcriber
-        folder = service.models_folder
-        model = credentials.tool_model()
-        found = credentials.program(folder)
-        state = service.downloads.get(model.name) if model else None
-        self.c2pa_bar.set_visible(state is not None)
-        if state is not None:
-            self.c2pa_bar.set_fraction(state[0])
-            self.c2pa_row.set_subtitle(_('Downloading…'))
-            self.c2pa_button.set_label(_('Stop'))
-        elif found is not None:
-            self.c2pa_row.set_subtitle(str(found))
-            self.c2pa_button.set_label(_('Remove'))
-        elif model is not None:
-            self.c2pa_row.set_subtitle(_('Not downloaded'))
-            self.c2pa_button.set_label(_('Download (%s)')
-                                       % GLib.format_size(model.size))
-        else:
-            self.c2pa_row.set_subtitle(_('Not published for this '
-                                         'computer: install c2patool'))
-        self.c2pa_button.set_visible(
-            state is not None or model is not None and (
-                found is None or str(found).startswith(str(folder))))
-
-    def _on_c2pa(self) -> None:
-        service = self.app.transcriber
-        folder = service.models_folder
-        model = credentials.tool_model()
-        state = service.downloads.get(model.name) if model else None
-        if state is not None:
-            state[1].set()
-        elif credentials.program(folder) is not None:
-            shutil.rmtree(folder / credentials.FOLDER, ignore_errors=True)
-        elif model is not None:
-            service.download(model)
-        self._show_c2pa()
 
     def _captions_group(self) -> Adw.PreferencesGroup:
         """How delivered photos are captioned, and caption shortcuts."""
         group = Adw.PreferencesGroup(
             title=_('Captions'),
-            description=_('Fields: {caption} {place} {city} {country} '
-                          '{date} {people} {author} {agency} {credit} '
+            description=_('Written into the copies delivered or sent to an '
+                          'agency, and in the PDF offered to editors; your '
+                          'own captions stay as you wrote them. Fields: '
+                          '{caption} {place} {city} {country} {date} '
+                          '{people} {author} {agency} {credit} '
                           '{title}; in capitals ({CITY}) for capitals. '
                           'Shortcuts are typed between = signs: =pm=.'))
-        template = Adw.EntryRow(title=_('Caption of the delivered photos'),
-                                show_apply_button=True)
-        template.set_text(self.db.get_setting('caption_template'))
-        template.set_tooltip_text(_('For example: {CITY}, {country} — '
-                                    '{date}: {caption} ({credit})'))
-        template.connect('apply', lambda r: self.db.set_setting(
-            'caption_template', r.get_text().strip()))
-        group.add(template)
+        # Usual forms to start from; the last is one's own.
+        self._following = False
+        self._forms = (SCENE_FIRST, DATELINE, CAPTION_ALONE)
+        self.form_row = Adw.ComboRow(
+            title=_('Caption of the photos that leave Carnet'),
+            model=Gtk.StringList.new([
+                _('Place and date last'), _('Place and date first'),
+                _('Caption alone'), _('Custom')]))
+        self.template_row = Adw.EntryRow(title=_('Template'),
+                                         show_apply_button=True)
+        # The words are the reporter's: only what Carnet adds follows.
+        languages = sorted(translation.NAMES,
+                           key=lambda c: language_name(c).casefold())
+        self.caption_language_row = Adw.ComboRow(
+            title=_('Language of the captions'),
+            subtitle=_('The one you write in: used for the date and for '
+                       'the captions Carnet suggests'),
+            model=Gtk.StringList.new([language_name(c)
+                                      for c in languages]))
+        current = caption_language(self.db)
+        self.caption_language_row.set_selected(
+            languages.index(current if current in languages else 'en'))
+        self.caption_language_row.connect(
+            'notify::selected', lambda r, _p: (
+                self.db.set_setting('caption_language',
+                                    languages[r.get_selected()]),
+                self._show_example()))
+        self.example_row = Adw.ActionRow(
+            title=_('Example'), use_markup=False, subtitle_lines=0,
+            css_classes=['property'])
+        self.template_row.set_text(caption_template(self.db))
+        self._show_example()
+        self.form_row.connect('notify::selected', self._on_form)
+        self.template_row.connect('changed',
+                                  lambda _r: self._show_example())
+        self.template_row.connect('apply', lambda _r: self._keep_template())
+        for row in (self.author_row, self.agency_row, self.rights_row):
+            row.connect('changed', lambda _r: self._show_example())
+        for row in (self.form_row, self.template_row,
+                    self.caption_language_row, self.example_row):
+            group.add(row)
         self.codes_row = Adw.ExpanderRow(title=_('Shortcuts'))
         add = Gtk.Button(icon_name='list-add-symbolic',
                          tooltip_text=_('Add a shortcut'),
@@ -508,6 +424,51 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._code_rows: list[Gtk.Widget] = []
         self._show_codes()
         return group
+
+    def _on_form(self, row: Adw.ComboRow, _param) -> None:
+        """A usual form chosen: its template, then free to change."""
+        index = row.get_selected()
+        if not self._following and index < len(self._forms) and \
+                self.template_row.get_text().strip() != self._forms[index]:
+            self.template_row.set_text(self._forms[index])
+            self._keep_template()
+
+    def _keep_template(self) -> None:
+        """Remember the template, unless it has a field unknown."""
+        text = self.template_row.get_text().strip()
+        if text != caption_template(self.db) and not unknown_fields(text):
+            self.db.set_setting('caption_template', text)
+
+    def _show_example(self) -> None:
+        """What the template makes of a photo, as it is typed."""
+        text = self.template_row.get_text().strip()
+        self._following = True          # not chosen by the reporter
+        self.form_row.set_selected(
+            self._forms.index(text or CAPTION_ALONE)
+            if (text or CAPTION_ALONE) in self._forms
+            else len(self._forms))
+        self._following = False
+        unknown = unknown_fields(text)
+        mark_invalid(self.template_row, bool(unknown))
+        if unknown:
+            self.example_row.set_subtitle(
+                _('Unknown field: %s') % f'{{{unknown[0]}}}')
+            return
+        author = self.author_row.get_text().strip()
+        agency = self.agency_row.get_text().strip()
+        caption = _('A fisherman mends his nets on the harbour.')
+        place = _('Brest, France')
+        city, country = split_place(place)
+        self.example_row.set_subtitle(caption_text(
+            text, Media(None, 0, PHOTO, '', '', 0, '', caption=caption), {
+                'caption': caption, 'place': place,
+                'city': city, 'country': country,
+                'date': caption_date(date.today(),
+                                     caption_language(self.db)),
+                'people': _('Jean Martin'), 'title': _('Reportage'),
+                'author': author, 'agency': agency,
+                'credit': credit_line(author, agency,
+                                      self.rights_row.get_text().strip())}))
 
     def _show_codes(self) -> None:
         for row in self._code_rows:
@@ -568,7 +529,11 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(self._translation_group())
         page.add(self._seeing_group())
         page.add(self._speakers_group())
+        page.add(self._faces_group())
+        if photo_notes.available():
+            page.add(self._notes_group())
         page.add(self._places_data_group())
+        self._show_everything()
         return page
 
     def _models_group(self) -> Adw.PreferencesGroup:
@@ -583,7 +548,68 @@ class PreferencesDialog(Adw.PreferencesDialog):
                                 lambda _r: self._choose_models_folder())
         self.models_row.set_subtitle(str(self.app.transcriber.models_folder))
         group.add(self.models_row)
+        # Everything at once, once the folder is chosen: before leaving
+        # for the field, on a good connection.
+        self.everything_row = Adw.ActionRow(title=_('All the models'),
+                                            subtitle_lines=2)
+        self.everything_button = Gtk.Button(valign=Gtk.Align.CENTER,
+                                            css_classes=['suggested-action'])
+        self.everything_button.connect('clicked',
+                                       lambda _b: self._download_everything())
+        self.everything_row.add_suffix(self.everything_button)
+        group.add(self.everything_row)
         return group
+
+    def _lacking_models(self) -> list:
+        """The models (transcription.Model) not in the folder yet."""
+        service = self.app.transcriber
+        folder = service.models_folder
+        lacking = [m for m in (self._chosen_model(),
+                               translation.MODELS[0], caption_suggest.MMPROJ,
+                               meaning.MODEL)
+                   if transcription.model_path(folder, m.name, m.magic)
+                   is None]
+        lacking += speakers.missing(folder)
+        if faces.available():
+            lacking += faces.missing(folder)
+        if photo_notes.available():
+            lacking += photo_notes.missing(folder)
+        return lacking
+
+    def _show_everything(self) -> None:
+        if not hasattr(self, 'everything_row') or \
+                not hasattr(self, 'model_row'):
+            return
+        service = self.app.transcriber
+        lacking = self._lacking_models()
+        extra = [(size, start) for size, lacking_now, start in
+                 getattr(self, '_data_downloads', []) if lacking_now()]
+        going = [m for m in lacking if m.name in service.downloads]
+        waiting = [m for m in lacking if m.name not in service.downloads]
+        size = sum(m.size for m in waiting) + sum(s for s, _x in extra)
+        if not lacking and not extra:
+            self.everything_row.set_subtitle(_('Every model is here'))
+            self.everything_button.set_visible(False)
+            return
+        self.everything_button.set_visible(bool(waiting or extra))
+        self.everything_button.set_label(_('Download all (%s)')
+                                         % GLib.format_size(size))
+        count = len(waiting) + len(extra)
+        text = ngettext('%d to download', '%d to download', count) % count
+        if going:
+            text += ' · ' + ngettext('%d downloading', '%d downloading',
+                                     len(going)) % len(going)
+        self.everything_row.set_subtitle(text)
+
+    def _download_everything(self) -> None:
+        service = self.app.transcriber
+        for model in self._lacking_models():
+            service.download(model)
+        for _size, lacking_now, start in getattr(self, '_data_downloads',
+                                                 []):
+            if lacking_now():
+                start()
+        self._show_models()
 
     def _choose_models_folder(self) -> None:
         dialog = Gtk.FileDialog(title=_('Folder of the models'))
@@ -715,9 +741,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
             'clicked', lambda _b: self._toggle_download(meaning.MODEL))
         self.meaning_row.add_suffix(self.meaning_bar)
         self.meaning_row.add_suffix(self.meaning_button)
-        self.meaning_row.set_tooltip_text(_('For What was said: the '
-                                            'interviews and notes searched '
-                                            'by their meaning'))
+        self.meaning_row.set_tooltip_text(_('For the search: interviews, '
+                                            'notes and captions found by '
+                                            'their meaning'))
         group.add(self.meaning_row)
         self._show_translation_model()
         return group
@@ -787,7 +813,139 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._show_model()
         self._show_translation_model()
         self._show_speakers()
-        self._show_c2pa()
+        self._show_faces()
+        self._show_notes()
+        self._show_everything()
+
+    # -- faces ------------------------------------------------------------
+
+    def _faces_group(self) -> Adw.PreferencesGroup:
+        """OpenCV's face models: who is who in the photos."""
+        group = Adw.PreferencesGroup(title=_('Faces'))
+        if not faces.available():
+            group.add(Adw.ActionRow(
+                title='OpenCV', css_classes=['property'],
+                subtitle=_('Not installed: install the package '
+                           'python3-opencv')))
+            return group
+        switch = Adw.SwitchRow(
+            title=_('Find the faces in the photos'),
+            subtitle=_('Who is who, suggested in Media'))
+        switch.set_active(self.db.get_setting('faces', '1') == '1')
+        switch.connect('notify::active', lambda r, _p: self.db.set_setting(
+            'faces', '1' if r.get_active() else '0'))
+        group.add(switch)
+        self.faces_row = Adw.ActionRow(title='YuNet + SFace',
+                                       subtitle_lines=3)
+        self.faces_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
+                                         width_request=120, visible=False)
+        self.faces_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.faces_button.connect('clicked', lambda _b: self._on_faces())
+        self.faces_row.add_suffix(self.faces_bar)
+        self.faces_row.add_suffix(self.faces_button)
+        group.add(self.faces_row)
+        self._show_faces()
+        return group
+
+    def _show_faces(self) -> None:
+        if not hasattr(self, 'faces_row'):
+            return
+        service = self.app.transcriber
+        folder = service.models_folder
+        lacking = faces.missing(folder)
+        going = [m for m in faces.parts() if m.name in service.downloads]
+        self.faces_bar.set_visible(bool(going))
+        if going:
+            fractions = [service.downloads[m.name][0] for m in going]
+            self.faces_bar.set_fraction(sum(fractions) / len(fractions))
+            self.faces_row.set_subtitle(_('Downloading… it goes on when '
+                                          'this window is closed'))
+            self.faces_button.set_label(_('Stop'))
+        elif lacking:
+            size = sum(m.size for m in lacking)
+            self.faces_row.set_subtitle(_('Not downloaded'))
+            self.faces_button.set_label(_('Download (%s)')
+                                        % GLib.format_size(size))
+        else:
+            self.faces_row.set_subtitle(str(folder))
+            self.faces_button.set_label(_('Remove'))
+
+    def _on_faces(self) -> None:
+        service = self.app.transcriber
+        folder = service.models_folder
+        going = [m for m in faces.parts() if m.name in service.downloads]
+        lacking = faces.missing(folder)
+        if going:
+            for model in going:
+                service.downloads[model.name][1].set()
+        elif lacking:
+            for model in lacking:
+                service.download(model)
+        else:
+            for model in faces.parts():
+                (folder / model.name).unlink(missing_ok=True)
+        self._show_faces()
+        self._show_everything()
+
+    # -- photographed notes -----------------------------------------------
+
+    def _notes_group(self) -> Adw.PreferencesGroup:
+        """What finds the writing in the photos; Gemma then reads it."""
+        group = Adw.PreferencesGroup(title=_('Photographed notes'))
+        switch = Adw.SwitchRow(
+            title=_('Read the names in photos of badges and notebooks'),
+            subtitle=_('With Gemma; you check them before they are used'))
+        switch.set_active(self.db.get_setting('photo_notes', '1') == '1')
+        switch.connect('notify::active', lambda r, _p: self.db.set_setting(
+            'photo_notes', '1' if r.get_active() else '0'))
+        group.add(switch)
+        self.notes_row = Adw.ActionRow(title=photo_notes.DETECTOR.title,
+                                       subtitle_lines=3)
+        self.notes_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
+                                         width_request=120, visible=False)
+        self.notes_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.notes_button.connect('clicked', lambda _b: self._on_notes())
+        self.notes_row.add_suffix(self.notes_bar)
+        self.notes_row.add_suffix(self.notes_button)
+        group.add(self.notes_row)
+        self._show_notes()
+        return group
+
+    def _show_notes(self) -> None:
+        if not hasattr(self, 'notes_row'):
+            return
+        service = self.app.transcriber
+        model = photo_notes.DETECTOR
+        going = service.downloads.get(model.name)
+        self.notes_bar.set_visible(going is not None)
+        if going is not None:
+            self.notes_bar.set_fraction(going[0])
+            self.notes_row.set_subtitle(_('Downloading… it goes on when '
+                                          'this window is closed'))
+            self.notes_button.set_label(_('Stop'))
+        elif photo_notes.missing(service.models_folder):
+            self.notes_row.set_subtitle(_('Not downloaded'))
+            self.notes_button.set_label(_('Download (%s)')
+                                        % GLib.format_size(model.size))
+        else:
+            self.notes_row.set_subtitle(
+                str(service.models_folder) if self.app.notes.can_read() else
+                _('Gemma and what lets it see the photos are missing too '
+                  '(above)'))
+            self.notes_button.set_label(_('Remove'))
+
+    def _on_notes(self) -> None:
+        service = self.app.transcriber
+        model = photo_notes.DETECTOR
+        going = service.downloads.get(model.name)
+        if going is not None:
+            going[1].set()
+        elif photo_notes.missing(service.models_folder):
+            service.download(model)
+        else:
+            (service.models_folder / model.name).unlink(missing_ok=True)
+        self._show_notes()
+        self._show_everything()
 
     def _speakers_group(self) -> Adw.PreferencesGroup:
         """sherpa-onnx and its models, downloaded into the models'
@@ -1156,9 +1314,34 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.base_row.set_subtitle(shown)
         self.base_row.set_tooltip_text(shown)
 
+    def _show_kinds(self) -> None:
+        """On the folded row: each kind with a folder or file names of its
+        own, and why such a folder cannot be used now."""
+        lines, problems = [], []
+        for kind, name in ((PHOTO, _('Photos')), (VIDEO, _('Videos')),
+                           (AUDIO, _('Sounds'))):
+            folder = default_kind_root(self.db, kind)
+            own = [folder] if folder else []
+            if template_default(self.db, kind) != default_template(kind):
+                own.append(_('file names changed'))
+            if own:
+                lines.append(_('%(kind)s: %(what)s') % {
+                    'kind': name, 'what': ', '.join(own)})
+            problem = storage_problem(self.db, (kind,)) if folder else None
+            if problem is not None:
+                problems.append(storage_text(problem))
+        self.kinds_warning.set_visible(bool(problems))
+        self.kinds_row.set_subtitle(
+            '\n'.join([*dict.fromkeys(problems), *lines])
+            or _("In the project's folder, with the usual file names"))
+
     def _set_base(self, folder: str) -> None:
         self.db.set_setting('default_media_base', folder)
         self._show_base()
+        cloud = getattr(self.app, 'cloud', None)
+        if cloud is not None:       # the other computers find it there
+            cloud.tell_where()      # the former mirror, until moved:
+            cloud.place_soon()      # then moved beside it, and told
 
     def _choose_base(self) -> None:
         dialog = Gtk.FileDialog(title=_('Media folders go in'))
@@ -1180,12 +1363,10 @@ class PreferencesDialog(Adw.PreferencesDialog):
             return
         mark_invalid(row, False)
         self.db.set_setting(f'default_template_{kind}', text)
+        self._show_kinds()
 
-    def _on_currency(self, row) -> None:
-        code = row.get_text().strip().upper()
-        mark_invalid(row, not is_currency(code))
-        if is_currency(code):
-            self.db.set_setting('default_currency', code)
+    def _on_currency(self, row, _param=None) -> None:
+        self.db.set_setting('default_currency', row.code)
 
     # -- privacy ----------------------------------------------------------
 
@@ -1246,6 +1427,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         weather_group = Adw.PreferencesGroup(title=_('Weather'))
         weather_group.add(forecast)
         page.add(weather_group)
+        # The agenda leaves Carnet for the calendars of the computer.
+        page.add(self._calendar_group())
         self._show_lock()
         return page
 

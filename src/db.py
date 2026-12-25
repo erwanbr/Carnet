@@ -26,7 +26,9 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from .textutils import unique_names
+from .contacts import contact_keys, split_contact, with_rest
+from .guards import UnsafePath, valid_id, valid_stamp  # noqa: F401
+from .textutils import fold, unique_names
 
 DEFAULT_NAMING_TEMPLATE = (
     '{date:%Y-%m-%d}/{category}/{camera}_{counter:04d}{ext}')
@@ -57,7 +59,8 @@ KINDS = {'agenda': 'agenda', 'transactions': 'transaction', 'notes': 'note',
          'folders': 'folder', 'files': 'file', 'media': 'media',
          'pins': 'pin', 'transcripts': 'transcript',
          'documents': 'document', 'sequences': 'sequence',
-         'shots': 'shot', 'fact_checks': 'fact_check'}
+         'fact_checks': 'fact_check',
+         'media_faces': 'faces', 'walls': 'wall'}
 
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
@@ -442,8 +445,9 @@ MIGRATIONS = [
     """
     CREATE TABLE media_places_named (media_uuid TEXT PRIMARY KEY);
     """,
-    # The pictures a story needs (a shot list), compared with what was
-    # taken: see `shotlist`.
+    # The pictures a story needs (a shot list). The feature was taken out
+    # (branch pause/shot-list): the table stays, unread, so that existing
+    # databases still open and nothing is lost if it comes back.
     """
     CREATE TABLE shots (
         id INTEGER PRIMARY KEY,
@@ -471,6 +475,106 @@ MIGRATIONS = [
             REFERENCES projects(id) ON DELETE CASCADE,
         state TEXT NOT NULL DEFAULT '',
         note TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    """,
+    # 25: the language a person speaks (code), for the interpreter.
+    """
+    ALTER TABLE people ADD COLUMN language TEXT NOT NULL DEFAULT '';
+    """,
+    # 26: the faces found in a photo, and who they are (see `faces`).
+    """
+    CREATE TABLE media_faces (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        media_uuid TEXT NOT NULL,
+        faces TEXT NOT NULL DEFAULT '[]',
+        model TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX media_faces_media ON media_faces(media_uuid);
+    """,
+    # 27: the photo whose face is a person's picture (a media uuid; '':
+    # the best rated one, see `faces_service.avatar_of`).
+    """
+    ALTER TABLE people ADD COLUMN avatar TEXT NOT NULL DEFAULT '';
+    """,
+    # 28: the files of a removed media (JSON list of `media.source_key`):
+    # the watched media folder never takes them back.
+    """
+    ALTER TABLE deletions ADD COLUMN files TEXT NOT NULL DEFAULT '';
+    """,
+    # 29: what a folder or a note made by Carnet is for ('gps',
+    # 'voice'…, see `roles`): found by it, never by its translated name.
+    """
+    ALTER TABLE folders ADD COLUMN role TEXT NOT NULL DEFAULT '';
+    ALTER TABLE notes ADD COLUMN role TEXT NOT NULL DEFAULT '';
+    """,
+    # 30: how to reach a person, in three fields instead of one free
+    # 'contact' (sorted by `_split_contacts`, then left empty).
+    """
+    ALTER TABLE people ADD COLUMN phone TEXT NOT NULL DEFAULT '';
+    ALTER TABLE people ADD COLUMN email TEXT NOT NULL DEFAULT '';
+    ALTER TABLE people ADD COLUMN social TEXT NOT NULL DEFAULT '';
+    """,
+    # 31: a person merged into another (two records of one person): the
+    # uuid of the one kept, so that every machine merges them too.
+    """
+    ALTER TABLE deletions ADD COLUMN into_uuid TEXT NOT NULL DEFAULT '';
+    """,
+    # 32: what was last written into the file of each photo here (a
+    # digest of its fields, see `metadata_writer`): what is missing or
+    # out of date is written again, even after a crash or a disk away.
+    # Of this computer only: never synchronised nor backed up.
+    """
+    CREATE TABLE metadata_written (
+        uuid TEXT PRIMARY KEY,
+        digest TEXT NOT NULL
+    );
+    """,
+    # 33: the time of each file Carnet wrote (its mtime, in ns, as
+    # JSON): a file changed since was changed by another program, whose
+    # values are taken before writing, never written over.
+    """
+    ALTER TABLE metadata_written ADD COLUMN files TEXT NOT NULL
+        DEFAULT '{}';
+    """,
+    # Where a media's position comes from ('' its file, a GPS, or not
+    # known; 'track' a GPS track; 'hand' the map), and whether its Place
+    # was named by Carnet from it (GeoNames) rather than written: a
+    # position redone moves only what came from a track, and renames
+    # only what Carnet named. Synchronised with the media.
+    """
+    ALTER TABLE media ADD COLUMN position_source TEXT NOT NULL DEFAULT '';
+    ALTER TABLE media ADD COLUMN place_auto INTEGER NOT NULL DEFAULT 0;
+    """,
+    # What a JPEG says inside (JSON: its rating, label, keywords and
+    # caption when last read): Carnet no longer writes there, so only
+    # what another program changes in it since is taken.
+    """
+    ALTER TABLE metadata_written ADD COLUMN inside TEXT NOT NULL
+        DEFAULT '';
+    """,
+    # A hard picture, blurred on the screen until asked for (never in its
+    # file, nor in an export); a photo that is a note (a badge, a page),
+    # and what was read in it (see `photo_notes`). Synchronised.
+    """
+    ALTER TABLE media ADD COLUMN veiled INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE media ADD COLUMN note TEXT NOT NULL DEFAULT '';
+    ALTER TABLE media ADD COLUMN note_read TEXT NOT NULL DEFAULT '';
+    """,
+    # Walls: prints, sentences and slips of paper laid out in chapters
+    # (JSON, see `wall`), whose places give the order of the story.
+    """
+    CREATE TABLE walls (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        title TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL DEFAULT '[]',
         updated_at TEXT NOT NULL DEFAULT ''
     );
     """,
@@ -664,6 +768,7 @@ class Note:
     updated_at: str = ''
     uuid: str = ''
     body_format: str = 'text'       # 'markdown' or 'text' (see richtext)
+    role: str = ''                  # made by Carnet for… (see `roles`)
 
 
 @dataclass
@@ -676,6 +781,7 @@ class Folder:
     name: str
     uuid: str = ''
     updated_at: str = ''
+    role: str = ''                  # made by Carnet for… (see `roles`)
 
 
 @dataclass
@@ -748,25 +854,6 @@ class PersonalDocument:
 
 
 @dataclass
-class Shot:
-    """A picture the story needs: what, and how to recognise it among
-    the media (any criterion left empty is not asked)."""
-
-    id: int | None
-    project_id: int
-    title: str = ''
-    category: str = ''          # media.CATEGORIES key
-    person: str = ''            # uuid of a person
-    place: str = ''             # words of the Place, or caption
-    moment: str = ''            # '', 'golden' or 'night'
-    tag: str = ''
-    done: bool = False          # ticked by hand
-    position: int = 0
-    uuid: str = ''
-    updated_at: str = ''
-
-
-@dataclass
 class FactCheck:
     """What the reporter found of a sentence to check (see `facts`):
     its uuid is the sentence's key."""
@@ -823,6 +910,18 @@ class Sequence:
     def set_parts(self, clips: list[Clip]) -> None:
         self.clips = json.dumps([clip.__dict__ for clip in clips],
                                 ensure_ascii=False)
+
+
+@dataclass
+class Wall:
+    """A wall of prints: `content` is JSON, read by `wall.parse`."""
+
+    id: int | None
+    project_id: int
+    title: str = ''
+    content: str = '[]'
+    uuid: str = ''
+    updated_at: str = ''
 
 
 @dataclass
@@ -938,6 +1037,46 @@ class Transcript:
             _('Speaker %d') % (label + 1)
 
 
+# Where a media's position comes from (`Media.position_source`): '' is
+# its file (a GPS in the camera or the phone) or not known.
+TRACK, HAND = 'track', 'hand'
+POSITION_SOURCES = ('', TRACK, HAND)
+
+# A photo that is a note (`Media.note`): '' it is not known to be one,
+# FOUND Carnet read names in it (to be checked), NOTE the reporter said
+# so, NOT_NOTE they said it is not.
+FOUND, NOTE, NOT_NOTE = 'found', 'note', 'no'
+NOTE_STATES = ('', FOUND, NOTE, NOT_NOTE)
+
+
+@dataclass
+class MediaFaces:
+    """The faces found in a photo (`faces.parse` reads them), by the
+    models named in `model`. Its uuid comes from the media's
+    (`faces_uuid`): two computers looking at the same photo write the
+    same record."""
+
+    id: int | None
+    project_id: int
+    media_uuid: str
+    faces: str = '[]'
+    model: str = ''
+    uuid: str = ''
+    updated_at: str = ''
+
+
+def _project_folder_ok(project_uuid: str) -> bool:
+    """Whether a project's files can be kept in `files/<project_uuid>`
+    (never `files/personal`, nor a path)."""
+    return valid_id(project_uuid) and project_uuid != 'personal'
+
+
+def faces_uuid(media_uuid: str) -> str:
+    """The uuid of the faces of a media (the same everywhere)."""
+    return hashlib.blake2b(f'faces:{media_uuid}'.encode(),
+                           digest_size=16).hexdigest()
+
+
 def transcript_uuid(media_uuid: str) -> str:
     """The uuid of the transcript of a media (the same everywhere)."""
     return hashlib.blake2b(f'transcript:{media_uuid}'.encode(),
@@ -996,11 +1135,34 @@ class Media:
     people: list[int] = field(default_factory=list)   # person ids
     updated_at: str = ''
     label: str = ''                 # colour label ('' or LABELS)
+    position_source: str = ''       # '' (file, GPS), TRACK or HAND
+    place_auto: bool = False        # Place named by Carnet (GeoNames)
+    veiled: bool = False            # blurred on the screen
+    note: str = ''                  # one of NOTE_STATES
+    note_read: str = ''             # what was read (see `photo_notes`)
+
+    def __post_init__(self) -> None:
+        self.place_auto = bool(self.place_auto)     # 0/1 in SQLite
+        self.veiled = bool(self.veiled)
+
+    @property
+    def is_note(self) -> bool:
+        """A note, not a picture: never sorted nor exported. One only
+        found by Carnet stays a photo until the reporter says so."""
+        return self.note == NOTE
 
     @property
     def day(self) -> str:
         """The ISO day it was taken ('' if unknown)."""
         return self.captured_at[:10]
+
+
+# What the two files of a RAW+JPEG photo have in common (what goes
+# together, by what tells whether it is given).
+SHARED_BY_PAIR = (
+    ('caption',), ('place', 'place_auto'), ('category',), ('rating',),
+    ('label',), ('latitude', 'longitude', 'position_source'), ('tags',),
+    ('people',), ('veiled',), ('note', 'note_read'))
 
 
 def _columns(cls: type) -> list[str]:
@@ -1036,6 +1198,23 @@ class Database:
             self.conn.executescript(
                 f'BEGIN;{MIGRATIONS[index]}'
                 f'PRAGMA user_version = {index + 1};COMMIT;')
+            if index + 1 == 30:
+                self._split_contacts()
+
+    def _split_contacts(self) -> None:
+        """The free 'contact' of every person sorted into phone, e-mail
+        and social (what fits none of them goes to the notes); their times
+        are kept: every machine sorts its own the same way."""
+        with self.conn:
+            for row in self.conn.execute(
+                    "SELECT id, contact, notes FROM people "
+                    "WHERE contact != ''").fetchall():
+                found = split_contact(row['contact'])
+                self.conn.execute(
+                    "UPDATE people SET phone = ?, email = ?, social = ?, "
+                    "notes = ?, contact = '' WHERE id = ?",
+                    (found['phone'], found['email'], found['social'],
+                     with_rest(row['notes'], found['rest']), row['id']))
 
     # -- covers -----------------------------------------------------------
 
@@ -1232,12 +1411,32 @@ class Database:
     # -- deletions and settings of this machine ---------------------------
 
     def _bury(self, kind: str, uuid: str, project_uuid: str,
-              deleted_at: str | None = None) -> None:
-        """Remember that a record was deleted; the caller commits."""
+              deleted_at: str | None = None,
+              files: Iterable[str] = (), into: str = '') -> None:
+        """Remember that a record was deleted (and, for a media, the
+        `source_key`s of its file; for a person merged into another, the
+        uuid of that one); the caller commits."""
+        files = sorted(set(files))
         self.conn.execute(
             'INSERT OR REPLACE INTO deletions (uuid, kind, project_uuid, '
-            'deleted_at) VALUES (?, ?, ?, ?)',
-            (uuid, kind, project_uuid, deleted_at or now_iso()))
+            'deleted_at, files, into_uuid) VALUES (?, ?, ?, ?, ?, ?)',
+            (uuid, kind, project_uuid, deleted_at or now_iso(),
+             json.dumps(files) if files else '', into))
+
+    def removed_files(self, project_uuid: str) -> set[str]:
+        """The `source_key`s of the files of media removed from a
+        project, here or on another computer."""
+        found: set[str] = set()
+        for row in self.conn.execute(
+                "SELECT files FROM deletions WHERE kind = 'media' AND "
+                "project_uuid = ? AND files != ''", (project_uuid,)):
+            try:
+                keys = json.loads(row['files'])
+            except ValueError:
+                continue
+            if isinstance(keys, list):
+                found.update(k for k in keys if isinstance(k, str))
+        return found
 
     def deletions(self) -> list[sqlite3.Row]:
         return self.conn.execute(
@@ -1304,6 +1503,33 @@ class Database:
         rows = self.conn.execute('SELECT name FROM places ORDER BY name')
         return [row['name'] for row in rows]
 
+    def complete_place(self, name: str, kind: str | None = None,
+                       parent: str | None = None,
+                       latitude: float | None = None,
+                       longitude: float | None = None) -> None:
+        """Give a place what is known of it (from a backup): only what it
+        lacks here, never over what is already set."""
+        name = name.strip()
+        if not name:
+            return
+        with self.conn:
+            self.conn.execute('INSERT OR IGNORE INTO places (name) '
+                              'VALUES (?)', (name,))
+            parent_id = None
+            if parent and parent.strip() and \
+                    parent.strip().casefold() != name.casefold():
+                self.conn.execute('INSERT OR IGNORE INTO places (name) '
+                                  'VALUES (?)', (parent.strip(),))
+                parent_id = self.conn.execute(
+                    'SELECT id FROM places WHERE name = ?',
+                    (parent.strip(),)).fetchone()['id']
+            self.conn.execute(
+                'UPDATE places SET kind = COALESCE(kind, ?), '
+                'parent_id = COALESCE(parent_id, ?), '
+                'latitude = COALESCE(latitude, ?), '
+                'longitude = COALESCE(longitude, ?) WHERE name = ?',
+                (kind or None, parent_id, latitude, longitude, name))
+
     def list_places(self) -> list[sqlite3.Row]:
         return self.conn.execute(
             'SELECT p.name, p.kind, parent.name AS parent, '
@@ -1313,22 +1539,76 @@ class Database:
 
     # -- people (collaborators) -------------------------------------------
 
-    def add_person(self, name: str, role: str = '', contact: str = '',
-                   notes: str = '') -> int:
+    def add_person(self, name: str, role: str = '', notes: str = '', *,
+                   phone: str = '', email: str = '',
+                   social: str = '') -> int:
         with self.conn:
             cursor = self.conn.execute(
-                'INSERT INTO people (name, role, contact, notes, uuid, '
-                'updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-                (name.strip(), role, contact, notes, uuid4().hex,
-                 now_iso()))
+                'INSERT INTO people (name, role, phone, email, social, '
+                'notes, uuid, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                (name.strip(), role, phone, email, social, notes,
+                 uuid4().hex, now_iso()))
         return cursor.lastrowid
 
+    def person_updated_at(self, uuid: str) -> str | None:
+        """When a person was last changed here (None: unknown here)."""
+        row = self.conn.execute('SELECT updated_at FROM people WHERE uuid = ?',
+                                (uuid,)).fetchone()
+        return row['updated_at'] if row else None
+
+    def person_id(self, uuid: str) -> int | None:
+        row = self.conn.execute('SELECT id FROM people WHERE uuid = ?',
+                                (uuid,)).fetchone()
+        return row['id'] if row else None
+
+    def person_uuid(self, person_id: int) -> str:
+        row = self.conn.execute('SELECT uuid FROM people WHERE id = ?',
+                                (person_id,)).fetchone()
+        return row['uuid'] if row else ''
+
+    def set_project_times(self, project_id: int, updated_at: str,
+                          meta_updated_at: str) -> None:
+        """The times of a project, set once it is whole (a restored
+        backup)."""
+        with self.conn:
+            self.conn.execute(
+                'UPDATE projects SET updated_at = ?, meta_updated_at = ? '
+                'WHERE id = ?', (updated_at, meta_updated_at, project_id))
+
+    def renew_project(self, project_id: int) -> None:
+        """A project brought back as it was kept (a deleted one, an older
+        version): no longer deleted, and it and everything in it changed
+        now, so that every computer takes it as it is here."""
+        project = self.get_project(project_id)
+        if project is None:
+            return
+        now = now_iso()
+        with self.conn:
+            self.conn.execute(
+                "DELETE FROM deletions WHERE uuid = ? AND kind = 'project'",
+                (project.uuid,))
+            for (table,) in self.conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    ).fetchall():
+                columns = {row[1] for row in self.conn.execute(
+                    f'PRAGMA table_info("{table}")')}
+                if table != 'projects' and \
+                        {'project_id', 'updated_at'} <= columns:
+                    self.conn.execute(
+                        f'UPDATE "{table}" SET updated_at = ? '
+                        'WHERE project_id = ?', (now, project_id))
+            self.conn.execute(
+                'UPDATE projects SET updated_at = ?, meta_updated_at = ? '
+                'WHERE id = ?', (now, now, project_id))
+
     def upsert_person(self, uuid: str, name: str, role: str = '',
-                      contact: str = '', notes: str = '',
-                      updated_at: str = '',
-                      anonymous: bool | None = None) -> int:
-        """Create or update the person identified by `uuid` (`anonymous`
-        None: as it was)."""
+                      notes: str = '', updated_at: str = '',
+                      anonymous: bool | None = None,
+                      language: str | None = None,
+                      avatar: str | None = None, *, phone: str = '',
+                      email: str = '', social: str = '') -> int:
+        """Create or update the person identified by `uuid` (`anonymous`,
+        `language`, `avatar` None: as it was)."""
         updated_at = updated_at or now_iso()
         with self.conn:
             row = self.conn.execute(
@@ -1338,18 +1618,50 @@ class Database:
                 hidden = row['anonymous'] if anonymous is None \
                     else int(anonymous)
                 self.conn.execute(
-                    'UPDATE people SET name = ?, role = ?, contact = ?, '
-                    'notes = ?, updated_at = ?, anonymous = ? '
-                    'WHERE id = ?',
-                    (name.strip(), role, contact, notes, updated_at,
-                     hidden, row['id']))
+                    'UPDATE people SET name = ?, role = ?, phone = ?, '
+                    'email = ?, social = ?, '
+                    'notes = ?, updated_at = ?, anonymous = ?, '
+                    'language = COALESCE(?, language), '
+                    'avatar = COALESCE(?, avatar) WHERE id = ?',
+                    (name.strip(), role, phone, email, social, notes,
+                     updated_at, hidden, language, avatar, row['id']))
                 return row['id']
             cursor = self.conn.execute(
-                'INSERT INTO people (name, role, contact, notes, uuid, '
-                'updated_at, anonymous) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                (name.strip(), role, contact, notes, uuid, updated_at,
-                 int(bool(anonymous))))
+                'INSERT INTO people (name, role, phone, email, social, '
+                'notes, uuid, updated_at, anonymous, language, avatar) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (name.strip(), role, phone, email, social, notes, uuid,
+                 updated_at, int(bool(anonymous)), language or '',
+                 avatar or ''))
         return cursor.lastrowid
+
+    def set_person_avatar(self, person_id: int, media_uuid: str) -> None:
+        """The photo whose face is the person's picture ('': the best
+        rated one)."""
+        with self.conn:
+            self.conn.execute(
+                'UPDATE people SET avatar = ?, updated_at = ? WHERE id = ?',
+                (media_uuid, now_iso(), person_id))
+            for row in self.conn.execute(
+                    'SELECT project_id FROM project_people '
+                    'WHERE person_id = ?', (person_id,)).fetchall():
+                self._touch(row['project_id'])
+
+    def media_by_uuid(self, uuid: str) -> Media | None:
+        return self.record_by_uuid(Media, 'media', uuid)
+
+    def set_person_language(self, person_id: int, language: str) -> None:
+        """The language a person speaks, learnt from the interpreter."""
+        with self.conn:
+            changed = self.conn.execute(
+                'UPDATE people SET language = ?, updated_at = ? '
+                'WHERE id = ? AND language != ?',
+                (language, now_iso(), person_id, language)).rowcount
+            if changed:
+                for row in self.conn.execute(
+                        'SELECT project_id FROM project_people '
+                        'WHERE person_id = ?', (person_id,)).fetchall():
+                    self._touch(row['project_id'])
 
     def anonymous_people(self) -> set[int]:
         """The ids of the people who asked for anonymity."""
@@ -1369,24 +1681,31 @@ class Database:
                 (project_id, person_id, role))
 
     def save_person(self, person_id: int | None, name: str, role: str = '',
-                    contact: str = '', notes: str = '',
-                    anonymous: bool | None = None) -> int:
+                    notes: str = '',
+                    anonymous: bool | None = None,
+                    language: str | None = None, *, phone: str = '',
+                    email: str = '', social: str = '') -> int:
         """Create (None) or update a person; returns the person's id.
-        `anonymous` None leaves it as it was."""
+        `anonymous`, `language` None leave them as they were."""
         with self.conn:
             if person_id is None:
                 cursor = self.conn.execute(
-                    'INSERT INTO people (name, role, contact, notes, uuid, '
-                    'updated_at, anonymous) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                    (name.strip(), role, contact, notes, uuid4().hex,
-                     now_iso(), int(bool(anonymous))))
+                    'INSERT INTO people (name, role, phone, email, social, '
+                    'notes, uuid, updated_at, anonymous, language) '
+                    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    (name.strip(), role, phone, email, social, notes,
+                     uuid4().hex, now_iso(), int(bool(anonymous)),
+                     language or ''))
                 return cursor.lastrowid
             self.conn.execute(
-                'UPDATE people SET name = ?, role = ?, contact = ?, '
+                'UPDATE people SET name = ?, role = ?, phone = ?, '
+                'email = ?, social = ?, '
                 'notes = ?, updated_at = ?, anonymous = COALESCE(?, '
-                'anonymous) WHERE id = ?',
-                (name.strip(), role, contact, notes, now_iso(),
-                 None if anonymous is None else int(anonymous), person_id))
+                'anonymous), language = COALESCE(?, language) '
+                'WHERE id = ?',
+                (name.strip(), role, phone, email, social, notes, now_iso(),
+                 None if anonymous is None else int(anonymous), language,
+                 person_id))
             for row in self.conn.execute(
                     'SELECT project_id FROM project_people '
                     'WHERE person_id = ?', (person_id,)).fetchall():
@@ -1428,11 +1747,258 @@ class Database:
 
     def project_people(self, project_id: int) -> list[sqlite3.Row]:
         return self.conn.execute(
-            'SELECT p.id, p.name, p.contact, p.notes, p.anonymous, '
+            'SELECT p.id, p.name, p.phone, p.email, p.social, p.notes, '
+            'p.anonymous, '
+            'p.language, p.uuid, p.avatar, '
             "COALESCE(NULLIF(l.role, ''), p.role) AS role "
             'FROM people p JOIN project_people l ON l.person_id = p.id '
             'WHERE l.project_id = ? ORDER BY p.name',
             (project_id,)).fetchall()
+
+    # -- one person met in several projects ------------------------------
+
+    def duplicate_people(self) -> list[list[sqlite3.Row]]:
+        """Groups of people who seem to be one: the same name and the same
+        phone number or e-mail address (those said to be different people
+        left out). The one with the most projects first."""
+        distinct = self.distinct_people()
+        by_name: dict[str, list[sqlite3.Row]] = {}
+        for row in self.list_people():
+            by_name.setdefault(' '.join(fold(row['name']).split()),
+                               []).append(row)
+        counts = {row['person_id']: row['n'] for row in self.conn.execute(
+            'SELECT person_id, count(*) AS n FROM project_people '
+            'GROUP BY person_id')}
+        groups = []
+        for rows in by_name.values():
+            if len(rows) < 2:
+                continue
+            keys = {row['id']: contact_keys(row['phone'], row['email'])
+                    for row in rows}
+            # People linked by a shared key, step by step.
+            left = list(rows)
+            while left:
+                group = [left.pop(0)]
+                grown = True
+                while grown:
+                    grown = False
+                    for row in list(left):
+                        if any(keys[row['id']] & keys[g['id']] and
+                               frozenset((row['uuid'], g['uuid']))
+                               not in distinct for g in group):
+                            group.append(row)
+                            left.remove(row)
+                            grown = True
+                if len(group) > 1:
+                    group.sort(key=lambda r: (-counts.get(r['id'], 0),
+                                              r['id']))
+                    groups.append(group)
+        return sorted(groups, key=lambda g: fold(g[0]['name']))
+
+    def distinct_people(self) -> set[frozenset]:
+        """Pairs of uuids said to be two different people."""
+        try:
+            pairs = json.loads(self.get_setting('distinct_people', '[]'))
+        except ValueError:
+            return set()
+        return {frozenset(p) for p in pairs if isinstance(p, list)
+                and len(p) == 2 and all(isinstance(u, str) for u in p)}
+
+    def set_distinct(self, uuids: Iterable[str]) -> None:
+        """These people are not one: never offered as such again."""
+        uuids = sorted(set(uuids))
+        self.add_distinct(frozenset((a, b)) for i, a in enumerate(uuids)
+                          for b in uuids[i + 1:])
+
+    def add_distinct(self, pairs: Iterable[frozenset]) -> bool:
+        """Add pairs of people said to be different (from here or from
+        another computer); whether any was new."""
+        known = self.distinct_people()
+        new = {p for p in pairs if len(p) == 2} - known
+        if new:
+            self.set_setting('distinct_people', json.dumps(
+                sorted(sorted(p) for p in known | new)))
+        return bool(new)
+
+    def person_projects(self, person_id: int) -> list[str]:
+        """The titles of the projects a person is in."""
+        return [row['title'] for row in self.conn.execute(
+            'SELECT p.title FROM projects p JOIN project_people l '
+            'ON l.project_id = p.id WHERE l.person_id = ? '
+            'ORDER BY p.start_date DESC, p.title', (person_id,))]
+
+    def merged_into(self, uuid: str) -> str:
+        """The uuid of the person a merged one became ('' if none)."""
+        seen = {uuid}
+        found = ''
+        while True:
+            row = self.conn.execute(
+                "SELECT into_uuid FROM deletions WHERE uuid = ? "
+                "AND kind = 'person' AND into_uuid != ''",
+                (uuid,)).fetchone()
+            if row is None or row['into_uuid'] in seen:
+                return found
+            found = uuid = row['into_uuid']
+            seen.add(uuid)
+
+    def written_digests(self) -> dict[str, str]:
+        """Media uuid -> the digest of the metadata last written into
+        its file here (see `metadata_writer`)."""
+        return {row['uuid']: row['digest'] for row in self.conn.execute(
+            'SELECT uuid, digest FROM metadata_written')}
+
+    def written_files(self) -> dict[str, dict[str, int]]:
+        """Media uuid -> {file Carnet wrote: its mtime_ns then}."""
+        found = {}
+        for row in self.conn.execute(
+                'SELECT uuid, files FROM metadata_written'):
+            try:
+                files = json.loads(row['files'])
+            except ValueError:
+                files = {}
+            if isinstance(files, dict):
+                found[row['uuid']] = {str(k): v for k, v in files.items()
+                                      if isinstance(v, int)}
+        return found
+
+    def read_inside(self) -> dict[str, dict[str, object]]:
+        """Media uuid -> what its JPEG said inside when last read (only
+        those read)."""
+        found = {}
+        for row in self.conn.execute(
+                "SELECT uuid, inside FROM metadata_written "
+                "WHERE inside != ''"):
+            try:
+                values = json.loads(row['inside'])
+            except ValueError:
+                continue
+            if isinstance(values, dict):
+                found[row['uuid']] = values
+        return found
+
+    def set_written(self, digests: dict[str, str],
+                    files: dict[str, dict[str, int]] | None = None,
+                    inside: dict[str, dict[str, object]] | None = None
+                    ) -> None:
+        """Note what was written into the files of these media (and
+        when each file was written, if known)."""
+        files = files or {}
+        inside = inside or {}
+        with self.conn:
+            self.conn.executemany(
+                'INSERT OR REPLACE INTO metadata_written '
+                '(uuid, digest, files, inside) VALUES (?, ?, ?, ?)',
+                [(uuid, digest, json.dumps(files.get(uuid, {})),
+                  json.dumps(inside[uuid]) if uuid in inside else '')
+                 for uuid, digest in digests.items()])
+
+    def forget_merge(self, uuid: str) -> None:
+        """Forget that a person was merged into another (it comes back
+        from the other machines)."""
+        with self.conn:
+            self.conn.execute(
+                "DELETE FROM deletions WHERE uuid = ? AND kind = 'person' "
+                "AND into_uuid != ''", (uuid,))
+
+    def merged_people(self) -> dict[str, str]:
+        """uuid of every merged person -> the uuid they became."""
+        return {row['uuid']: self.merged_into(row['uuid'])
+                for row in self.conn.execute(
+                    "SELECT uuid FROM deletions WHERE kind = 'person' "
+                    "AND into_uuid != ''")}
+
+    def merge_people(self, keep_id: int, other_ids: Iterable[int],
+                     when: str | None = None) -> None:
+        """Make one person of several: the others' projects, media,
+        faces go to `keep_id`, what it lacks is taken from them, and they
+        are gone (remembered, so that other machines merge them too)."""
+        when = when or now_iso()
+        with self.conn:
+            keep = self.conn.execute('SELECT * FROM people WHERE id = ?',
+                                     (keep_id,)).fetchone()
+            if keep is None:
+                return
+            merged = dict(keep)
+            for other_id in other_ids:
+                if other_id == keep_id:
+                    continue
+                other = self.conn.execute(
+                    'SELECT * FROM people WHERE id = ?',
+                    (other_id,)).fetchone()
+                if other is None:
+                    continue
+                self._merge_person(merged, other, when)
+            self.conn.execute(
+                'UPDATE people SET role = ?, phone = ?, email = ?, '
+                'social = ?, notes = ?, anonymous = ?, language = ?, '
+                'avatar = ?, updated_at = ? WHERE id = ?',
+                (merged['role'], merged['phone'], merged['email'],
+                 merged['social'], merged['notes'], merged['anonymous'],
+                 merged['language'], merged['avatar'],
+                 max(now_iso(), when), keep_id))
+
+    def _merge_person(self, merged: dict, other, when: str) -> None:
+        """Fold one person into `merged` (a row of the one kept); the
+        caller commits."""
+        keep_id, keep_uuid = merged['id'], merged['uuid']
+        for key in ('role', 'phone', 'email', 'social', 'language',
+                    'avatar'):
+            if not merged[key] and other[key]:
+                merged[key] = other[key]
+        if other['social'] and other['social'] not in merged['social']:
+            merged['social'] = f"{merged['social']}, {other['social']}"
+        for line in (other['notes'] or '').splitlines():
+            if line.strip() and line not in merged['notes']:
+                merged['notes'] = (f"{merged['notes']}\n{line}"
+                                   if merged['notes'] else line)
+        merged['anonymous'] = max(merged['anonymous'], other['anonymous'])
+        # Their projects, with the role they had there.
+        for link in self.conn.execute(
+                'SELECT project_id, role FROM project_people '
+                'WHERE person_id = ?', (other['id'],)).fetchall():
+            self.conn.execute(
+                'INSERT OR IGNORE INTO project_people '
+                '(project_id, person_id, role) VALUES (?, ?, ?)',
+                (link['project_id'], keep_id, link['role']))
+            if link['role']:
+                self.conn.execute(
+                    "UPDATE project_people SET role = ? WHERE "
+                    "project_id = ? AND person_id = ? AND role = ''",
+                    (link['role'], link['project_id'], keep_id))
+            self._touch(link['project_id'], meta=True)
+        # The media they appear in (changed, so other machines see it).
+        media = [row['media_id'] for row in self.conn.execute(
+            'SELECT media_id FROM media_people WHERE person_id = ?',
+            (other['id'],))]
+        for media_id in media:
+            self.conn.execute(
+                'INSERT OR IGNORE INTO media_people (media_id, person_id) '
+                'VALUES (?, ?)', (media_id, keep_id))
+        if media:
+            self.conn.execute(
+                f'UPDATE media SET updated_at = ? WHERE id IN '
+                f'({", ".join("?" * len(media))})', (now_iso(), *media))
+        # The faces named as them.
+        for row in self.conn.execute(
+                'SELECT id, faces FROM media_faces WHERE faces LIKE ?',
+                (f'%{other["uuid"]}%',)).fetchall():
+            try:
+                faces = json.loads(row['faces'])
+            except ValueError:
+                continue
+            for face in faces if isinstance(faces, list) else ():
+                if not isinstance(face, dict):
+                    continue
+                if face.get('person') == other['uuid']:
+                    face['person'] = keep_uuid
+                if isinstance(face.get('not'), list):
+                    face['not'] = sorted({keep_uuid if u == other['uuid']
+                                          else u for u in face['not']})
+            self.conn.execute(
+                'UPDATE media_faces SET faces = ?, updated_at = ? '
+                'WHERE id = ?', (json.dumps(faces), now_iso(), row['id']))
+        self.conn.execute('DELETE FROM people WHERE id = ?', (other['id'],))
+        self._bury('person', other['uuid'], '', when, into=keep_uuid)
 
     def person_links(self, project_id: int) -> list[sqlite3.Row]:
         """Raw project/person links (the role set for this project only)."""
@@ -1612,6 +2178,8 @@ class Database:
         """
         if self.files_dir is None:
             raise OSError('this database has no file storage')
+        if not _project_folder_ok(project_uuid):
+            raise UnsafePath(f'project {project_uuid[:80]!r}')
         folder = f'{project_uuid}/{uuid4().hex}'
         (self.files_dir / folder).mkdir(parents=True, exist_ok=True)
         return f'{folder}/{safe_filename(filename)}'
@@ -1639,14 +2207,16 @@ class Database:
                 pass
 
     def _remove_project_files(self, project_uuid: str) -> None:
-        folder = self.stored_path(project_uuid) if project_uuid else None
+        folder = self.stored_path(project_uuid) \
+            if _project_folder_ok(project_uuid) else None
         if folder is not None and folder.is_dir():
             shutil.rmtree(folder, ignore_errors=True)
 
-    def save_folder(self, folder: Folder, touch: bool = True) -> Folder:
+    def save_folder(self, folder: Folder, touch: bool = True,
+                    stamp: bool | None = None) -> Folder:
         folder.name = folder.name.strip()
         with self.conn:
-            self._save_record('folders', folder, touch)
+            self._save_record('folders', folder, touch, stamp)
         return folder
 
     def folders(self, project_id: int) -> list[Folder]:
@@ -1769,7 +2339,7 @@ class Database:
         with self.conn:
             tables = ['agenda', 'transactions', 'notes', 'files', 'folders',
                       'pins', 'transcripts', 'documents', 'sequences',
-                      'shots', 'fact_checks']
+                      'fact_checks', 'media_faces', 'walls']
             if with_media:
                 tables.append('media')
             for table in tables:
@@ -1877,10 +2447,71 @@ class Database:
             'INSERT OR IGNORE INTO media_people (media_id, person_id) '
             'VALUES (?, ?)', [(item.id, pid) for pid in item.people])
 
+    def _follow_pairs(self, items: list[Media]) -> list[Media]:
+        """A photo taken in RAW+JPEG is one photo: what is changed in one
+        of its files, about to be saved, is changed in the other. Returns
+        the others to save. A file that joins the other (just imported)
+        only fills what either lacks."""
+        from .media import pairs
+        from .textutils import merge_edit
+        given = {item.uuid for item in items}
+        others: dict[str, Media] = {}
+        for item in items:
+            if item.kind != PHOTO or not item.captured_at:
+                continue
+            near = [item]
+            for row in self.conn.execute(
+                    'SELECT uuid FROM media WHERE project_id = ? AND '
+                    'captured_at = ? AND kind = ? AND uuid != ?',
+                    (item.project_id, item.captured_at, PHOTO, item.uuid)
+                    ).fetchall():
+                near.append(others.get(row['uuid'])
+                            or self.media_by_uuid(row['uuid']))
+            if len(near) == 1:
+                continue
+            raw_of = pairs(near)
+            raw = raw_of.get(item.uuid, item.uuid)
+            before = self.media_by_uuid(item.uuid) if item.uuid else None
+            for other in near[1:]:
+                if other.uuid in given or \
+                        raw_of.get(other.uuid, other.uuid) != raw:
+                    continue
+                changed = False
+                for names in SHARED_BY_PAIR:
+                    mine = [getattr(item, name) for name in names]
+                    theirs = [getattr(other, name) for name in names]
+                    if before is None:
+                        if mine[0] in ('', 0, None, []):
+                            for name, value in zip(names, theirs):
+                                setattr(item, name, list(value) if isinstance(
+                                    value, list) else value)
+                            continue
+                        if theirs[0] not in ('', 0, None, []):
+                            continue
+                    else:
+                        was = [getattr(before, name) for name in names]
+                        if mine == was:
+                            continue
+                        if isinstance(mine[0], list):
+                            mine = [merge_edit(theirs[0], was[0], mine[0],
+                                               key=lambda x: x)]
+                    if mine != theirs:
+                        changed = True
+                        for name, value in zip(names, mine):
+                            setattr(other, name, value)
+                if changed:
+                    others[other.uuid] = other
+        return list(others.values())
+
     def save_media(self, items: Media | Iterable[Media],
-                   touch: bool = True) -> None:
-        """Save one or several media (with tags and people) at once."""
+                   touch: bool = True) -> set[str]:
+        """Save one or several media (with tags and people) at once.
+        Returns the uuids of the other files of a RAW+JPEG photo that
+        followed (not when `touch` is false: a synchronisation, a backup
+        have them both)."""
         items = [items] if isinstance(items, Media) else list(items)
+        followed = self._follow_pairs(items) if touch else []
+        items += followed
         with self.conn:
             for item in items:
                 if not item.imported_at:
@@ -1890,6 +2521,7 @@ class Database:
             if touch:
                 for project_id in {item.project_id for item in items}:
                     self._touch(project_id)
+        return {item.uuid for item in followed}
 
     def forget_media(self, media_ids: Iterable[int],
                      deleted_at: str | None = None) -> None:
@@ -1899,12 +2531,19 @@ class Database:
             return
         marks = ', '.join('?' * len(ids))
         with self.conn:
+            from .media import source_key
             for row in self.conn.execute(
-                    f'SELECT m.uuid, p.uuid AS project_uuid FROM media m '
+                    f'SELECT m.uuid, m.rel_path, m.original_name, m.size, '
+                    f'p.uuid AS project_uuid FROM media m '
                     f'JOIN projects p ON p.id = m.project_id '
                     f'WHERE m.id IN ({marks})', ids).fetchall():
+                # Its file is left where it is: the watched folder must
+                # not take it back as a file added by hand.
+                files = {source_key(name, row['size']) for name in (
+                    Path(row['rel_path']).name, row['original_name'])
+                    if name}
                 self._bury('media', row['uuid'], row['project_uuid'],
-                           deleted_at)
+                           deleted_at, files)
                 for said in self.conn.execute(
                         'SELECT uuid FROM transcripts WHERE media_uuid = ?',
                         (row['uuid'],)).fetchall():
@@ -1912,6 +2551,13 @@ class Database:
                                row['project_uuid'], deleted_at)
                 self.conn.execute(
                     'DELETE FROM transcripts WHERE media_uuid = ?',
+                    (row['uuid'],))
+                # Their faces go with them, everywhere: a face of a
+                # removed photo must never recognise anyone again.
+                self._bury('faces', faces_uuid(row['uuid']),
+                           row['project_uuid'], deleted_at)
+                self.conn.execute(
+                    'DELETE FROM media_faces WHERE media_uuid = ?',
                     (row['uuid'],))
             projects = [row['project_id'] for row in self.conn.execute(
                 f'SELECT DISTINCT project_id FROM media WHERE id IN ({marks})',
@@ -1956,11 +2602,13 @@ class Database:
         return [row['place'] for row in rows]
 
     def person_media_counts(self, project_id: int) -> dict[int, int]:
-        rows = self.conn.execute(
-            'SELECT l.person_id, count(*) AS n FROM media_people l '
-            'JOIN media m ON m.id = l.media_id WHERE m.project_id = ? '
-            'GROUP BY l.person_id', (project_id,))
-        return {row['person_id']: row['n'] for row in rows}
+        """How many media each person is in (a RAW+JPEG photo: one)."""
+        from .media import one_each
+        counts: dict[int, int] = {}
+        for item in one_each(self.media(project_id)):
+            for person in item.people:
+                counts[person] = counts.get(person, 0) + 1
+        return counts
 
     def media_paths(self, items: Iterable[Media]) -> dict[str, str]:
         """This machine's own paths of media found outside the media folder
@@ -1975,6 +2623,58 @@ class Database:
                     f'WHERE media_uuid IN ({marks})', chunk):
                 found[row['media_uuid']] = row['path']
         return found
+
+    def moved_folder(self, old: str, new: str) -> None:
+        """A folder of this machine moved: the media folders and paths
+        that were in it follow."""
+        prefix = old.rstrip('/') + '/'
+        with self.conn:
+            for table in ('media_roots', 'media_kind_roots', 'media_paths'):
+                self.conn.execute(
+                    f'UPDATE {table} SET path = ? || substr(path, ?) '
+                    f'WHERE path = ? OR substr(path, 1, ?) = ?',
+                    (new.rstrip('/'), len(old.rstrip('/')) + 1,
+                     old.rstrip('/'), len(prefix), prefix))
+
+    def moved_settings(self, old: str, new: str) -> None:
+        """The folders of this machine's settings that were in `old`
+        follow it to `new`."""
+        old, new = old.rstrip('/'), new.rstrip('/')
+        with self.conn:
+            for row in self.conn.execute(
+                    'SELECT key, value FROM local_settings').fetchall():
+                key, value = row['key'], row['value'] or ''
+                if key == 'backup_disks':
+                    self._move_backup_disks(value, old, new)
+                elif (key in ('default_media_base', 'developed_folder',
+                            'mirror_at') or key.startswith((
+                                'default_folder_', 'developed_folder:',
+                                'cloud_local:'))) and \
+                        (value == old or value.startswith(old + '/')):
+                    self.conn.execute(
+                        'UPDATE local_settings SET value = ? WHERE key = ?',
+                        (new + value[len(old):], key))
+
+    def _move_backup_disks(self, value: str, old: str, new: str) -> None:
+        """The backup disks (see `copies`) that were in `old`."""
+        try:
+            declared = json.loads(value)
+            for disk in declared:
+                path = disk['path']
+                if path == old or path.startswith(old + '/'):
+                    disk['path'] = new + path[len(old):]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return
+        self.conn.execute(
+            "UPDATE local_settings SET value = ? WHERE key = 'backup_disks'",
+            (json.dumps(declared),))
+
+    def forget_media_path(self, media_uuid: str, path: str) -> None:
+        """Forget where a media was on this machine, if it was `path`."""
+        with self.conn:
+            self.conn.execute(
+                'DELETE FROM media_paths WHERE media_uuid = ? AND path = ?',
+                (media_uuid, path))
 
     def set_media_paths(self, paths: dict[str, str]) -> None:
         """Remember where media are on this machine (see `media_paths`)."""
@@ -2011,22 +2711,6 @@ class Database:
 
     def pins(self, project_id: int) -> list[Pin]:
         return self._records(Pin, 'pins', project_id, 'title, id')
-
-    # -- the shot list -----------------------------------------------------
-
-    def save_shot(self, shot: Shot, touch: bool = True) -> Shot:
-        shot.title = shot.title.strip()
-        shot.done = bool(shot.done)
-        with self.conn:
-            self._save_record('shots', shot, touch)
-        return shot
-
-    def delete_shot(self, shot_id: int,
-                    deleted_at: str | None = None) -> None:
-        self._delete_record('shots', shot_id, deleted_at)
-
-    def shots(self, project_id: int) -> list[Shot]:
-        return self._records(Shot, 'shots', project_id, 'position, id')
 
     # -- facts checked -------------------------------------------------------
 
@@ -2090,6 +2774,21 @@ class Database:
     def sequences(self, project_id: int) -> list[Sequence]:
         return self._records(Sequence, 'sequences', project_id,
                              'title, id')
+
+    # -- walls -------------------------------------------------------------
+
+    def save_wall(self, wall: Wall, touch: bool = True) -> Wall:
+        wall.title = wall.title.strip()
+        with self.conn:
+            self._save_record('walls', wall, touch)
+        return wall
+
+    def delete_wall(self, wall_id: int,
+                    deleted_at: str | None = None) -> None:
+        self._delete_record('walls', wall_id, deleted_at)
+
+    def walls(self, project_id: int) -> list[Wall]:
+        return self._records(Wall, 'walls', project_id, 'title, id')
 
     # -- travel documents -------------------------------------------------
 
@@ -2155,16 +2854,25 @@ class Database:
                 self.conn.execute(
                     'DELETE FROM personal_documents WHERE id = ?',
                     (document_id,))
-        if row is not None and self.files_dir is not None:
-            shutil.rmtree(self.files_dir / 'personal' / row['uuid'],
-                          ignore_errors=True)
+        if row is not None:
+            folder = self._personal_folder(row['uuid'])
+            if folder is not None:
+                shutil.rmtree(folder, ignore_errors=True)
+
+    def _personal_folder(self, uuid: str) -> Path | None:
+        """The folder of the scan of one's own document; None if there
+        is no file storage or `uuid` could not name a folder (never one
+        outside `files/personal`)."""
+        if self.files_dir is None or not valid_id(uuid):
+            return None
+        return self.files_dir / 'personal' / uuid
 
     def personal_scan(self, document: PersonalDocument) -> Path | None:
         """Where the scan of one's own document is (None if none)."""
-        if not document.scan or self.files_dir is None:
+        folder = self._personal_folder(document.uuid)
+        if not document.scan or folder is None:
             return None
-        path = self.files_dir / 'personal' / document.uuid / \
-            safe_filename(document.scan)
+        path = folder / safe_filename(document.scan)
         return path if path.is_file() else None
 
     def set_personal_scan(self, document: PersonalDocument,
@@ -2175,16 +2883,62 @@ class Database:
             return
         if not document.uuid:
             document.uuid = uuid4().hex
-        folder = self.files_dir / 'personal' / document.uuid
-        shutil.rmtree(folder, ignore_errors=True)
-        document.scan = ''
+        folder = self._personal_folder(document.uuid)
+        if folder is None:
+            raise UnsafePath(f'document {document.uuid[:80]!r}')
         if source is None:
+            shutil.rmtree(folder, ignore_errors=True)
+            document.scan = ''
             return
         name = safe_filename(Path(source).name)
         folder.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, folder / f'.{name}.part')
-        os.replace(folder / f'.{name}.part', folder / name)
+        # The new one copied first: the scan there is never lost when the
+        # copy fails, nor when it is the one chosen again.
+        partial = folder / f'.{name}.{uuid4().hex[:8]}.part'
+        try:
+            shutil.copyfile(source, partial)
+        except OSError:
+            partial.unlink(missing_ok=True)
+            raise
+        for old in folder.iterdir():
+            if old != partial and old.is_file():
+                old.unlink(missing_ok=True)
+        os.replace(partial, folder / name)
         document.scan = name
+
+    # -- faces ------------------------------------------------------------
+
+    def save_faces(self, record: MediaFaces, touch: bool = True,
+                   stamp: bool | None = None) -> MediaFaces:
+        """`touch`: the reporter said who someone is (the project
+        changed); a photo merely looked at gets a new time only."""
+        record.uuid = record.uuid or faces_uuid(record.media_uuid)
+        if record.id is None:
+            found = self.record_by_uuid(MediaFaces, 'media_faces',
+                                        record.uuid)
+            if found is not None:
+                record.id = found.id
+        with self.conn:
+            self._save_record('media_faces', record, touch, stamp)
+        return record
+
+    def delete_faces(self, record_id: int,
+                     deleted_at: str | None = None) -> None:
+        self._delete_record('media_faces', record_id, deleted_at)
+
+    def faces_of(self, media_uuid: str) -> MediaFaces | None:
+        return self.record_by_uuid(MediaFaces, 'media_faces',
+                                   faces_uuid(media_uuid))
+
+    def all_faces(self, project_id: int | None = None
+                  ) -> list[MediaFaces]:
+        """The faces of a project's photos (every project: None, to
+        recognise someone met before)."""
+        if project_id is not None:
+            return self._records(MediaFaces, 'media_faces', project_id,
+                                 'id')
+        return [MediaFaces(**dict(row)) for row in self.conn.execute(
+            'SELECT * FROM media_faces ORDER BY id')]
 
     # -- transcripts ------------------------------------------------------
 

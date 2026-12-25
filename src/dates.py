@@ -8,13 +8,51 @@
 
 The database and the command line keep ISO dates; these helpers only
 format them for people. Month names follow the locale (LC_TIME), and the
-order of day, month and year is a translatable string.
+order of day, month and year is a translatable string. Captions have a
+language of their own (see `caption_date`), whatever the locales installed.
 """
 
 from __future__ import annotations
 
 from datetime import date
 from gettext import gettext as _
+
+# How a day is written in each language a caption may be in (words of the
+# Unicode CLDR); most say '3 déc. 2026'.
+_DAY = '{d} {m} {y}'
+_DAYS = {
+    'pt': '{d} de {m} de {y}',
+    'de': '{d}. {m} {y}',
+    'he': '{d} ב{m} {y}',
+    'zh': '{y}年{n}月{d}日',
+    'ja': '{y}年{n}月{d}日',
+    'ko': '{y}년 {n}월 {d}일'}
+_MONTHS = {
+    'fr': 'janv.,févr.,mars,avr.,mai,juin,juil.,août,sept.,oct.,nov.,'
+          'déc.',
+    'en': 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec',
+    'es': 'ene,feb,mar,abr,may,jun,jul,ago,sept,oct,nov,dic',
+    'de': 'Jan.,Feb.,März,Apr.,Mai,Juni,Juli,Aug.,Sept.,Okt.,Nov.,Dez.',
+    'it': 'gen,feb,mar,apr,mag,giu,lug,ago,set,ott,nov,dic',
+    'pt': 'jan.,fev.,mar.,abr.,mai.,jun.,jul.,ago.,set.,out.,nov.,dez.',
+    'ar': 'يناير,فبراير,مارس,أبريل,مايو,يونيو,يوليو,أغسطس,سبتمبر,'
+          'أكتوبر,نوفمبر,ديسمبر',
+    'uk': 'січ.,лют.,бер.,квіт.,трав.,черв.,лип.,серп.,вер.,жовт.,'
+          'лист.,груд.',
+    'ru': 'янв.,февр.,мар.,апр.,мая,июн.,июл.,авг.,сент.,окт.,нояб.,'
+          'дек.',
+    'nl': 'jan,feb,mrt,apr,mei,jun,jul,aug,sep,okt,nov,dec',
+    'pl': 'sty,lut,mar,kwi,maj,cze,lip,sie,wrz,paź,lis,gru',
+    'tr': 'Oca,Şub,Mar,Nis,May,Haz,Tem,Ağu,Eyl,Eki,Kas,Ara',
+    'fa': 'ژانویه,فوریه,مارس,آوریل,مه,ژوئن,ژوئیه,اوت,سپتامبر,اکتبر,'
+          'نوامبر,دسامبر',
+    'he': 'ינו׳,פבר׳,מרץ,אפר׳,מאי,יוני,יולי,אוג׳,ספט׳,אוק׳,נוב׳,דצמ׳',
+    'hi': 'जन॰,फ़र॰,मार्च,अप्रैल,मई,जून,जुल॰,अग॰,सित॰,अक्टू॰,नव॰,दिस॰',
+    'sw': 'Jan,Feb,Mac,Apr,Mei,Jun,Jul,Ago,Sep,Okt,Nov,Des',
+    'ca': 'de gen.,de febr.,de març,d’abr.,de maig,de juny,de jul.,'
+          'd’ag.,de set.,d’oct.,de nov.,de des.',
+    'el': 'Ιαν,Φεβ,Μαρ,Απρ,Μαΐ,Ιουν,Ιουλ,Αυγ,Σεπ,Οκτ,Νοε,Δεκ',
+    'ro': 'ian.,feb.,mar.,apr.,mai,iun.,iul.,aug.,sept.,oct.,nov.,dec.'}
 
 
 def _parse(iso: str | None) -> date | None:
@@ -30,6 +68,17 @@ def format_date(day: date, with_year: bool = True) -> str:
     # leading zero, %b the abbreviated month name, %Y the year.
     pattern = _('%-d %b %Y') if with_year else _('%-d %b')
     return day.strftime(pattern)
+
+
+def caption_date(day: date, language: str) -> str:
+    """'3 déc. 2026' in the language of a code ('fr'), without its
+    locale; as the interface writes it for a language not known here."""
+    if language not in _MONTHS and language not in _DAYS:
+        return format_date(day)
+    months = _MONTHS.get(language, ',' * 11).split(',')
+    number = '1er' if language == 'fr' and day.day == 1 else day.day
+    return _DAYS.get(language, _DAY).format(
+        d=number, m=months[day.month - 1], n=day.month, y=day.year)
 
 
 def format_period(start_iso: str | None, end_iso: str | None) -> str:

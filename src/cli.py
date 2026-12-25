@@ -24,8 +24,11 @@ from .backup import BackupError, export_backup, import_backup
 from .db import STATUSES, Database, Project, default_db_path
 from .sync import SyncError
 
+# 'guard' only removes the systemd timer left by the check-ins, taken out
+# of Carnet (see `_retire_guard`).
 COMMANDS = ('list', 'show', 'export', 'import', 'sync', 'password',
-            'checkin', 'guard')
+            'guard')
+GUARD_UNIT = 'carnet-guard'
 
 
 class CliError(Exception):
@@ -107,64 +110,9 @@ def cmd_import(db: Database, args: argparse.Namespace) -> int:
               'skipped': result.skipped}
     print(_('created: %(created)d, updated: %(updated)d, '
             'unchanged: %(skipped)d') % counts)
-    return 0
-
-
-def _sync_server(db: Database):
-    """The server the computers synchronise through, and its keys
-    (passphrase from the keyring or CARNET_PASSPHRASE)."""
-    from . import cloud
-    from .cloud import CloudError
-    from .cloud_service import lookup_passphrase
-    from .sync_service import sync_destination
-    destination = sync_destination(db)
-    if destination is None:
-        raise CliError(_('no server to synchronise through: choose one in '
-                         'Preferences › Cloud'))
-    keys = None
-    if destination.encrypt:
-        passphrase = (os.environ.get('CARNET_PASSPHRASE')
-                      or lookup_passphrase(destination))
-        if not passphrase:
-            raise CliError(_('the passphrase of this server is neither in '
-                             'the keyring nor in CARNET_PASSPHRASE'))
-        try:
-            keys = cloud.open_keys(destination, passphrase)
-        except CloudError as error:
-            raise CliError(str(error)) from error
-    return destination, keys
-
-
-def cmd_checkin(db: Database, args: argparse.Namespace) -> int:
-    from . import checkin
-    from .cloud import CloudError
-    from .sync import device_id, device_name
-    destination, keys = _sync_server(db)
-    try:
-        if args.stop:
-            checkin.stop(destination, keys, device_id(db), device_name(db))
-            print(_('check-ins stopped'))
-            return 0
-        said = checkin.safe(destination, keys, device_id(db),
-                            device_name(db), args.hours)
-    except CloudError as error:
-        raise CliError(str(error)) from error
-    print(_('next check-in before %s')
-          % checkin.parse(said.until).astimezone().strftime('%x %H:%M'))
-    return 0
-
-
-def cmd_guard(db: Database, args: argparse.Namespace) -> int:
-    from . import checkin
-    from .cloud import CloudError
-    from .sync import device_id
-    destination, keys = _sync_server(db)
-    try:
-        alerted = checkin.guard(db, destination, keys, device_id(db))
-    except (CloudError, OSError) as error:
-        raise CliError(str(error)) from error
-    for said in alerted:
-        print(_('alert sent: %s') % checkin.alert_text(said)[0])
+    for what in result.left_out:
+        print(_('left out (not a valid record): %s') % what,
+              file=sys.stderr)
     return 0
 
 
@@ -266,22 +214,6 @@ def build_parser() -> argparse.ArgumentParser:
     sub.set_defaults(func=cmd_sync)
 
     sub = commands.add_parser(
-        'checkin', parents=[common],
-        help=_("say \"I'm safe\": the next check-in is due within "
-               "--hours"))
-    sub.add_argument('--hours', type=int, default=24,
-                     help=_('hours until the next check-in (default 24)'))
-    sub.add_argument('--stop', action='store_true',
-                     help=_('back home: no more check-ins'))
-    sub.set_defaults(func=cmd_checkin)
-
-    sub = commands.add_parser(
-        'guard', parents=[common],
-        help=_('alert (ntfy) when a check-in of another computer did not '
-               'come; run by a systemd timer'))
-    sub.set_defaults(func=cmd_guard)
-
-    sub = commands.add_parser(
         'password', parents=[common],
         help=_('whether Carnet asks for a password; remove a forgotten one'))
     sub.add_argument('--remove', action='store_true',
@@ -290,8 +222,33 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _retire_guard() -> int:
+    """The check-ins were taken out of Carnet: the timer that ran
+    `carnet guard` on the computer watching over them removes itself."""
+    import subprocess
+    base = os.environ.get('XDG_CONFIG_HOME') or str(Path.home() / '.config')
+    folder = Path(base) / 'systemd' / 'user'
+    if not (folder / f'{GUARD_UNIT}.timer').is_file():
+        return 0
+
+    def systemctl(*args: str) -> None:
+        try:
+            subprocess.run(['systemctl', '--user', *args],
+                           stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    systemctl('disable', '--now', f'{GUARD_UNIT}.timer')
+    for suffix in ('timer', 'service'):
+        (folder / f'{GUARD_UNIT}.{suffix}').unlink(missing_ok=True)
+    systemctl('daemon-reload')
+    return 0
+
+
 def main(argv: list[str]) -> int:
     """Run the command line; returns the process exit status."""
+    if argv[:1] == ['guard']:
+        return _retire_guard()
     args = build_parser().parse_args(argv)
     try:
         db = Database(args.db or default_db_path())

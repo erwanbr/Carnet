@@ -11,8 +11,11 @@ copied from the card (and again when Carnet writes into a JPEG). When a
 project opens, its files are read again in the background and compared:
 
 - damaged: the content differs but the file was not written since it
-  was imported (a disk, a card or a copy that failed);
-- rewritten: another program wrote into it after the import;
+  was imported (a disk, a card or a copy that failed): the only case
+  shown;
+- rewritten: a program wrote into it after the import (Carnet itself,
+  a photo editor, you): its new content quietly becomes the reference
+  (`checksum` gives it);
 - ok.
 
 To spare the disks, a file is read again only when it was never checked
@@ -43,6 +46,7 @@ class Check:
     size: int
     mtime_ns: int
     state: str
+    checksum: str = ''          # of the file as it is now
 
 
 def _stamp(text: str) -> float | None:
@@ -100,5 +104,5 @@ def verify(items: list[tuple[object, Path]],
             state = REWRITTEN if imported is not None and \
                 written > imported + MARGIN else DAMAGED
         found.append(Check(media.uuid, path, stat.st_size, stat.st_mtime_ns,
-                           state))
+                           state, total))
     return found

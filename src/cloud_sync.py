@@ -14,7 +14,8 @@ brought down; after it, what this one publishes is sent up. One server
 then does everything: the copies of the projects, the mirror of the
 media and the synchronisation, without Syncthing.
 
-On the server, under Carnet/sync/devices/<computer id>/:
+On the server, under Carnet/sync/devices/<computer id>/ (or sync/ in the
+folder the Carnet of the computer reached tells, beside its database):
 
     index           what the computer publishes (JSON, sealed if the
                     server is encrypted): path → name on the server, size
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -39,6 +41,7 @@ from gi.repository import Gio, GLib
 
 from . import cloud
 from .cloud import CloudError, Destination, Keys
+from .guards import UnsafePath, inside, valid_id
 from .sync import DEVICES, TEMPORARY, SyncReport, device_id, synchronize
 
 SYNC = 'sync'
@@ -53,7 +56,9 @@ def cache_dir(destination: Destination) -> Path:
 
 
 def remote_devices(destination: Destination) -> Gio.File:
-    return destination.root.get_child(SYNC).get_child(DEVICES)
+    """sync/devices on the server: under Carnet/, or where the Carnet of
+    the computer reached tells (`Destination.sync`)."""
+    return cloud.sync_root(destination).get_child(SYNC).get_child(DEVICES)
 
 
 def _stamp(path: Path) -> str:
@@ -94,8 +99,13 @@ def _save(path: Path, files: dict) -> None:
 
 
 def pull(destination: Destination, keys: Keys | None, cache: Path,
-         own: str, cancel: threading.Event | None = None) -> None:
-    """Bring down what the other computers published."""
+         own: str, cancel: threading.Event | None = None) -> list[str]:
+    """Bring down what the other computers published. A file that
+    cannot be (gone from the server, damaged) is left for next time and
+    named in what is returned; the rest goes on. Three failures in a row
+    stop it all (the server itself is gone): CloudError."""
+    failed: list[str] = []
+    in_a_row = 0
     devices = remote_devices(destination)
     try:
         children = devices.enumerate_children(
@@ -103,17 +113,22 @@ def pull(destination: Destination, keys: Keys | None, cache: Path,
             None)
     except GLib.Error as error:
         if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
-            return                      # nobody published yet
+            return failed               # nobody published yet
         raise CloudError(error.message) from error
     for info in children:
         name = info.get_name()
-        if name == own or name.startswith('.'):
+        # The name comes from the server: a computer's id, nothing else
+        # ('a/../..' would lead out of the cache).
+        if name == own or not valid_id(name):
             continue
         remote = devices.get_child(name)
         files = _read_index(remote, keys)
         if files is None:
             continue
-        local = cache / DEVICES / name
+        try:
+            local = inside(cache / DEVICES, name)
+        except UnsafePath:
+            continue
         known = _load(local / LOCAL_INDEX)
         for relative, entry in files.items():
             if cancel is not None and cancel.is_set():
@@ -121,18 +136,36 @@ def pull(destination: Destination, keys: Keys | None, cache: Path,
             path = _safe(relative)
             if path is None or not isinstance(entry, dict):
                 continue
-            target = local / path
+            try:
+                target = inside(local, path)
+            except UnsafePath:
+                continue
             if known.get(relative) == entry and target.is_file():
                 continue
             target.unlink(missing_ok=True)
-            cloud.fetch_file(cloud.remote_file(remote,
-                                               str(entry.get('remote'))),
-                             target, keys, cancel)
+            try:
+                cloud.fetch_file(cloud.remote_file(
+                    remote, str(entry.get('remote'))), target, keys, cancel)
+            except cloud.Cancelled:
+                raise
+            except (CloudError, OSError) as error:
+                # Missing here, so brought down again next time.
+                in_a_row += 1
+                if in_a_row >= 3:
+                    raise CloudError(str(error)) from error
+                failed.append(f'{path}: {error}')
+                continue
+            in_a_row = 0
         for relative in set(known) - set(files):     # gone over there
             path = _safe(relative)
-            if path is not None:
-                (local / path).unlink(missing_ok=True)
+            if path is None:
+                continue
+            try:
+                inside(local, path).unlink(missing_ok=True)
+            except UnsafePath:
+                pass
         _save(local / LOCAL_INDEX, files)
+    return failed
 
 
 def push(destination: Destination, keys: Keys | None, cache: Path,
@@ -186,10 +219,14 @@ def synchronize_via(db, destination: Destination, keys: Keys | None,
     (cache / DEVICES).mkdir(parents=True, exist_ok=True)
     own = device_id(db)
     cloud.mount(destination.root)
+    cloud.require_mirror(destination, sync=True)    # never made here
     progress('pull')
-    pull(destination, keys, cache, own, cancel)
+    missing = pull(destination, keys, cache, own, cancel)
     progress('merge')
     report = synchronize(db, cache)
+    report.errors.extend(missing)
+    for line in missing:
+        print(f'carnet: synchronisation: {line}', file=sys.stderr)
     progress('push')
     push(destination, keys, cache, own, cancel)
     return report

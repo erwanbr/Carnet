@@ -38,7 +38,8 @@ from pathlib import Path
 
 from .db import MEDIA_KINDS, Media
 from .media import (Cancelled, TemplateError, checksum, effective_template,
-                    kind_of, project_slug, render, source_key)
+                    is_plain_file, kind_of, project_slug, render,
+                    source_key)
 
 SETTLE_SECONDS = 20         # a file younger than this may still be copied
 DELIVERY_MARK = 'captions.csv'
@@ -101,7 +102,8 @@ def media_files(root: Path, skip: Iterable[Path] = (),
                 if cancelled():
                     raise Cancelled
                 if not name.startswith('.') and \
-                        kind_of(name) is not None:
+                        kind_of(name) is not None and \
+                        is_plain_file(here / name):
                     found.append(here / name)
     return found
 
@@ -195,14 +197,16 @@ def look(where: str | Path | list[Place], items: Iterable[Media],
          paths: dict[str, str], skip: Iterable[Path] = (),
          adopt: bool = True, now: float | None = None,
          cancelled: Callable[[], bool] = lambda: False,
-         foreign: set[Path] = frozenset()) -> Changes:
+         foreign: set[Path] = frozenset(),
+         removed: set[str] = frozenset()) -> Changes:
     """Compare the folders of the project's media with its media.
 
     `where` is a folder (all kinds, all of it) or `places`. `paths` are
     the media found elsewhere on this computer (uuid -> path). With
     `adopt` false (a mirror, which Carnet fills itself) new files are
     only used to find missing media, never imported; `foreign` files
-    (other projects') never are.
+    (other projects') never are, nor those of media removed from the
+    project (`removed`: their `source_key`s).
     """
     if not isinstance(where, list):
         where = [Place(Path(where), set(MEDIA_KINDS))]
@@ -263,8 +267,9 @@ def look(where: str | Path | list[Place], items: Iterable[Media],
                 changes.moved[match.uuid] = path
                 continue
             if not adopt or not place.adopt or key in present_keys or \
-                    kind_of(path.name) not in place.kinds:
-                continue            # a mirror, a copy, another kind's
+                    key in removed or kind_of(path.name) not in place.kinds:
+                continue            # a mirror, a copy, another kind's,
+                #                     one removed from the project
             if now - stat.st_mtime < SETTLE_SECONDS:
                 changes.settling = True
                 continue

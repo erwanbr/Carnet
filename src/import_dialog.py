@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The import dialogs: what to import and where, then the progress."""
+"""The import dialogs: what to import, then the progress."""
 
 from __future__ import annotations
 
@@ -20,14 +20,15 @@ from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 from .dates import day_number, format_day, upper_first
 from .db import AUDIO, MEDIA_KINDS, PHOTO, VIDEO, Media
+from . import disks
+from .cloud_service import disk_moved
 from .importer import ImportJob, Progress, Result, eject, mount_of
 from .thumbnails import media_info
-from .importer import removable_sources
+from .importer import is_card, library_folders, removable_sources
 from .media import (Cancelled, SourceFile, TemplateError,
-                    apply_default_kind_roots, check_template, day_groups,
-                    effective_template, render, scan,
-                    suggested_media_folder, template_values)
-from .widgets import clear_box, kind_folder_title
+                    check_template, day_groups, effective_template,
+                    follow_preferences, scan)
+from .widgets import clear_box
 
 
 def kind_title(kind: str) -> str:
@@ -61,7 +62,10 @@ def _duration_text(seconds: float) -> str:
 
 
 class ImportDialog(Adw.Dialog):
-    """Choose the card (or folder), the days to import and where they go.
+    """Choose the card (or folder) and the days to import.
+
+    Where the files go and how they are named is not asked here: the
+    project's folders and Preferences › General say it.
 
     `on_start(job, eject_mount)` receives the job, ready to start.
     """
@@ -69,7 +73,7 @@ class ImportDialog(Adw.Dialog):
     def __init__(self, window, on_start: Callable, source: Path | None = None,
                  **kwargs):
         super().__init__(title=_('Import media'), content_width=580,
-                         content_height=720, **kwargs)
+                         content_height=600, **kwargs)
         self.window = window
         self._on_start = on_start
         self._files: list[SourceFile] = []
@@ -78,7 +82,9 @@ class ImportDialog(Adw.Dialog):
         self._scan_cancel = threading.Event()
         self._source: Path | None = None
         project = window.project
-        self._root = suggested_media_folder(window.db, project)
+        self._problem = None        # the folders cannot be written into
+        self._templates = {kind: effective_template(window.db, project, kind)
+                           for kind in MEDIA_KINDS}
 
         header = Adw.HeaderBar(show_start_title_buttons=False,
                                show_end_title_buttons=False)
@@ -96,9 +102,11 @@ class ImportDialog(Adw.Dialog):
         self.sources = Adw.PreferencesGroup(title=_('From'))
         page.add(self.sources)
         self._source_checks: list[Gtk.CheckButton] = []
-        cards = removable_sources()
-        for name, folder in cards:
-            self._add_source_row(name, folder)
+        self._folder_checks: dict[Path, Gtk.CheckButton] = {}
+        self._library = library_folders(window.db, window.project)
+        sources = removable_sources(self._library)
+        for name, folder, card in sources:
+            self._add_source_row(name, folder, card)
         self.other_row = Adw.ActionRow(
             title=_('Another folder…'), activatable=True,
             subtitle=_('A card reader that is not detected, a folder of '
@@ -110,28 +118,6 @@ class ImportDialog(Adw.Dialog):
         self.other_row.connect('activated',
                                lambda _row: self._choose_source())
         self.sources.add(self.other_row)
-
-        # Where to.
-        self.destination = Adw.PreferencesGroup(
-            title=_('To'),
-            description=_('The media folder of this project on this '
-                          'computer. Another computer can use its own.'))
-        self.root_row = Adw.ActionRow(title=_('Media folder'),
-                                      use_markup=False, activatable=True,
-                                      subtitle_selectable=True)
-        self.root_row.add_suffix(Gtk.Image(icon_name='folder-open-symbolic'))
-        self.root_row.connect('activated', lambda _row: self._choose_root())
-        self.destination.add(self.root_row)
-        # Kinds kept elsewhere (a photo library…): Edit Project….
-        if not window.db.media(project.id):
-            apply_default_kind_roots(window.db, project.uuid)
-        own = window.db.own_kind_roots(project.uuid)
-        for kind in MEDIA_KINDS:
-            if own.get(kind):
-                self.destination.add(Adw.ActionRow(
-                    title=kind_folder_title(kind), subtitle=own[kind],
-                    subtitle_selectable=True, css_classes=['property']))
-        page.add(self.destination)
 
         # What.
         self.days = Adw.PreferencesGroup(title=_('Days to import'))
@@ -147,24 +133,6 @@ class ImportDialog(Adw.Dialog):
         self.days.add(box)
         page.add(self.days)
 
-        # How.
-        # Set in Preferences › General only: shown, not changed here.
-        naming = Adw.PreferencesGroup(
-            title=_('Folders and names'),
-            description=_('As set in Preferences › General.'))
-        self.templates: dict[str, str] = {}
-        for kind in MEDIA_KINDS:
-            text = effective_template(window.db, project, kind)
-            row = Adw.ActionRow(title=kind_title(kind), subtitle=text,
-                                use_markup=False, css_classes=['property'])
-            naming.add(row)
-            self.templates[kind] = text
-        self.example = Gtk.Label(xalign=0, wrap=True, margin_top=6,
-                                 wrap_mode=Pango.WrapMode.WORD_CHAR,
-                                 css_classes=['caption', 'dim-label'])
-        naming.add(self.example)
-        page.add(naming)
-
         options = Adw.PreferencesGroup()
         self.eject_row = Adw.SwitchRow(
             title=_('Eject the card when done'),
@@ -174,14 +142,25 @@ class ImportDialog(Adw.Dialog):
 
         toolbar = Adw.ToolbarView()
         toolbar.add_top_bar(header)
+        # The folders of the Preferences cannot be reached (a disk
+        # unplugged): said, and nothing is copied elsewhere instead.
+        self.storage_banner = Adw.Banner()
+        self.storage_banner.connect('button-clicked',
+                                    lambda _b: self._mount_storage())
+        toolbar.add_top_bar(self.storage_banner)
         toolbar.set_content(page)
         self.set_child(toolbar)
-        self.connect('closed', lambda _dialog: self._scan_cancel.set())
+        monitor = Gio.VolumeMonitor.get()
+        handlers = [monitor.connect(signal, lambda *_a: self._refresh())
+                    for signal in ('mount-added', 'mount-removed',
+                                   'volume-added', 'volume-removed')]
+        self.connect('closed', lambda _dialog: (
+            self._scan_cancel.set(),
+            [monitor.disconnect(handler) for handler in handlers]))
 
-        self._show_root()
         if source is not None:
-            self._select_source(source)
-        elif cards:
+            self._show_source(source)
+        elif sources and sources[0][2]:     # a card, never a disk
             self._source_checks[0].set_active(True)
         else:
             self.summary.set_label(_('Insert a memory card, or choose a '
@@ -197,15 +176,19 @@ class ImportDialog(Adw.Dialog):
         self._source_checks.append(check)
         return check
 
-    def _add_source_row(self, name: str, folder: Path) -> None:
+    def _add_source_row(self, name: str, folder: Path,
+                        card: bool) -> None:
         row = Adw.ActionRow(title=name, subtitle=str(folder),
                             use_markup=False)
         check = self._radio()
         check.connect('toggled', lambda c: c.get_active()
                       and self._select_source(folder))
+        self._folder_checks[folder] = check
         row.add_prefix(check)
         row.set_activatable_widget(check)
-        row.add_prefix(Gtk.Image(icon_name='media-flash-symbolic'))
+        row.add_prefix(Gtk.Image(
+            icon_name='media-flash-symbolic' if card
+            else 'drive-harddisk-symbolic'))
         self.sources.add(row)
 
     def _choose_source(self) -> None:
@@ -217,14 +200,27 @@ class ImportDialog(Adw.Dialog):
             folder = dialog.select_folder_finish(result)
         except GLib.Error:
             return
+        self._show_other(Path(folder.get_path()))
+
+    def _show_source(self, folder: Path) -> None:
+        """Read this folder, its row being the one chosen under From."""
+        check = self._folder_checks.get(folder)
+        if check is not None:
+            check.set_active(True)      # which reads it
+        else:
+            self._show_other(folder)
+
+    def _show_other(self, folder: Path) -> None:
         self.other_check.set_active(True)
-        self.other_row.set_subtitle(folder.get_path())
-        self._select_source(Path(folder.get_path()))
+        self.other_row.set_subtitle(str(folder))
+        self._select_source(folder)
 
     def _select_source(self, folder: Path) -> None:
         self._source = folder
-        self.eject_row.set_visible(mount_of(folder) is not None)
-        self.eject_row.set_active(mount_of(folder) is not None)
+        mount = mount_of(folder)
+        self.eject_row.set_visible(mount is not None)
+        self.eject_row.set_active(mount is not None
+                                  and is_card(mount, self._library))
         self._scan_cancel.set()
         self._scan_cancel = threading.Event()
         cancel = self._scan_cancel
@@ -304,39 +300,16 @@ class ImportDialog(Adw.Dialog):
         self._refresh()
         return GLib.SOURCE_REMOVE
 
-    # -- destination and naming -------------------------------------------
+    # -- what is chosen ---------------------------------------------------
 
-    def _show_root(self) -> None:
-        self.root_row.set_subtitle(self._root or _('Not chosen yet'))
-        if self._root:
-            self.root_row.remove_css_class('error')
-        else:
-            self.root_row.add_css_class('error')
-
-    def _choose_root(self) -> None:
-        dialog = Gtk.FileDialog(title=_('Media folder'))
-        if self._root and Path(self._root).is_dir():
-            dialog.set_initial_folder(Gio.File.new_for_path(self._root))
-        dialog.select_folder(self.window, None, self._on_root_chosen)
-
-    def _on_root_chosen(self, dialog, result) -> None:
-        try:
-            folder = dialog.select_folder_finish(result)
-        except GLib.Error:
-            return
-        self._root = folder.get_path()
-        self._show_root()
-        self._refresh()
-
-    def _templates(self) -> dict[str, str] | None:
-        """The templates, or None if one is invalid."""
-        for kind, text in self.templates.items():
+    def _template_error(self) -> str:
+        """What is wrong with the naming templates ('' if nothing)."""
+        for kind, text in self._templates.items():
             try:
                 check_template(text)
             except TemplateError as error:
-                self.example.set_label(f'{kind_title(kind)} : {error}')
-                return None
-        return dict(self.templates)
+                return f'{kind_title(kind)} : {error}'
+        return ''
 
     def _selected(self) -> list[SourceFile]:
         chosen = []
@@ -345,27 +318,31 @@ class ImportDialog(Adw.Dialog):
                 chosen.extend(self._new[day])
         return chosen
 
+    def _look_at_storage(self, chosen: list[SourceFile]) -> None:
+        """Whether the folders of the Preferences can be written into,
+        for the kinds chosen (all of them while nothing is)."""
+        db = self.window.db
+        for old, new in disks.follow(db):
+            disk_moved(db, old, new)
+        self._problem = problem = disks.storage_problem(
+            db, {f.kind for f in chosen} or MEDIA_KINDS)
+        if problem is not None:
+            self.storage_banner.set_title(disks.storage_text(problem))
+            self.storage_banner.set_button_label(
+                _('Mount') if problem.volume is not None else None)
+        self.storage_banner.set_revealed(problem is not None)
+
+    def _mount_storage(self) -> None:
+        if self._problem is not None and self._problem.volume is not None:
+            disks.mount(self._problem,
+                        Gtk.MountOperation(parent=self.window),
+                        self.window.toast)
+
     def _refresh(self) -> None:
-        templates = self._templates()
         chosen = self._selected()
-        if templates is not None:
-            sample = chosen[0] if chosen else None
-            lines = []
-            for kind in MEDIA_KINDS:
-                example = next((f for f in chosen if f.kind == kind), None)
-                if example is None and kind == PHOTO:
-                    example = sample
-                if example is None:
-                    continue
-                project = self.window.project
-                values = template_values(example, project.title,
-                                         project.start_date, 1)
-                try:
-                    lines.append('→ ' + render(templates[example.kind],
-                                               values))
-                except TemplateError as error:
-                    lines.append(str(error))
-            self.example.set_label('\n'.join(lines))
+        self._look_at_storage(chosen)
+        error = self._template_error()
+        self.days.set_description(error or None)
         if chosen:
             self.import_button.set_label(
                 ngettext('Import %d file', 'Import %d files', len(chosen))
@@ -373,25 +350,35 @@ class ImportDialog(Adw.Dialog):
         else:
             self.import_button.set_label(_('Import'))
         self.import_button.set_sensitive(
-            bool(chosen) and bool(self._root) and templates is not None)
+            bool(chosen) and self._problem is None and not error)
 
     # -- start ------------------------------------------------------------
 
     def _start(self) -> None:
-        templates = self._templates()
-        chosen = self._selected()
-        if not chosen or not self._root or templates is None:
-            return
         db, project = self.window.db, self.window.project
-        db.set_media_root(project.uuid, self._root)
+        # Always as the Preferences say now, the folders and the names.
+        self._templates = {kind: effective_template(db, project, kind)
+                           for kind in MEDIA_KINDS}
+        self._refresh()
+        chosen = self._selected()
+        if not chosen or self._problem is not None or \
+                self._template_error():
+            return
+        follow_preferences(db, project)
         roots = {kind: Path(folder)
                  for kind, folder in db.kind_roots(project.uuid).items()}
+        try:
+            for kind in {f.kind for f in chosen}:
+                roots[kind].mkdir(parents=True, exist_ok=True)
+        except OSError as failure:
+            self.window.toast(str(failure))
+            return
         counters = {kind: 0 for kind in MEDIA_KINDS}
         for item in db.media(project.id):
             counters[item.kind] += 1
         mount = mount_of(self._source) if self.eject_row.get_active() \
             else None
-        self._on_start(chosen, roots, templates, counters, mount)
+        self._on_start(chosen, roots, dict(self._templates), counters, mount)
         self.close()
 
 
@@ -448,7 +435,9 @@ class ProgressDialog(Adw.Dialog):
 
         self.job = ImportJob(files, root, templates, window.project,
                              window.thumbnails_dir, counters,
-                             self._progress, on_media, self._done)
+                             self._progress, on_media, self._done,
+                             [m.rel_path for m in window.db.media(
+                                 window.project.id)])
         self._progress(self.job.progress)
         self.job.start()
 

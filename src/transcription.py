@@ -16,6 +16,7 @@ Carnet's data folder. The result is a list of timed segments (see
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -23,6 +24,7 @@ import subprocess
 import tempfile
 import threading
 import urllib.request
+import wave
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +33,8 @@ MODEL_URL = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{}'
 PROGRAMS = ('whisper-cli', 'whisper.cpp', 'whisper-cpp', 'whisper.cpp-cli')
 GGML_MAGIC = b'lmgg'            # 0x67676d6c, little endian
 USER_AGENT = 'Carnet'
+SHORTEST_WINDOW = 512       # see `window`: about 10 seconds
+WINDOW_MARGIN = 2           # seconds
 LANGUAGES = ('auto', 'fr', 'en', 'es', 'de', 'it', 'pt', 'ar', 'uk', 'ru')
 
 
@@ -218,21 +222,49 @@ def parse_output(data: dict) -> tuple[str, list[tuple[int, int, str]]]:
     return language, parts
 
 
+def window(sound: Path) -> int:
+    """How much whisper.cpp listens to for a short WAV (its --audio-ctx,
+    50 for a second), or 0 for its usual 30 seconds. It takes as long
+    over silence as over speech; with too little room after the last
+    word, it says the sentence twice."""
+    try:
+        with wave.open(str(sound), 'rb') as handle:
+            seconds = handle.getnframes() / handle.getframerate()
+    except (OSError, EOFError, wave.Error, ZeroDivisionError):
+        return 0
+    size = max(SHORTEST_WINDOW,
+               64 * math.ceil((seconds + WINDOW_MARGIN) * 50 / 64))
+    return size if size < 1500 else 0
+
+
+def said_twice(parts: list[tuple[int, int, str]]) -> bool:
+    """Whether a sentence of a few words comes twice in a row: said so,
+    or a window too short."""
+    text = ' '.join(text for _s, _e, text in parts)
+    sentences = [re.findall(r'\w+', s.lower())
+                 for s in re.split(r'[.!?…؟。]+', text)]
+    sentences = [s for s in sentences if s]
+    return any(a == b and len(a) > 2
+               for a, b in zip(sentences, sentences[1:]))
+
+
 def transcribe(source: Path, model: Path, language: str = 'auto',
                progress: Callable[[float], None] = lambda _f: None,
                cancel: threading.Event | None = None,
-               work_dir: Path | None = None,
+               work_dir: Path | None = None, short: bool = False,
                ) -> tuple[str, list[tuple[int, int, str]]]:
     """Transcribe a recording or video: (language, segments).
 
     `progress` receives a fraction (the sound's conversion counts for
-    the first 5 %). Raises TranscriptionError or Cancelled.
+    the first 5 %). `short`: a sentence someone waits for, listened to
+    in a window of its length. Raises TranscriptionError or Cancelled.
     """
     whisper = program()
     if whisper is None:
         raise TranscriptionError('whisper.cpp is not installed')
-    if language not in LANGUAGES:
-        language = 'auto'
+    if language not in LANGUAGES and not (len(language) == 2
+                                          and language.isalpha()):
+        language = 'auto'      # (any two letter code: see interpreter)
     with tempfile.TemporaryDirectory(dir=work_dir,
                                      prefix='.transcribe-') as folder:
         sound = Path(folder) / 'sound.wav'
@@ -246,16 +278,23 @@ def transcribe(source: Path, model: Path, language: str = 'auto',
             if match:
                 progress(0.05 + 0.95 * min(100, int(match.group(1))) / 100)
 
-        _run([whisper, '-m', str(model), '-f', str(sound), '-l', language,
-              '-t', str(threads), '-pp', '-oj', '-of', str(base)],
-             cancel, line)
-        try:
-            data = json.loads(base.with_suffix('.json').read_text(
-                encoding='utf-8', errors='replace'))
-        except (OSError, ValueError) as error:
-            raise TranscriptionError(
-                f'whisper.cpp gave no result: {error}') from error
-    found, parts = parse_output(data)
+        def listen(size: int) -> tuple[str, list[tuple[int, int, str]]]:
+            _run([whisper, '-m', str(model), '-f', str(sound), '-l',
+                  language, '-t', str(threads), '-pp', '-oj', '-of',
+                  str(base)] + (['-ac', str(size)] if size else []),
+                 cancel, line)
+            try:
+                data = json.loads(base.with_suffix('.json').read_text(
+                    encoding='utf-8', errors='replace'))
+            except (OSError, ValueError) as error:
+                raise TranscriptionError(
+                    f'whisper.cpp gave no result: {error}') from error
+            return parse_output(data)
+
+        size = window(sound) if short else 0
+        found, parts = listen(size)
+        if size and said_twice(parts):
+            found, parts = listen(0)
     progress(1.0)
     return found or ('' if language == 'auto' else language), parts
 

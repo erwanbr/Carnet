@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from gettext import gettext as _
 from pathlib import Path
 from uuid import uuid4
 
@@ -26,7 +27,8 @@ from gi.repository import Gio, GLib
 from . import thumbnails
 from .db import MEDIA_KINDS, PHOTO, Media
 from .media import (Cancelled, SourceFile, VerifyError, checksum,
-                    copy_verified, render, template_values, unique_path)
+                    base_directory, copy_verified, default_kind_roots,
+                    render, template_values, unique_path)
 
 
 @dataclass
@@ -82,7 +84,11 @@ class ImportJob:
                  project, thumbs_dir: Path, counters: dict[str, int],
                  on_progress: Callable[[Progress], None],
                  on_media: Callable[[Media], None],
-                 on_done: Callable[[Result], None]):
+                 on_done: Callable[[Result], None],
+                 known: Iterable[str] = ()):
+        # The names (`rel_path`) the project's media already have, some
+        # of them in other folders: never given twice.
+        self.known = set(known)
         self.files = files
         # The folder of each kind (see Database.kind_roots).
         self.roots = root if isinstance(root, dict) else \
@@ -140,7 +146,7 @@ class ImportJob:
                 before = self.progress.done_bytes
                 try:
                     item = self._import(source, taken.setdefault(
-                        Path(self.roots[source.kind]), set()))
+                        Path(self.roots[source.kind]), set(self.known)))
                 except Cancelled:
                     raise
                 except (OSError, ValueError) as error:
@@ -164,6 +170,9 @@ class ImportJob:
 
     def _import(self, source: SourceFile, taken: set[str]) -> Media | None:
         root = Path(self.roots[source.kind])
+        if not root.is_dir():       # its disk unplugged: never made anew
+            raise OSError(_('The folder of the media is not there: %s')
+                          % root)
         relative = render(self.templates[source.kind], self._values(source))
         target = root / relative
         if target.is_file() and target.stat().st_size == source.size:
@@ -231,11 +240,50 @@ def mount_of(path: Path) -> Gio.Mount | None:
     return mount
 
 
-def removable_sources() -> list[tuple[str, Path]]:
-    """Mounted memory cards and disks: (name, folder to import from).
+def library_folders(db, project) -> list[Path]:
+    """Where Carnet keeps media on this computer: the Base Directory and
+    the folders of Preferences › General, and those of the project."""
+    folders = [base_directory(db), *default_kind_roots(db).values(),
+               *db.kind_roots(project.uuid).values()]
+    return [Path(folder) for folder in folders if folder]
 
-    The DCIM folder of cameras is preferred when there is one.
-    """
+
+def _holds_library(root: str, library: Iterable[Path]) -> bool:
+    """Whether the volume mounted at `root` has a folder of `library`.
+    It reads that volume: never asked of a server (GVfs mounts those too),
+    which may have stopped answering and would keep Carnet waiting."""
+    top = Path(root).resolve()
+    return any(folder.resolve().is_relative_to(top) for folder in library)
+
+
+def is_card(mount: Gio.Mount, library: Iterable[Path] = ()) -> bool:
+    """Whether a volume is a memory card (or a camera), not an external
+    disk: what is taken out of its reader, when an SSD or a hard disk is
+    unplugged whole. The disk holding the media library (`library`, see
+    `library_folders`) never is one."""
+    drive = mount.get_drive()
+    if drive is None:               # a camera or a phone, by its cable
+        card = mount.can_eject()
+    else:
+        device = drive.get_identifier(
+            Gio.VOLUME_IDENTIFIER_KIND_UNIX_DEVICE)
+        card = drive.is_media_removable() or (
+            # The card slot of a laptop.
+            drive.is_removable()
+            and (device or '').startswith('/dev/mmcblk'))
+    if not card:                    # a server among them: never read
+        return False
+    root = mount.get_root()
+    path = root.get_path() if root else None
+    return not (path and _holds_library(path, library))
+
+
+def removable_sources(library: Iterable[Path] = (),
+                      ) -> list[tuple[str, Path, bool]]:
+    """Mounted memory cards, then external disks: (name, folder to import
+    from, whether it is a card, see `is_card`). Not the disk of the media
+    library: its files are where imports go, not where they come from."""
+    library = list(library)
     found = []
     for mount in Gio.VolumeMonitor.get().get_mounts():
         root = mount.get_root()
@@ -246,11 +294,12 @@ def removable_sources() -> list[tuple[str, Path]]:
         removable = mount.can_eject() or (
             drive is not None and (drive.is_removable()
                                    or drive.is_media_removable()))
-        if not removable:
+        # In this order: a server (not removable) is never read.
+        if not removable or _holds_library(path, library):
             continue
         folder = Path(path)
-        found.append((mount.get_name(), folder))
-    return found
+        found.append((mount.get_name(), folder, is_card(mount, library)))
+    return sorted(found, key=lambda source: not source[2])
 
 
 def eject(mount: Gio.Mount, done: Callable[[bool, str], None]) -> None:

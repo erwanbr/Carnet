@@ -14,6 +14,7 @@ out. Everything is done with the keyboard, on every selected print:
     R Y G B P   red, yellow, green, blue, purple labels
     Space    loupe (Left, Right: previous, next)         F   full screen
     S        open or close a burst (see `culling`)
+    H        veil a hard photo: blurred on the screen (again: undo)
     + and -  bigger, smaller prints                      Esc leave
 
 Ratings and labels are written at once into the files (XMP, see `xmp`),
@@ -28,20 +29,26 @@ from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
-from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
-from . import culling, exif, images
+from . import culling
 from .db import LABELS, PHOTO, REJECTED
 from .dates import day_label
 from .media import is_raw
-from .widgets import anonymity_mark
+from .pictures import Pictures
+from .widgets import anonymity_mark, veil, veil_mark
 
 LOUPE_SIDE = 2560
+LOUPE_KEEP = 8          # about 13 MB each
+LOUPE_AHEAD = (0, 1, -1, 2)     # the photo shown, then those around it
 # Print widths; the last step fills the window (one print at a time).
 SIZES = (180, 220, 270, 330, 400, 520, 680, 900)
 FILL = len(SIZES)
 SHARP_FROM = 520        # beyond, the RAW's own JPEG replaces the thumbnail
 SHARP_SIDE = 1800
+SHARP_KEEP = 40         # about 6 MB each
+SHARP_AHEAD = 24        # at most, those nearest to the middle
+SETTLED = 150           # ms on a print before its loupe is prepared
 # Colours by their initial, apart from the stars' digits.
 KEY_LABELS = {getattr(Gdk, f'KEY_{key}'): label
               for letter, label in (('r', 'red'), ('y', 'yellow'),
@@ -54,10 +61,10 @@ KEY_RATINGS.update({getattr(Gdk, f'KEY_KP_{n}'): n for n in range(6)})
 
 def table_items(items: list) -> list:
     """What goes on the table: the RAW photos of each day (all its photos
-    on a day shot in JPEG only); never videos nor sounds."""
+    on a day shot in JPEG only); never videos, sounds nor notes."""
     by_day: dict = {}
     for item in items:
-        if item.media.kind == PHOTO:
+        if item.media.kind == PHOTO and not item.media.is_note:
             by_day.setdefault(item.media.day, []).append(item)
     found = []
     for day in sorted(by_day, key=lambda d: d or '~'):
@@ -103,16 +110,21 @@ class LightTable(Adw.Window):
         self._scores: dict[str, float] = {}
         self._soft: set[str] = set()
         self._soft_only = False
+        self._unveiled = False          # all shown, until it is closed
         self._stop_measure = threading.Event()
 
         self._prints = table_items(items)
-        self._sharp: dict[str, Gdk.Texture] = {}
-        self._loading_sharp: set[str] = set()
+        self._sharp = Pictures(SHARP_SIDE, SHARP_KEEP, 4, self._sharp_ready)
+        self._full = Pictures(LOUPE_SIDE, LOUPE_KEEP, 3, self._full_ready)
+        self._sharp_timer = 0
+        self._loupe_timer = 0
         self.store = Gio.ListStore()
         self.filter = Gtk.CustomFilter.new(self._matches)
         filtered = Gtk.FilterListModel(model=self.store, filter=self.filter)
         filtered.connect('items-changed', lambda *_a: self._update_title())
         self.selection = Gtk.MultiSelection(model=filtered)
+        self.selection.connect('selection-changed',
+                               lambda *_a: self._prepare_loupe())
         factory = Gtk.SignalListItemFactory()
         factory.connect('setup', self._setup)
         factory.connect('bind', self._bind)
@@ -124,6 +136,9 @@ class LightTable(Adw.Window):
             self.selection.get_model().get_item(pos)))
         scroll = Gtk.ScrolledWindow(child=self.grid, vexpand=True,
                                     css_classes=['lighttable'])
+        self.scroll = scroll
+        scroll.get_vadjustment().connect('value-changed',
+                                         lambda _a: self._want_sharp())
 
         # The loupe, over the table.
         self.loupe_picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN,
@@ -132,7 +147,11 @@ class LightTable(Adw.Window):
                                     ellipsize=Pango.EllipsizeMode.MIDDLE)
         loupe = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
                         css_classes=['loupe'], visible=False)
-        loupe.append(self.loupe_picture)
+        self.loupe_veil = veil_mark()
+        shown = Gtk.Overlay(child=self.loupe_picture, vexpand=True,
+                            overflow=Gtk.Overflow.HIDDEN)
+        shown.add_overlay(self.loupe_veil)
+        loupe.append(shown)
         loupe.append(self.loupe_info)
         self.loupe = loupe
         overlay = Gtk.Overlay(child=scroll)
@@ -179,6 +198,14 @@ class LightTable(Adw.Window):
         header.pack_start(reject)
         header.pack_start(stack)
         header.pack_start(self.soft_button)
+        # Hard photos: blurred, until one decides to look at them.
+        self.veil_button = Gtk.ToggleButton(
+            visible=False, child=Adw.ButtonContent(
+                icon_name='view-conceal-symbolic'),
+            tooltip_text=_('Show the veiled photos until this window is '
+                           'closed (H veils one)'))
+        self.veil_button.connect('toggled', self._on_unveil)
+        header.pack_start(self.veil_button)
         fullscreen = Gtk.Button(icon_name='view-fullscreen-symbolic',
                                 tooltip_text=_('Full screen (F)'))
         fullscreen.connect('clicked', lambda _b: self._toggle_fullscreen())
@@ -195,6 +222,7 @@ class LightTable(Adw.Window):
                         'R red · Y yellow · G green · B blue · P purple\n'
                         'Space loupe · ← → in the loupe · F full screen\n'
                         'S open or close a burst\n'
+                        'H veil a hard photo, or unveil it\n'
                         '+ − print size, up to one filling the screen\n'
                         'Page Up, Page Down: the previous, next day\n'
                         'Esc leave'),
@@ -215,10 +243,19 @@ class LightTable(Adw.Window):
                                    if day in self._days else 0)
         self._show_day()
         self.connect('notify::default-width', lambda *_a: self._redraw())
-        self.connect('close-request', lambda _w: (
-            self._stop_measure.set(), False)[1])
+        self.connect('close-request', self._on_close)
         self._measure()
         self.connect('notify::fullscreened', lambda *_a: self._redraw())
+
+    def _on_close(self, _window) -> bool:
+        self._stop_measure.set()
+        for timer in (self._sharp_timer, self._loupe_timer):
+            if timer:
+                GLib.source_remove(timer)
+        self._sharp_timer = self._loupe_timer = 0
+        self._sharp.close()
+        self._full.close()
+        return False
 
     def _show_day(self, keep: str = '') -> None:
         """The prints of the day chosen, bursts closed unless opened;
@@ -243,6 +280,8 @@ class LightTable(Adw.Window):
                 [culling.top_of(run)]
             for media in shown:
                 self.store.append(items[media.uuid])
+        self._count_soft()
+        self._count_veiled()
         self._update_title()
         selected = 0
         if keep:
@@ -258,6 +297,29 @@ class LightTable(Adw.Window):
     def _on_soft_filter(self, button) -> None:
         self._soft_only = button.get_active()
         self._refilter()
+
+    def _on_unveil(self, button) -> None:
+        self._unveiled = button.get_active()
+        self._redraw()
+        if self._loupe_item is not None:
+            self._show_loupe_info()
+
+    def _count_veiled(self) -> None:
+        count = sum(1 for i in range(self.store.get_n_items())
+                    if self.store.get_item(i).media.veiled)
+        self.veil_button.get_child().set_label(
+            ngettext('%d veiled', '%d veiled', count) % count)
+        self.veil_button.set_visible(bool(count))
+
+    def _toggle_veil(self) -> None:
+        """Veil the selected photos, or lift their veil."""
+        items = self._targets()
+        if not items:
+            return
+        self.page.veil(items, not all(i.media.veiled for i in items))
+        self._count_veiled()
+        if self._loupe_item is not None:
+            self._show_loupe_info()
 
     # -- soft photos ----------------------------------------------------
 
@@ -287,8 +349,7 @@ class LightTable(Adw.Window):
                     known[:2] == signature:
                 self._scores[item.media.uuid] = known[2]
             else:
-                todo.append((item.media.uuid, path,
-                             is_raw(item.media.rel_path), signature))
+                todo.append((item.media.uuid, path, signature))
         self._show_soft()
         if not todo:
             return
@@ -299,10 +360,10 @@ class LightTable(Adw.Window):
 
         def work() -> None:
             found = {}
-            for done, (uuid, path, raw, signature) in enumerate(todo, 1):
+            for done, (uuid, path, signature) in enumerate(todo, 1):
                 if stop.is_set():
                     break
-                score = culling.sharpness(path, raw)
+                score = culling.sharpness(path)
                 if score is not None:
                     found[uuid] = signature + [round(score, 3)]
                 GLib.idle_add(task.update, done / len(todo))
@@ -324,14 +385,20 @@ class LightTable(Adw.Window):
     def _show_soft(self) -> None:
         medias = [i.media for i in self._prints]
         self._soft = culling.soft(self._scores, culling.bursts(medias))
-        count = len(self._soft)
+        self._count_soft()
+        self._refilter()
+        self._redraw()
+
+    def _count_soft(self) -> None:
+        """The button says how many soft prints it would show: those of
+        the day chosen, a closed burst being one print."""
+        count = sum(1 for i in range(self.store.get_n_items())
+                    if self.store.get_item(i).media.uuid in self._soft)
         self.soft_button.set_label(
             ngettext('%d soft', '%d soft', count) % count)
         self.soft_button.set_visible(bool(count))
         if not count and self._soft_only:
             self.soft_button.set_active(False)
-        self._refilter()
-        self._redraw()
 
     def _on_stack(self, button) -> None:
         self._stack = button.get_active()
@@ -413,7 +480,8 @@ class LightTable(Adw.Window):
                          valign=Gtk.Align.END, margin_bottom=6,
                          margin_end=6, css_classes=['soft-badge'],
                          tooltip_text=_('This photo looks blurred'))
-        for widget in (sticker, cross, kind, danger, burst, blur):
+        veiled = veil_mark()
+        for widget in (sticker, cross, kind, danger, burst, blur, veiled):
             paper.add_overlay(widget)
         number = Gtk.Label(xalign=0, hexpand=True,
                            ellipsize=Pango.EllipsizeMode.MIDDLE,
@@ -432,6 +500,7 @@ class LightTable(Adw.Window):
         cell.danger = danger
         cell.burst = burst
         cell.blur = blur
+        cell.veiled = veiled
         cell.handlers = []
         cell.item = None
         list_item.set_child(cell)
@@ -466,18 +535,19 @@ class LightTable(Adw.Window):
         picture, sticker, cross, kind, paper, number, stars = cell.parts
         size = self._print_size()
         paper.set_size_request(size, round(size * 0.72))
-        picture.set_paintable(self._sharp.get(item.media.uuid)
-                              if size >= SHARP_FROM and
-                              item.media.uuid in self._sharp
-                              else item.texture)
+        sharp = self._sharp.get(media.uuid) if size >= SHARP_FROM else None
+        picture.set_paintable(sharp or item.texture)
         if size >= SHARP_FROM:
-            self._load_sharp(item)
+            self._want_sharp()
         sticker.set_css_classes(['sticker', media.label] if media.label
                                 else ['sticker'])
         sticker.set_visible(bool(media.label))
         cross.set_visible(media.rating == REJECTED)
         cell.danger.set_visible(bool(self.page.protected_names(media)))
         cell.blur.set_visible(media.uuid in self._soft)
+        hidden = media.veiled and not self._unveiled
+        veil(picture, hidden)
+        cell.veiled.set_visible(hidden)
         burst = self._burst.get(media.uuid)
         cell.burst.set_visible(burst is not None)
         if burst is not None:
@@ -546,40 +616,36 @@ class LightTable(Adw.Window):
         for cell in list(self._cells):
             self._draw(cell)
 
-    def _load_sharp(self, item) -> None:
-        """For big prints, the picture at a size fit for them."""
-        uuid = item.media.uuid
-        path = item.path
-        if uuid in self._sharp or uuid in self._loading_sharp or \
-                path is None or not path.exists():
-            return
-        self._loading_sharp.add(uuid)
+    def _want_sharp(self) -> None:
+        """For big prints, the pictures at a size fit for them: asked once
+        the grid is laid out."""
+        if not self._sharp_timer and self._print_size() >= SHARP_FROM:
+            self._sharp_timer = GLib.timeout_add(30, self._ask_sharp)
 
-        def work() -> None:
-            try:
-                if is_raw(path.name):
-                    preview = exif.raw_preview(path)
-                    pixbuf = images.load_scaled_bytes(
-                        preview, SHARP_SIDE, exif.orientation(path)) \
-                        if preview else None
-                else:
-                    pixbuf = images.load_scaled(str(path), SHARP_SIDE)
-            except (GLib.Error, OSError, ValueError):
-                pixbuf = None
-            GLib.idle_add(self._sharp_loaded, uuid, pixbuf)
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def _sharp_loaded(self, uuid: str, pixbuf) -> bool:
-        self._loading_sharp.discard(uuid)
-        if pixbuf is not None:
-            if len(self._sharp) > 40:           # keep memory in check
-                self._sharp.pop(next(iter(self._sharp)))
-            self._sharp[uuid] = Gdk.Texture.new_for_pixbuf(pixbuf)
-            for cell in list(self._cells):
-                if cell.item is not None and cell.item.media.uuid == uuid:
-                    self._draw(cell)
+    def _ask_sharp(self) -> bool:
+        """The prints in view first. The grid also holds many out of
+        view, which are not all read."""
+        self._sharp_timer = 0
+        middle = self.scroll.get_height() / 2
+        near = []
+        for cell in self._cells:
+            item = cell.item
+            if item is None or item.path is None or not cell.get_mapped():
+                continue
+            found, bounds = cell.compute_bounds(self.scroll)
+            if found:
+                away = abs(bounds.get_y() + bounds.get_height() / 2 - middle)
+                near.append((away, bounds.get_x(), item))
+        near.sort(key=lambda n: n[:2])
+        self._sharp.want([(item.media.uuid, item.path)
+                          for _y, _x, item in near[:SHARP_AHEAD]])
         return GLib.SOURCE_REMOVE
+
+    def _sharp_ready(self, uuid: str) -> None:
+        for cell in list(self._cells):
+            if cell.item is not None and cell.item.media.uuid == uuid and \
+                    self._print_size() >= SHARP_FROM:
+                cell.parts[0].set_paintable(self._sharp.get(uuid))
 
     def _toggle_fullscreen(self) -> None:
         if self.is_fullscreen():
@@ -602,6 +668,7 @@ class LightTable(Adw.Window):
         items = self._targets()
         if not items:
             return
+        self.page.renew(items)
         if label is not None and all(i.media.label == label for i in items):
             label = ''              # the same key again takes it off
         if rating == REJECTED and all(i.media.rating == REJECTED
@@ -646,6 +713,8 @@ class LightTable(Adw.Window):
                 self.close()
         elif keyval in (Gdk.KEY_s, Gdk.KEY_S):
             self._toggle_bursts()
+        elif keyval in (Gdk.KEY_h, Gdk.KEY_H):
+            self._toggle_veil()
         elif keyval in (Gdk.KEY_f, Gdk.KEY_F, Gdk.KEY_F11):
             self._toggle_fullscreen()
         elif keyval in (Gdk.KEY_plus, Gdk.KEY_KP_Add, Gdk.KEY_equal):
@@ -676,9 +745,12 @@ class LightTable(Adw.Window):
     def _open_loupe(self, item) -> None:
         self._loupe_item = item
         self.loupe.set_visible(True)
-        self.loupe_picture.set_paintable(item.texture)
-        self._show_loupe_info()
-        self._load_full(item)
+        # At once if it was read ahead; else the best there is meanwhile.
+        uuid = item.media.uuid
+        self._show_loupe_info()         # blurred first, if it is veiled
+        self.loupe_picture.set_paintable(
+            self._full.get(uuid) or self._sharp.get(uuid) or item.texture)
+        self._want_full(item)
 
     def _close_loupe(self) -> None:
         item = self._loupe_item
@@ -697,6 +769,9 @@ class LightTable(Adw.Window):
 
     def _show_loupe_info(self) -> None:
         media = self._loupe_item.media
+        hidden = media.veiled and not self._unveiled
+        veil(self.loupe_picture, hidden)
+        self.loupe_veil.set_visible(hidden)
         parts = [Path(media.rel_path).name]
         if media.rating:
             parts.append(stars_text(media.rating))
@@ -706,30 +781,30 @@ class LightTable(Adw.Window):
             parts.append(media.caption)
         self.loupe_info.set_label('   ·   '.join(parts))
 
-    def _load_full(self, item) -> None:
-        """The picture at screen size (the RAW's own JPEG for RAW files)."""
-        path = item.path
-        if item.media.kind != PHOTO or path is None or not path.exists():
-            return
+    def _want_full(self, item) -> None:
+        """The picture at screen size, and those of the prints around it."""
+        model = self.selection.get_model()
+        position = self._position(item)
+        items = [item] if position < 0 else [
+            model.get_item(position + step) for step in LOUPE_AHEAD
+            if 0 <= position + step < model.get_n_items()]
+        self._full.want([(i.media.uuid, i.path) for i in items
+                         if i.media.kind == PHOTO and i.path is not None])
 
-        def work() -> None:
-            try:
-                if is_raw(path.name):
-                    preview = exif.raw_preview(path)
-                    pixbuf = images.load_scaled_bytes(
-                        preview, LOUPE_SIDE, exif.orientation(path)) \
-                        if preview else None
-                else:
-                    pixbuf = images.load_scaled(str(path), LOUPE_SIDE)
-            except (GLib.Error, OSError, ValueError):
-                pixbuf = None
-            if pixbuf is not None:
-                GLib.idle_add(self._show_full, item, pixbuf)
+    def _full_ready(self, uuid: str) -> None:
+        if self._loupe_item is not None and \
+                self._loupe_item.media.uuid == uuid:
+            self.loupe_picture.set_paintable(self._full.get(uuid))
 
-        threading.Thread(target=work, daemon=True).start()
+    def _prepare_loupe(self) -> None:
+        """The loupe of the print chosen, read before it is opened."""
+        if self._loupe_timer:
+            GLib.source_remove(self._loupe_timer)
+        self._loupe_timer = GLib.timeout_add(SETTLED, self._loupe_ahead)
 
-    def _show_full(self, item, pixbuf: GdkPixbuf.Pixbuf) -> bool:
-        if item is self._loupe_item:
-            self.loupe_picture.set_paintable(
-                Gdk.Texture.new_for_pixbuf(pixbuf))
+    def _loupe_ahead(self) -> bool:
+        self._loupe_timer = 0
+        position = self._first_selected()
+        if self._loupe_item is None and position is not None:
+            self._want_full(self.selection.get_model().get_item(position))
         return GLib.SOURCE_REMOVE

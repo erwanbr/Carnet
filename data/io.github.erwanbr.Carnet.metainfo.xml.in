@@ -31,11 +31,22 @@
     <color type="primary" scheme_preference="dark">#993d3d</color>
   </branding>
 
-  <!-- TODO: replace with real screenshots once the UI is stable -->
   <screenshots>
     <screenshot type="default">
-      <image>https://example.org/example1.png</image>
-      <caption>The project manager</caption>
+      <image>https://raw.githubusercontent.com/erwanbr/Carnet/main/data/screenshots/dashboard.png</image>
+      <caption>The dashboard of a reportage</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/erwanbr/Carnet/main/data/screenshots/media.png</image>
+      <caption>Media, with the details of a photo</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/erwanbr/Carnet/main/data/screenshots/lighttable.png</image>
+      <caption>The light table</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/erwanbr/Carnet/main/data/screenshots/map.png</image>
+      <caption>The map of the reportage</caption>
     </screenshot>
   </screenshots>
 

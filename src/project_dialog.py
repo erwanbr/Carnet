@@ -17,16 +17,16 @@ from gettext import gettext as _
 
 from gi.repository import Adw, GLib, Gtk
 
-from .budget import DEFAULT_CURRENCY, is_currency
-from .budget_page import currency_row
+from .budget import DEFAULT_CURRENCY
+from .budget_page import CurrencyRow
 from .covers import CoverArt, import_cover
 from .datepicker import DateRow
 from .db import Database, Project
-from .media import apply_default_kind_roots, suggested_media_folder
+from .disks import storage_problem
+from .media import follow_preferences, project_folder
 from .places import world_places
 from .textutils import unique_names
 from .tokenentry import TokenEntryRow
-from .widgets import mark_invalid
 
 
 def _split(text: str) -> list[str]:
@@ -77,16 +77,13 @@ class ProjectDialog(Adw.Dialog):
                     self.places_row, self.tags_row):
             group.add(row)
 
-        # Where the media go is set once, in Preferences › General: a
-        # new project gets its folder there (<Base directory>/<title>);
-        # media moved since are found again by "Link media…".
-        self._root = db.media_root(project.uuid) if editing else ''
+        # Where the media go is set once, in Preferences › General, for
+        # every project (<Base directory>/<title>); media moved since
+        # are found again by "Link media…".
         budget = Adw.PreferencesGroup(title=_('Budget'))
-        self.currency_row = currency_row(_('Currency'))
-        self.currency_row.set_text(
-            (project.currency if editing else '')
+        self.currency_row = CurrencyRow(
+            _('Currency'), (project.currency if editing else '')
             or db.get_setting('default_currency') or DEFAULT_CURRENCY)
-        self.currency_row.connect('changed', lambda _row: self._validate())
         budget.add(self.currency_row)
 
         if editing:
@@ -180,27 +177,7 @@ class ProjectDialog(Adw.Dialog):
 
     # -- validation and saving --------------------------------------------
 
-    def _root_shown(self) -> str:
-        """The folder chosen, or the one the Preferences suggest."""
-        if self._root:
-            return self._root
-        draft = Project(None, self.title_row.get_text().strip())
-        return suggested_media_folder(self._db, draft)
-
-    def _save_folders(self, project: Project, root: str) -> None:
-        if not project.uuid:
-            return
-        if root and root != self._db.media_root(project.uuid):
-            self._db.set_media_root(project.uuid, root)
-        if self._project is None:
-            # A new project: the folders by kind of Preferences › General.
-            apply_default_kind_roots(self._db, project.uuid)
-
     def _validate(self) -> None:
-        currency_ok = is_currency(self.currency_row.get_text().strip()
-                                  .upper())
-        mark_invalid(self.currency_row, not currency_ok)
-        settings_ok = currency_ok
         title_ok = bool(self.title_row.get_text().strip())
         start, end = self.start_row.value, self.end_row.value
         if end and not start:
@@ -210,8 +187,7 @@ class ProjectDialog(Adw.Dialog):
         else:
             message = ''
         self.end_row.set_subtitle(message)
-        self.save_button.set_sensitive(title_ok and not message
-                                       and settings_ok)
+        self.save_button.set_sensitive(title_ok and not message)
 
     def _save(self) -> None:
         if not self.save_button.get_sensitive():
@@ -225,7 +201,7 @@ class ProjectDialog(Adw.Dialog):
             'tags': _split(self.tags_row.get_text()),
             'cover_path': self._cover_path,
         }
-        currency = self.currency_row.get_text().strip().upper()
+        currency = self.currency_row.code
         fields['currency'] = currency
         if self._project is not None and \
                 currency != self._project.currency:
@@ -235,15 +211,15 @@ class ProjectDialog(Adw.Dialog):
         else:
             project = Project(id=None, **fields)
         self._saved = True
-        root = self._root_shown()
-        # Where the media are, before the window reloads them (a new
-        # project has its uuid once saved).
-        self._save_folders(project, root)
         self._on_save(project)
-        self._save_folders(project, root)
-        if root:
-            try:                        # ready for the first import
-                Path(root).mkdir(parents=True, exist_ok=True)
+        # Ready for the first import, where the Preferences say (if their
+        # folder is there: never made in the place of a missing disk).
+        if self._project is None and project.uuid and \
+                storage_problem(self._db) is None:
+            follow_preferences(self._db, project)
+            try:
+                Path(project_folder(self._db, project)).mkdir(
+                    parents=True, exist_ok=True)
             except OSError:
                 pass
         self.close()

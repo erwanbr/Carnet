@@ -12,7 +12,8 @@ French), a percentage, an amount, a year or a month, an institution's
 acronym — become a list to tick, each line leading back to where it was
 said (the interview, at its minute, and who speaks) or written. Each
 sentence has a stable key (its project, its source and its words): the
-state given to it (checked, wrong, a comment) is a record of the
+state given to it (checked, wrong, not worth checking, a comment) is a
+record of the
 project, synchronised. This module does not import GTK.
 """
 
@@ -26,6 +27,7 @@ from dataclasses import dataclass, field
 from .textutils import fold
 
 CHECKED, WRONG = 'checked', 'wrong'
+IRRELEVANT = 'irrelevant'      # not worth checking
 
 _FIGURES = r'\d+(?:[\s.,]\d{3})*(?:[.,]\d+)?'
 _PATTERNS = [
@@ -178,3 +180,9 @@ def gather(db, project) -> list[Claim]:
     return unique(sorted(found, key=lambda c: (c.day or '~', c.source !=
                                                'transcript', c.title,
                                                c.at_ms)))
+
+
+def to_check(db, project) -> int:
+    """How many sentences of a project are still to check."""
+    done = {c.uuid for c in db.fact_checks(project.id) if c.state}
+    return sum(1 for claim in gather(db, project) if claim.key not in done)

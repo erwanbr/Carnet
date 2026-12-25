@@ -9,19 +9,22 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 import zipfile
 from datetime import date
 from gettext import gettext as _
+from gettext import ngettext
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
+from . import trash
 from .activity import ActivityButton
 from .backup import BackupError, export_backup, import_backup
 from .border import choose_vault
 from .cloud_restore import restore as restore_cloud
 from .covers import CoverArt, set_avatar_cover
 from .dates import format_period, year_span
-from .db import Project
+from .db import Database, Project
 from .project_dialog import ProjectDialog
 from .search import Searchable, parse_query, term_for
 from .searchfield import SearchField
@@ -122,6 +125,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         menu = Gio.Menu()
         menu.append(_('Open a _border vault…'), 'win.open-vault')
         menu.append(_('_Restore from a server…'), 'win.restore-cloud')
+        menu.append(_('_Deleted projects…'), 'win.deleted-projects')
         menu.append(_('_Preferences'), 'app.preferences')
         menu.append(_('_Keyboard shortcuts'), 'app.shortcuts')
         menu.append(_('_About Carnet'), 'app.about')
@@ -131,9 +135,6 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         header.pack_end(Gtk.Button(
             icon_name='preferences-system-symbolic',
             action_name='app.preferences', tooltip_text=_('Preferences')))
-        header.pack_end(Gtk.Button(
-            icon_name='system-search-symbolic', action_name='app.search',
-            tooltip_text=_('Search everywhere (Ctrl+Shift+F)')))
         app = self.get_application()
         if getattr(app, 'activity', None) is not None:
             header.pack_end(ActivityButton(app.activity))
@@ -229,6 +230,8 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         self._add_action('restore-cloud', None,
                          lambda *args: restore_cloud(self,
                                                      self._vault_opened))
+        self._add_action('deleted-projects', None,
+                         lambda *args: self._show_trash())
         self._add_action('focus-search', None,
                          lambda *args: self.search.focus_text())
         self._add_action('edit-project', 'i', self._on_edit)
@@ -532,7 +535,8 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
                    'budget, notes, files, media descriptions) will be '
                    'removed from Carnet, also on the computers synchronised '
                    'with this one. Photos and videos saved on your disks '
-                   'are not touched.'))
+                   'are not touched. For 30 days, it can be brought back '
+                   'from Deleted Projects, in the main menu.'))
         dialog.add_response('cancel', _('Cancel'))
         dialog.add_response('delete', _('Delete'))
         dialog.set_response_appearance('delete',
@@ -544,11 +548,71 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
 
     def _on_delete_response(self, _dialog, response: str,
                             project: Project) -> None:
-        if response == 'delete':
+        if response != 'delete':
+            return
+        path = self.db.path
+        self.set_sensitive(False)
+
+        def work() -> None:
+            # A month in the trash first (a large project takes a while:
+            # never in the window's way).
+            if path is not None:
+                db = Database(path)
+                try:
+                    trash.keep(db, db.get_project(project.id))
+                finally:
+                    db.close()
+            GLib.idle_add(deleted)
+
+        def deleted() -> bool:
+            self.set_sensitive(True)
             self.db.delete_project(project.id)
             self.db.remove_cover(project.cover_path)
             self.refresh()
             self.toast(_('Project deleted'))
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # -- deleted projects, kept a month -----------------------------------
+
+    def _show_trash(self) -> None:
+        dialog = Adw.Dialog(title=_('Deleted projects'), content_width=460,
+                            content_height=420)
+        page = Adw.PreferencesPage()
+        group = Adw.PreferencesGroup(description=_(
+            'Kept 30 days after they were deleted, here or on another '
+            'computer. Brought back, a project comes back on the '
+            'computers synchronised with this one too.'))
+        kept = trash.kept_projects(self.db)
+        for item in kept:
+            when = GLib.DateTime.new_from_unix_local(int(item.deleted_at))
+            row = Adw.ActionRow(title=item.title or _('Untitled'),
+                                subtitle=when.format('%x %H:%M'))
+            button = Gtk.Button(label=_('Bring back'),
+                                valign=Gtk.Align.CENTER)
+            button.connect('clicked', lambda _b, k=item: self._untrash(
+                dialog, k))
+            row.add_suffix(button)
+            group.add(row)
+        if not kept:
+            group.add(Adw.ActionRow(title=_('No project deleted in the '
+                                            'last 30 days')))
+        page.add(group)
+        view = Adw.ToolbarView(content=page)
+        view.add_top_bar(Adw.HeaderBar())
+        dialog.set_child(view)
+        dialog.present(self)
+
+    def _untrash(self, dialog: Adw.Dialog, kept) -> None:
+        try:
+            trash.restore(self.db, kept)
+        except (BackupError, sqlite3.Error, OSError) as error:
+            self.toast(_('The project could not be brought back: %s')
+                       % error)
+            return
+        dialog.close()
+        self._vault_opened(kept.uuid)
 
     # -- backup export and import -----------------------------------------
 
@@ -621,3 +685,8 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
                   'skipped': outcome.skipped}
         self.toast(_('Imported: %(created)d new, %(updated)d updated, '
                      '%(skipped)d unchanged') % counts)
+        if outcome.left_out:
+            self.toast(ngettext(
+                '%d record of the backup was left out: it was not valid',
+                '%d records of the backup were left out: they were not '
+                'valid', len(outcome.left_out)) % len(outcome.left_out))

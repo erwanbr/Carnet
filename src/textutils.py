@@ -32,3 +32,24 @@ def unique_names(names: Iterable[str]) -> list[str]:
             seen.add(key)
             result.append(name)
     return result
+
+
+def merge_edit(current: list, shown: Iterable, wanted: Iterable,
+               key=fold) -> list:
+    """A list edited in a form, applied to what it holds now: what was
+    removed from `shown` (the list as the form showed it) leaves
+    `current`, what was added to it joins; what another window or
+    computer added or removed meanwhile is kept so. Compared by `key`.
+    """
+    shown, wanted = list(shown), list(wanted)
+    if [key(x) for x in current] == [key(x) for x in shown]:
+        return wanted               # nothing changed meanwhile
+    before = {key(x) for x in shown}
+    after = {key(x) for x in wanted}
+    result = [x for x in current if key(x) not in before - after]
+    have = {key(x) for x in result}
+    for x in wanted:
+        if key(x) not in before and key(x) not in have:
+            have.add(key(x))
+            result.append(x)
+    return result

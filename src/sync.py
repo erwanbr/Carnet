@@ -42,13 +42,17 @@ from pathlib import Path
 from uuid import uuid4
 
 from .backup import _clean_date, _names, _text, _time
-from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS, TASK,
+from .contacts import contact_entry, read_contact
+from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS,
+                 POSITION_SOURCES, TASK,
                  AgendaItem, Database, Document, FactCheck, Folder, Media,
-                 Note,
-                 PersonalDocument, Pin, Project, Sequence, Shot, StoredFile,
-                 Transcript, transcript_uuid,
+                 MediaFaces, NOTE_STATES, Note,
+                 PersonalDocument, Pin, Project, Sequence, StoredFile,
+                 Transcript, Wall, transcript_uuid, faces_uuid,
                  Transaction, now_iso, observe_time, safe_filename)
+from .guards import clean_records, valid_id, valid_stamp
 from .richtext import MARKDOWN, PLAIN
+from .trash import keep
 
 FORMAT = 'carnet-sync'
 VERSION = 1
@@ -70,8 +74,9 @@ RECORDS = {
     'transcript': (Transcript, 'transcripts'),
     'document': (Document, 'documents'),
     'sequence': (Sequence, 'sequences'),
-    'shot': (Shot, 'shots'),
     'fact_check': (FactCheck, 'fact_checks'),
+    'faces': (MediaFaces, 'media_faces'),
+    'wall': (Wall, 'walls'),
 }
 # Fields that belong to this machine only, never sent.
 LOCAL_FIELDS = {'id', 'project_id', 'stored_name', 'parent_id', 'folder_id'}
@@ -90,12 +95,26 @@ class Device:
     written_at: str
 
 
+# What Carnet writes beside the media files (xmp.fields_for): a change of
+# one of them from another computer is written into the sidecars here.
+WRITTEN_FIELDS = ('caption', 'tags', 'place', 'people', 'rating', 'label',
+                  'latitude', 'longitude', 'captured_at')
+# Of a media, what belongs to this computer's copy of its file: another
+# program (or an earlier Carnet) may write into it, so the checksum and size
+# of another computer's copy are never taken (they would make this one
+# look damaged or rewritten, see integrity). A new media takes them.
+OWN_FIELDS = ('checksum', 'size')
+
+
 @dataclass
 class SyncReport:
     """What a synchronisation did."""
 
     changed: set[tuple[str, str]] = field(default_factory=set)
     deleted_projects: set[str] = field(default_factory=set)
+    # Media whose metadata written into their files (caption, rating…)
+    # changed: written here too (see metadata_writer).
+    media_written: set[str] = field(default_factory=set)
     conflicts: int = 0
     waiting: int = 0            # records whose file has not arrived yet
     wrote: bool = False
@@ -205,22 +224,17 @@ def _document_fields(data: dict) -> dict:
             'scan': _text(data.get('scan'))}
 
 
-def _shot_fields(data: dict) -> dict:
-    """What a shot of the list of another machine says, cleaned."""
-    moment = _text(data.get('moment'))
-    return {'title': _text(data.get('title'))[:300],
-            'category': _text(data.get('category'))[:40],
-            'person': _text(data.get('person'))[:64],
-            'place': _text(data.get('place'))[:200],
-            'moment': moment if moment in ('golden', 'night') else '',
-            'tag': _text(data.get('tag'))[:100],
-            'done': bool(data.get('done')),
-            'position': _number(data.get('position'), int, 0)}
-
-
 def _personal_data(document) -> dict:
     return {f.name: getattr(document, f.name) for f in fields(document)
             if f.name != 'id'}
+
+
+def _person_data(row) -> dict:
+    return {'uuid': row['uuid'], 'name': row['name'], 'role': row['role'],
+            **contact_entry(row), 'notes': row['notes'],
+            'updated_at': row['updated_at'],
+            'anonymous': bool(row['anonymous']),
+            'language': row['language'], 'avatar': row['avatar']}
 
 
 def build_state(db: Database) -> tuple[dict, list, list]:
@@ -233,19 +247,16 @@ def build_state(db: Database) -> tuple[dict, list, list]:
     state = {
         'format': FORMAT,
         'version': VERSION,
-        'people': [{'uuid': row['uuid'], 'name': row['name'],
-                    'role': row['role'], 'contact': row['contact'],
-                    'notes': row['notes'], 'updated_at': row['updated_at'],
-                    'anonymous': bool(row['anonymous'])}
-                   for row in db.list_people()],
+        'people': [_person_data(row) for row in db.list_people()],
+        # Twins said to be different people: never offered again, here
+        # or over there.
+        'distinct_people': sorted(sorted(p)
+                                  for p in db.distinct_people()),
         'projects': [],
         'records': {kind: [] for kind in RECORDS},
         'personal_documents': [_personal_data(d)
                                for d in db.personal_documents()],
-        'deletions': [{'uuid': row['uuid'], 'kind': row['kind'],
-                       'project': row['project_uuid'],
-                       'deleted_at': row['deleted_at']}
-                      for row in db.deletions()],
+        'deletions': [_deletion_data(row) for row in db.deletions()],
     }
     blobs, covers = [], []
     # The scans of one's own documents travel like the files of Files.
@@ -290,8 +301,9 @@ def build_state(db: Database) -> tuple[dict, list, list]:
             'transcript': db.transcripts(project.id),
             'document': db.documents(project.id),
             'sequence': db.sequences(project.id),
-            'shot': db.shots(project.id),
             'fact_check': db.fact_checks(project.id),
+            'faces': db.all_faces(project.id),
+            'wall': db.walls(project.id),
         }
         for kind, records in lists.items():
             for record in records:
@@ -354,6 +366,8 @@ def _share_files(own: Path, blobs: list, covers: list) -> None:
     files_dir.mkdir(exist_ok=True)
     wanted = set()
     for path, uuid, name in blobs:
+        if not valid_id(uuid):
+            continue
         wanted.add(uuid)
         target = files_dir / uuid / name
         if target.is_file() and target.stat().st_size == path.stat().st_size:
@@ -392,6 +406,32 @@ def _read_state(device_dir: Path) -> dict | None:
             not isinstance(data.get('version'), int) or \
             data['version'] > VERSION:
         return None
+    # Nothing it names may become a path out of Carnet's folders.
+    dropped: list[str] = []
+    data = clean_records(data, dropped, stamps=True)
+    if dropped:
+        data['_dropped'] = dropped
+    return data
+
+
+def _role(data: dict, local) -> str:
+    """The role of a folder or note (see `roles`); one from an older
+    Carnet, which does not know it, keeps the one here."""
+    if 'role' in data:
+        return _text(data['role'])[:80]
+    return local.role if local is not None else ''
+
+
+def _deletion_data(row) -> dict:
+    data = {'uuid': row['uuid'], 'kind': row['kind'],
+            'project': row['project_uuid'], 'deleted_at': row['deleted_at']}
+    if row['into_uuid']:
+        data['into'] = row['into_uuid']
+    if row['files']:
+        try:
+            data['files'] = json.loads(row['files'])
+        except ValueError:
+            pass
     return data
 
 
@@ -399,6 +439,19 @@ def _flag(data: dict, key: str) -> bool | None:
     """A yes/no of another machine; None when it does not know it yet
     (an older Carnet): the local value is kept."""
     return bool(data[key]) if key in data else None
+
+
+def _marks(data: dict, local: Media | None) -> tuple[bool, str, str]:
+    """The veil of a media and what makes it a note: ours kept when an
+    older Carnet, which does not know them, sends it."""
+    from . import photo_notes
+    ours = local or Media(None, 0, '', '', '', 0, '')
+    veiled = data['veiled'] is True if 'veiled' in data else ours.veiled
+    if 'note' not in data:
+        return veiled, ours.note, ours.note_read
+    note = data.get('note')
+    return (veiled, note if note in NOTE_STATES else '',
+            photo_notes.clean(_text(data.get('note_read'))))
 
 
 def _dicts(value) -> list[dict]:
@@ -433,10 +486,24 @@ def _rates(value) -> dict:
     return found
 
 
+# What every version writes of a person (the others: when they do).
+_PERSON_KEYS = ('uuid', 'name', 'role', 'notes', 'updated_at', 'anonymous')
+
+
+def _shared(kind: str, data: dict) -> dict:
+    """A record as every computer has it (see OWN_FIELDS)."""
+    if kind != 'media':
+        return data
+    return {key: value for key, value in data.items()
+            if key not in OWN_FIELDS}
+
+
 def _newer(theirs: dict, ours: dict, stamp: str = 'updated_at') -> bool:
     """Whether their version wins: later, or the same time and the larger
     content (so that every machine makes the same choice)."""
     a, b = _text(theirs.get(stamp)), _text(ours.get(stamp))
+    if a and not valid_stamp(a):
+        return False                # never a forged or mad time
     if a != b:
         return a > b
     return _digest(theirs) > _digest(ours)
@@ -461,14 +528,15 @@ class _Merger:
         for stamp in (self.state.get('written_at'),):
             observe_time(_text(stamp))
         self._people()
+        self._distinct()
         self._projects()
         records = self.state.get('records')
         records = records if isinstance(records, dict) else {}
         self._folders(_dicts(records.get('folder')))
         self._personal_documents()
         for kind in ('agenda', 'transaction', 'note', 'file', 'media',
-                     'pin', 'transcript', 'document', 'sequence', 'shot',
-                     'fact_check'):
+                     'pin', 'transcript', 'document', 'sequence',
+                     'fact_check', 'faces', 'wall'):
             for data in _dicts(records.get(kind)):
                 try:
                     self._record(kind, data)
@@ -500,31 +568,75 @@ class _Merger:
 
     # people and projects
 
+    def _distinct(self) -> None:
+        """The pairs of twins said over there to be different people."""
+        pairs = self.state.get('distinct_people')
+        if not isinstance(pairs, list):
+            return
+        if self.db.add_distinct(
+                frozenset(pair) for pair in pairs[:10000]
+                if isinstance(pair, list) and len(pair) == 2
+                and all(valid_id(uuid) for uuid in pair)
+                and pair[0] != pair[1]):
+            self.report.changed.add(('', 'people'))
+
+    def _crossed_merges(self) -> None:
+        """Two people merged each into the other, here and over there
+        (one duplicate merged on two computers, each keeping another
+        record): the one with the smaller uuid is kept everywhere. Where
+        the other was kept, the merge done here is forgotten, so that the
+        one kept comes back from over there and the other is merged into
+        it (see `_deletions`)."""
+        merged = self.db.merged_people()
+        for data in _dicts(self.state.get('deletions')):
+            uuid = _text(data.get('uuid'))
+            into = _text(data.get('into'))
+            if _text(data.get('kind')) != 'person' or not valid_id(into) \
+                    or uuid == into or merged.get(into) != uuid:
+                continue
+            keep = min(uuid, into)
+            if keep == into and self.db.person_id(uuid) is not None:
+                self.db.forget_merge(into)
+                merged.pop(into, None)
+
     def _people(self) -> None:
+        self._crossed_merges()
         local = {row['uuid']: row for row in self.db.list_people()}
+        merged = self.db.merged_people()
         for data in _dicts(self.state.get('people')):
             uuid = _text(data.get('uuid'))
             if not uuid:
                 continue
             observe_time(_text(data.get('updated_at')))
+            if uuid in merged:
+                continue            # merged here into another person
             mine = local.get(uuid)
-            ours = dict(mine) if mine else None
-            if ours is not None:
-                ours = {k: ours[k] for k in ('uuid', 'name', 'role',
-                                             'contact', 'notes',
-                                             'updated_at')}
-                ours['anonymous'] = bool(mine['anonymous'])
+            ours = None
+            if mine is not None:
+                # What they would have written of the person here.
+                ours = {key: value
+                        for key, value in _person_data(mine).items()
+                        if key in data or key in _PERSON_KEYS}
             if ours is None or _newer(data, ours):
+                found, notes = read_contact(data, _text(data.get('notes')),
+                                            mine)
                 self.people[uuid] = self.db.upsert_person(
                     uuid, _text(data.get('name')), _text(data.get('role')),
-                    _text(data.get('contact')), _text(data.get('notes')),
-                    _text(data.get('updated_at')),
-                    _flag(data, 'anonymous'))
+                    notes, _text(data.get('updated_at')),
+                    _flag(data, 'anonymous'),
+                    _text(data['language']) if 'language' in data
+                    else None,
+                    _text(data['avatar'])[:64] if 'avatar' in data
+                    else None, **found)
                 self.report.changed.add(('', 'people'))
             else:
                 self.people[uuid] = mine['id']
         for row in self.db.list_people():
             self.people.setdefault(row['uuid'], row['id'])
+        # Those merged: what is linked to them goes to who they became.
+        for uuid, into in merged.items():
+            if into in self.people:
+                self.people.setdefault(uuid, self.people[into])
 
     def _personal_documents(self) -> None:
         """The reporter's own documents, shared by every reportage."""
@@ -686,13 +798,18 @@ class _Merger:
         if local is not None:
             ours = _record_data(local, project.uuid, self._folder_uuids(
                 project), self._person_uuids())
-            if local.project_id != project.id or not _newer(data, ours):
+            if local.project_id != project.id or not _newer(
+                    _shared(kind, data), _shared(kind, ours)):
                 if kind == 'note':
                     self._agree(data, ours)
                 return
         record = self._build(kind, data, project, local)
         if record is None:
             return
+        if kind == 'media' and local is not None:
+            # This computer's copy of the file, as its Carnet wrote it.
+            for name in OWN_FIELDS:
+                setattr(record, name, getattr(local, name))
         if kind == 'note' and ours is not None:
             self._keep_conflict(local, data, ours)
         save = {'agenda': self.db.save_agenda_item,
@@ -702,9 +819,14 @@ class _Merger:
                 'transcript': self.db.save_transcript,
                 'document': self.db.save_document,
                 'sequence': self.db.save_sequence,
-                'shot': self.db.save_shot,
-                'fact_check': self.db.save_fact_check}.get(kind)
+                'fact_check': self.db.save_fact_check,
+                'faces': self.db.save_faces,
+                'wall': self.db.save_wall}.get(kind)
         if kind == 'media':
+            if local is None or any(
+                    getattr(local, name) != getattr(record, name)
+                    for name in WRITTEN_FIELDS):
+                self.report.media_written.add(uuid)
             self.db.save_media(record, touch=False)
         else:
             save(record, touch=False)
@@ -756,13 +878,14 @@ class _Merger:
                 record_id, pid, _clean_date(data.get('day')),
                 _text(data.get('title')), _text(data.get('body')),
                 _text(data.get('created_at')), updated, uuid,
-                MARKDOWN if data.get('body_format') == MARKDOWN else PLAIN)
+                MARKDOWN if data.get('body_format') == MARKDOWN else PLAIN,
+                _role(data, local))
         if kind == 'folder':
             name = _text(data.get('name')).strip()
             if not name:
                 return None
             return Folder(record_id, pid, self._folder_id(data.get('parent')),
-                          name, uuid, updated)
+                          name, uuid, updated, _role(data, local))
         if kind == 'file':
             return self._build_file(data, project, local, updated)
         if kind == 'pin':
@@ -777,9 +900,6 @@ class _Merger:
         if kind == 'document':
             return Document(record_id, pid, **_document_fields(data),
                             uuid=uuid, updated_at=updated)
-        if kind == 'shot':
-            return Shot(record_id, pid, **_shot_fields(data), uuid=uuid,
-                        updated_at=updated)
         if kind == 'fact_check':
             state = _text(data.get('state'))
             return FactCheck(record_id, pid,
@@ -791,9 +911,25 @@ class _Merger:
             sequence.clips = _text(data.get('clips')) or '[]'
             sequence.set_parts(sequence.parts())    # only well formed
             return sequence
+        if kind == 'wall':
+            from . import wall
+            return Wall(record_id, pid, _text(data.get('title')),
+                        wall.dump(wall.parse(_text(data.get('content')))),
+                        uuid, updated)
+        if kind == 'faces':
+            media_uuid = _text(data.get('media_uuid'))
+            if uuid != faces_uuid(media_uuid) or \
+                    self.db.media_by_uuid(media_uuid) is None:
+                return None     # the faces of a media removed here
+            from . import faces
+            return MediaFaces(record_id, pid, media_uuid,
+                              faces.dump(faces.parse(_text(
+                                  data.get('faces')))),
+                              _text(data.get('model'))[:80], uuid, updated)
         if kind == 'transcript':
             media_uuid = _text(data.get('media_uuid'))
-            if uuid != transcript_uuid(media_uuid):
+            if uuid != transcript_uuid(media_uuid) or \
+                    self.db.media_by_uuid(media_uuid) is None:
                 return None
             said = Transcript(record_id, pid, media_uuid,
                               _text(data.get('language')),
@@ -808,7 +944,8 @@ class _Merger:
             if said.speaker_labels() is None:
                 said.speakers = ''
             return said
-        return self._build_media(data, pid, record_id, updated)
+        return self._build_media(data, pid, record_id, updated,
+                                 local)
 
     def _build_file(self, data: dict, project: Project, local,
                     updated: str) -> StoredFile | None:
@@ -838,7 +975,8 @@ class _Merger:
             updated)
 
     def _build_media(self, data: dict, pid: int, record_id: int | None,
-                     updated: str) -> Media | None:
+                     updated: str, local: Media | None = None
+                     ) -> Media | None:
         rel_path = _text(data.get('rel_path')).strip()
         kind = data.get('kind')
         if not rel_path or kind not in MEDIA_KINDS or \
@@ -864,7 +1002,11 @@ class _Merger:
             _text(data['uuid']), _names(data.get('tags')),
             [self.people[p] for p in _names(data.get('people'))
              if p in self.people], updated,
-            data.get('label') if data.get('label') in LABELS else '')
+            data.get('label') if data.get('label') in LABELS else '',
+            # Unknown to an older Carnet: what it sends says nothing.
+            data.get('position_source')
+            if data.get('position_source') in POSITION_SOURCES else '',
+            data.get('place_auto') is True, *_marks(data, local))
 
     # notes changed on both sides
 
@@ -902,8 +1044,8 @@ class _Merger:
             uuid = _text(data.get('uuid'))
             kind = _text(data.get('kind'))
             when = _text(data.get('deleted_at'))
-            if not uuid or not when or uuid in self.hidden or _text(
-                    data.get('project')) in self.hidden:
+            if not uuid or not valid_stamp(when) or uuid in self.hidden \
+                    or _text(data.get('project')) in self.hidden:
                 continue
             observe_time(when)
             if self.db.deleted_at(uuid) >= when:
@@ -913,9 +1055,23 @@ class _Merger:
                 if local is None or local.updated_at <= when:
                     if local is not None:
                         self.report.deleted_projects.add(uuid)
+                        keep(self.db, local)    # a month in the trash
                     self.db.delete_project(local.id if local else -1, when)
                     if local is None:
                         self._bury(kind, uuid, uuid, when)
+                continue
+            if kind == 'person':
+                into = _text(data.get('into'))
+                into = into if valid_id(into) else ''
+                local = self.db.person_id(uuid)
+                target = self.db.person_id(into) if into else None
+                if not into or target is None or into == uuid:
+                    continue        # only merges travel, never a removal
+                if local is not None:
+                    self.db.merge_people(target, [local], when)
+                    self.report.changed.add(('', 'people'))
+                else:
+                    self._bury(kind, uuid, '', when, into=into)
                 continue
             if kind == 'personal_document':
                 mine = {d.uuid: d for d in self.db.personal_documents()}
@@ -932,7 +1088,8 @@ class _Merger:
             local = self.db.record_by_uuid(cls, table, uuid)
             project_uuid = _text(data.get('project'))
             if local is None:
-                self._bury(kind, uuid, project_uuid, when)
+                self._bury(kind, uuid, project_uuid, when,
+                           _names(data.get('files'))[:20])
                 continue
             if local.updated_at > when:
                 continue            # changed here after it was deleted there
@@ -945,8 +1102,9 @@ class _Merger:
                       'transcript': self.db.delete_transcript,
                       'document': self.db.delete_document,
                       'sequence': self.db.delete_sequence,
-                      'shot': self.db.delete_shot,
-                      'fact_check': self.db.delete_fact_check}.get(kind)
+                      'fact_check': self.db.delete_fact_check,
+                      'faces': self.db.delete_faces,
+                      'wall': self.db.delete_wall}.get(kind)
             if kind == 'media':
                 self.db.forget_media([local.id], when)
             else:
@@ -954,9 +1112,9 @@ class _Merger:
             self.report.changed.add((project_uuid, kind))
 
     def _bury(self, kind: str, uuid: str, project_uuid: str,
-              when: str) -> None:
+              when: str, files: list[str] = (), into: str = '') -> None:
         with self.db.conn:
-            self.db._bury(kind, uuid, project_uuid, when)
+            self.db._bury(kind, uuid, project_uuid, when, files, into)
 
 
 # -- all together -----------------------------------------------------------
@@ -980,13 +1138,17 @@ def synchronize(db: Database, folder: str | Path | None = None,
         state = _read_state(device_dir)
         if state is None:
             continue
+        report.errors.extend(f'{device_dir.name}: {what} ignored'
+                             for what in state.pop('_dropped', []))
         written = _text(state.get('written_at'))
         observe_time(written)
         if written and db.get_setting(f'seen:{device_dir.name}') == written:
             continue                # nothing new from that machine
-        waiting = report.waiting
+        waiting, errors = report.waiting, len(report.errors)
         _Merger(db, device_dir, state, report, own_name).run()
-        if report.waiting == waiting:
+        # A record that could not be taken (a full disk…) is tried
+        # again next time, even if that machine writes nothing new.
+        if report.waiting == waiting and len(report.errors) == errors:
             db.set_setting(f'seen:{device_dir.name}', written)
     own = root / me
     own.mkdir(exist_ok=True)

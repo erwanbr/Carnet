@@ -26,12 +26,14 @@ from gi.repository import Adw, GLib, Gtk
 
 from .backup import BackupError, export_backup, import_backup
 from .db import Database
+from .guards import restorable_folder, valid_id
 from .media import (Placement, default_kind_roots, restore_roots,
-                    set_restored_roots)
+                    restored_folder, set_restored_roots)
 from .sync_service import forget_cache, sync_destination
 from .thumbnails import thumbnail_file
 from .vault import (MINIMUM_PASSPHRASE, SUFFIX, VaultContent, VaultError,
-                    media_files, open_vault, temporary_dir, write_vault)
+                    open_vault, project_files, temporary_dir,
+                    write_vault)
 
 
 class Working(Adw.Dialog):
@@ -137,7 +139,10 @@ class BorderDialog(Adw.Dialog):
                           'project instead (without its media). Every '
                           'vault looks the same, with or without a decoy.'))
         self.decoy_row = Adw.ComboRow(
-            title=_('Project it opens'), model=Gtk.StringList.new(
+            title=_('Project it opens'),
+            subtitle=_('Choose one to set the decoy passphrase')
+            if self._decoys else _('There is no other project to show'),
+            model=Gtk.StringList.new(
                 [_('None')] + [p.title for p in self._decoys]),
             sensitive=bool(self._decoys))
         self.decoy_first = Adw.PasswordEntryRow(title=_('Decoy passphrase'))
@@ -177,6 +182,7 @@ class BorderDialog(Adw.Dialog):
         toolbar.add_top_bar(header)
         self.set_child(toolbar)
         self.set_focus(self.first)
+        self._validate()
 
     def _decoy(self):
         index = self.decoy_row.get_selected()
@@ -188,7 +194,7 @@ class BorderDialog(Adw.Dialog):
             first == self.again.get_text()
         decoy = self._decoy() is not None
         for row in (self.decoy_first, self.decoy_again):
-            row.set_visible(decoy)
+            row.set_sensitive(decoy)
         problem = ''
         if decoy:
             other = self.decoy_first.get_text()
@@ -235,6 +241,11 @@ class BorderDialog(Adw.Dialog):
                         db.own_kind_roots(decoy.uuid)) if decoy else None
         self.close()
         window.get_application().flush_windows()
+        writer = getattr(window.get_application(), 'writer', None)
+        if writer is not None:
+            writer.flush()      # the XMP files put away as described
+        # What the vault holds: the project as it is now.
+        self._taken = db.get_project(project.id).updated_at
         total = 2 * sum(p.stat().st_size for p, _n in files) + 1
         working = Working(_('Putting the project away'), total)
         working.present(window)
@@ -273,6 +284,14 @@ class BorderDialog(Adw.Dialog):
             window.toast(_('The vault could not be made; nothing was '
                            'removed: %s') % error)
             return GLib.SOURCE_REMOVE
+        now = window.db.get_project(window.project.id)
+        if now is None or now.updated_at != self._taken:
+            # A transcript ended, a synchronisation arrived…: the vault
+            # lacks it, so nothing is removed.
+            target.unlink(missing_ok=True)
+            window.toast(_('The project changed while its vault was being '
+                           'made; nothing was removed. Put it away again.'))
+            return GLib.SOURCE_REMOVE
         put_away(window.get_application(), window.project, files)
         app = window.get_application()
         manager = app.show_manager()
@@ -282,19 +301,6 @@ class BorderDialog(Adw.Dialog):
             manager.toast(_('Automatic synchronisation is paused until you '
                             'switch it on again'))
         return GLib.SOURCE_REMOVE
-
-
-def project_files(db, project) -> list[tuple[Path, str]]:
-    """The project's media files on this computer (and their XMP), with
-    their name in the vault: from the folder of each kind."""
-    items = db.media(project.id)
-    found: list[tuple[Path, str]] = []
-    for kind, root in db.kind_roots(project.uuid).items():
-        if root:
-            found += [entry for entry in media_files(
-                Path(root), [m.rel_path for m in items if m.kind == kind])
-                if entry not in found]
-    return found
 
 
 def put_away(app, project, files: list[tuple[Path, str]]) -> None:
@@ -368,16 +374,25 @@ class OpenVaultDialog(Adw.Dialog):
 
         defaults = default_kind_roots(app.db)
 
+        # The vault names where its media go: only the person's own
+        # folders or a disk (a forged vault could name ~/.config…).
+        trusted = [*defaults.values(),
+                   app.db.get_setting('default_media_base')]
+
         def media_folder(manifest: dict) -> Path:
-            root = Path(manifest.get('media_root') or '')
-            if root.is_absolute() and (root.is_dir()
-                                       or root.parent.is_dir()):
-                return root
+            root = manifest.get('media_root') or ''
+            if restorable_folder(root, trusted) and (
+                    Path(root).is_dir() or Path(root).parent.is_dir()):
+                return Path(root)
             return restored
 
         def media_roots(manifest: dict) -> dict[str, Path]:
-            return restore_roots(defaults, media_folder(manifest),
-                                 manifest.get('kind_roots'))
+            own = manifest.get('kind_roots')
+            own = {kind: folder for kind, folder in own.items()
+                   if isinstance(kind, str)
+                   and restorable_folder(folder, trusted)
+                   } if isinstance(own, dict) else {}
+            return restore_roots(defaults, media_folder(manifest), own)
 
         def media_target(manifest: dict) -> Placement:
             return Placement(media_roots(manifest), manifest['files'])
@@ -393,8 +408,8 @@ class OpenVaultDialog(Adw.Dialog):
                                   media_folder(manifest),
                                   media_roots(manifest))
                     self._imported.wait()
-            except (VaultError, OSError) as failure:
-                error = str(failure)
+            except Exception as failure:  # noqa: BLE001 - never stuck
+                error = str(failure) or type(failure).__name__
                 GLib.idle_add(self._failed, working, error)
 
         self._imported = threading.Event()
@@ -404,22 +419,31 @@ class OpenVaultDialog(Adw.Dialog):
                 media_root: Path, roots: dict[str, Path]) -> bool:
         db = self.manager.db
         try:
-            uuid = manifest['project']
+            uuid = manifest.get('project') \
+                if isinstance(manifest, dict) else None
+            if not valid_id(uuid):
+                raise BackupError('not a Carnet vault (no project)')
             # A project put away comes back whole; one still here (the
             # decoy, opened under pressure) is only shown, as it is.
-            away = uuid in db.hidden_projects() or \
-                db.find_project_by_uuid(uuid) is None
-            db.set_hidden(uuid, False)
-            import_backup(db, backup, overwrite=away)
+            # Only a project put away is replaced whole; the archive
+            # must be the very project its manifest names.
+            hidden = uuid in db.hidden_projects()
+            away = hidden or db.find_project_by_uuid(uuid) is None
+            import_backup(db, backup, overwrite=hidden, expect=uuid)
+            if hidden:
+                db.set_hidden(uuid, False)
             if away:
-                set_restored_roots(db, uuid, media_root, roots)
-        except BackupError as error:
-            self._imported.set()
-            self._failed(working, str(error))
+                found = db.find_project_by_uuid(uuid)
+                set_restored_roots(db, uuid, restored_folder(
+                    db, found.title if found else '', media_root, roots),
+                    roots)
+        except Exception as error:  # noqa: BLE001 - never stuck
+            self._failed(working, str(error) or type(error).__name__)
             return GLib.SOURCE_REMOVE
-        self._imported.set()
+        finally:
+            self._imported.set()
         working.finish()
-        self._on_done(manifest['project'])
+        self._on_done(uuid)
         return GLib.SOURCE_REMOVE
 
     def _failed(self, working: Working, error: str) -> bool:

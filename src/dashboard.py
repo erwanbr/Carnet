@@ -14,37 +14,67 @@ from datetime import date, datetime, timedelta, timezone
 from gettext import gettext as _
 from gettext import ngettext
 
-from gi.repository import Adw, Gdk, GLib, Gtk
+from gi.repository import Adw, GLib, Gtk
 
-from . import day_report, geonames, sun, weather
+from . import geo, geonames, sun, weather
 from .geonames import Gazetteer
 from .places import place_text
-from .budget import format_amount
 
 from .export_page import ExportCard
-from .shotlist_ui import ShotListCard
-from .map_page import MapPage, SquareThumb
+from .day_report_ui import DayReportCard
+from .map_page import MapPage
 from .calendar_view import MonthCalendar
 from .covers import CoverArt
-from .datepicker import DateRow
+from .datepicker import DateRow, TimeRow
 from .dates import (day_number, default_day, format_date, format_day,
-                    format_period, parse_time, upper_first)
-from .db import AUDIO, EVENT, PHOTO, TASK, VIDEO, AgendaItem
-from .media import duration_text
-from .thumbnails import thumbnail_file
-from .checkin_ui import CheckinCard
+                    format_period, upper_first)
+from .db import EVENT, TASK, AgendaItem
 from .documents_ui import DocumentsCard
-from .widgets import (RecordDialog, SplitColumns, clear_box, heading,
-                      mark_invalid, plain_row, status_badge)
+from .widgets import (RecordDialog, SplitColumns, clear_box, follow,
+                      heading, plain_row, status_badge)
 
 SAVE_DELAY_MS = 600     # wait for a pause in typing before saving
-COMING_UP = 6           # events listed after the selected day
+EVENING_HOUR = 18       # from then the end of the day is put forward
 
 
 def _time_span(item: AgendaItem) -> str:
     if item.start_time and item.end_time:
         return f'{item.start_time}–{item.end_time}'
     return item.start_time or _('All day')
+
+
+def _done_on(task: AgendaItem) -> str:
+    """The day a task done was ticked, here: that of its last change."""
+    try:
+        moment = datetime.fromisoformat(task.updated_at.replace('Z', '+00:00'))
+    except ValueError:
+        return ''
+    return moment.astimezone().date().isoformat()
+
+
+def sort_tasks(tasks: list[AgendaItem], shown: str, today: str) \
+        -> tuple[list[AgendaItem], ...]:
+    """The tasks overdue, to do, due earlier, coming up and done, seen
+    from the day `shown`. Those due earlier are seen from a day to come
+    only: not done yet, they are due before it. Those coming up are due
+    after that day and after today: what is for today is never put away,
+    even seen from a day gone by. Those done are the ones ticked on the
+    day shown: an older one is found on the day it was due, or by the
+    search."""
+    late, now, earlier, later, done = [], [], [], [], []
+    for task in tasks:
+        if task.done:
+            if _done_on(task) == shown:
+                done.append(task)
+        elif task.day and shown <= today and task.day < today:
+            late.append(task)
+        elif task.day and today < shown and task.day < shown:
+            earlier.append(task)
+        elif task.day and task.day > max(shown, today):
+            later.append(task)
+        else:
+            now.append(task)
+    return late, now, earlier, later, done
 
 
 class DashboardPage(Gtk.ScrolledWindow):
@@ -61,6 +91,21 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.calendar = MonthCalendar(margin_top=12, margin_bottom=12,
                                       margin_start=12, margin_end=12)
         self.calendar.connect('day-selected', lambda _cal: self._show_day())
+        self._evening = (None, None)
+        # Tonight's count: again when the Dashboard is shown, and after
+        # a sending (see `evening_changed`).
+        window.stack.connect('notify::visible-child',
+                             lambda *_a: self.shown())
+        cloud = getattr(window.get_application(), 'cloud', None)
+        if cloud is not None:
+            follow(window, cloud, 'changed',
+                   lambda *_a: self.evening_soon())
+            # The media arriving on the server, counted as they do.
+            follow(window, cloud, 'copies-changed', self._sent_more)
+        backup = getattr(window.get_application(), 'backup', None)
+        if backup is not None:
+            for signal in ('changed', 'progress'):
+                follow(window, backup, signal, self._copying)
         calendar_card = Gtk.Box(css_classes=['card'])
         calendar_card.append(self.calendar)
 
@@ -68,8 +113,9 @@ class DashboardPage(Gtk.ScrolledWindow):
                        width_request=320)
         side.append(self.info)
         side.append(calendar_card)
-        # Deliveries, the PDF for an editor, the other exports.
+        # The actions; then the deliveries, the PDF for an editor.
         self.exports = ExportCard(window)
+        side.append(self.exports.actions)
         side.append(self.exports)
         # Visa, accreditation, one's passport: what would fail.
         self.alerts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
@@ -83,21 +129,19 @@ class DashboardPage(Gtk.ScrolledWindow):
                                                           'day-panel'])
         self.todo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                             spacing=12)
+        self._unfolded: set[tuple[str, str]] = set()
         self.coming = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                               spacing=12)
-        # The pictures the story needs, and those still missing.
-        self.shots = ShotListCard(window)
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24,
                        hexpand=True)
         # Located media, pins and GPS tracks (the whole map: a button).
         self.map = MapPage(window, compact=True, css_classes=['card'],
                            overflow=Gtk.Overflow.HIDDEN)
-        # What the day gave (photos, people, places, spending…).
-        self.report = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                              spacing=8, css_classes=['card'],
-                              visible=False)
-        for widget in (self.day_panel, self.report, self.todo, self.shots,
-                       self.coming, self.map):
+        # What a day gone by gave: a line, unfolded into the whole day.
+        self.report = DayReportCard(self)
+        self.alone: set[str] = set()
+        for widget in (self.day_panel, self.report, self.todo, self.coming,
+                       self.map):
             main.append(widget)
 
         # 30 % for the project, 70 % for the day; in a narrow
@@ -108,7 +152,6 @@ class DashboardPage(Gtk.ScrolledWindow):
                                     margin_bottom=24, margin_start=24,
                                     margin_end=24)
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        page.append(CheckinCard(window))    # "I'm safe"
         page.append(self.alerts)        # documents that would fail
         # Files no longer what was imported (Media checks them).
         self.integrity = Gtk.Box(spacing=10, margin_top=6, margin_start=24,
@@ -118,21 +161,14 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.integrity_label = Gtk.Label(xalign=0, wrap=True, hexpand=True)
         self.integrity.append(self.integrity_label)
         page.append(self.integrity)
-        # Media in one place only (see copies).
-        self.copies = Gtk.Box(spacing=10, margin_top=6, margin_start=24,
-                              margin_end=24, visible=False,
-                              css_classes=['document-notice'])
-        self.copies.append(Gtk.Image(icon_name='drive-harddisk-symbolic'))
-        self.copies_label = Gtk.Label(xalign=0, wrap=True, hexpand=True)
-        self.copies.append(self.copies_label)
-        back_up = Gtk.Button(label=_('Back up…'), valign=Gtk.Align.CENTER,
-                             css_classes=['flat'])
-        back_up.connect('clicked', lambda _b: self._open_copies())
-        self.copies.append(back_up)
-        page.append(self.copies)
         page.append(self.columns)
-        self.set_child(Adw.Clamp(maximum_size=1200, child=page))
+        # The threshold at the maximum: below it, the width would also
+        # depend on what the cards contain.
+        self.set_child(Adw.Clamp(maximum_size=1200,
+                                 tightening_threshold=1200, child=page))
 
+        # Each time the dashboard is shown: notes may have been written.
+        self.connect('map', lambda _w: self.exports.update_actions())
         self.refresh()
         self.calendar.select(default_day(self.project.start_date,
                                          self.project.end_date),
@@ -150,15 +186,49 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.integrity.set_visible(bool(text))
 
     def show_copies(self) -> None:
-        """How many media exist in one place only."""
+        """How many media exist in one place only (on the row of the
+        copies, in Actions)."""
         if getattr(self.window, 'media', None) is None:
             return
-        from .copies_dialog import count_of
-        alone = len(count_of(self.window).alone())
-        self.copies_label.set_label(ngettext(
-            '%d media exists in one place only',
-            '%d media exist in one place only', alone) % alone)
-        self.copies.set_visible(alone > 0)
+        from .copies_dialog import look_at
+        self._looked = look_at(self.window)
+        self._count_alone()
+        self.exports.update_actions()
+        dialog = getattr(self, 'copies_dialog', None)
+        if dialog is not None:
+            dialog.look()
+        backup = getattr(self.window.get_application(), 'backup', None)
+        if backup is not None:
+            backup.soon(self.window)    # onto the disks, if any lacks
+
+    def _copying(self, backup, uuid: str) -> None:
+        """A backup disk is being filled: said on the action's row."""
+        if uuid != self.project.uuid:
+            return
+        job = backup.job(uuid)
+        self.exports.copying = '' if job is None else \
+            _('Copying onto %(disk)s: %(count)s') % {
+                'disk': job.disk.name, 'count': backup.count_text(job)}
+        self.exports.show_alone()
+
+    def _count_alone(self) -> None:
+        from .copies_dialog import servers_of
+        # Told on the action's row only, not as an alert.
+        self.alone = set(
+            self._looked.count(servers_of(self.window)).alone())
+        self.exports.alone = len(self.alone)
+
+    def _sent_more(self, _service, uuid: str) -> None:
+        """The server holds other media: counted from what was last
+        looked at, no file is read again."""
+        if uuid != self.project.uuid or \
+                getattr(self, '_looked', None) is None:
+            return
+        self._count_alone()
+        self.exports.show_alone()
+        dialog = getattr(self, 'copies_dialog', None)
+        if dialog is not None:
+            dialog.sent_more()
 
     def _open_copies(self) -> None:
         from .copies_dialog import CopiesDialog
@@ -167,6 +237,15 @@ class DashboardPage(Gtk.ScrolledWindow):
     def set_narrow(self, narrow: bool) -> None:
         """In one column, the agenda of the day comes first."""
         self.columns.set_stacked(narrow)
+        if getattr(self, '_narrow', None) != narrow:
+            self._narrow = narrow
+            self.report.set_narrow(narrow)
+            self._orient_day_top()
+
+    def _orient_day_top(self) -> None:
+        self._day_top.set_orientation(
+            Gtk.Orientation.VERTICAL if getattr(self, '_narrow', False)
+            else Gtk.Orientation.HORIZONTAL)
 
     @property
     def project(self):
@@ -252,9 +331,8 @@ class DashboardPage(Gtk.ScrolledWindow):
         day = self.calendar.selected
         iso = day.isoformat()
         self._build_day_panel(day, [i for i in self._items if i.day == iso])
-        self._build_report(iso)
+        self.report.show_day(iso)
         self._build_todo(iso)
-        self.shots.refresh()
         self._build_coming(iso)
         self.map.set_day(iso)           # the media of that day
         # A day gone by: what it gave first, its agenda greyed; what is
@@ -269,7 +347,8 @@ class DashboardPage(Gtk.ScrolledWindow):
                 widget.add_css_class('day-gone')
             else:
                 widget.remove_css_class('day-gone')
-        self.coming.set_visible(not past)
+        self.coming.set_visible(
+            not past and self.coming.get_first_child() is not None)
 
     def _build_day_panel(self, day: date, items: list[AgendaItem]) -> None:
         panel = self.day_panel
@@ -290,7 +369,7 @@ class DashboardPage(Gtk.ScrolledWindow):
             part = _('Day %d of the reportage') % number
             overline = f'{overline} · {part}' if overline else part
         if overline:
-            titles.append(Gtk.Label(label=overline, xalign=0,
+            titles.append(Gtk.Label(label=overline, xalign=0, wrap=True,
                                     css_classes=['day-overline']))
         titles.append(Gtk.Label(label=upper_first(format_day(day)),
                                 xalign=0, wrap=True,
@@ -323,15 +402,34 @@ class DashboardPage(Gtk.ScrolledWindow):
                           tooltip_text=_('Voice memo'))
         memo.connect('clicked',
                      lambda _btn: self.window.notes.record_memo())
+        write = Gtk.Button(icon_name='document-edit-symbolic',
+                           tooltip_text=_('New note'))
+        write.connect('clicked', lambda _btn: self._write_note())
+        # The two ways to take a note together: spoken, written.
+        tools = Gtk.Box(css_classes=['linked'])
+        tools.append(memo)
+        tools.append(write)
         buttons = Gtk.Box(spacing=6, valign=Gtk.Align.START)
         buttons.append(steps)
         buttons.append(add_event)
         buttons.append(add_task)
-        buttons.append(memo)
+        buttons.append(tools)
 
-        top = Gtk.Box(spacing=12)
+        # Tonight's list on the right, under the buttons, beside the
+        # weather.
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                        valign=Gtk.Align.START)
+        right.append(buttons)
+        if is_today:
+            right.append(self._evening_button())
+        else:
+            self._evening = (None, None)
+
+        # In a narrow window, the buttons go under the title.
+        top = self._day_top = Gtk.Box(spacing=12)
+        self._orient_day_top()
         top.append(titles)
-        top.append(buttons)
+        top.append(right)
         panel.append(top)
 
         if not items:
@@ -340,6 +438,12 @@ class DashboardPage(Gtk.ScrolledWindow):
                 css_classes=['dim-label']))
             return
         panel.append(self._item_list(items, show_day=False))
+
+    def _write_note(self) -> None:
+        """A new note, ready to be written in the Notes tab."""
+        # Shown first: a hidden page cannot take the focus.
+        self.window.stack.set_visible_child_name('notes')
+        self.window.notes.new_note()
 
     # -- the sun and the weather of a day ----------------------------------
 
@@ -365,10 +469,9 @@ class DashboardPage(Gtk.ScrolledWindow):
             found = gazetteer.nearest(lat, lon) if gazetteer else None
             return (lat, lon, found[1] if found else '',
                     place_text(*found) if found else '')
-        for place in self.project.places if gazetteer else []:
-            found = gazetteer.find(place)
-            if found is not None:
-                return found[0], found[1], found[2], place
+        place = self.first_place()
+        if place is not None:
+            return place
         if here is not None:
             found = gazetteer.nearest(*here) if gazetteer else None
             return (here[0], here[1], found[1] if found else '',
@@ -376,33 +479,55 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.locate_computer()
         return None
 
+    def first_place(self) -> tuple[float, float, str, str] | None:
+        """(latitude, longitude, country, name) of the project's first
+        place found in GeoNames."""
+        gazetteer = self._gazetteer()
+        for place in self.project.places if gazetteer else []:
+            found = gazetteer.find(place)
+            if found is not None:
+                return found[0], found[1], found[2], place
+        return None
+
     def locate_computer(self) -> None:
         """Ask GNOME (GeoClue) where the computer is, at the precision of
         a town, once; GNOME's Location Services and its permission
-        decide. The day's line follows."""
+        decide. The day's line follows. Spoken to over D-Bus, in a
+        thread: libgeoclue crashed Carnet at its start (GLib 2.90)."""
         if getattr(self, '_locating', False):
             return
-        try:
-            import gi
-            gi.require_version('Geoclue', '2.0')
-            from gi.repository import Geoclue
-        except (ImportError, ValueError):
-            return
         self._locating = True
+        app_id = self.window.get_application().get_application_id() \
+            or 'io.github.erwanbr.Carnet'
 
-        def found(_source, result) -> None:
-            try:
-                simple = Geoclue.Simple.new_finish(result)
-                location = simple.get_location()
-                self._here = (location.get_property('latitude'),
-                              location.get_property('longitude'))
-            except GLib.Error:
-                return
+        def work() -> None:
+            here = locate(app_id)
+            if here is not None:
+                GLib.idle_add(self._located, here)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _located(self, here: tuple[float, float]) -> bool:
+        self._here = here
+        if self.window.get_application() is not None:   # still open
             self._show_day()
+        return GLib.SOURCE_REMOVE
 
-        Geoclue.Simple.new(self.window.get_application().get_application_id()
-                           or 'io.github.erwanbr.Carnet',
-                           Geoclue.AccuracyLevel.CITY, None, found)
+    def country_at(self, latitude: float, longitude: float) -> str:
+        """The country of a point ('' unknown), for its time zone: the
+        nearest town of GeoNames, else the nearest of the reportage's
+        places, else this computer's country if it is not far."""
+        gazetteer = self._gazetteer()
+        found = gazetteer.nearest(latitude, longitude) if gazetteer else None
+        if found is not None:
+            return found[1]
+        known = []
+        for place in self.project.places if gazetteer else []:
+            where = gazetteer.find(place)
+            if where is not None:
+                known.append(where)
+        return geo.country_near(latitude, longitude, known) or \
+            geo.country_near(latitude, longitude, sun.home_places())
 
     def _gazetteer(self):
         app = self.window.get_application()
@@ -416,22 +541,114 @@ class DashboardPage(Gtk.ScrolledWindow):
                 if geonames.available(folder) else None
         return self._gazetteer_cache
 
+    def _evening_button(self) -> Gtk.Button:
+        """The end of the day: what is left tonight, checked now. Apart
+        from the buttons above and larger: clicked every evening."""
+        # Two lines beside a large icon: the day's last thing to click.
+        content = Gtk.Box(spacing=12)
+        content.append(Gtk.Image(icon_name='weather-clear-night-symbolic',
+                                 pixel_size=32))
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                        valign=Gtk.Align.CENTER)
+        words.append(Gtk.Label(label=_('End of the day'), xalign=0,
+                               css_classes=['evening-title']))
+        state = Gtk.Label(label=_('Close the day'), xalign=0,
+                          css_classes=['evening-state'])
+        words.append(state)
+        content.append(words)
+        button = Gtk.Button(child=content, halign=Gtk.Align.END,
+                            margin_top=12, css_classes=['evening-pill'],
+                            tooltip_text=_('Copies, sorting, sending, the '
+                                           'day written down'))
+        button.connect('clicked', lambda _b: self.open_evening())
+        self._evening = (button, state)
+        self.evening_changed()
+        return button
+
+    def _showing(self) -> bool:
+        stack = getattr(self.window, 'stack', None)
+        return stack is not None and stack.get_visible_child() is self
+
+    def media_sorted(self) -> None:
+        """A photo became a note, or no longer is one: counted again."""
+        self.report.show_day(self.calendar.selected.isoformat())
+        self.evening_changed()
+
+    def veiled_changed(self) -> None:
+        """A photo was veiled or shown: the report of the day and the
+        map draw theirs again."""
+        self.report.show_day(self.calendar.selected.isoformat())
+        self.map.refresh()
+
+    def evening_changed(self, todo: list[str] | None = None) -> None:
+        """Tonight's state shown on the button (and highlighted in the
+        evening while something is left). `todo`: as the list of the end
+        of the day just found it; else checked again here (the disks as
+        last seen), only while the Dashboard is shown: hidden, it is
+        checked again once it is shown (see `shown`)."""
+        button, state = getattr(self, '_evening', (None, None))
+        if button is None:
+            return
+        today = date.today().isoformat()
+        if todo is None:
+            if not self._showing():
+                return
+            from .end_of_day import Evening, remember
+            from .end_of_day_window import left_to_do
+            todo = left_to_do(self.window, today)
+            remember(self.db, self.project.uuid, Evening(today, todo))
+        from .end_of_day_window import evening_label
+        state.set_label(evening_label(todo))
+        late = datetime.now().hour >= EVENING_HOUR
+        if late and todo:
+            button.add_css_class('suggested-action')
+        else:
+            button.remove_css_class('suggested-action')
+
+    def shown(self) -> None:
+        """The Dashboard is shown again: tonight's count, checked again
+        (a note written, photos sorted, a sending while it was hidden)."""
+        if self._showing():
+            self.evening_changed()
+
+    def evening_soon(self) -> None:
+        """Many changes at once (a sending): counted again once, a few
+        seconds after."""
+        if not getattr(self, '_evening_pending', 0):
+            self._evening_pending = GLib.timeout_add_seconds(
+                3, self._evening_later)
+
+    def _evening_later(self) -> bool:
+        self._evening_pending = 0
+        if self.window.get_application() is not None:   # still open
+            self.evening_changed()
+        return GLib.SOURCE_REMOVE
+
+    def open_evening(self) -> None:
+        from .end_of_day_window import EndOfDayDialog
+        EndOfDayDialog(self.window).present(self.window)
+
     def _sky(self, day: date) -> Gtk.Widget | None:
         """Sunrise, sunset, the golden hour and, if allowed, the weather
-        forecast: one line under the day's title."""
+        forecast: under the day's title."""
         where = self._where(day)
         if where is None:
             return None
         lat, lon, country, label = where
         zone = sun.time_zone(lat, lon, country)
         times = sun.sun_times(day, lat, lon, zone)
-        line = Gtk.Box(spacing=6, css_classes=['day-sky'])
+        # The texts wrap, the forecast on a line of its own: on one line
+        # that could not, a long forecast widened the whole column.
+        line = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                       css_classes=['day-sky'])
+        hours = Adw.WrapBox(child_spacing=12, line_spacing=2)
+        line.append(hours)
 
-        def part(icon: str, text: str) -> None:
-            if line.get_first_child() is not None:
-                line.append(Gtk.Label(label='·', css_classes=['dim-label']))
-            line.append(Gtk.Image(icon_name=icon, pixel_size=14))
-            line.append(Gtk.Label(label=text))
+        def part(icon: str, text: str, into=hours) -> None:
+            box = Gtk.Box(spacing=6)
+            box.append(Gtk.Image(icon_name=icon, pixel_size=14))
+            box.append(Gtk.Label(label=text, xalign=0, wrap=True))
+            into.append(box)
 
         def hour(moment) -> str:
             return moment.strftime('%H:%M')
@@ -474,7 +691,7 @@ class DashboardPage(Gtk.ScrolledWindow):
                 facts.append(_('rain %d%%') % forecast.rain)
             if forecast.wind is not None:
                 facts.append(_('wind %d km/h') % round(forecast.wind))
-            part(icon, ' · '.join(facts))
+            part(icon, ' · '.join(facts), line)
 
         at, cached = weather.from_json(self.db.get_setting(key))
         if weather.fresh(at):
@@ -488,148 +705,17 @@ class DashboardPage(Gtk.ScrolledWindow):
                 found = None
             GLib.idle_add(done, found)
 
+        db = self.db        # the window may be closed by then
+
         def done(found) -> bool:
             if found is not None:
-                self.db.set_setting(key, weather.to_json(
+                db.set_setting(key, weather.to_json(
                     found, datetime.now(timezone.utc)))
             if line.get_root() is not None:     # still shown
                 show(found if found is not None else cached)
             return GLib.SOURCE_REMOVE
 
         threading.Thread(target=work, daemon=True).start()
-
-    def _build_report(self, iso: str) -> None:
-        """The day's report: what it gave, each thing a way to it."""
-        clear_box(self.report)
-        window = self.window
-        media_page = getattr(window, 'media', None)
-        if media_page is None:
-            return
-        items = {item.media.uuid: item for item in media_page._items}
-        track = [point for _stored, t in getattr(self.map, '_tracks', [])
-                 for point in t.points]
-        stars = self.db.get_setting(f'deliver_stars:{self.project.uuid}',
-                                    '3')
-        said = day_report.report(
-            iso, [item.media for item in items.values()],
-            self.db.transactions(self.project.id),
-            self.db.notes(self.project.id), media_page.people_names(),
-            track, self.db.transcribed(self.project.id),
-            int(stars) if stars.isdigit() and int(stars) > 0 else 3,
-            best=6)
-        self.report.set_visible(not said.empty)
-        if said.empty:
-            return
-
-        def media(kind=None, person=None, text='') -> None:
-            window.stack.set_visible_child_name('media')
-            media_page.show_filtered(iso, kind, person, text)
-
-        def table() -> None:
-            window.stack.set_visible_child_name('media')
-            media_page.show_filtered(iso)
-            media_page.open_light_table()
-
-        def link(label: str, action, tip: str = '') -> Gtk.Button:
-            button = Gtk.Button(label=label, css_classes=['report-link'],
-                                tooltip_text=tip or None)
-            button.connect('clicked', lambda _b: action())
-            return button
-
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                      margin_top=14, margin_bottom=16, margin_start=16,
-                      margin_end=16)
-        box.append(Gtk.Label(label=_('Day report'), xalign=0,
-                             css_classes=['title-3']))
-        counts = Adw.WrapBox(child_spacing=6, line_spacing=6)
-        if said.photos:
-            counts.append(link(ngettext('%d photo', '%d photos',
-                                        said.photos) % said.photos,
-                               lambda: media(PHOTO)))
-        if said.kept:
-            counts.append(link(ngettext('%d kept', '%d kept', said.kept)
-                               % said.kept, table, _('Light table')))
-        if said.rejected:
-            counts.append(link(ngettext('%d rejected', '%d rejected',
-                                        said.rejected) % said.rejected,
-                               table, _('Light table')))
-        if said.videos:
-            counts.append(link(ngettext(
-                '%(n)d video (%(t)s)', '%(n)d videos (%(t)s)',
-                said.videos) % {'n': said.videos,
-                                't': duration_text(said.video_seconds)},
-                lambda: media(VIDEO)))
-        if said.sounds:
-            counts.append(link(ngettext(
-                '%(n)d sound (%(t)s)', '%(n)d sounds (%(t)s)',
-                said.sounds) % {'n': said.sounds,
-                                't': duration_text(said.sound_seconds)},
-                lambda: media(AUDIO)))
-        if said.transcribed:
-            counts.append(link(ngettext(
-                '%d interview transcribed', '%d interviews transcribed',
-                said.transcribed) % said.transcribed,
-                lambda: media(AUDIO)))
-        box.append(counts)
-        if said.best:
-            strip = Adw.WrapBox(child_spacing=8, line_spacing=8)
-            for best in said.best:
-                item = items.get(best.uuid)
-                picture = SquareThumb(132, self._thumbnail(best, item))
-                button = Gtk.Button(child=picture,
-                                    css_classes=['flat', 'report-photo'],
-                                    overflow=Gtk.Overflow.HIDDEN,
-                                    tooltip_text='★' * best.rating)
-                button.connect('clicked', lambda _b, u=best.uuid: (
-                    window.stack.set_visible_child_name('media'),
-                    media_page.select_uuid(u, on_its_day=True)))
-                strip.append(button)
-            box.append(strip)
-        rows = []
-        if said.people:
-            rows.append((_('People'), [
-                link(name, lambda p=pid: media(person=p))
-                for name, pid in zip(said.people, said.people_ids)]))
-        if said.places:
-            rows.append((_('Places'), [
-                link(place, lambda t=place: media(text=t))
-                for place in said.places]))
-        if said.spent:
-            rows.append((_('Spent'), [link(
-                ' · '.join(format_amount(cents, currency) for currency,
-                           cents in sorted(said.spent.items())),
-                lambda: window.stack.set_visible_child_name('budget'))]))
-        if said.km >= 0.1:
-            rows.append((_('Track'), [link(_('%.1f km') % said.km,
-                                           lambda: self._map_of(iso))]))
-        if said.notes:
-            rows.append((_('Notes'), [
-                link(title, lambda u=uuid: window.show_record('note', u))
-                for title, uuid in zip(said.notes, said.note_uuids)]))
-        for title, buttons in rows:
-            line = Gtk.Box(spacing=12)
-            line.append(Gtk.Label(label=title, xalign=0, width_chars=9,
-                                  valign=Gtk.Align.CENTER,
-                                  css_classes=['dim-label']))
-            wrap = Adw.WrapBox(child_spacing=4, line_spacing=4,
-                               hexpand=True)
-            for button in buttons:
-                wrap.append(button)
-            line.append(wrap)
-            box.append(line)
-        self.report.append(box)
-
-    def _thumbnail(self, media, item) -> Gdk.Texture | None:
-        """The thumbnail of a media, even before Media has loaded it."""
-        if item is not None and item.texture is not None:
-            return item.texture
-        path = thumbnail_file(self.window.thumbnails_dir, media.uuid)
-        if path is None:
-            return None
-        try:
-            return Gdk.Texture.new_from_filename(str(path))
-        except GLib.Error:
-            return None
 
     def _map_of(self, iso: str) -> None:
         """The big map, on the media and track of a day."""
@@ -640,16 +726,19 @@ class DashboardPage(Gtk.ScrolledWindow):
 
     def _build_todo(self, iso: str) -> None:
         clear_box(self.todo)
+        # Another day shown: its lines are folded again.
+        self._unfolded = {key for key in self._unfolded if key[1] == iso}
         tasks = [i for i in self._items if i.kind == TASK and i.day != iso]
         today = date.today().isoformat()
         # Seen from a day to come, nothing is said overdue: what is late
         # is told on today and the days gone by.
         self._mark_late = iso <= today
-        late = [t for t in tasks if not t.done and t.day and t.day < today
-                and self._mark_late]
-        open_tasks = [t for t in tasks if not t.done and t not in late]
-        done = [t for t in tasks if t.done]
-        if not tasks:
+        late, open_tasks, earlier, later, done = sort_tasks(
+            tasks, iso, today)
+        # Empty, it would still take the space between two sections.
+        self.todo.set_visible(bool(
+            late or open_tasks or earlier or later or done))
+        if not self.todo.get_visible():
             return
         if late:
             # Not done in time: first, in red, before what is to come.
@@ -664,25 +753,52 @@ class DashboardPage(Gtk.ScrolledWindow):
             self.todo.append(self._item_list(late, show_day=True,
                                              css_classes=['boxed-list',
                                                           'overdue-list']))
-        if open_tasks or not late:
+        if open_tasks:
             self.todo.append(heading(_('To do'),
                                      margin_top=12 if late else 0))
-        if open_tasks:
             self.todo.append(self._item_list(open_tasks, show_day=True))
+        if earlier:
+            self._folded(self.todo, 'earlier', iso, ngettext(
+                '%d task due earlier', '%d tasks due earlier',
+                len(earlier)) % len(earlier), earlier)
+        if later:
+            self._folded(self.todo, 'later', iso, ngettext(
+                '%d task coming up', '%d tasks coming up',
+                len(later)) % len(later), later)
         if done:
-            expander = Gtk.Expander(label=ngettext(
-                '%d task done', '%d tasks done', len(done)) % len(done))
-            expander.set_child(self._item_list(done, show_day=True,
-                                               margin_top=12))
-            self.todo.append(expander)
+            self._folded(self.todo, 'done', iso, ngettext(
+                '%d task done', '%d tasks done', len(done)) % len(done),
+                done)
+
+    def _folded(self, into: Gtk.Box, name: str, iso: str, label: str,
+                items: list[AgendaItem]) -> None:
+        """Events or tasks under a line to unfold. Once unfolded it stays
+        so while that day is shown: ticking a task builds the lists again.
+        """
+        expander = Gtk.Expander(label=label,
+                                expanded=(name, iso) in self._unfolded,
+                                margin_top=12 if into.get_first_child()
+                                else 0)
+        expander.set_child(self._item_list(items, show_day=True,
+                                           margin_top=12))
+
+        def on_expanded(*_args) -> None:
+            if expander.get_expanded():
+                self._unfolded.add((name, iso))
+            else:
+                self._unfolded.discard((name, iso))
+
+        expander.connect('notify::expanded', on_expanded)
+        into.append(expander)
 
     def _build_coming(self, iso: str) -> None:
         clear_box(self.coming)
         events = [i for i in self._items
-                  if i.kind == EVENT and i.day and i.day > iso][:COMING_UP]
+                  if i.kind == EVENT and i.day and i.day > iso]
         if events:
-            self.coming.append(heading(_('Coming up')))
-            self.coming.append(self._item_list(events, show_day=True))
+            self._folded(self.coming, 'events', iso, ngettext(
+                '%d event coming up', '%d events coming up',
+                len(events)) % len(events), events)
 
     def _item_list(self, items: list[AgendaItem], show_day: bool,
                    **props) -> Gtk.ListBox:
@@ -790,8 +906,8 @@ class AgendaDialog(RecordDialog):
 
         self.title_row = Adw.EntryRow(title=_('Title'))
         self.day_row = DateRow(_('Day'))
-        self.start_row = Adw.EntryRow(title=_('Start time (e.g. 9:30)'))
-        self.end_row = Adw.EntryRow(title=_('End time'))
+        self.start_row = TimeRow(_('Start time'))
+        self.end_row = TimeRow(_('End time'))
         self.location_row = Adw.EntryRow(title=_('Place'))
         self.details_row = Adw.EntryRow(title=_('Details'))
         group = Adw.PreferencesGroup()
@@ -803,8 +919,8 @@ class AgendaDialog(RecordDialog):
 
         if editing:
             self.title_row.set_text(item.title)
-            self.start_row.set_text(item.start_time or '')
-            self.end_row.set_text(item.end_time or '')
+            self.start_row.set_value(item.start_time)
+            self.end_row.set_value(item.end_time)
             self.location_row.set_text(item.location)
             self.details_row.set_text(item.details)
             day = date.fromisoformat(item.day) if item.day else None
@@ -813,7 +929,8 @@ class AgendaDialog(RecordDialog):
         for row in (self.title_row, self.start_row, self.end_row):
             row.connect('changed', self.refresh)
         self.day_row.connect('changed', self.refresh)
-        self.title_row.connect('entry-activated', lambda _row: self.save())
+        for row in (self.title_row, self.start_row, self.end_row):
+            row.connect('entry-activated', lambda _row: self.save())
         self.set_focus(self.title_row)
         self._on_kind_changed()
 
@@ -827,15 +944,15 @@ class AgendaDialog(RecordDialog):
     def _times(self) -> tuple[str | None, str | None] | None:
         """The start and end times, or None when one is invalid."""
         try:
-            start = parse_time(self.start_row.get_text())
+            start = self.start_row.value
         except ValueError:
             start = ''
         try:
-            end = parse_time(self.end_row.get_text())
+            end = self.end_row.value
         except ValueError:
             end = ''
-        mark_invalid(self.start_row, start == '' or (end and not start))
-        mark_invalid(self.end_row, end == '' or bool(
+        self.start_row.set_invalid(start == '' or bool(end and not start))
+        self.end_row.set_invalid(end == '' or bool(
             start and end and end < start))
         if start == '' or end == '' or (end and not start) or (
                 start and end and end < start):
@@ -846,8 +963,8 @@ class AgendaDialog(RecordDialog):
         is_event = self.kind.get_active_name() == EVENT
         times = self._times() if is_event else (None, None)
         if not is_event:
-            mark_invalid(self.start_row, False)
-            mark_invalid(self.end_row, False)
+            self.start_row.set_invalid(False)
+            self.end_row.set_invalid(False)
         missing_day = is_event and self.day_row.value is None
         self.day_row.set_subtitle(
             _('An event needs a day') if missing_day else '')
@@ -869,3 +986,60 @@ class AgendaDialog(RecordDialog):
         if kind == EVENT:
             item.done = False
         return item
+
+
+# -- where the computer is (GeoClue, over D-Bus) -------------------------
+
+GEOCLUE = 'org.freedesktop.GeoClue2'
+GEOCLUE_CITY = 4                # GClueAccuracyLevel: a town
+
+
+def locate(app_id: str, wait: float = 30) -> tuple[float, float] | None:
+    """(latitude, longitude) of the computer from GeoClue, at the
+    precision of a town; None if it cannot or may not tell. Blocking
+    (a thread): the service is asked directly, without libgeoclue."""
+    from gi.repository import Gio
+    props = 'org.freedesktop.DBus.Properties'
+    client_if = f'{GEOCLUE}.Client'
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+
+        def call(path: str, interface: str, method: str,
+                 args: GLib.Variant | None = None, reply: str | None = None):
+            return bus.call_sync(
+                GEOCLUE, path, interface, method, args,
+                GLib.VariantType(reply) if reply else None,
+                Gio.DBusCallFlags.NONE, 10000, None)
+
+        def get(path: str, interface: str, name: str):
+            return call(path, props, 'Get',
+                        GLib.Variant('(ss)', (interface, name)),
+                        '(v)').unpack()[0]
+
+        client = call('/org/freedesktop/GeoClue2/Manager',
+                      f'{GEOCLUE}.Manager', 'GetClient', None,
+                      '(o)').unpack()[0]
+        for name, value in (('DesktopId', GLib.Variant('s', app_id)),
+                            ('RequestedAccuracyLevel',
+                             GLib.Variant('u', GEOCLUE_CITY))):
+            call(client, props, 'Set',
+                 GLib.Variant('(ssv)', (client_if, name, value)))
+        call(client, client_if, 'Start')
+        try:
+            pause = threading.Event()
+            for _turn in range(int(wait * 2)):
+                where = get(client, client_if, 'Location')
+                if where and where != '/':
+                    break
+                pause.wait(0.5)
+            else:
+                return None
+            return (get(where, f'{GEOCLUE}.Location', 'Latitude'),
+                    get(where, f'{GEOCLUE}.Location', 'Longitude'))
+        finally:
+            try:
+                call(client, client_if, 'Stop')
+            except GLib.Error:
+                pass
+    except GLib.Error:
+        return None

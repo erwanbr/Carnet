@@ -328,6 +328,30 @@ def template_preview(row: Gtk.Widget, kind: str,
 SCREEN_FRACTION = 0.8
 
 
+def when_closed(window: Gtk.Window, let_go: Callable[[], None]) -> None:
+    """Call `let_go` as soon as a window is closed.
+
+    Its `destroy` signal comes too late for that: GTK emits it once
+    nothing holds the window any more, and its pages do (Python frees
+    them much later, or never). Until then a closed window, which has no
+    application left, would still be told of what happens. Hidden while
+    Carnet is locked, a window is not closed: nothing is called.
+    """
+    window.connect('unrealize', lambda _w: let_go())
+
+
+def follow(window: Gtk.Window, source: GObject.Object, signal: str,
+           handler: Callable) -> None:
+    """Connect to a signal of something that outlives the window (a
+    service, the disks), until the window is closed."""
+    connected = [source.connect(signal, handler)]
+
+    def let_go() -> None:
+        while connected:
+            source.disconnect(connected.pop())
+    when_closed(window, let_go)
+
+
 def remember_size(window: Gtk.Window, db, name: str,
                   maximized_first: bool = False) -> None:
     """Open a window as it was left on this computer.
@@ -504,6 +528,25 @@ def anonymity_mark() -> Gtk.Image:
                      margin_top=6, margin_start=6, visible=False,
                      css_classes=['anonymity-mark'],
                      tooltip_text=_('Someone in it asked for anonymity'))
+
+
+def veil(widget: Gtk.Widget, on: bool) -> None:
+    """Blur what a widget shows, or show it again (the screen only:
+    the file and its exports stay as they are)."""
+    if on:
+        widget.add_css_class('veiled')
+    else:
+        widget.remove_css_class('veiled')
+
+
+def veil_mark() -> Gtk.Box:
+    """Says why a picture is blurred (hidden until shown)."""
+    box = Gtk.Box(spacing=4, halign=Gtk.Align.CENTER,
+                  valign=Gtk.Align.CENTER, visible=False,
+                  can_target=False, css_classes=['veil-mark'])
+    box.append(Gtk.Image(icon_name='view-conceal-symbolic', pixel_size=14))
+    box.append(Gtk.Label(label=_('Veiled')))
+    return box
 
 
 def anonymity_banner(text: str) -> Gtk.Box:
