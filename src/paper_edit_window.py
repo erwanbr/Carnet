@@ -6,8 +6,7 @@
 
 """The paper edit window: sentences of the interviews put in the order of
 the story (added from the transcript windows), listened to, then sent to
-DaVinci Resolve or Premiere (see `paper_edit`), with what Carnet knows of
-all the videos and sounds (see `resolve`)."""
+DaVinci Resolve or Premiere (see `paper_edit`)."""
 
 from __future__ import annotations
 
@@ -19,8 +18,8 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from . import paper_edit, resolve, subtitles
-from .db import AUDIO, VIDEO, Clip, Sequence
+from . import paper_edit, subtitles
+from .db import VIDEO, Clip, Sequence
 from .widgets import clear_box
 
 RATE_LABELS = ('23.976', '24', '25', '29.97', '30', '50', '59.94')
@@ -76,30 +75,22 @@ class PaperEditWindow(Adw.Window):
         new.connect('clicked', lambda _b: self._new())
         header.pack_start(new)
         menu = Gio.Menu()
-        edit, media = Gio.Menu(), Gio.Menu()
-        for label, action in ((_('Timeline (XML, Resolve and Premiere)…'),
+        for label, action in ((_('EDL (Resolve, Premiere)…'), 'edl'),
+                              (_('XML Final Cut 7 (Premiere, Resolve)…'),
                                'xml'),
-                              (_('Subtitles of the timeline (SRT)…'), 'srt'),
-                              (_('EDL…'), 'edl'),
+                              (_('Subtitles (SRT)…'), 'srt'),
                               (_('Script (text)…'), 'script')):
-            edit.append(label, f'paper.{action}')
-        media.append(_('Metadata for DaVinci Resolve (CSV)…'),
-                     'paper.metadata')
-        menu.append_section(_('This paper edit'), edit)
-        menu.append_section(_('All the videos and sounds'), media)
+            menu.append(label, f'paper.{action}')
         export = Gtk.MenuButton(label=_('Export'), menu_model=menu,
                                 css_classes=['suggested-action'])
         header.pack_end(export)
         actions = Gio.SimpleActionGroup()
         self._edit_actions = []
-        for name in ('xml', 'srt', 'edl', 'script'):
+        for name in ('edl', 'xml', 'srt', 'script'):
             action = Gio.SimpleAction(name=name)
             action.connect('activate', lambda _a, _p, n=name: self._export(n))
             actions.add_action(action)
             self._edit_actions.append(action)
-        action = Gio.SimpleAction(name='metadata')
-        action.connect('activate', lambda _a, _p: self._export_metadata())
-        actions.add_action(action)
         self.insert_action_group('paper', actions)
 
         self.title_row = Adw.EntryRow(title=_('Title'),
@@ -402,75 +393,6 @@ class PaperEditWindow(Adw.Window):
                 '%d file is not on this computer',
                 '%d files are not on this computer', missing) % missing
         self.toasts.add_toast(Adw.Toast(title=title, use_markup=False))
-        return GLib.SOURCE_REMOVE
-
-    # -- the metadata, for Resolve ----------------------------------------
-
-    def _export_metadata(self) -> None:
-        if not any(item.media.kind in (VIDEO, AUDIO)
-                   for item in self._media().values()):
-            self.toasts.add_toast(Adw.Toast(
-                title=_('No video or sound in this reportage')))
-            return
-        name = self.project.title.replace('/', '-').strip() or 'Carnet'
-        dialog = Gtk.FileDialog(title=_('Metadata for DaVinci Resolve'),
-                                initial_name=f'{name} - Resolve.csv')
-        dialog.save(self, None, self._metadata_to)
-
-    def _metadata_to(self, dialog, result) -> None:
-        try:
-            target = Path(dialog.save_finish(result).get_path())
-        except GLib.Error:
-            return
-        names = self.page.people_names()
-        hidden = self.db.anonymous_people()
-        found = []
-        for item in self._media().values():
-            media = item.media
-            if media.kind not in (VIDEO, AUDIO):
-                continue
-            found.append((media, item.path,
-                          [names[p] for p in media.people
-                           if p in names and p not in hidden],
-                          any(p in hidden for p in media.people)))
-        found.sort(key=lambda one: (one[0].captured_at, one[0].rel_path))
-        rate = self._rate()
-        self.toasts.add_toast(Adw.Toast(
-            title=_('Reading the videos and sounds…')))
-
-        def work() -> None:
-            error = ''
-            try:
-                text = resolve.metadata_csv(
-                    [resolve.Entry(media, _source(
-                        path, Path(media.rel_path).name,
-                        media.kind == VIDEO), people, protected)
-                     for media, path, people, protected in found],
-                    self.project.title, rate)
-                target.write_text(text, encoding='utf-8')
-            except OSError as failure:
-                error = failure.strerror or str(failure)
-            GLib.idle_add(self._metadata_saved, target, len(found), error)
-        threading.Thread(target=work, daemon=True).start()
-
-    def _metadata_saved(self, target: Path, count: int, error: str) -> bool:
-        if error:
-            self.toasts.add_toast(Adw.Toast(
-                title=_('Not written: %s') % error, use_markup=False))
-            return GLib.SOURCE_REMOVE
-        dialog = Adw.AlertDialog(
-            heading=ngettext('Metadata of %d file saved',
-                             'Metadata of %d files saved', count) % count,
-            body=_('In DaVinci Resolve, with your project open and the '
-                   'files in its Media Pool:\n\n'
-                   '1. File › Import Metadata To › Media Pool, then choose '
-                   '%s.\n'
-                   '2. Untick the match by timecode, tick the match by '
-                   'source file paths.\n\n'
-                   'Do it again whenever you like: the same clips are '
-                   'updated.') % target.name)
-        dialog.add_response('close', _('Close'))
-        dialog.present(self)
         return GLib.SOURCE_REMOVE
 
 

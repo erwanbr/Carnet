@@ -2963,15 +2963,6 @@ ok([(txt_(m, 'name'), txt_(m, 'comment'), txt_(m, 'in')) for m in x50_.getElemen
 sp50_ = _pe.subtitle_parts([_Clip('a', 1000, 5000, 'Un. Deux.'), _Clip('b', 0, 2000, 'Three.')], s50_, _Fr(25), {'a': [(0, 900, 'Avant.'), (1000, 2500, 'Un.'), (3000, 5000, 'Deux.')], 'b': [(0, 2000, 'Trois.')]})
 ok(sp50_ == [(0, 1500, 'Un.'), (2000, 4000, 'Deux.'), (4000, 6000, 'Three.')], 'paper edit: subtitles timed on the edit, by sentence, a translated clip with its own text')
 ok(_pe.usual_rate(s50_.values()) == _Fr(50) and _pe.usual_rate([s50_['b']]) is None, 'paper edit: the frame rate of the rushes')
-# metadata of the videos and sounds, for DaVinci Resolve
-from carnet import resolve as _rs
-import csv as _csv
-rm_ = _Media(None, 1, 'video', 'j/A.MOV', 'A.MOV', 1, 'k', captured_at='2026-12-01T10:00:05', camera='Nikon Z 8', latitude=16.97, longitude=7.99, caption='Le puits,\nau matin', place='Agadez, Niger', category='broll', rating=4, tags=['eau', 'puits, mine'], label='red')
-rc_ = _rs.metadata_csv([_rs.Entry(rm_, s50_['a'], ['Fatima'], True), _rs.Entry(_Media(None, 1, 'audio', 'B.WAV', 'B.WAV', 1, 'k2', rating=-1), s50_['b'])], 'Sujet', _Fr(25))
-ro_ = list(_csv.DictReader(rc_.splitlines()))
-ok(rc_.startswith('File Name,Clip Directory,') and len(ro_) == 2 and ro_[0]['File Name'] == 'A.MOV' and ro_[0]['Clip Directory'] == '/r' and (ro_[0]['Start TC'], ro_[0]['End TC']) == ('10:00:00:00', '10:10:00:00') and ro_[0]['Description'] == 'Le puits, au matin' and ro_[0]['Rating'] == '4' and ro_[0]['Flags'] == 'Red' and ro_[0]['People'] == 'Fatima' and '16.970000, 7.990000' in ro_[0]['Comments'], 'Resolve: a line per file, found by its name, folder and timecode')
-kw_ = ro_[0]['Keywords'].split(', ')
-ok(kw_[:3] == ['eau', 'puits mine', 'Agadez Niger'] and len(kw_) == 7 and ro_[1]['Rating'] == '' and len(ro_[1]['Keywords'].split(', ')) == 1, f'Resolve: stars, colour, place and anonymity also as keywords ({kw_})')
 sq_ = _Seq(None, 1, 'Sujet'); sq_.set_parts(cl_); sq_.clips = sq_.clips[:-1] + ', {"media": "", "start": 5, "end": 1}, "junk"]'
 ok(len(sq_.parts()) == 3, 'paper edit: clips not well formed left out')
 pdb_ = Database(tmp / 'paper_a' / 'carnet.db'); qdb_ = Database(tmp / 'paper_b' / 'carnet.db')

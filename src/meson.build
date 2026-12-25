@@ -116,7 +116,6 @@ carnet_sources = [
   'places.py',
   'preferences.py',
   'project_dialog.py',
-  'resolve.py',
   'richeditor.py',
   'richtext.py',
   'roles.py',
