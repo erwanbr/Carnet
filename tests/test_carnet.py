@@ -5492,6 +5492,26 @@ if Gtk.init_check():
     _wffake._loupe_uuid = 'x'
     _wfstates += [_wfkey(k) for k in (_wfGdk.KEY_F11, _wfGdk.KEY_F11, _wfGdk.KEY_Escape, _wfGdk.KEY_Escape, _wfGdk.KEY_Escape)]
     ok(_wfstates == [True, False, True, False, True, True, False, False] and _wfsaid == ['loupe', 'close'], f'wall: full screen with F11, left by Escape ({_wfstates}, {_wfsaid})')
+    # the photos offered under the wall: the choice of the Export card
+    from carnet.export_page import ExportCard as _TyE
+    from gi.repository import GObject as _TyG
+    from carnet.import_dialog import ImportDialog as _TyI
+    import threading as _tyth
+    _tygone = _tyth.Event(); _tygone.set()
+    ok(_TyI._scanned(None, [], _tygone) is False and _TyI._scan_failed(None, 'x', _tygone) is False, 'import: what a source left behind found is not shown')
+    _tyset = {'deliver_stars:t': '0', 'deliver_label:t': '2'}
+    _tydb = types.SimpleNamespace(get_setting=lambda k, d='': _tyset.get(k, d), set_setting=_tyset.__setitem__, anonymous_people=lambda: {7})
+    _tycard = _TyE.__new__(_TyE); _TyG.GObject.__init__(_tycard)
+    _tycard.window = types.SimpleNamespace(db=_tydb, project=types.SimpleNamespace(uuid='t'), media=None)
+    _tycard._selection_group(); _tycard.camera_check = Gtk.CheckButton(); _tycard._show = lambda: None
+    _tyfills = []; _tycard.connect('choice', lambda _c: _tyfills.append(1)); _tycard.load_choice()
+    _tywall = types.SimpleNamespace(_exports=_tycard); _typop = _WfWall._choice_popover(_tywall)
+    _tylist = _typop.get_child().get_first_child(); _tyrows = [_tylist.get_row_at_index(i) for i in range(3)]
+    _tyfirst = (_tyrows[0].get_selected(), _tyrows[1].get_selected(), _tyrows[2].get_active(), _tycard.selection().stars, len(_tycard.selection().labels))
+    _tyrows[0].set_selected(4); _tyrows[1].set_selected(0)
+    ok(_tyfirst == (0, 2, True, 0, 1) and _tyset['deliver_stars:t'] == '4' and _tycard.selection().stars == 4 and not _tycard.selection().labels, f'wall: the choice made under it is that of Export ({_tyfirst}, {_tyset})')
+    _tycard.anonymous_row.set_active(False); _tycard.stars_row.set_selected(1)
+    ok(not _tyrows[2].get_active() and _tyrows[0].get_selected() == 1 and len(_tyfills) == 5, f'wall: and the other way round, told each time ({len(_tyfills)})')
     # opened from Media, the wall and the light table are in full screen
     # (never shown here: `present` only says how they would be)
     from carnet import media_page as _wfmp
@@ -5501,8 +5521,8 @@ if Gtk.init_check():
     _wfpage = Gtk.Box()
     _wfpage.db, _wfpage.project, _wfpage._items, _wfpage._day = _wldb, _wlp, [], None
     _wfpage.window = Adw.ApplicationWindow(application=_wfapp)
-    _wfpage.window.dashboard = types.SimpleNamespace(exports=types.SimpleNamespace(
-        connect=lambda *_a: 1, disconnect=lambda _h: None, look_again=lambda: None, retouch=lambda _u: None))
+    _wfpage.window.dashboard = types.SimpleNamespace(exports=_tycard)
+    _tycard.look_again, _tycard.retouch = lambda: None, lambda _u: None
     _wfpage.people_names = dict
     _wfpage.protected_names = lambda *_a: set()
     _wfopen = []

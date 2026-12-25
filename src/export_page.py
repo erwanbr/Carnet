@@ -84,6 +84,7 @@ class ExportCard(Gtk.Box):
 
     __gsignals__ = {
         'retouched': (GObject.SignalFlags.RUN_FIRST, None, ()),
+        'choice': (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
     def __init__(self, window, **kwargs):
@@ -265,6 +266,10 @@ class ExportCard(Gtk.Box):
         group.add(self.chosen_row)
         return group
 
+    def selection(self) -> delivery.Selection:
+        """Which photos are chosen, here and at the foot of the wall."""
+        return self._selection()
+
     def _selection(self) -> delivery.Selection:
         stars = self.stars_row.get_selected()
         label = self.label_row.get_selected()
@@ -286,6 +291,7 @@ class ExportCard(Gtk.Box):
         self.db.set_setting(self._key('deliver_camera'),
                             '1' if self.with_camera else '0')
         self._show()
+        self.emit('choice')
 
     with_camera = True      # the JPEGs of the camera are exported too
     _camera_jpegs: dict[str, Path] = {}     # of the RAW+JPEG photos, by RAW
@@ -380,6 +386,10 @@ class ExportCard(Gtk.Box):
 
     def refresh(self) -> None:
         """Read the settings again and look for developed photos."""
+        self.load_choice()
+        self._find()
+
+    def load_choice(self) -> None:
         self._loading = True
         stars = self.db.get_setting(self._key('deliver_stars'), '3')
         label = self.db.get_setting(self._key('deliver_label'), '0')
@@ -391,7 +401,7 @@ class ExportCard(Gtk.Box):
             self._key('deliver_camera'), '1') != '0'
         self.camera_check.set_active(self.with_camera)
         self._loading = False
-        self._find()
+        self.emit('choice')
 
     def _find(self) -> None:
         folder = self._folder()

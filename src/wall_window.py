@@ -25,8 +25,8 @@ from gettext import ngettext
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango
 
 from . import wall
-from .db import PHOTO, REJECTED, Sequence, Wall
-from .end_of_day import kept_from
+from .db import Sequence, Wall
+from .lighttable import label_name
 from .map_page import SquareThumb
 from .pictures import Pictures
 from .richeditor import FormatBar, RichTextView
@@ -86,6 +86,9 @@ class WallWindow(Adw.Window):
         self._exports = page.window.dashboard.exports
         self._told = self._exports.connect(
             'retouched', lambda _e: self._retouched())
+        self._exports.load_choice()
+        self._chosen_told = self._exports.connect(
+            'choice', lambda _e: self._fill_tray())
         self._looked_at = GLib.get_monotonic_time()
 
         header = Adw.HeaderBar(css_classes=['lighttable-header'])
@@ -223,7 +226,11 @@ class WallWindow(Adw.Window):
             self._leaving = 0
         if self._told:
             self._exports.disconnect(self._told)
+            self._exports.disconnect(self._chosen_told)
             self._told = 0
+        for binding in self._bindings:
+            binding.unbind()
+        self._bindings = []
         self.reading.stop()
         self._full.close()
         self._retouches.close()
@@ -1344,11 +1351,15 @@ class WallWindow(Adw.Window):
         self._tray_quotes: list = []
         self.tray_title = Gtk.Label(xalign=0, css_classes=['heading'],
                                     label=_('Not on the wall'))
-        self.tray_count = Gtk.Label(xalign=0, css_classes=['wall-count'])
+        self.tray_count = Gtk.Label(xalign=0, css_classes=['wall-words'])
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
                         valign=Gtk.Align.CENTER)
         words.append(self.tray_title)
         words.append(self.tray_count)
+        self.which = Gtk.MenuButton(
+            child=words, css_classes=['flat'], valign=Gtk.Align.CENTER,
+            always_show_arrow=True, popover=self._choice_popover(),
+            tooltip_text=_('Which photos wait here'))
         self.tray = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6,
                             margin_start=4, margin_end=4)
         kinds = Adw.ToggleGroup(valign=Gtk.Align.CENTER)
@@ -1359,15 +1370,45 @@ class WallWindow(Adw.Window):
         kinds.set_active_name(PRINT)
         kinds.connect('notify::active-name', self._on_tray_kind)
         bar = Gtk.Box(spacing=16, css_classes=['wall-tray'])
-        bar.append(words)
+        bar.append(self.which)
         bar.append(Gtk.ScrolledWindow(
             child=self.tray, hexpand=True,
             vscrollbar_policy=Gtk.PolicyType.NEVER))
         bar.append(kinds)
         return bar
 
+    def _choice_popover(self) -> Gtk.Popover:
+        """The very choice of the Export card: changed here or there, it
+        is the same."""
+        exports = self._exports
+        rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
+                           css_classes=['boxed-list'], width_request=380)
+        self._bindings = []
+        for source, row, name in (
+                (exports.stars_row, Adw.ComboRow(
+                    model=exports.stars_row.get_model()), 'selected'),
+                (exports.label_row, Adw.ComboRow(
+                    model=exports.label_row.get_model()), 'selected'),
+                (exports.anonymous_row, Adw.SwitchRow(), 'active')):
+            row.set_title(source.get_title())
+            self._bindings.append(source.bind_property(
+                name, row, name, GObject.BindingFlags.BIDIRECTIONAL
+                | GObject.BindingFlags.SYNC_CREATE))
+            rows.append(row)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                      margin_top=10, margin_bottom=10, margin_start=10,
+                      margin_end=10)
+        box.append(rows)
+        box.append(Gtk.Label(
+            label=_('The same choice as in Export, on the dashboard. What '
+                    'is already on the wall stays there.'),
+            wrap=True, xalign=0, max_width_chars=44,
+            css_classes=['caption', 'dim-label']))
+        return Gtk.Popover(child=box)
+
     def _on_tray_kind(self, group, _param) -> None:
         self._tray_kind = group.get_active_name()
+        self.which.set_sensitive(self._tray_kind == PRINT)
         self._fill_tray()
 
     def _fill_tray(self) -> None:
@@ -1377,16 +1418,17 @@ class WallWindow(Adw.Window):
             self._fill_quotes()
 
     def _fill_photos(self) -> None:
-        least = kept_from(self.db, self.project.uuid)
+        selection = self._exports.selection()
         pinned = set(wall.photos(self.chapters))
         kept = [i for i in self.page._items
-                if i.raw is None and i.media.kind == PHOTO
-                and not i.media.is_note and i.media.rating != REJECTED
-                and i.media.rating >= least and i.media.uuid not in pinned]
+                if i.raw is None and selection.wants(i.media)
+                and i.media.uuid not in pinned]
         kept.sort(key=lambda i: (i.media.captured_at, i.media.rel_path))
-        text = ngettext('%d photo kept', '%d photos kept', len(kept)) \
-            % len(kept)
-        self.tray_count.set_label(f'{text} (★ {least}+)' if least else text)
+        parts = [ngettext('%d photo', '%d photos', len(kept)) % len(kept)]
+        if selection.stars:
+            parts.append(f'★ {selection.stars}+')
+        parts += [label_name(label) for label in selection.labels]
+        self.tray_count.set_label(' · '.join(parts))
         now = (PRINT, self._unveiled,
                [(i.media.uuid, i.media.veiled, id(i)) for i in kept])
         if now == self._tray_shown:
@@ -1409,9 +1451,9 @@ class WallWindow(Adw.Window):
                 self._show_later(item, thumb)
         if not kept:
             self._tray_says(
-                _('Every photo kept is on the wall') if pinned else
-                _('Give stars to the photos on the light table: those '
-                  'kept wait here'))
+                _('Every photo of this choice is on the wall') if pinned
+                else _('Give stars to the photos on the light table, or '
+                       'change the choice on the left'))
 
     def _show_later(self, item, thumb: SquareThumb) -> None:
         def came(one, _param) -> None:

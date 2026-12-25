@@ -236,19 +236,26 @@ class ImportDialog(Adw.Dialog):
             except Cancelled:
                 return
             except OSError as error:
-                GLib.idle_add(self._scan_failed, str(error))
+                GLib.idle_add(self._scan_failed, str(error),
+                              cancel)
                 return
             if not cancel.is_set():
-                GLib.idle_add(self._scanned, files)
+                GLib.idle_add(self._scanned, files, cancel)
         threading.Thread(target=work, daemon=True).start()
 
-    def _scan_failed(self, message: str) -> bool:
+    def _scan_failed(self, message: str,
+                     cancel: threading.Event | None = None) -> bool:
+        if cancel is not None and cancel.is_set():
+            return GLib.SOURCE_REMOVE   # another source was chosen since
         self.spinner.set_visible(False)
         self.summary.set_label(_('The folder could not be read: %s')
                                % message)
         return GLib.SOURCE_REMOVE
 
-    def _scanned(self, files: list[SourceFile]) -> bool:
+    def _scanned(self, files: list[SourceFile],
+                 cancel: threading.Event | None = None) -> bool:
+        if cancel is not None and cancel.is_set():
+            return GLib.SOURCE_REMOVE   # another source was chosen since
         self.spinner.set_visible(False)
         imported = self.window.db.imported_sources()
         self._files = files
