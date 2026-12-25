@@ -14,6 +14,7 @@ and the paper edit.
     Drag     move what is selected     Ctrl+click   select more
     Space    see a print large         Delete       take off the wall
     Ctrl+Z   undo (with Shift: redo)   + and -      nearer, farther
+    P        two prints side by side   R            read the story
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, to_markdown, to_plain
 from .richtext import load as load_blocks
 from .wall import BAND, GAP, LEFT, PRINT, QUOTE, SLIP, Chapter, Piece
+from .wall_reading import Reading
+from .wall_ready import Checked, ReadyDialog, ask_goal, findings
 from .widgets import anonymity_mark, clear_box, veil, veil_mark
 
 TOP = 16                # above the first chapter
@@ -64,6 +67,7 @@ class WallWindow(Adw.Window):
         self.db = page.db
         self.project = page.project
         self.chapters: list[Chapter] = []
+        self.goal = wall.Goal()
         self._widgets: dict[int, Gtk.Widget] = {}   # id(piece) -> widget
         self._selected: list[Piece] = []
         self._current = 0               # the chapter that receives
@@ -95,7 +99,9 @@ class WallWindow(Adw.Window):
         walls = Gio.Menu()
         for label, action in ((_('New wall…'), 'new'),
                               (_('Duplicate this wall…'), 'duplicate'),
+                              (_('Shorter version…'), 'shorter'),
                               (_('Rename this wall…'), 'rename'),
+                              (_('What this wall is for…'), 'goal'),
                               (_('Text of the project…'), 'text'),
                               (_('Delete this wall…'), 'delete')):
             walls.append(label, f'wall.{action}')
@@ -118,6 +124,14 @@ class WallWindow(Adw.Window):
             label=_('Use this order'), css_classes=['suggested-action'],
             tooltip_text=_('From the top chapter to the last, and from '
                            'left to right'))
+        # Only when the wall is prepared for something: does it fit?
+        self.fit = Gtk.Button(visible=False, action_name='wall.ready')
+        self.read = Gtk.Button(
+            child=Adw.ButtonContent(
+                icon_name='media-playback-start-symbolic',
+                label=_('Read')),
+            action_name='wall.read',
+            tooltip_text=_('Read the story, one photo after the other (R)'))
         help_button = Gtk.MenuButton(
             icon_name='help-about-symbolic', tooltip_text=_('Keys'),
             popover=Gtk.Popover(child=Gtk.Label(
@@ -125,6 +139,8 @@ class WallWindow(Adw.Window):
                         'Ctrl+click to select more\n'
                         'Space or double click: see a print large\n'
                         'Delete: take off the wall\n'
+                        'P: two prints side by side, or no longer\n'
+                        'R: read the story\n'
                         'Ctrl+Z undo · Ctrl+Shift+Z redo\n'
                         '+ − nearer, farther · F full screen\n'
                         'Esc leave'),
@@ -143,6 +159,8 @@ class WallWindow(Adw.Window):
             header.pack_end(button)
         header.pack_end(help_button)
         header.pack_end(self.use)
+        header.pack_end(self.read)
+        header.pack_end(self.fit)
 
         self.canvas = Gtk.Fixed(focusable=True, css_classes=['wall'])
         self.scroll = Gtk.ScrolledWindow(child=self.canvas, vexpand=True,
@@ -172,9 +190,12 @@ class WallWindow(Adw.Window):
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         body.append(self.toasts)
         body.append(self._build_tray())
-        view = Adw.ToolbarView(content=body)
-        view.add_top_bar(header)
-        self.set_content(view)
+        self.reading = Reading(self, self._save, self._stop_reading)
+        whole = Gtk.Overlay(child=body)
+        whole.add_overlay(self.reading)
+        self.view = Adw.ToolbarView(content=whole)
+        self.view.add_top_bar(header)
+        self.set_content(self.view)
         self._add_actions()
         keys = Gtk.EventControllerKey()
         keys.connect('key-pressed', self._on_key)
@@ -203,6 +224,7 @@ class WallWindow(Adw.Window):
         if self._told:
             self._exports.disconnect(self._told)
             self._told = 0
+        self.reading.stop()
         self._full.close()
         self._retouches.close()
         return False
@@ -217,7 +239,9 @@ class WallWindow(Adw.Window):
             self._walls = [self._create(_('Wall'))]
         self._filling = True
         self.chooser.set_model(Gtk.StringList.new(
-            [w.title or _('Wall') for w in self._walls]))
+            [f'{w.title or _("Wall")} · '
+             f'{len(wall.photos(wall.parse(w.content)))}'
+             for w in self._walls]))
         self.chooser.set_selected(next(
             (i for i, w in enumerate(self._walls) if w.uuid == uuid), 0))
         self.chooser.set_visible(len(self._walls) > 1)
@@ -242,7 +266,7 @@ class WallWindow(Adw.Window):
     def reload(self) -> None:
         """The media were read again (an import, another computer): the
         wall follows, unless something is being moved."""
-        if self._drag is not None:
+        if self._drag is not None or self.reading.get_visible():
             return
         fresh = next((w for w in self.db.walls(self.project.id)
                       if w.uuid == self.wall.uuid), None)
@@ -256,12 +280,14 @@ class WallWindow(Adw.Window):
 
     def _show(self, content: str) -> None:
         self.chapters = wall.parse(content) or [Chapter()]
+        self.goal = wall.goal(content)
         self._selected = []
         self._layout()
 
     def _save(self) -> None:
         """What was changed is kept, and can be undone."""
-        content = wall.dump(self.chapters)
+        wall.mend(self.chapters)
+        content = wall.dump(self.chapters, self.goal)
         if content != self.wall.content:
             self._undo = [*self._undo, self.wall.content][-UNDO:]
             self._redo = []
@@ -293,6 +319,10 @@ class WallWindow(Adw.Window):
                         title, self.wall.content).uuid))),
                 ('rename', lambda: self._ask(
                     _('Rename this wall'), self.wall.title, self._rename)),
+                ('shorter', self._shorter),
+                ('goal', self._ask_goal),
+                ('ready', self._check),
+                ('read', self._read),
                 ('text', self._write_project),
                 ('delete', self._delete_wall),
                 ('undo', lambda: self._step(self._undo, self._redo)),
@@ -486,6 +516,7 @@ class WallWindow(Adw.Window):
         scale = self._scale
         clear_box(self.canvas)
         self._widgets = {}
+        self._frames = []
         items = self._items()
         width = max([p.x + p.w for c in self.chapters for p in c.pieces],
                     default=0) + 500
@@ -502,6 +533,8 @@ class WallWindow(Adw.Window):
                                   round(BAND * scale))
             self.canvas.put(band, 16 * scale, top * scale)
             self._bands.append(band)
+            for one, other in self._couples(chapter):
+                self._put_couple(one, other, top, items)
             self.canvas.put(self._chapter_head(index, chapter),
                             28 * scale, (top + 10) * scale)
             numbers = {}
@@ -546,6 +579,8 @@ class WallWindow(Adw.Window):
         self._actions['redo'].set_enabled(bool(self._redo))
         self.use.set_menu_model(self._use_menu())
         self.use.set_sensitive(bool(photos or quotes))
+        self._actions['read'].set_enabled(bool(wall.steps(self.chapters)))
+        self._show_fit(len(photos))
         self._fill_tray()
         self._want_retouches()
 
@@ -678,6 +713,12 @@ class WallWindow(Adw.Window):
             label=f'{number:02d}', halign=Gtk.Align.START,
             valign=Gtk.Align.START, margin_top=4, margin_start=4,
             css_classes=['burst-badge']))
+        if piece.doubt:
+            paper.add_overlay(Gtk.Label(
+                label=_('Does not fit'), halign=Gtk.Align.END,
+                valign=Gtk.Align.START, margin_top=4, margin_end=4,
+                ellipsize=Pango.EllipsizeMode.END,
+                css_classes=['wall-doubt']))
         paper.set_tooltip_text(item.media.caption or None)
         self._follow(item)
         return paper
@@ -771,6 +812,59 @@ class WallWindow(Adw.Window):
             self._save()
         self._ask(_('Slip of paper'), piece.text, done, long=True)
 
+    # -- pairs ------------------------------------------------------------
+
+    def _couples(self, chapter: Chapter) -> list[tuple[Piece, Piece]]:
+        pieces = chapter.ordered()
+        return [(one, other) for one, other in zip(pieces, pieces[1:])
+                if one.pair and one.pair == other.pair]
+
+    def _put_couple(self, one: Piece, other: Piece, top: int,
+                    items: dict) -> None:
+        """The frame behind the two prints of a pair."""
+        scale, edge = self._scale, 7
+        low = max(p.y + p.w * self._ratio(items.get(p.media))
+                  for p in (one, other))
+        high = min(one.y, other.y)
+        frame = Gtk.Box(css_classes=['wall-pair'], can_target=False)
+        frame.set_size_request(
+            round((other.x + other.w - one.x + 2 * edge) * scale),
+            round((low - high + 2 * edge) * scale))
+        self.canvas.put(frame, (one.x - edge) * scale,
+                        max(0, (top + high - edge) * scale))
+        self._frames.append(frame)
+
+    def _with_partners(self, pieces: list[Piece]) -> list[Piece]:
+        """Two prints of a pair are moved together."""
+        found = list(pieces)
+        for piece in pieces:
+            other = wall.partner(self.chapters, piece)
+            if other is not None and not any(p is other for p in found):
+                found.append(other)
+        return found
+
+    def _to_join(self) -> list[Piece] | None:
+        """The two prints selected, when they can become a pair."""
+        chosen = self._selected
+        if len(chosen) == 2 and all(p.kind == PRINT for p in chosen) and \
+                chosen[0].media != chosen[1].media and not (
+                    chosen[0].pair and chosen[0].pair == chosen[1].pair):
+            return chosen
+        return None
+
+    def _join(self) -> None:
+        wall.join(self.chapters, *self._selected)
+        self._save()
+
+    def _part_couple(self, pieces: list[Piece]) -> None:
+        for piece in self._with_partners(pieces):
+            piece.pair = ''
+        self._save()
+
+    def _fits(self, piece: Piece) -> None:
+        piece.doubt = False
+        self._save()
+
     # -- the mouse --------------------------------------------------------
 
     def _add_gestures(self) -> None:
@@ -836,7 +930,8 @@ class WallWindow(Adw.Window):
             'piece': piece, 'corner': corner and not more, 'moved': False,
             'alone': chosen and not more, 'width': piece.w,
             'from': [(p, p.x, self._top(self._where(p)) + p.y)
-                     for p in (self._selected if not corner else [piece])]}
+                     for p in (self._with_partners(self._selected)
+                               if not corner else [piece])]}
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
 
     def _drag_update(self, _gesture, dx: float, dy: float) -> None:
@@ -847,6 +942,8 @@ class WallWindow(Adw.Window):
             if abs(dx) + abs(dy) < MOVED:
                 return
             drag['moved'] = True
+            for frame in self._frames:
+                frame.set_visible(False)
             for piece, _x, _y in drag['from']:      # above the others
                 self._widgets[id(piece)].insert_before(self.canvas, None)
         scale = self._scale
@@ -899,10 +996,13 @@ class WallWindow(Adw.Window):
             self._save()
             return
         scale = self._scale
+        couples: dict[str, int] = {}    # a pair stays in one chapter
         for piece, x, y in drag['from']:
             height = self._widgets[id(piece)].get_height() / scale
             x, y = x + dx / scale, y + dy / scale
             index = self._band_at(y + height / 2)
+            if piece.pair:
+                index = couples.setdefault(piece.pair, index)
             chapter = self.chapters[self._where(piece)]
             chapter.pieces = [p for p in chapter.pieces if p is not piece]
             piece.x = max(LEFT, min(x, wall.FARTHEST))
@@ -954,6 +1054,14 @@ class WallWindow(Adw.Window):
                          lambda: self._open_loupe(piece.media)),
                         ('media', _('Show in Media'),
                          lambda: self._show_in_media(piece.media))]
+        if self._to_join() is not None:
+            entries.append(('join', _('Show side by side'), self._join))
+        elif piece.pair:
+            entries.append(('part', _('No longer side by side'),
+                            lambda: self._part_couple([piece])))
+        if piece.doubt:
+            entries.append(('fits', _('It fits: remove the mark'),
+                            lambda: self._fits(piece)))
         if piece.kind == QUOTE and piece.media in self._items():
             entries.append(('media', _('Show the interview in Media'),
                             lambda: self._show_in_media(piece.media)))
@@ -1030,6 +1138,11 @@ class WallWindow(Adw.Window):
         if keyval in (Gdk.KEY_f, Gdk.KEY_F, Gdk.KEY_F11):
             self._toggle_fullscreen()
             return True
+        if getattr(self, 'reading', None) and self.reading.get_visible():
+            if keyval == Gdk.KEY_Escape:
+                self._stop_reading()
+                return True
+            return self.reading.on_key(keyval)
         if self._loupe_uuid:
             if keyval in (Gdk.KEY_Left, Gdk.KEY_Right):
                 self._turn_loupe(-1 if keyval == Gdk.KEY_Left else 1)
@@ -1042,6 +1155,13 @@ class WallWindow(Adw.Window):
             self._on_zoom(1)
         elif keyval in (Gdk.KEY_minus, Gdk.KEY_KP_Subtract):
             self._on_zoom(-1)
+        elif keyval in (Gdk.KEY_p, Gdk.KEY_P):
+            if self._to_join() is not None:
+                self._join()
+            else:
+                self._part_couple(self._selected)
+        elif keyval in (Gdk.KEY_r, Gdk.KEY_R):
+            self._read()
         elif keyval in (Gdk.KEY_Delete, Gdk.KEY_BackSpace,
                         Gdk.KEY_KP_Delete):
             self._remove()
@@ -1077,16 +1197,25 @@ class WallWindow(Adw.Window):
         hidden = item.media.veiled and not self._unveiled
         veil(self.loupe_picture, hidden)
         self.loupe_veil.set_visible(hidden)
-        key, retouch = self._key(uuid), self._exports.retouch(uuid)
+        key = self._key(uuid)
         self.loupe_picture.set_paintable(self._full.get(key)
                                          or self._texture(item))
         self.loupe_info.set_label(item.media.caption)
         self.loupe.set_visible(True)
-        path = retouch[0] if retouch is not None else item.path
-        if path is not None:
-            self._full.want([(key, path)])
+        self._want_full([uuid])
+
+    def _want_full(self, uuids: list[str]) -> None:
+        """Read these photos in full, the first ones first."""
+        items, wanted = self._items(), []
+        for uuid in uuids:
+            retouch = self._exports.retouch(uuid)
+            path = retouch[0] if retouch is not None else items[uuid].path
+            if path is not None:
+                wanted.append((self._key(uuid), path))
+        self._full.want(wanted)
 
     def _full_ready(self, key: str) -> None:
+        self.reading.ready(key)
         if self._loupe_uuid and key == self._key(self._loupe_uuid):
             self.loupe_picture.set_paintable(self._full.get(key))
 
@@ -1102,6 +1231,108 @@ class WallWindow(Adw.Window):
     def _close_loupe(self) -> None:
         self._loupe_uuid = ''
         self.loupe.set_visible(False)
+
+    # -- reading the story ------------------------------------------------
+
+    def _read(self) -> None:
+        self._close_loupe()
+        if self.reading.start(next((p for p in self._selected
+                                    if p.kind == PRINT), None)):
+            self.view.set_reveal_top_bars(False)
+            self.reading.next.grab_focus()
+
+    def _stop_reading(self) -> None:
+        self.reading.stop()
+        self.view.set_reveal_top_bars(True)
+        self._layout()
+        self.canvas.grab_focus()
+
+    # -- what the wall is for ---------------------------------------------
+
+    def _show_fit(self, count: int) -> None:
+        asked = self.goal.least or self.goal.most
+        self.fit.set_visible(bool(self.goal))
+        if not self.goal:
+            return
+        if asked:
+            least, most = self.goal.least, self.goal.most
+            limits = f'{least}–{most}' if least and most and least != most \
+                else str(most) if most else f'{least}+'
+            # Translators: photos on the wall, and how many are asked,
+            # such as "8 photos of 7–10".
+            text = ngettext('%(count)d photo of %(asked)s',
+                            '%(count)d photos of %(asked)s', count) % {
+                'count': count, 'asked': limits}
+        else:
+            text = _('Ready to send?')
+        self.fit.set_label(text)
+        self.fit.set_tooltip_text(
+            _('Ready to send?') if not self.goal.name
+            else _('Ready for %s?') % self.goal.name)
+        self.fit.set_css_classes(
+            ['wall-fits' if self.goal.fits(count) else 'wall-unfit']
+            if asked else [])
+
+    def _ask_goal(self) -> None:
+        def done(goal: wall.Goal) -> None:
+            self.goal = goal
+            self._save()
+        ask_goal(self, self.goal, _('What this wall is for'), _(
+            'Its limits, as its rules give them. 0: no limit.'), done)
+
+    def _shorter(self) -> None:
+        """A copy to take photos off, for something else."""
+        def done(goal: wall.Goal) -> None:
+            self._fill_chooser(self._create(
+                goal.name or _('%s (short)') % (self.wall.title
+                                                or _('Wall')),
+                wall.dump(self.chapters, goal)).uuid)
+        ask_goal(self, wall.Goal(), _('Shorter version'), _(
+            'A copy of this wall, to take photos off: this one stays as it '
+            'is. 0: no limit.'), done)
+
+    def checked(self) -> list[Checked]:
+        """The photos of the wall, as `findings` looks at them."""
+        exports, items = self._exports, self._items()
+        photos = wall.photos(self.chapters)
+        leaving = {m.uuid: path for m, path in exports.chosen(photos)}
+        ready = {m.uuid for m, _path in exports.deliverable(photos)}
+        pieces: dict[str, Piece] = {}
+        for piece in wall.story(self.chapters):
+            if piece.kind == PRINT:
+                pieces.setdefault(piece.media, piece)
+        found = []
+        for number, uuid in enumerate(photos, start=1):
+            item, piece = items.get(uuid), pieces[uuid]
+            if item is None:
+                found.append(Checked(uuid, number, leaves=False))
+                continue
+            media = item.media
+            found.append(Checked(
+                uuid, number, media.caption, media.place, media.captured_at,
+                media.camera, piece.pair, piece.doubt, uuid in leaving,
+                uuid in ready, exports.retouch(uuid) is not None,
+                media.veiled))
+        return found
+
+    def _check(self) -> None:
+        found = findings(self.checked(), self.goal)
+        ReadyDialog(self.goal, found, self._exports.looking, self._point_at,
+                    self._ask_goal, lambda: self._deliver(self.chapters)
+                    ).present(self)
+
+    def _point_at(self, uuids: list[str]) -> None:
+        """Select prints, and bring the first into view."""
+        pieces = [p for p in wall.story(self.chapters)
+                  if p.kind == PRINT and p.media in uuids]
+        self._select(pieces)
+        if pieces:
+            scale = self._scale
+            top = self._top(self._where(pieces[0]))
+            self.scroll.get_vadjustment().set_value((top - TOP) * scale)
+            self.scroll.get_hadjustment().set_value(
+                max(0, (pieces[0].x - LEFT) * scale))
+        self.canvas.grab_focus()
 
     # -- the tray ---------------------------------------------------------
 
@@ -1255,6 +1486,8 @@ class WallWindow(Adw.Window):
                 menu.append(_('Offer to an editor…'), f'wall.offer({index})')
                 menu.append(_('Deliver the photos…'),
                             f'wall.deliver({index})')
+                if index < 0:
+                    menu.append(_('Ready to send?'), 'wall.ready')
             if wall.clips(chapters):
                 menu.append(_('Send the quotes to the paper edit'),
                             f'wall.quotes({index})')
@@ -1306,7 +1539,7 @@ class WallWindow(Adw.Window):
             for index, text in zip(places, texts):
                 if index < len(self.chapters):
                     self.chapters[index].text = text
-            content = wall.dump(self.chapters)
+            content = wall.dump(self.chapters, self.goal)
             if content == self.wall.content:
                 return
             if undone:
@@ -1321,7 +1554,9 @@ class WallWindow(Adw.Window):
     def _deliver(self, chapters: list[Chapter]) -> None:
         story = self._story(chapters)
         if story:
-            self._exports.deliver(story, self)
+            self._exports.deliver(
+                story, self, self.goal if chapters is self.chapters
+                else None)
 
     def _send_quotes(self, chapters: list[Chapter]) -> None:
         """A new paper edit, in the order of the wall: the others stay

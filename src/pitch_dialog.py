@@ -278,6 +278,8 @@ def page_name(page: pitch.Page) -> str:
             return _('Photo %d') % page.numbers[0]
         # Translators: two photos on a page, such as "Photos 3 and 4".
         return _('Photos %d and %d') % page.numbers
+    if page.kind == pitch.QUOTE:
+        return _('Quote')
     if page.kind == pitch.CHAPTER:
         return _('Chapter %d') % page.numbers[0]
     return {pitch.COVER: _('Cover'), pitch.TEXT: _('Text'),
@@ -591,7 +593,10 @@ class PitchDialog(Adw.Dialog):
         self.card = card
         self.story = story
         self.places = wall.places(chapters)
-        self.photos = card.pitch_photos(story, self.places)
+        self.chapters = list(chapters)
+        self.photos = card.pitch_photos(story, self.places, self.chapters)
+        self.said = card.wall_quotes(self.chapters) \
+            if wall.clips(self.chapters) else []
         self.layout = card.pitch_layout()
         self.titles = [chapter.title for chapter in chapters]
         self.texts = [chapter.text for chapter in chapters]
@@ -605,6 +610,8 @@ class PitchDialog(Adw.Dialog):
         page.add(self._format_group())
         page.add(self._cover_group(card.project))
         page.add(self._text_group(card.project))
+        if self.said:
+            page.add(self._quotes_group())
         page.add(self._photos_group())
         page.add(self._extra_group())
         self._show_cover()
@@ -744,6 +751,54 @@ class PitchDialog(Adw.Dialog):
         self._show_text()
         return group
 
+    def _quotes_group(self) -> Adw.PreferencesGroup:
+        """The sentences pinned on the wall. Someone who asked for
+        anonymity signs otherwise, or stays out."""
+        group = Adw.PreferencesGroup(title=_('Quotes'), description=_(
+            'The slips of paper are your own notes: they never leave the '
+            'wall.'))
+        self.quotes_row = self._switch(
+            'quotes', pitch.QUOTE, _('Quotes of the wall'), '')
+        group.add(self.quotes_row)
+        names = self.card.window.media.people_names()
+        signs = self.card.signs()
+        self.sign_rows: dict[int, Adw.EntryRow] = {}
+        for person in dict.fromkeys(one.secret for one in self.said
+                                    if one.secret):
+            row = Adw.EntryRow(title=_(
+                # Translators: %s is someone who asked for anonymity.
+                '%s asked for anonymity: sign as…') % GLib
+                .markup_escape_text(names.get(person, '?')))
+            row.set_text(signs.get(str(person), ''))
+            row.connect('changed', self._signed, person)
+            self.sign_rows[person] = row
+            group.add(row)
+        self._count_quotes()
+        return group
+
+    def _signed(self, row: Adw.EntryRow, person: int) -> None:
+        self.card.set_sign(person, row.get_text().strip())
+        self._count_quotes()
+        self.bar.changed()
+        self.preview.ask(pitch.QUOTE, 500)
+
+    def _count_quotes(self) -> None:
+        ready = len(self.card.pitch_quotes(self.said))
+        text = ngettext('%d quote, where it is pinned',
+                        '%d quotes, where they are pinned', ready) % ready
+        named = sum(one.named for one in self.said)
+        unsigned = len(self.said) - ready - named
+        if unsigned:
+            text += ' · ' + ngettext('%d left out until it is signed',
+                                     '%d left out until they are signed',
+                                     unsigned) % unsigned
+        if named:
+            text += ' · ' + ngettext(
+                '%d left out: it names someone who asked for anonymity',
+                '%d left out: they name someone who asked for anonymity',
+                named) % named
+        self.quotes_row.set_subtitle(text)
+
     def _photos_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(title=_('Captions'))
         self.captions = self._choices(
@@ -880,11 +935,14 @@ class PitchDialog(Adw.Dialog):
             self.photos, self.title_row.get_text(),
             '' if self.by_chapter else self.summary,
             self.email_row.get_text(), self.layout,
-            list(zip(self.titles, self.texts)) if self.by_chapter else [])
+            list(zip(self.titles, self.texts)) if self.by_chapter else [],
+            self.card.pitch_quotes(self.said) if self.said
+            and self.layout['quotes'] else [])
 
     def content(self) -> pitch.Pitch:
         """The PDF to write, with the photos as they are now."""
-        self.photos = self.card.pitch_photos(self.story, self.places)
+        self.photos = self.card.pitch_photos(self.story, self.places,
+                                             self.chapters)
         return self._pitch()
 
     def _typed(self, about: str = '') -> None:

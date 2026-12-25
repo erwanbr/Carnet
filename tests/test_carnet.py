@@ -5384,6 +5384,57 @@ ok(_wl.dump(_wl.parse(_wl.dump(_wlch))) == _wl.dump(_wlch), 'wall: read as it wa
 _wlbad = json.dumps([3, {'title': 4, 'items': [{'kind': 'photo'}, {'kind': 'x'}, 7, {'kind': 'photo', 'media': 'm', 'x': -9, 'y': 'no', 'w': 1e99}, {'kind': 'quote', 'media': 'v', 'text': 'a', 'start': 5, 'end': 2}]}])
 ok([(p.media, p.x, p.y, p.w) for c in _wl.parse(_wlbad) for p in c.pieces] == [('m', _wl.LEFT, _wl.GAP, _wl.WIDEST)] and _wl.parse('{') == _wl.parse('null') == [], 'wall: what is not well formed is left out')
 _wl.tidy(_wlch[0]); ok([p.x for p in _wlch[0].ordered()] == [180, 398, 646] and _wl.photos(_wlch)[:2] == ['a', 'b'], 'wall: tidied, in the same order')
+# pairs, what a wall is for, and reading it
+_wmP = _wl.Piece
+def _wmch(): return [_wl.Chapter('One', [_wmP('photo', 180, 18, 200, 'a'), _wmP('photo', 400, 18, 200, 'b'), _wmP('photo', 620, 30, 100, 'c')]), _wl.Chapter('Two', [_wmP('photo', 180, 18, 200, 'd'), _wmP('quote', 400, 0, 230, 'v', 'Said', 'Ibrahim', 1000, 2000)], 'Words')]
+_wmc = _wmch(); _wl.join(_wmc, _wmc[1].pieces[0], _wmc[0].pieces[0])
+ok(_wl.photos(_wmc) == ['a', 'd', 'b', 'c'] and [round(p.x) for p in _wmc[0].ordered()] == [180, 388, 606, 826] and set(_wl.pairs(_wmc)) == {'a', 'd'}, 'wall: two prints made a pair, the others make room')
+ok(_wl.dump(_wl.parse(_wl.dump(_wmc))) == _wl.dump(_wmc), 'wall: pairs are kept')
+_wmc[0].pieces[1].x = 300; ok(_wl.photos(_wmc)[:2] == ['a', 'd'], 'wall: nothing comes between the two prints of a pair')
+_wl.tidy(_wmc[0]); ok(_wmc[0].ordered()[1].x == 180 + 200 + _wl.PAIR_GAP, 'wall: tidied, a pair stays close')
+_wmc[0].pieces = [p for p in _wmc[0].pieces if p.media != 'd']; _wl.mend(_wmc); ok(not _wl.pairs(_wmc), 'wall: a print alone is no longer a pair')
+_wmg = _wl.Goal('Prize', 7, 10, 2000, 3)
+ok(_wl.goal(_wl.dump(_wmc, _wmg)) == _wmg and _wl.dump(_wl.parse(_wl.dump(_wmc, _wmg))) == _wl.dump(_wmc) and not _wl.goal(_wl.dump(_wmc)) and not any(_wl.goal(t) for t in ('', '{', '[]', '[{"for": 3}]', '[{"for": {"most": "x"}}]', '{"a": 1}')), 'wall: what it is for is kept, an older Carnet still reads the wall')
+ok([_wmg.fits(n) for n in (6, 7, 10, 11)] == [False, True, True, False] and _wl.Goal().fits(99), 'wall: the number of photos asked')
+_wmc = _wmch(); _wl.join(_wmc, _wmc[0].pieces[0], _wmc[0].pieces[1])
+ok([(s.chapter, s.text, [p.media for p in s.prints], [q.text for q in s.quotes]) for s in _wl.steps(_wmc)] == [(0, '', ['a', 'b'], []), (0, '', ['c'], []), (1, 'Words', [], []), (1, '', ['d'], ['Said'])], 'wall: read step by step, the quote beside the photo before it')
+ok(_wl.names_someone('Then Moussa left.', ['Ibrahim Moussa']) and not _wl.names_someone('He left.', ['Ibrahim Moussa']), 'wall: a sentence that names someone')
+from carnet.wall_ready import Checked as _WmC, findings as _wmf, count_text as _wmct
+_wmgood = [_WmC(c, i, 'A market', 'Agadez, Niger', f'2026-12-03T0{i}:00:00', 'Z6') for i, c in enumerate('abcdefg', 1)]
+ok([f.good for f in _wmf(_wmgood, _wmg)] == [True, True] and [f.good for f in _wmf(_wmgood[:6], _wmg)][0] is False and not _wmf([], _wl.Goal())[0].good, 'ready to send: nothing to say when all is there')
+import dataclasses as _wmdc
+_wmbad = [_wmdc.replace(p) for p in _wmgood]; _wmbad[0].caption = ' '; _wmbad[1].captured_at = '2026-12-03T01:00:04'; _wmbad[2].leaves = False; _wmbad[3].ready = False; _wmbad[4].developed = False; _wmbad[5].doubt = True
+ok([(f.good, f.uuids) for f in _wmf(_wmbad, _wmg)] == [(False, []), (False, ['c']), (False, ['d']), (False, ['f']), (False, ['a']), (False, ['a', 'b']), (False, ['e'])], f'ready to send: what is missing, photos taken at the same moment ({[(f.title, f.uuids) for f in _wmf(_wmbad, _wmg)]})')
+_wmbad[0].pair = _wmbad[1].pair = 'x'; ok(not any(f.uuids == ['a', 'b'] for f in _wmf(_wmbad, _wmg)), 'ready to send: a pair is meant to be alike')
+ok([_wmct(_wl.Goal('', *g)) for g in ((7, 10), (0, 10), (5, 0), (8, 8), (0, 0))] == ['7 to 10 photos', '10 photos at most', '5 photos at least', '8 photos', ''], 'ready to send: the number asked, in words')
+# the PDF: quotes where they are, pairs on one page
+_wmpp = lambda photos, page='portrait', **k: [(p.kind, p.numbers) for p in pt.preview(pt.Pitch('T', photos=photos, page=page, **k), {})][1:]
+_wmph = lambda rank, pair='', chapter=0, path=None: pt.Photo(path or _pvland, 'Caption', rank=rank, pair=pair, chapter=chapter)
+ok(_wmpp([_wmph(0), _wmph(2), _wmph(3)], quotes=[pt.Quote('Last', rank=9), pt.Quote('I start at five.', 'Ibrahim', rank=1)]) == [('photos', (1,)), ('quote', ()), ('photos', (2, 3)), ('quote', ())], 'PDF: quotes where they are on the wall')
+ok(_wmpp([_wmph(0), _wmph(1, 'x'), _wmph(2, 'x'), _wmph(3)]) == [('photos', (1,)), ('photos', (2, 3)), ('photos', (4,))] and _wmpp([_wmph(0, 'x'), _wmph(1, 'x')], 'landscape') == [('photos', (1, 2))], 'PDF: a pair shares a page, whatever its direction')
+ok(_wmpp([_wmph(1, chapter=1)], quotes=[pt.Quote('A', chapter=0, rank=0), pt.Quote('B', chapter=2, rank=2)], chapters=[('One', ''), ('Two', ''), ('Three', '')]) == [('chapter', (1,)), ('quote', ()), ('chapter', (2,)), ('photos', (1,)), ('chapter', (3,)), ('quote', ())], 'PDF: a quote is in its chapter, even without photos')
+ok(_wmpp([_wmph(0)], quotes=[pt.Quote('Long words ' * 360, rank=1)]) == [('photos', (1,)), ('quote', ())], 'PDF: a long quote keeps to its page')
+# who says it: never the name of someone who asked for anonymity
+from carnet.export_page import ExportCard as _WmE
+_wmset = {}
+_wmcard = types.SimpleNamespace(project=types.SimpleNamespace(uuid='p'), window=types.SimpleNamespace(media=types.SimpleNamespace(people_names=lambda: {1: 'Ibrahim Moussa', 2: 'Alhassane Oumarou'})),
+    db=types.SimpleNamespace(anonymous_people=lambda: {2}, media_by_uuid=lambda u: types.SimpleNamespace(people={'v': [1], 'w': [2], 'x': []}[u]), get_setting=lambda k: _wmset.get(k, ''), set_setting=_wmset.__setitem__))
+for _wmn in ('signs', 'set_sign', '_signs_key', 'pitch_quotes'): setattr(_wmcard, _wmn, types.MethodType(getattr(_WmE, _wmn), _wmcard))
+_wmq = lambda m, text, who='': _wmP('quote', 180, 0, 230, m, text, who, 0, 9)
+_wmsaid = _WmE.wall_quotes(_wmcard, [_wl.Chapter('A', [_wmq('v', 'One')]), _wl.Chapter('B', [_wmq('w', 'Two')]), _wl.Chapter('C', [_wmq('x', 'Three', 'Alhassane Oumarou')]), _wl.Chapter('D', [_wmq('v', 'Oumarou waits')]), _wl.Chapter('E', [_wmq('w', 'Four', 'Speaker 1')])])
+ok([(q.text, q.who, q.chapter) for q in _wmcard.pitch_quotes(_wmsaid)] == [('One', 'Ibrahim Moussa', 0)], 'quotes: nobody who asked for anonymity is named, nor quoted before signing')
+_wmcard.set_sign(2, 'A driver')
+ok([(q.text, q.who) for q in _wmcard.pitch_quotes(_wmsaid)] == [('One', 'Ibrahim Moussa'), ('Two', 'A driver'), ('Three', 'A driver'), ('Four', 'A driver')] and not any('Alhassane' in v for v in _wmset.values()), 'quotes: signed otherwise, a sentence that names them stays out')
+# files within a limit of weight
+_wmdir = Path(tempfile.mkdtemp()); from PIL import Image as _WmI
+_wmsrc = _wmdir / 'src.jpg'; _WmI.effect_noise((2400, 1600), 60).convert('RGB').save(_wmsrc, quality=90)
+_wmit = [_wldel.Delivered(None, _wmsrc, f'0{n}.jpg') for n in (1, 2)]; _wmfull = _wmsrc.stat().st_size
+_wmout = _wldel.deliver(_wmit, _wmdir / 'out', '', lambda i, c: None, longest=2000, heaviest=int(_wmfull * 0.7))
+ok(sum(p.stat().st_size for p in _wmout.glob('*.jpg')) <= _wmfull * 0.7 and _wmsrc.stat().st_size == _wmfull and len(list(_wmout.glob('*.jpg'))) == 2, 'deliver: made smaller until they weigh what is asked, the originals untouched')
+try: _wldel.deliver(_wmit, _wmdir / 'none', '', lambda i, c: None, heaviest=1000); _wmbig = False
+except _wldel.TooLarge: _wmbig = True
+ok(_wmbig and not (_wmdir / 'none').exists(), 'deliver: said when they cannot be light enough, nothing left')
+ok(_wldel.new_folder(_wmdir, 'out').name == 'out (2)' and _wldel.new_folder(_wmdir, 'a/b').name == 'a-b', 'deliver: never mixed with another delivery')
 _wlw = _wldb.save_wall(_Wall(None, _wlp.id, ' The story ', _wl.dump(_wlch)))
 ok([w.title for w in _wldb.walls(_wlp.id)] == ['The story'], 'wall: kept')
 # notes: what Gemma answers, and what is kept

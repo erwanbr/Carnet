@@ -39,15 +39,17 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
-from . import delivery
+from . import delivery, wall
 from .agency import load_agencies
 from .agency_send import SendDialog
 from .dates import caption_date, format_month, upper_first
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
 from .media import author_name, developed_folder, is_raw, one_each, pairs
-from .pitch import FULL, PORTRAIT, UNDER, Photo, Pitch, write_pitch
+from .pitch import (FULL, PORTRAIT, UNDER, Photo, Pitch, Quote,
+                    write_pitch)
 from .pitch_dialog import PitchDialog
+from .textutils import fold
 from .xmp import fields_for, split_place, strip_sorting
 from .widgets import anonymity_sign
 from .xmp import write as write_xmp
@@ -58,6 +60,18 @@ JPEG = {'.jpg', '.jpeg'}
 def _open(widget: Gtk.Widget, path: Path) -> None:
     Gtk.FileLauncher.new(Gio.File.new_for_path(str(path))).launch(
         widget.get_root(), None, None)
+
+
+@dataclasses.dataclass
+class Said:
+    """A quote of a wall."""
+
+    piece: wall.Piece
+    chapter: int
+    rank: int                   # among all the pieces of the wall
+    who: str
+    secret: int = 0             # who, when they asked for anonymity
+    named: bool = False         # it says the name of someone who did
 
 
 class ExportCard(Gtk.Box):
@@ -552,10 +566,12 @@ class ExportCard(Gtk.Box):
     # the project's: they would be hidden behind it.
 
     def deliver(self, story: list[str] | None = None,
-                over: Adw.Window | None = None) -> None:
+                over: Adw.Window | None = None,
+                goal: wall.Goal | None = None) -> None:
         """Deliver the chosen photos, or those of a `story`, in its
-        order."""
-        self._warn_missing(lambda: self._deliver(story, over), story, over)
+        order and within the limits of its `goal`."""
+        self._warn_missing(lambda: self._deliver(story, over, goal), story,
+                           over)
 
     def offer(self, story: list[str] | None = None,
               over: Adw.Window | None = None, chapters: list = (),
@@ -646,21 +662,31 @@ class ExportCard(Gtk.Box):
     # -- delivery ---------------------------------------------------------
 
     def _deliver(self, story: list[str] | None = None,
-                 over: Adw.Window | None = None) -> None:
+                 over: Adw.Window | None = None,
+                 goal: wall.Goal | None = None) -> None:
         dialog = Gtk.FileDialog(title=_('Folder to deliver into'))
         dialog.select_folder(over or self.window, None, self._on_target,
-                             story, over)
+                             story, over, goal)
 
     def _on_target(self, dialog, result, story: list[str] | None = None,
-                   over: Adw.Window | None = None) -> None:
+                   over: Adw.Window | None = None,
+                   goal: wall.Goal | None = None) -> None:
         try:
             chosen = dialog.select_folder_finish(result)
         except GLib.Error:
             return
         name = _('%s – photos') % self.project.title
         target = Path(chosen.get_path()) / name
+        files = self.deliverable(story)
+        goal = goal or wall.Goal()
+        if goal:
+            target = delivery.new_folder(target.parent, ' – '.join(
+                part for part in (self.project.title, goal.name) if part))
+            # A limit counts the photos: one version of each.
+            files = list({media.uuid: (media, path) for media, path
+                          in reversed(files)}.values())
         items, text, fields = self.prepare(
-            delivery.delivery_names(self.deliverable(story), story=story))
+            delivery.delivery_names(files, story=story))
         title = self.project.title
         stop = threading.Event()
         task = self.app.activity.add(_('Delivering %s') % title, stop.set)
@@ -680,10 +706,17 @@ class ExportCard(Gtk.Box):
             try:
                 made = delivery.deliver(
                     items, target, text, write, False,
-                    lambda n: GLib.idle_add(task.update, n / len(items)))
+                    lambda n: GLib.idle_add(task.update,
+                                            min(1.0, n / len(items))),
+                    goal.longest, goal.megabytes * 1_000_000)
             except InterruptedError:
                 error = _('Stopped')
-            except OSError as failure:
+            except delivery.TooLarge as failure:
+                error = _('%(size)s at the smallest, more than the '
+                          '%(most)d MB asked') % {
+                    'size': GLib.format_size(failure.size),
+                    'most': goal.megabytes}
+            except (OSError, GLib.Error) as failure:
                 error = str(failure)
             GLib.idle_add(self._delivered, task, made, len(items), error,
                           over)
@@ -777,7 +810,7 @@ class ExportCard(Gtk.Box):
         """
         layout = {'page': PORTRAIT, 'cover': FULL, 'captions': UNDER,
                   'sheet': False, 'month': True, 'cover_file': '',
-                  'map': False}
+                  'map': False, 'quotes': True}
         try:
             saved = json.loads(self.db.get_setting(
                 f'pitch_layout:{self.project.uuid}') or '{}')
@@ -809,10 +842,13 @@ class ExportCard(Gtk.Box):
         return when
 
     def pitch_photos(self, story: list[str] | None = None,
-                     places: dict[str, int] | None = None) -> list[Photo]:
+                     places: dict[str, int] | None = None,
+                     chapters: list[wall.Chapter] = ()) -> list[Photo]:
         """The photos of the PDF, with what is written about them; `places`
-        says the chapter of each (its index)."""
+        says the chapter of each (its index), the `chapters` of a wall
+        their place among the quotes, and the pairs."""
         photos, seen = [], set()
+        ranks, pairs = wall.ranks(chapters), wall.pairs(chapters)
         for item in self._captioned(delivery.delivery_names(
                 self.deliverable(story), story=story)):
             media = item.media
@@ -820,15 +856,80 @@ class ExportCard(Gtk.Box):
                 continue            # one version of each photo
             seen.add(media.uuid)
             photo = Photo(item.source, media.caption,
-                          chapter=(places or {}).get(media.uuid, 0))
+                          chapter=(places or {}).get(media.uuid, 0),
+                          rank=ranks.get(media.uuid, 0),
+                          pair=pairs.get(media.uuid, ''))
             if media.latitude is not None and media.longitude is not None:
                 photo.position = (media.longitude, media.latitude)
             photos.append(photo)
         return photos
 
+    # -- the quotes of a wall ---------------------------------------------
+
+    def wall_quotes(self, chapters: list[wall.Chapter]) -> list[Said]:
+        """The sentences of a wall, and who says them."""
+        found = []
+        places = [i for i, c in enumerate(chapters) for _p in c.pieces]
+        names: dict[int, str] = {}
+        for rank, piece in enumerate(wall.story(chapters)):
+            if piece.kind != wall.QUOTE:
+                continue
+            if not names:
+                names = self.window.media.people_names()
+                hidden = self.db.anonymous_people() & set(names)
+            media = self.db.media_by_uuid(piece.media)
+            shown = [p for p in (media.people if media else [])
+                     if p in names]
+            who = piece.who or ', '.join(names[p] for p in shown)
+            speaking = [p for p in names if fold(names[p]) in fold(who)]
+            # A voice without a known name: anyone of the recording.
+            secret = next((p for p in speaking or shown if p in hidden), 0)
+            found.append(Said(
+                piece, places[rank], rank, who, secret,
+                wall.names_someone(piece.text,
+                                   [names[p] for p in hidden])))
+        return found
+
+    def _signs_key(self) -> str:
+        return f'quote_signs:{self.project.uuid}'
+
+    def signs(self) -> dict[str, str]:
+        """How the people who asked for anonymity sign their quotes, by
+        id (a setting of this computer, without their names)."""
+        try:
+            kept = json.loads(self.db.get_setting(self._signs_key())
+                              or '{}')
+        except ValueError:
+            return {}
+        return kept if isinstance(kept, dict) else {}
+
+    def set_sign(self, person: int, sign: str) -> None:
+        self.db.set_setting(self._signs_key(), json.dumps(
+            {**self.signs(), str(person): sign}))
+
+    def pitch_quotes(self, said: list[Said]) -> list[Quote]:
+        """Those that can leave: never the name of someone who asked for
+        anonymity, neither as a signature nor in the sentence."""
+        signs = self.signs()
+        return [Quote(one.piece.text,
+                      signs[str(one.secret)] if one.secret else one.who,
+                      one.chapter, one.rank) for one in said
+                if not one.named and (not one.secret
+                                      or signs.get(str(one.secret)))]
+
+    def captions(self, uuids: list[str]) -> dict[str, str]:
+        """The captions of photos as they leave Carnet."""
+        wanted = set(uuids)
+        return {item.media.uuid: item.media.caption
+                for item in self._captioned(
+                    [delivery.Delivered(m, Path(), '')
+                     for m in self.db.media(self.project.id)
+                     if m.uuid in wanted])}
+
     def make_pitch(self, photos: list[Photo], title: str, summary: str,
                    email: str, layout: dict,
-                   chapters: list[tuple[str, str]] = ()) -> Pitch:
+                   chapters: list[tuple[str, str]] = (),
+                   quotes: list[Quote] = ()) -> Pitch:
         """What goes into the PDF, for the file and for its preview."""
         # The cover photo chosen on the disk, not among the pages; else
         # the first photo of the selection.
@@ -850,7 +951,7 @@ class ExportCard(Gtk.Box):
              'byline': _('Photographs and text by %s')},
             page=layout['page'], cover_style=layout['cover'],
             captions=layout['captions'], contact_sheet=layout['sheet'],
-            chapters=list(chapters),
+            chapters=list(chapters), quotes=list(quotes),
             map_folder=self.app.transcriber.models_folder
             if layout['map'] else None)
 

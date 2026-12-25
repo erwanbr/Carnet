@@ -810,6 +810,54 @@ button.pitch-choice:checked {
   font-weight: 700;
   opacity: 0.65;
 }
+.wall-pair {
+  border: 2px solid #62a0ea;
+  border-radius: 10px;
+  background-color: rgba(53, 132, 228, 0.18);
+}
+.wall-doubt {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background-color: #e5a50a;
+  color: #241f31;
+  font-size: 0.8em;
+  font-weight: 800;
+}
+.wall-fits,
+.wall-unfit {
+  background-color: #26a269;
+  color: white;
+}
+.wall-unfit {
+  background-color: #c64600;
+}
+.wall-reading {
+  background-color: #0b0b0b;
+}
+.wall-said {
+  color: #f4eedd;
+  font-family: serif;
+  font-size: 1.7em;
+  font-style: italic;
+}
+.wall-opening {
+  color: #e8e8e8;
+  font-family: serif;
+  font-size: 1.3em;
+}
+.wall-thumb {
+  padding: 0;
+  border-radius: 4px;
+  opacity: 0.5;
+  color: #f4eedd;
+}
+.wall-thumb.now {
+  opacity: 1;
+  box-shadow: 0 0 0 3px #3584e4;
+}
+.wall-thumb.doubt {
+  border-bottom: 4px solid #e5a50a;
+}
 .wall-gone {
   color: #77767b;
 }

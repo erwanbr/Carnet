@@ -10,7 +10,9 @@ A cover (a photo over the whole page or its top half, the title and,
 at most, the months), the text (its first paragraph as a lead; or one for
 each chapter of a wall, before its photos), then the photos, numbered: one
 a page, two lengthwise one above the other on an upright page, two upright
-side by side on a lengthwise page. Their captions are under them or
+side by side on a lengthwise page. From a wall, two photos chosen as a pair
+share a page, and a sentence of an interview has one of its own, where it is
+in the story. Their captions are under them or
 gathered on a page of their own; a map of where they were taken can come
 before them, a contact sheet can close the file. Photos are embedded as
 JPEG, scaled down to a size fit for a screen or a print at home, so that
@@ -50,8 +52,9 @@ PORTRAIT, LANDSCAPE = 'portrait', 'landscape'
 FULL, HALF = 'full', 'half'             # cover photo
 UNDER, PAGE = 'under', 'page'           # captions
 # What a page of the PDF is (see `Page`).
-COVER, TEXT, CHAPTER, MAP, PHOTOS, CAPTIONS, SHEET = (
-    'cover', 'text', 'chapter', 'map', 'photos', 'captions', 'sheet')
+COVER, TEXT, CHAPTER, MAP, PHOTOS, QUOTE, CAPTIONS, SHEET = (
+    'cover', 'text', 'chapter', 'map', 'photos', 'quote', 'captions',
+    'sheet')
 
 
 @dataclass
@@ -60,6 +63,18 @@ class Photo:
     caption: str = ''
     position: tuple[float, float] | None = None     # longitude, latitude
     chapter: int = 0            # among those of the `Pitch`, if any
+    rank: int = 0               # its place in the story, for the quotes
+    pair: str = ''              # with the photo that has the same
+
+
+@dataclass
+class Quote:
+    """A sentence of an interview."""
+
+    text: str
+    who: str = ''
+    chapter: int = 0
+    rank: int = 0
 
 
 @dataclass
@@ -81,6 +96,7 @@ class Pitch:
     # Title and text (Markdown) of each chapter, before its photos.
     chapters: list[tuple[str, str]] = field(default_factory=list)
     map_folder: Path | None = None  # the AI models' folder: draw a map
+    quotes: list[Quote] = field(default_factory=list)
 
     def label(self, key: str) -> str:
         return self.labels.get(key, key)
@@ -601,23 +617,94 @@ def _open_chapters(w: _Writer, start: int, end: int,
     return max(start, end)
 
 
+def _pair(w: _Writer, two: list[tuple[_Image, Photo]],
+          number: int) -> None:
+    """Two photos meant to be seen together, on one page: side by side at
+    the same height or one above the other, whichever shows them larger.
+    """
+    under = w.pitch.captions == UNDER
+    gap = 24.0
+    height = w.bottom - w.margin
+    ratios = [image.width / image.height for image, _photo in two]
+    # Side by side: narrower photos may have longer captions.
+    side = min(height - 24, (w.inner - gap) / sum(ratios))
+    for _again in range(3):
+        rooms = [_caption(w, photo, number + i, side * ratios[i], under)[1]
+                 for i, (_image, photo) in enumerate(two)]
+        side = max(40.0, min(side, height - max(rooms)))
+    half = (height - gap) / 2
+    stacked = [image.fit(w.inner, half - _caption(
+        w, photo, number + i, w.inner, under)[1])
+        for i, (image, photo) in enumerate(two)]
+    if side * side * sum(ratios) >= sum(a * b for a, b in stacked):
+        x = (w.width - side * sum(ratios) - gap) / 2
+        top = w.margin + (height - side - max(rooms)) / 2
+        for i, (image, photo) in enumerate(two):
+            width = side * ratios[i]
+            _photo(w, image, photo, number + i, x, top, width,
+                   side + rooms[i], valign=0.0)
+            x += width + gap
+        return
+    for i, (image, photo) in enumerate(two):
+        _photo(w, image, photo, number + i, w.margin,
+               w.margin + i * (half + gap), w.inner, half,
+               valign=1.0 - i)
+
+
+def _quote(w: _Writer, quote: Quote) -> None:
+    """A sentence on a page of its own, as large as it fits."""
+    w.next_page(QUOTE)
+    width = min(w.inner, 520.0 if w.landscape else 400.0)
+    x = (w.width - width) / 2
+    room = w.bottom - w.margin - 60
+    text = f'« {" ".join(quote.text.split())} »'
+    style = dict(italic=True, family='Serif', spacing=1.35)
+    size = next((s for s in (24, 20, 17, 14, 12, 10, 8.5)
+                 if _height(w.cr, text, s, width, **style) <= room), 7)
+    height = _height(w.cr, text, size, width, **style)
+    y = w.margin + max(0.0, (room - height) / 2)
+    w.cr.set_source_rgb(*ACCENT)
+    w.cr.rectangle(x, y, 36, 3)
+    w.cr.fill()
+    y += 22
+    y += _text(w.cr, x, y, text, size, width, **style) + 14
+    _text(w.cr, x, y, quote.who, 9.5, width, GREY,
+          weight=Pango.Weight.BOLD)
+
+
 def _photos(w: _Writer, images: list[tuple[_Image, Photo]]) -> None:
     """One photo a page; two lengthwise ones above each other on an
     upright page, two upright ones side by side on a lengthwise page.
-    Those of a chapter follow its text."""
+    Those of a chapter follow its text, and the quotes are where they
+    are in the story."""
     chapters = len(w.pitch.chapters)
-    used = {photo.chapter for _image, photo in images}
+    quotes = sorted(w.pitch.quotes, key=lambda q: q.rank)
+    used = {photo.chapter for _image, photo in images} | {
+        quote.chapter for quote in quotes}
     opened = 0
     index = 0
     top, bottom = w.margin, w.bottom
     while index < len(images):
         image, photo = images[index]
         number = index + 1
+        while quotes and quotes[0].rank < photo.rank:
+            opened = _open_chapters(
+                w, opened, min(chapters, quotes[0].chapter + 1), used)
+            _quote(w, quotes.pop(0))
         opened = _open_chapters(w, opened, min(chapters, photo.chapter + 1),
                                 used)
-        following = images[index + 1][0] if index + 1 < len(images) \
-            and (not chapters or images[index + 1][1].chapter
-                 == photo.chapter) else None
+        after = images[index + 1][1] if index + 1 < len(images) else None
+        if after is not None and photo.pair and after.pair == photo.pair:
+            w.next_page(PHOTOS, (number, number + 1))
+            _pair(w, images[index:index + 2], number)
+            index += 2
+            continue
+        # Not across chapters nor a quote, and never half of a pair.
+        following = images[index + 1][0] if after is not None \
+            and (not chapters or after.chapter == photo.chapter) \
+            and not (quotes and quotes[0].rank < after.rank) \
+            and not _paired(images, index) \
+            and not _paired(images, index + 1) else None
         # Two that lie across the page share it.
         pair = following is not None and \
             image.upright == following.upright == w.landscape
@@ -644,7 +731,17 @@ def _photos(w: _Writer, images: list[tuple[_Image, Photo]]) -> None:
             _photo(w, image, photo, number, w.margin, top, w.inner,
                    bottom - top)
             index += 1
+    for quote in quotes:
+        opened = _open_chapters(w, opened,
+                                min(chapters, quote.chapter + 1), used)
+        _quote(w, quote)
     _open_chapters(w, opened, chapters, used)
+
+
+def _paired(images: list[tuple[_Image, Photo]], index: int) -> bool:
+    """Whether a photo opens a pair (the other one may be missing)."""
+    return index + 1 < len(images) and bool(images[index][1].pair) and \
+        images[index][1].pair == images[index + 1][1].pair
 
 
 def _captions_page(w: _Writer, photos: list[Photo]) -> None:
@@ -781,7 +878,10 @@ def write_pitch(target: Path, pitch: Pitch,
 
 def first(pitch: Pitch, count: int) -> Pitch:
     """The same with the first photos only."""
-    return replace(pitch, photos=pitch.photos[:count])
+    photos = pitch.photos[:count]
+    last = photos[-1].rank if photos else -1
+    return replace(pitch, photos=photos, quotes=[
+        q for q in pitch.quotes if q.rank < last])
 
 
 def preview(pitch: Pitch, cache: dict[Path, _Image | None],

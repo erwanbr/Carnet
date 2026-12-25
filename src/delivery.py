@@ -380,14 +380,43 @@ def caption_text(template: str, media: Media, values: dict[str, str]
                   text)
 
 
+class TooLarge(Exception):
+    """The photos, made as small as is decent, are still too heavy."""
+
+    def __init__(self, size: int):
+        super().__init__(f'{size} bytes')
+        self.size = size
+
+
+SMALLEST = 800                  # pixels: a photo sent is never smaller
+
+
+def new_folder(parent: Path, name: str) -> Path:
+    """A folder of this name that is not there yet: photos of another
+    delivery are never mixed with these."""
+    name = name.replace('/', '-')
+    target, number = parent / name, 2
+    while target.exists():
+        target, number = parent / f'{name} ({number})', number + 1
+    return target
+
+
+def _longest_side(path: Path) -> int:
+    from gi.repository import GdkPixbuf
+    _format, width, height = GdkPixbuf.Pixbuf.get_file_info(str(path))
+    return max(width, height)
+
+
 def deliver(delivered: list[Delivered], target: Path, csv_text: str,
             write: Callable[[Delivered, Path], None],
             as_zip: bool = False,
             progress: Callable[[int], None] = lambda _n: None,
-            longest: int = 0) -> Path:
+            longest: int = 0, heaviest: int = 0) -> Path:
     """Copy the photos into the folder `target` (or a zip of that name),
     `write(item, copy)` putting the metadata in each copy; with
-    `longest`, larger photos are made smaller. Returns what was made.
+    `longest`, larger photos are made smaller; with `heaviest` (bytes),
+    until they all weigh less together (else `TooLarge`, and nothing is
+    left). Returns what was made.
     The developed JPEGs are never modified."""
     if as_zip:
         # Built aside, so that nothing of the user's is ever removed.
@@ -396,14 +425,28 @@ def deliver(delivered: list[Delivered], target: Path, csv_text: str,
     else:
         folder = target
     folder.mkdir(parents=True, exist_ok=True)
-    made = []
-    for done, item in enumerate(delivered, start=1):
-        copy = folder / item.name
-        if not longest or not resized_copy(item.source, copy, longest):
-            shutil.copyfile(item.source, copy)
-        write(item, copy)
-        made.append(copy)
-        progress(done)
+    made = [folder / item.name for item in delivered]
+
+    def copies(longest: int) -> int:
+        for done, (item, copy) in enumerate(zip(delivered, made), start=1):
+            if not longest or not resized_copy(item.source, copy, longest):
+                shutil.copyfile(item.source, copy)
+            write(item, copy)
+            progress(done)
+        return sum(copy.stat().st_size for copy in made)
+
+    size = copies(longest)
+    while heaviest and size > heaviest:
+        now = max(map(_longest_side, made))
+        if now <= SMALLEST:
+            for copy in made:
+                copy.unlink(missing_ok=True)
+            if not any(folder.iterdir()):
+                folder.rmdir()
+            raise TooLarge(size)
+        longest = max(SMALLEST, int(now * min(
+            0.9, (heaviest / size) ** 0.5 * 0.97)))
+        size = copies(longest)
     captions = folder / 'captions.csv'
     captions.write_text(csv_text, encoding='utf-8')
     if not as_zip:
