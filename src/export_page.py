@@ -881,9 +881,19 @@ class ExportCard(Gtk.Box):
             shown = [p for p in (media.people if media else [])
                      if p in names]
             who = piece.who or ', '.join(names[p] for p in shown)
-            speaking = [p for p in names if fold(names[p]) in fold(who)]
-            # A voice without a known name: anyone of the recording.
-            secret = next((p for p in speaking or shown if p in hidden), 0)
+            # Whole names first, so that someone else with the same first
+            # name keeps theirs; then "Alhassane" alone is found too.
+            rest, known = fold(who), False
+            for person in names:
+                if person not in hidden and fold(names[person]) in rest:
+                    rest, known = rest.replace(fold(names[person]), ' '), \
+                        True
+            secret = next((p for p in hidden
+                           if fold(names[p]) in rest
+                           or wall.names_someone(rest, [names[p]])), 0)
+            if not secret and not known:
+                # A voice without a known name: anyone of the recording.
+                secret = next((p for p in shown if p in hidden), 0)
             found.append(Said(
                 piece, places[rank], rank, who, secret,
                 wall.names_someone(piece.text,

@@ -5425,9 +5425,10 @@ _wmsaid = _WmE.wall_quotes(_wmcard, [_wl.Chapter('A', [_wmq('v', 'One')]), _wl.C
 ok([(q.text, q.who, q.chapter) for q in _wmcard.pitch_quotes(_wmsaid)] == [('One', 'Ibrahim Moussa', 0)], 'quotes: nobody who asked for anonymity is named, nor quoted before signing')
 _wmcard.set_sign(2, 'A driver')
 ok([(q.text, q.who) for q in _wmcard.pitch_quotes(_wmsaid)] == [('One', 'Ibrahim Moussa'), ('Two', 'A driver'), ('Three', 'A driver'), ('Four', 'A driver')] and not any('Alhassane' in v for v in _wmset.values()), 'quotes: signed otherwise, a sentence that names them stays out')
+ok([o.secret for o in _WmE.wall_quotes(_wmcard, [_wl.Chapter('A', [_wmq('x', 'a', 'Alhassane'), _wmq('v', 'b', 'Oumarou, driver'), _wmq('w', 'c', 'Ibrahim Moussa'), _wmq('v', 'd', 'Ibrahim')])])] == [2, 2, 0, 0], 'quotes: a first name alone gives nobody away')
 # files within a limit of weight
-_wmdir = Path(tempfile.mkdtemp()); from PIL import Image as _WmI
-_wmsrc = _wmdir / 'src.jpg'; _WmI.effect_noise((2400, 1600), 60).convert('RGB').save(_wmsrc, quality=90)
+_wmdir = Path(tempfile.mkdtemp()); from gi.repository import GdkPixbuf as _WmPb, GLib as _WmGL
+_wmsrc = _wmdir / 'src.jpg'; _WmPb.Pixbuf.new_from_bytes(_WmGL.Bytes.new(os.urandom(600 * 400 * 3)), _WmPb.Colorspace.RGB, False, 8, 600, 400, 1800).scale_simple(2400, 1600, _WmPb.InterpType.BILINEAR).savev(str(_wmsrc), 'jpeg', ['quality'], ['90'])
 _wmit = [_wldel.Delivered(None, _wmsrc, f'0{n}.jpg') for n in (1, 2)]; _wmfull = _wmsrc.stat().st_size
 _wmout = _wldel.deliver(_wmit, _wmdir / 'out', '', lambda i, c: None, longest=2000, heaviest=int(_wmfull * 0.7))
 ok(sum(p.stat().st_size for p in _wmout.glob('*.jpg')) <= _wmfull * 0.7 and _wmsrc.stat().st_size == _wmfull and len(list(_wmout.glob('*.jpg'))) == 2, 'deliver: made smaller until they weigh what is asked, the originals untouched')
