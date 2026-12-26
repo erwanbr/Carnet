@@ -152,7 +152,8 @@ On an x86_64 Linux machine with Docker, build a self-contained AppImage with:
 The image is written to `dist/Carnet-VERSION-x86_64.AppImage`. Docker uses an
 Ubuntu 26.04 LTS build environment, so no compiler, Meson or GTK development
 package is needed on the host. The resulting image includes Python, GTK 4,
-libadwaita, GStreamer and the other runtime libraries, and can be copied to
+libadwaita, GStreamer, Tesseract (French and English) and the other runtime
+libraries, and can be copied to
 another x86_64 Linux machine and made executable:
 
     chmod +x Carnet-VERSION-x86_64.AppImage

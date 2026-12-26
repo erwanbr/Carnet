@@ -24,6 +24,9 @@ class HelperLaunchersTest(unittest.TestCase):
                 target = appdir / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(b'original binary')
+            tessdata = appdir / 'usr/share/tesseract-ocr/5/tessdata'
+            tessdata.mkdir(parents=True)
+            (tessdata / 'fra.traineddata').write_bytes(b'')
             loader = appdir / helpers.LOADER
             loader.parent.mkdir(parents=True)
             loader.write_text('#!/bin/sh\nprintf \'%s\\n\' "$PWD" "$@"\n')
@@ -56,6 +59,11 @@ class HelperLaunchersTest(unittest.TestCase):
                         self.assertEqual(arguments[3], str(target) + '.bin')
                         self.assertEqual(Path(str(target) + '.bin').read_bytes(),
                                          b'original binary')
+            loader.write_text('#!/bin/sh\nprintf %s "$TESSDATA_PREFIX"\n')
+            self.assertEqual(subprocess.run(
+                [str(appdir / 'usr/bin/tesseract')], env=environment,
+                check=True, capture_output=True, text=True).stdout,
+                str(tessdata))
             self.assertEqual((appdir / 'usr/libexec/carnet/bwrap.py').read_bytes(),
                              Path(__file__).with_name('bwrap').read_bytes())
 

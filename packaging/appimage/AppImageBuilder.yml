@@ -65,6 +65,8 @@ AppDir:
       - python3-gi-cairo
       - python3-numpy
       - python3-opencv
+      - tesseract-ocr
+      - tesseract-ocr-fra
 
   after_bundle:
     - mv "$TARGET_APPDIR/usr/bin/bwrap" "$TARGET_APPDIR/usr/bin/bwrap-real"
