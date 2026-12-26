@@ -37,6 +37,7 @@ class _NameCard(Adw.PreferencesGroup):
         self.dialog = dialog
         self.name = name
         self.chosen: set[str] = set(name.photos)
+        self._following = False
         self.name_row = Adw.EntryRow(title=_('Name'))
         self.name_row.set_text(name.name)
         remove = Gtk.Button(icon_name='user-trash-symbolic',
@@ -46,7 +47,19 @@ class _NameCard(Adw.PreferencesGroup):
         self.name_row.add_suffix(remove)
         self.about_row = Adw.EntryRow(title=_('What the note says'))
         self.about_row.set_text(name.about)
-        self.known_row = Adw.ActionRow(css_classes=['property'])
+        # Someone of People, chosen here or found by the name typed.
+        self.written = name.name        # what the note says, or was typed
+        self.people = list(dialog.everyone.values())
+        self.known_row = Adw.ComboRow(
+            title=_('In People'), enable_search=True,
+            search_match_mode=Gtk.StringFilterMatchMode.SUBSTRING,
+            expression=Gtk.PropertyExpression.new(
+                Gtk.StringObject, None, 'string'),
+            model=Gtk.StringList.new([_('A new person'), *(
+                ' · '.join(p for p in (row['name'], row['role']) if p)
+                for row in self.people)]))
+        self.known_row.connect('notify::selected',
+                               lambda *_a: self._person_chosen())
         self.anonymous_row = Adw.SwitchRow(
             title=_('Asked for anonymity'), active=name.anonymous,
             subtitle=_('Carnet then warns before their face or name '
@@ -75,15 +88,36 @@ class _NameCard(Adw.PreferencesGroup):
         return ' '.join(self.name_row.get_text().split())
 
     def _show_known(self) -> None:
+        if self._following:
+            return
         person = self.dialog.person_named(self.text)
-        self.known_row.set_title(_('In People'))
-        self.known_row.set_subtitle(GLib.markup_escape_text(
-            _('Already there: %s') % ' · '.join(
-                p for p in (person['name'], person['role']) if p)
-            if person is not None else _('A new person')))
+        if person is None:
+            self.written = self.text
+        # The name typed decides; it never changes what is typed.
+        index = 0 if person is None else self.people.index(person) + 1
+        if index != self.known_row.get_selected():
+            self._following = True
+            self.known_row.set_selected(index)
+            self._following = False
         if person is not None and person['anonymous']:
             self.anonymous_row.set_active(True)
         self.dialog.names_changed()
+
+    def _person_chosen(self) -> None:
+        """Someone chosen in the list: the name becomes theirs. A new
+        person again: what the note says comes back."""
+        if self._following:
+            return
+        index = self.known_row.get_selected()
+        if index == Gtk.INVALID_LIST_POSITION:
+            return
+        text = self.people[index - 1]['name'] if index else self.written
+        if text != self.name_row.get_text():
+            # An entry empties itself first: not looked at half way.
+            self._following = True
+            self.name_row.set_text(text)
+            self._following = False
+        self._show_known()      # the same name still is that person
 
     def _fill_photos(self) -> None:
         runs = photo_notes.around(self.dialog.item.media,

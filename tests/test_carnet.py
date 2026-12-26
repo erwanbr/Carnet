@@ -5579,6 +5579,22 @@ for _cn, _ci in enumerate(_citems):
 _cgot = _ctext(_citems, [types.SimpleNamespace(size=5_000_000)]).replace('\xa0', ' ')
 ok(_cgot.endswith(' · 2 photos · 1 video · 1 sound') and _cgot.startswith('1'), f'dashboard: what the project holds, RAW+JPEG once, both weighed ({_cgot})')
 ok(_ctext([], []) == '' and 'video' not in _ctext(_citems[:1], []), 'dashboard: nothing said of what the project has none of')
+# a note's name: someone of People is chosen in a list, or found by name
+if Gtk.init_check():
+    from carnet import notes_dialog as _ndm
+    from carnet.textutils import fold as _ndfold
+    _ndrows = [{'name': n, 'role': r, 'anonymous': h} for n, r, h in (('Ana Ruiz', 'nurse', 0), ('Hadiza A.', '', 1))]
+    _ndall = {_ndfold(r['name']): r for r in _ndrows}
+    _nd = types.SimpleNamespace(everyone=_ndall, person_named=lambda n: _ndall.get(_ndfold(n)), names_changed=lambda: None, drop=None,
+                                item=types.SimpleNamespace(media=types.SimpleNamespace(uuid='n', captured_at='')), medias=[], items={})
+    _ndc = _ndm._NameCard(_nd, _pn.Name('A. Ruis'))
+    ok(_ndc.known_row.get_selected() == 0 and _ndc.known_row.get_model().get_string(1) == 'Ana Ruiz · nurse', 'note: a name not in People is a new person, the others are offered')
+    _ndc.known_row.set_selected(1)
+    ok(_ndc.said().name == 'Ana Ruiz' and not _ndc.said().anonymous, 'note: someone chosen in People gives their name')
+    _ndc.known_row.set_selected(0)
+    ok(_ndc.said().name == 'A. Ruis' and _ndc.known_row.get_selected() == 0, 'note: a new person again, as the note says')
+    _ndc.name_row.set_text('hadiza a.')
+    ok(_ndc.known_row.get_selected() == 2 and _ndc.said().name == 'hadiza a.' and _ndc.said().anonymous, 'note: a name typed finds the person, and their anonymity')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
