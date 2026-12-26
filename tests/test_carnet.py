@@ -5528,6 +5528,15 @@ if Gtk.init_check():
     ok(_tyfirst == (0, 2, True, 0, 1) and _tyset['deliver_stars:t'] == '4' and _tycard.selection().stars == 4 and not _tycard.selection().labels, f'wall: the choice made under it is that of Export ({_tyfirst}, {_tyset})')
     _tycard.anonymous_row.set_active(False); _tycard.stars_row.set_selected(1)
     ok(not _tyrows[2].get_active() and _tyrows[0].get_selected() == 1 and len(_tyfills) == 5, f'wall: and the other way round, told each time ({len(_tyfills)})')
+    # Media: the categories are always among the filters, and follow
+    from carnet.media_page import MediaPage as _CgM
+    _cgi = [types.SimpleNamespace(media=types.SimpleNamespace(category=c)) for c in ('street', '', 'portrait', 'street')]
+    _cgp = types.SimpleNamespace(_items=_cgi[1:2], _categories=[], category_filter=Gtk.DropDown.new_from_strings(['All']))
+    def _cgnames(): m = _cgp.category_filter.get_model(); return [m.get_string(i) for i in range(m.get_n_items())]
+    _CgM._fill_categories(_cgp); _cgnone = _cgnames(); _cgp._items = _cgi; _cgp.category_filter.set_selected(1); _CgM._fill_categories(_cgp)
+    ok(len(_cgnone) == 2 and _cgp._categories == ['portrait', 'street', ''] and len(_cgnames()) == 4 and _cgp.category_filter.get_selected() == 3, f'media: the categories in use, then none; the one chosen stays ({_cgnames()})')
+    _cgp.category_filter.set_selected(1); _cgi[2].media.category = ''; _CgM._fill_categories(_cgp)
+    ok(_cgp._categories == ['street', ''] and _cgp.category_filter.get_selected() == 0, 'media: a category no longer used, all of them again')
     # opened from Media, the wall and the light table are in full screen
     # (never shown here: `present` only says how they would be)
     from carnet import media_page as _wfmp

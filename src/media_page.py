@@ -379,7 +379,6 @@ class MediaPage(Gtk.Stack):
         self.category_filter = Gtk.DropDown.new_from_strings(
             [_('All categories')])
         self._categories: list[str] = []
-        self._categories_shown: list[str] = []
         self.category_filter.connect('notify::selected',
                                      lambda *_a: self._refilter())
         # Stars and colour labels, as on the light table.
@@ -1221,22 +1220,7 @@ class MediaPage(Gtk.Stack):
             if previous in self._cameras else 0)
         self.camera_filter.set_visible(len(self._cameras) > 1
                                        or previous in self._cameras)
-        # The categories given to media of the project, in their order.
-        used = {item.media.category for item in self._items
-                if item.media.category}
-        self._categories = [k for k in CATEGORIES if k in used] + sorted(
-            used - set(CATEGORIES))
-        chosen = self.category_filter.get_selected()
-        previous = self._categories_shown[chosen - 1] \
-            if 0 < chosen <= len(self._categories_shown) else None
-        self.category_filter.set_model(Gtk.StringList.new(
-            [_('All categories'),
-             *[category_label(k) for k in self._categories]]))
-        self.category_filter.set_selected(
-            1 + self._categories.index(previous)
-            if previous in self._categories else 0)
-        self._categories_shown = list(self._categories)
-        self.category_filter.set_visible(bool(self._categories))
+        self._fill_categories()
         self._person_ids = sorted(self._people,
                                   key=lambda pid: fold(self._people[pid]))
         self.person_filter.set_model(Gtk.StringList.new(
@@ -1247,6 +1231,26 @@ class MediaPage(Gtk.Stack):
                 1 + self._person_ids.index(self._person))
         else:
             self._person = None
+
+    def _fill_categories(self) -> None:
+        """The categories given to media of the project, in their order,
+        then none (''): what is still to sort."""
+        used = {item.media.category for item in self._items
+                if item.media.category}
+        found = [*(k for k in CATEGORIES if k in used),
+                 *sorted(used - set(CATEGORIES)), '']
+        if found == self._categories:
+            return
+        chosen = self.category_filter.get_selected()
+        previous = self._categories[chosen - 1] \
+            if 0 < chosen <= len(self._categories) else None
+        self._categories = found
+        self.category_filter.set_model(Gtk.StringList.new(
+            [_('All categories'),
+             *[category_label(k) if k else _('No category')
+               for k in found]]))
+        self.category_filter.set_selected(
+            1 + found.index(previous) if previous in found else 0)
 
     # -- days and filters -------------------------------------------------
 
@@ -1551,6 +1555,7 @@ class MediaPage(Gtk.Stack):
         self.rating_filter.set_selected(0)
         self.label_filter.set_selected(0)
         self.camera_filter.set_selected(0)
+        self.category_filter.set_selected(0)
         self.person_filter.set_selected(0)
         self._refilter()
         model = self.selection.get_model()
@@ -2061,6 +2066,7 @@ class MediaPage(Gtk.Stack):
                                    [item.media.uuid for item in items])
         for item in items:
             item.version += 1           # redraw the cells
+        self._fill_categories()
         self._refilter()
         self.window.people.refresh()   # how many media each person is in
         self._follow_wall()
