@@ -5475,7 +5475,9 @@ from carnet import caption_suggest as _occs, translation as _octr
 ok(all('--simple-io' in _ins.getsource(f) for f in (_occs.suggest, _octr, _pn.read_names, _pn.names_in_text)), 'llama.cpp: its answer goes to Carnet, not to the terminal Carnet was started from')
 _pnnear = _pn.around(_wlc, [_wla, _wlb, _wlc, _wlraw])
 ok([(a, [m.uuid for m in r]) for a, r in _pnnear] == [(-7200, [_wla.uuid]), (-3600, [_wlb.uuid]), (10800, [_wlraw.uuid])], 'notes: the photos taken around it')
-ok([(m.uuid, n.name) for m, n in _pn.named_by(_wla.uuid, [_wla, _wlc])] == [(_wlc.uuid, 'Hadiza A.')], 'notes: a photo knows the note that named it')
+ok([(m.uuid, n.name) for m, n in _pn.named_by(_wla.uuid, [_wla, _wlc], {'u1'})] == [(_wlc.uuid, 'Hadiza A.')], 'notes: a photo knows the note that named it')
+_pnlink = types.SimpleNamespace(uuid='note', is_note=True, note_read=_pn.dump(_pn.Read([_pn.Name('A. Ruis', person='u1', photos=['p1'])])))
+ok([len(_pn.named_by(p, [_pnlink], w)) for p, w in (('p1', {'u1'}), ('p2', {'u1', 'u9'}), ('p2', {'u9'}), ('p1', set()))] == [1, 1, 0, 0], 'notes: shown on every photo the linked person is in, and no longer once they are taken off')
 # another computer, an older Carnet, a backup
 _wldir = _wltmp / 'sync'; _wldir.mkdir(); _wlo = Database(_wltmp / 'b' / 'carnet.db')
 _wlsync.synchronize(_wldb, _wldir); _wlsync.synchronize(_wlo, _wldir)
@@ -5616,6 +5618,12 @@ if Gtk.init_check():
         setattr(_ndpage, _k, _v)
     _NdPage.use_note(_ndpage, _nditems[0], _pn.Read([_pn.Name('Ana', person=_nddb.person_uuid(_ndid), photos=[_ndmedia[1].uuid]), _pn.Name('Ana', person=_nddb.person_uuid(_ndother), photos=[_ndmedia[2].uuid])]), _pn.Read())
     ok([m.people for m in _ndmedia] == [[], [_ndid], [_ndother]] and _ndtold[0].startswith('Ana Ruiz, Ana Lopez'), f'note: each photo gets who was chosen, even for the same name ({_ndtold})')
+    from carnet.media_page import MediaPanel as _NdPanel
+    _ndmedia[0].note, _ndmedia[0].note_read = dbm.NOTE, _pn.dump(_pn.Read([_pn.Name('A. Ruis', 'nurse', person=_nddb.person_uuid(_ndid))]))
+    _ndpanel = types.SimpleNamespace(page=types.SimpleNamespace(db=_nddb, _items=[types.SimpleNamespace(media=m, raw=None) for m in _ndmedia]), _notes_box=Gtk.Box())
+    def _ndshown(media):
+        _NdPanel._fill_notes(_ndpanel, types.SimpleNamespace(media=media)); return _ndpanel._notes_box.get_first_child() is not None
+    ok([_ndshown(m) for m in _ndmedia[1:]] == [True, False], 'note: its names are shown on a photo the person was put on by hand, not on another')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

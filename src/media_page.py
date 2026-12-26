@@ -2422,7 +2422,9 @@ class MediaPanel(Gtk.ScrolledWindow):
                                     if media.label in LABELS else 0)
         self._loading = False
         self._form = self._form_values()
-        self._add_notes(item)
+        self._notes_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.box.append(self._notes_box)
+        self._fill_notes(item)
         self._faces_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.box.append(self._faces_box)
         self._fill_faces(item)
@@ -2444,9 +2446,11 @@ class MediaPanel(Gtk.ScrolledWindow):
         self.box.append(info)
         self._add_forget_button()
 
-    def _add_notes(self, item: MediaItem) -> None:
-        """The names a note gave this photo, or those of the note."""
+    def _fill_notes(self, item: MediaItem) -> None:
+        """What the notes say of the people in this photo, or the names
+        of the note it is."""
         page, media = self.page, item.media
+        clear_box(self._notes_box)
         group = Adw.PreferencesGroup()
         if media.note in (FOUND, NOTE):
             names = photo_notes.parse(media.note_read).names
@@ -2459,11 +2463,12 @@ class MediaPanel(Gtk.ScrolledWindow):
                                halign=Gtk.Align.CENTER, margin_top=6)
             check.connect('clicked', lambda _b: (
                 self.flush(), open_notes(page, [item])))
-            self.box.append(group)
-            self.box.append(check)
+            self._notes_box.append(group)
+            self._notes_box.append(check)
             return
         given = photo_notes.named_by(
-            media.uuid, [i.media for i in page._items if i.raw is None])
+            media.uuid, [i.media for i in page._items if i.raw is None],
+            {page.db.person_uuid(person) for person in media.people})
         if not given:
             return
         group.set_title(_('Names from a note'))
@@ -2476,7 +2481,7 @@ class MediaPanel(Gtk.ScrolledWindow):
                 u, on_its_day=True))
             row.add_suffix(show)
             group.add(row)
-        self.box.append(group)
+        self._notes_box.append(group)
 
     def _veil_preview(self, item: MediaItem, picture: Gtk.Picture,
                       frame: Gtk.Overlay) -> None:
@@ -2976,6 +2981,8 @@ class MediaPanel(Gtk.ScrolledWindow):
             self.page.save([item])
         finally:
             self._saving_here = False
+        if 'people' in changed:
+            self._fill_notes(item)      # what the notes say of them
         return GLib.SOURCE_REMOVE
 
     def _finished_people(self) -> list[str]:

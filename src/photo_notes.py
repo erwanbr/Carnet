@@ -493,8 +493,12 @@ def around(note, medias: list, most: int = 12) -> list[tuple[int, list]]:
     return sorted(found[:most], key=lambda pair: pair[0])
 
 
-def named_by(uuid: str, medias: list) -> list[tuple]:
-    """(note, Name) for each name a photo got from a note."""
+def named_by(uuid: str, medias: list, people: set[str] = frozenset(),
+             ) -> list[tuple]:
+    """(note, Name) for each name of a note that a photo shows: `people`
+    are the uuids of those in it, however they were put there. A name
+    linked to nobody is on the photos chosen for it."""
     return [(media, name) for media in medias if media.is_note
             for name in parse(media.note_read).names
-            if uuid in name.photos]
+            if (name.person in people if name.person
+                else uuid in name.photos)]
