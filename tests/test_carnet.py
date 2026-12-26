@@ -5460,6 +5460,19 @@ ok(all(_pn.asks_to_hide(t) for t in ('ne pas nommer', 'veut rester anonyme', 'no
 ok(_pn.clean('{"names": [{"name": 4}, {"name": "A", "photos": ["x", 3]}], "lines": [[0, 0, 2, 1], [0, 0, 1, 1]]}') == '{"names":[{"name":"A","about":"","anonymous":false,"person":"","photos":["x"]}],"lines":[[0.0,0.0,1.0,1.0]]}' and _pn.clean('[') == _pn.dump(_pn.Read()) and _pn.clean('') == '', 'notes: checked when they come from elsewhere')
 ok(not _pn.looks_like_note([(0, 0, .9, .1)]) and not _pn.looks_like_note([(0, 0, .1, .02)] * 3) and _pn.looks_like_note([(0, 0, .4, .1)] * 2), 'notes: a sign or a brand is not a note')
 ok(_pn.looks_like_note([(0, 0, .07, .04)] * 6) and not _pn.looks_like_note([(0, 0, .07, .04)] * 4) and not _pn.looks_like_note([(0, 0, .02, .01)] * 9), 'notes: an identity card held in the hand, small in the photo')
+ok([(n.name, n.anonymous) for n in _pn.names_of('OTHER | Marthe D. - ne pas nommer\nOTHER | Pas de photo\nOTHER | Tomates | 3 €\nPLACE | Doëlan | ne pas citer')] == [('Marthe D.', True)], 'notes: someone who asks not to be named is never passed over')
+from carnet import ocr as _oc
+def _oclines(*lines): return [_oc.Line([(w, c) for w in t.split()]) for t, c in lines]
+_ocid = _oclines(("CARTE NATIONALE D'IDENTITÉ / IDENTITY CARD", 90), ('NOM / Surname', 60), ('DUVERNOIS', 92), ('Ex >', 40), ('Clémence, Odile', 95), ('F FRA 14 03 1987', 90), ('LORIENT', 95))
+ok(_oc.identity(_ocid) == 'Clémence Odile DUVERNOIS' and _oc.identity(_oclines(('Nom', 90), ('DUVERNOIS', 92), ('Clémence', 95))) == '', 'ocr: the names of an identity card, by their labels, its other label misread')
+ok(_oc.identity(_ocid[:4] + _ocid[5:]) == '', 'ocr: the given names misread, the place of birth is not taken for them')
+ok(_oc.identity(_oclines(('Passeport', 90), ('Nom : DURAND', 90), ('Prénom(s) : Paul', 90))) == 'Paul DURAND', 'ocr: the names beside their labels')
+_octable = _oc.parse('level\tpage\n' + '\n'.join('\t'.join(('5', '1', '1', '1', str(l), str(w), '0', '0', '9', '9', str(c), t)) for l, w, c, t in ((1, 1, 91.5, 'Solenn'), (1, 2, 88, 'Kervadec'), (2, 1, 12, '|'), (3, 1, 40, 'Qmpr'))))
+ok([(l.text, l.sure) for l in _octable] == [('Solenn Kervadec', True), ('Qmpr', False)], 'ocr: the table of Tesseract, in lines')
+ok(_oc.well_read(_octable[:1], 1) and not _oc.well_read(_octable, 2) and not _oc.well_read(_octable[:1], 4), 'ocr: not trusted when words are unsure or lines passed over')
+import inspect as _ins
+from carnet import caption_suggest as _occs, translation as _octr
+ok(all('--simple-io' in _ins.getsource(f) for f in (_occs.suggest, _octr, _pn.read_names, _pn.names_in_text)), 'llama.cpp: its answer goes to Carnet, not to the terminal Carnet was started from')
 _pnnear = _pn.around(_wlc, [_wla, _wlb, _wlc, _wlraw])
 ok([(a, [m.uuid for m in r]) for a, r in _pnnear] == [(-7200, [_wla.uuid]), (-3600, [_wlb.uuid]), (10800, [_wlraw.uuid])], 'notes: the photos taken around it')
 ok([(m.uuid, n.name) for m, n in _pn.named_by(_wla.uuid, [_wla, _wlc])] == [(_wlc.uuid, 'Hadiza A.')], 'notes: a photo knows the note that named it')

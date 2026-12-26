@@ -21,7 +21,9 @@
 #   (transcription), llama.cpp-tools (translation), ffmpeg, exiftool,
 #   python3-numpy (soft photos on the light table), the geoclue-2.0
 #   service (where the computer is, for the sun of the day),
-#   openssh-client (the content of what is sent checked on the server).
+#   openssh-client (the content of what is sent checked on the server),
+#   tesseract-ocr and tesseract-ocr-fra (photographed badges and cards
+#   read in a second or two, before Gemma).
 
 set -e
 here=$(cd "$(dirname "$0")" && pwd)

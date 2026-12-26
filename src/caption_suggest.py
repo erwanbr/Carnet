@@ -145,12 +145,14 @@ def suggest(facts: Facts, model: Path, language: str,
         answer = Path(folder) / 'answer.txt'
         if sees:
             # One line: llama-cli echoes it after '> ', then answers.
+            # --simple-io: else, Carnet started from a terminal, it
+            # answers in that terminal and not in the file.
             command = [vision_program(), '-m', str(model),
                        '--mmproj', str(projector), '--image', str(image),
                        '-p', ' '.join(request.split()), '-n', '200',
                        '--temp', '0.3', '-t', str(threads), '-st',
                        '--no-display-prompt', '--no-warmup',
-                       '--no-show-timings', '--log-disable']
+                       '--no-show-timings', '--log-disable', '--simple-io']
         else:
             llama = program()
             if llama is None:
@@ -159,7 +161,8 @@ def suggest(facts: Facts, model: Path, language: str,
                        f'<start_of_turn>user\n{request}<end_of_turn>\n'
                        '<start_of_turn>model\n', '-n', '200',
                        '--temp', '0.3', '-t', str(threads),
-                       '--no-display-prompt', '--no-warmup', '-no-cnv']
+                       '--no-display-prompt', '--no-warmup', '-no-cnv',
+                       '--simple-io']
         _run(command, cancel, output=answer)
         text = answer.read_text(encoding='utf-8', errors='replace')
         caption = clean(answer_of_cli(text) if sees else text)

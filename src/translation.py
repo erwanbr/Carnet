@@ -137,7 +137,7 @@ def translate(texts: list[str], source: str, target: str, model: Path,
             command = [llama, '-m', str(model), '-p', request,
                        '-n', str(min(4096, budget)), '-c', '8192',
                        '--temp', '0.1', '-t', str(threads),
-                       '--no-display-prompt', '--no-warmup']
+                       '--no-display-prompt', '--no-warmup', '--simple-io']
             # Gemma has a chat template: without this, both programs
             # start a conversation and wait for the next question.
             command.append('-no-cnv')

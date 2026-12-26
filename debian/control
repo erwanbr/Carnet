@@ -49,6 +49,8 @@ Recommends: gstreamer1.0-libav,
             evolution-data-server,
             python3-numpy,
             python3-opencv,
+            tesseract-ocr,
+            tesseract-ocr-fra,
 Suggests: whisper.cpp-tools,
           llama.cpp-tools,
 Description: reportage notebook for photojournalists

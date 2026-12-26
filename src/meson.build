@@ -105,6 +105,7 @@ carnet_sources = [
   'notes_dialog.py',
   'notes_page.py',
   'notes_service.py',
+  'ocr.py',
   'opening.py',
   'paper_edit.py',
   'paper_edit_window.py',
