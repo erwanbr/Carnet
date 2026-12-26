@@ -43,20 +43,24 @@ images.
   searchable, sorted by status (upcoming, in progress, finished).
 - **Safety**: travel documents and expiry dates (passport, visa,
   accreditation, insurance), with warnings before you leave.
+- A project deleted by mistake can be brought back for 30 days.
 
 ## In the field
 
 - **Dashboard** of the day: agenda of events and tasks, browsed day by day,
   copied to GNOME Calendar and its task list, with reminders (an event
-  moved or a task ticked there, or on the phone, changes here too); a
+  moved or a task ticked there, or on the phone, changes here too); the
+  sun, the golden hour and, if you turn it on, the weather; a
   **report** of each day past, with its best photos.
+- **End of the day**: a checklist of what is left to do before you sleep.
 - **Map** with categorised pins (meeting points, checkpoints, lodging,
   danger…) and the GPS tracks of the trip.
 - **Budget** in any currency, with receipts attached and an expense report.
 - **Notes** in rich text, tied to a day, and **voice memos** transcribed on
   the computer; a note can be exported for LibreOffice or as Markdown.
 - **Files** for contracts, permits, scans, tracks, and everything else.
-- **People** met and/or interviewed, their role and contact. Their faces
+- **People** met and/or interviewed: their role, phone, e-mail, social
+  networks and languages. Their faces
   are recognised in the photos: Carnet suggests who is who, and takes their
   picture from their highest-rated photo. Those who asked to remain anonymous
   are flagged everywhere and left out of deliveries.
@@ -71,16 +75,19 @@ images.
 
 - **Light table**: a dark, full-screen culling view with Lightroom-style
   keyboard shortcuts for stars, rejects and colour labels; bursts are
-  stacked as one image, and blurry photos are flagged.
+  stacked as one image, and blurry photos are flagged. Hard photos can be
+  blurred on the screen.
+- **Story wall**: arrange your photos and quotes on a wall, to find the
+  order of the story.
 - **Metadata** written as the reporter works: XMP sidecars beside the
   photos imported, RAW or JPEG, which are never modified; IPTC and XMP
   inside the JPEGs delivered. Ratings, labels and keywords set in a RAW
   developer come back into Carnet. A photo taken in RAW+JPEG is shown once.
 - **Delivery** of the developed JPEGs chosen by stars and labels,
-  numbered, captioned from a template, as a folder or a zip; or sent to
-  an agency by FTP or SFTP (even the RAW files, when nothing is developed
-  yet); or offered to an editor as a PDF with rich
-  text, the photos and a map of where they were taken.
+  numbered, captioned from a template in the language you choose, as a
+  folder or a zip; or sent to an agency by FTP or SFTP (even the RAW
+  files, when nothing is developed yet); or offered to an editor as a PDF
+  with rich text.
 
 ## Videography
 
@@ -88,14 +95,13 @@ images.
   **translation** (Gemma) and **speaker recognition** (sherpa-onnx); a
   click on a sentence plays it, quotes go to the day's notes, subtitles
   can also be exported as SRT.
-- **Search** by the words and by their meaning, in the open project (in
-  every project from the project manager): the interviews, notes and
-  captions nearest a question, in any language.
+- **Search** by the words and by their meaning, in the open project: the
+  interviews, notes and captions nearest a question, in any language.
 - **Facts to check**: the figures, dates and institutions mentioned in
   speech or writing, to tick before writing.
 - **Paper edit**: sentences picked from the transcripts and put in
   order, then exported as an EDL or a Final Cut 7 XML for DaVinci
-  Resolve and Premiere.
+  Resolve and Premiere, with subtitles that follow the edit.
 
 ## In your workflow
 
@@ -107,18 +113,19 @@ images.
   tags, people, places, shot types and ratings; batch editing; a local AI
   can suggest a caption by looking at the picture and knowing the
   context. Places are named from GPS, photos geolocated from the
-  track. Filtered by stars and colour labels.
+  track. Filtered by category, stars and colour labels.
 - **Cloud**: the project copied to your own server (SSH,
   Nextcloud, Samba, FTP…) during the trip, encrypted when the server
   belongs to someone else, and synchronised between the field laptop
   and the computer at home.
 - **Copies**: Carnet knows where each media exists (this computer, the
-  server, your backup disks) and copies the missing ones onto a disk,
-  verified; it warns you when a photo exists in only one place.
+  server, your backup disks) and copies the missing ones by itself onto
+  each backup disk plugged in, verified; it warns you when a photo exists
+  in only one place.
 - **Privacy**: a password lock, local AI models only, and backups that
   hold everything but the original media.
-- **Integrity checks**: files damaged or altered since import are
-  found and reported.
+- **Integrity checks**: files damaged since import are found and
+  reported.
 
 ## Running it
 
@@ -128,9 +135,13 @@ needs are listed at the top of `run`):
     ./run              # the application
     ./run list         # or any command below
 
-Installing it, for instance to make a Debian package:
+Installing it:
 
     meson setup build --prefix=/usr && meson install -C build
+
+Making a Debian package (its build dependencies are in `debian/control`):
+
+    dpkg-buildpackage -us -uc -b
 
 ### AppImage
 
@@ -179,7 +190,9 @@ Exit status: 0 on success, 1 on an error (reported on stderr), 2 on a usage
 error.
 
 `sync` synchronises with the other computers through the server chosen
-in Preferences › Cloud. `password --remove` stops asking for a
+in Preferences › Cloud, or through a shared folder given with `--folder`.
+When the server is encrypted, its passphrase is read from the keyring or
+from `CARNET_PASSPHRASE`. `password --remove` stops asking for a
 forgotten password.
 
 Example, nightly backup:
