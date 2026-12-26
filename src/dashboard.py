@@ -28,8 +28,10 @@ from .covers import CoverArt
 from .datepicker import DateRow, TimeRow
 from .dates import (day_number, default_day, format_date, format_day,
                     format_period, upper_first)
-from .db import EVENT, TASK, AgendaItem
+from .db import (AUDIO, EVENT, PHOTO, TASK, VIDEO, AgendaItem, Media,
+                 StoredFile)
 from .documents_ui import DocumentsCard
+from .media import one_each
 from .widgets import (RecordDialog, SplitColumns, clear_box, follow,
                       heading, plain_row, status_badge)
 
@@ -50,6 +52,26 @@ def _done_on(task: AgendaItem) -> str:
     except ValueError:
         return ''
     return moment.astimezone().date().isoformat()
+
+
+def contents_text(media: list[Media], files: list[StoredFile]) -> str:
+    """What a project holds: the size of its media and of its files,
+    then its photos (one taken in RAW+JPEG counts once, though both its
+    files weigh), videos and sounds. The sizes are those noted when they
+    were added: right even with the disk unplugged."""
+    size = sum(item.size for item in media) + sum(f.size for f in files)
+    kinds = [item.kind for item in one_each(media)]
+    photos, videos, sounds = (kinds.count(k) for k in (PHOTO, VIDEO, AUDIO))
+    parts = []
+    if size:
+        parts.append(GLib.format_size(size))
+    if photos:
+        parts.append(ngettext('%d photo', '%d photos', photos) % photos)
+    if videos:
+        parts.append(ngettext('%d video', '%d videos', videos) % videos)
+    if sounds:
+        parts.append(ngettext('%d sound', '%d sounds', sounds) % sounds)
+    return ' · '.join(parts)
 
 
 def sort_tasks(tasks: list[AgendaItem], shown: str, today: str) \
@@ -289,6 +311,13 @@ class DashboardPage(Gtk.ScrolledWindow):
                               css_classes=['dim-label']))
         body.append(line)
 
+        self.contents = Gtk.Label(
+            xalign=0, wrap=True, css_classes=['dim-label', 'numeric'],
+            tooltip_text=_('Imported media and the project’s files, even '
+                           'when their disk is not plugged in'))
+        self._show_contents()
+        body.append(self.contents)
+
         for names, icon in ((project.places, 'mark-location-symbolic'),
                             (project.tags, None)):
             if not names:
@@ -310,6 +339,12 @@ class DashboardPage(Gtk.ScrolledWindow):
                           margin_top=4)
         body.append(edit)
         self.info.append(body)
+
+    def _show_contents(self) -> None:
+        text = contents_text(self.db.media(self.project.id),
+                             self.db.files(self.project.id))
+        self.contents.set_label(text)
+        self.contents.set_visible(bool(text))
 
     def flush(self) -> None:
         """Save what waits to be saved (the export settings' summary)."""
@@ -593,6 +628,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         if todo is None:
             if not self._showing():
                 return
+            self._show_contents()       # media or files came or went
             from .end_of_day import Evening, remember
             from .end_of_day_window import left_to_do
             todo = left_to_do(self.window, today)

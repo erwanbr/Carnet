@@ -5549,6 +5549,16 @@ if Gtk.init_check():
         _wfmp.table_items = _wfitems
     _wfpage.window.destroy()
     ok(_wfopen == [('WallWindow', True), ('LightTable', True)], f'wall, light table: opened in full screen ({_wfopen})')
+# the project's card of the dashboard: what it holds
+from carnet.dashboard import contents_text as _ctext
+def _cmedia(kind, name, size):
+    return dbm.Media(None, 1, kind, name, name, size, '', captured_at='2026-12-01T10:00:00')
+_citems = [_cmedia('photo', 'a.nef', 30_000_000), _cmedia('photo', 'a.jpg', 10_000_000), _cmedia('photo', 'b.jpg', 5_000_000), _cmedia('video', 'c.mov', 900_000_000), _cmedia('audio', 'd.wav', 50_000_000)]
+for _cn, _ci in enumerate(_citems):
+    _ci.uuid = f'c{_cn}'
+_cgot = _ctext(_citems, [types.SimpleNamespace(size=5_000_000)]).replace('\xa0', ' ')
+ok(_cgot.endswith(' · 2 photos · 1 video · 1 sound') and _cgot.startswith('1'), f'dashboard: what the project holds, RAW+JPEG once, both weighed ({_cgot})')
+ok(_ctext([], []) == '' and 'video' not in _ctext(_citems[:1], []), 'dashboard: nothing said of what the project has none of')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
