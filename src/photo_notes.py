@@ -41,6 +41,8 @@ SIDE = 736              # what the detector looks at (a multiple of 32)
 MIN_COVER = 0.04        # of the photo, covered by writing: worth reading
 LONG, HIGH = 1.8, 0.25  # a line is longer than high, and not a big sign
 MIN_LINES = 2
+# Or many lines, even small: an identity card held in the hand.
+MANY_LINES, MANY_COVER = 5, 0.01
 READ_SIDE = 1600        # the writing, as Gemma gets it
 MOST_NAMES = 12
 NEAR_SECONDS = 3 * 3600     # photos offered around a note
@@ -176,8 +178,9 @@ class Finder:
 def looks_like_note(lines: list) -> bool:
     """Enough writing to be worth reading: a street sign far away or a
     brand on a shirt is not."""
-    return len(lines) >= MIN_LINES and \
-        sum(w * h for _x, _y, w, h in lines) >= MIN_COVER
+    cover = sum(w * h for _x, _y, w, h in lines)
+    return (len(lines) >= MIN_LINES and cover >= MIN_COVER) or \
+        (len(lines) >= MANY_LINES and cover >= MANY_COVER)
 
 
 def writing_only(image, lines: list):
@@ -249,6 +252,50 @@ def asks_to_hide(text: str) -> bool:
     return _HIDDEN.search(text) is not None
 
 
+_KINDS = ('person', 'place', 'organisation', 'organization', 'product',
+          'other')
+# An identity document: its surname and given names, as Gemma may give
+# them apart, by their labels.
+_SURNAME = re.compile(
+    r'\s*(nom|(sur|last\s?|family\s?)name)\s*($|[/:(])', re.I)
+_GIVEN = re.compile(
+    r'\s*(pr[ée]noms?|(given|first|fore)\s?names?)\s*($|[/:(])', re.I)
+_GIVEN_SAID = re.compile(
+    r'(?:pr[ée]noms?|(?:given|first|fore)\s?names?)\s*:\s*([^;|:]+)',
+    re.I)
+
+
+def _one_identity(found: list[Name]) -> list[Name]:
+    """The surname and the given names of an identity card, read apart,
+    are one person. Nothing else of the card is kept: its number and the
+    date of birth have no place in the notes."""
+    for item in found:              # all of it on the surname's line
+        said = _GIVEN_SAID.match(item.about.lstrip())
+        if said is not None:
+            item.name = _short(f'{said[1].strip(" ,")} {item.name}', 80)
+            item.about, item.anonymous = '', False
+            return found
+    surname = next((i for i, n in enumerate(found)
+                    if _SURNAME.match(n.about)), None)
+    given = next((i for i, n in enumerate(found) if _GIVEN.match(n.about)),
+                 None)
+    if surname is None:
+        return found
+    if given is None and surname + 1 < len(found):
+        given = surname + 1         # given without their label
+    if given is None:
+        return found
+    # The other given names follow the first one, nothing said of them.
+    last = given + 1
+    while last < len(found) and last != surname and not found[last].about:
+        last += 1
+    whole = Name(_short(' '.join(
+        n.name for n in (*found[given:last], found[surname])), 80))
+    taken = {surname, *range(given, last)}
+    rest = [n for i, n in enumerate(found) if i not in taken]
+    return [whole, *rest]
+
+
 def names_of(answer: str) -> list[Name]:
     """The people in the model's answer."""
     found: list[Name] = []
@@ -257,6 +304,10 @@ def names_of(answer: str) -> list[Name]:
             line = line.replace(mark, '')
         parts = [p.strip(' \t-–—•*"“”«»') for p in line.strip().strip('|')
                  .split('|')]
+        # On a card, Gemma may say the text before what it is.
+        if len(parts) > 2 and parts[0].casefold() not in _KINDS and \
+                parts[1].casefold() in _KINDS:
+            parts = parts[1:]
         if len(parts) < 2 or not parts[0].casefold().startswith('person'):
             continue                # a comment, a place, goods, or NONE
         parts = parts[1:]
@@ -274,7 +325,7 @@ def names_of(answer: str) -> list[Name]:
         if name.casefold() in (n.name.casefold() for n in found):
             continue
         found.append(Name(name, about, asks_to_hide(about)))
-    return found[:MOST_NAMES]
+    return _one_identity(found)[:MOST_NAMES]
 
 
 def reader_ready(model: Path | None, projector: Path | None) -> bool:
