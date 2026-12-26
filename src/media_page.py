@@ -377,7 +377,7 @@ class MediaPage(Gtk.Stack):
         self.camera_filter.connect('notify::selected',
                                    lambda *_a: self._refilter())
         self.category_filter = Gtk.DropDown.new_from_strings(
-            [_('All categories')])
+            [_('Any category')])
         self._categories: list[str] = []
         self.category_filter.connect('notify::selected',
                                      lambda *_a: self._refilter())
@@ -1246,7 +1246,7 @@ class MediaPage(Gtk.Stack):
             if 0 < chosen <= len(self._categories) else None
         self._categories = found
         self.category_filter.set_model(Gtk.StringList.new(
-            [_('All categories'),
+            [_('Any category'),
              *[category_label(k) if k else _('No category')
                for k in found]]))
         self.category_filter.set_selected(

@@ -3484,7 +3484,7 @@ msgid "All cameras"
 msgstr ""
 
 #: src/media_page.py:226 src/media_page.py:739
-msgid "All categories"
+msgid "Any category"
 msgstr ""
 
 #: src/media_page.py:234
