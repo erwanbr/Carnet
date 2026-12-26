@@ -5508,6 +5508,13 @@ if Gtk.init_check():
     ok(_tyfirst == (0, 2, True, 0, 1) and _tyset['deliver_stars:t'] == '4' and _tycard.selection().stars == 4 and not _tycard.selection().labels, f'wall: the choice made under it is that of Export ({_tyfirst}, {_tyset})')
     _tycard.anonymous_row.set_active(False); _tycard.stars_row.set_selected(1)
     ok(not _tyrows[2].get_active() and _tyrows[0].get_selected() == 1 and len(_tyfills) == 5, f'wall: and the other way round, told each time ({len(_tyfills)})')
+    # Files: a file shown where it is kept, by the file manager
+    from carnet import files_page as _sfp
+    _sfsaid, _sfshown = [], []; _sfwhere = [Path(tempfile.mkdtemp()) / 'a.pdf']; _sfwhere[0].write_text('x')
+    _sfpage = types.SimpleNamespace(db=types.SimpleNamespace(stored_path=lambda _s: _sfwhere[0]), window=types.SimpleNamespace(toast=_sfsaid.append))
+    _sfgtk = _sfp.Gtk; _sfp.Gtk = types.SimpleNamespace(FileLauncher=types.SimpleNamespace(new=lambda f: types.SimpleNamespace(open_containing_folder=lambda *_a: _sfshown.append(f.get_path()))))
+    _sfp.FilesPage._show_in_folder(_sfpage, None); _sfwhere[0] = None; _sfp.FilesPage._show_in_folder(_sfpage, None); _sfp.Gtk = _sfgtk
+    ok(len(_sfshown) == 1 and _sfshown[0].endswith('a.pdf') and len(_sfsaid) == 1, 'files: shown in its folder, or said to be missing')
     # Media: the categories are always among the filters, and follow
     from carnet.media_page import MediaPage as _CgM
     _cgi = [types.SimpleNamespace(media=types.SimpleNamespace(category=c)) for c in ('street', '', 'portrait', 'street')]

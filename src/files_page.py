@@ -267,6 +267,7 @@ class FilesPage(Gtk.Box):
             row.add_suffix(tags)
         row.add_suffix(self._menu_button([
             (_('Open'), lambda: self._open(stored)),
+            (_('Show in folder'), lambda: self._show_in_folder(stored)),
             (_('Rename, tags and folder…'), lambda: self._edit(stored)),
             (_('Save a copy…'), lambda: self._save_copy(stored)),
             (_('Delete'), lambda: self._delete_file(stored)),
@@ -383,6 +384,15 @@ class FilesPage(Gtk.Box):
             return
         launcher = Gtk.FileLauncher.new(Gio.File.new_for_path(str(path)))
         launcher.launch(self.window, None, self._on_launched)
+
+    def _show_in_folder(self, stored: StoredFile) -> None:
+        """The file itself, selected in the file manager."""
+        path = self.db.stored_path(stored)
+        if path is None or not path.is_file():
+            self.window.toast(_('This file is missing'))
+            return
+        Gtk.FileLauncher.new(Gio.File.new_for_path(
+            str(path))).open_containing_folder(self.window, None, None)
 
     def _on_launched(self, launcher: Gtk.FileLauncher, result) -> None:
         try:
