@@ -5583,18 +5583,39 @@ ok(_ctext([], []) == '' and 'video' not in _ctext(_citems[:1], []), 'dashboard: 
 if Gtk.init_check():
     from carnet import notes_dialog as _ndm
     from carnet.textutils import fold as _ndfold
-    _ndrows = [{'name': n, 'role': r, 'anonymous': h} for n, r, h in (('Ana Ruiz', 'nurse', 0), ('Hadiza A.', '', 1))]
+    _ndrows = [{'uuid': u, 'name': n, 'role': r, 'anonymous': h} for u, n, r, h in (('u1', 'Ana Ruiz', 'nurse', 0), ('u2', 'Hadiza A.', '', 1), ('u3', 'Old Contact', '', 0))]
     _ndall = {_ndfold(r['name']): r for r in _ndrows}
-    _nd = types.SimpleNamespace(everyone=_ndall, person_named=lambda n: _ndall.get(_ndfold(n)), names_changed=lambda: None, drop=None,
+    _nd = types.SimpleNamespace(everyone=_ndall, people=_ndrows[:2], person_named=lambda n: _ndall.get(_ndfold(n)), names_changed=lambda: None, drop=None,
                                 item=types.SimpleNamespace(media=types.SimpleNamespace(uuid='n', captured_at='')), medias=[], items={})
     _ndc = _ndm._NameCard(_nd, _pn.Name('A. Ruis'))
-    ok(_ndc.known_row.get_selected() == 0 and _ndc.known_row.get_model().get_string(1) == 'Ana Ruiz · nurse', 'note: a name not in People is a new person, the others are offered')
+    _ndm_model = _ndc.known_row.get_model()
+    ok(_ndc.known_row.get_selected() == 0 and [_ndm_model.get_string(i) for i in range(1, _ndm_model.get_n_items())] == ['Ana Ruiz · nurse', 'Hadiza A.'], 'note: a new person, or someone of the project, no one else')
     _ndc.known_row.set_selected(1)
-    ok(_ndc.said().name == 'Ana Ruiz' and not _ndc.said().anonymous, 'note: someone chosen in People gives their name')
+    ok((_ndc.said().name, _ndc.said().person, _ndc.said().anonymous) == ('A. Ruis', 'u1', False), 'note: the name read is linked to who is chosen, and stays as written')
+    _ndc.name_row.set_text('A. Ruiz')
+    ok(_ndc.said().person == 'u1', 'note: its spelling corrected, the link stays')
     _ndc.known_row.set_selected(0)
-    ok(_ndc.said().name == 'A. Ruis' and _ndc.known_row.get_selected() == 0, 'note: a new person again, as the note says')
+    ok((_ndc.said().name, _ndc.said().person) == ('A. Ruiz', ''), 'note: a new person again')
     _ndc.name_row.set_text('hadiza a.')
-    ok(_ndc.known_row.get_selected() == 2 and _ndc.said().name == 'hadiza a.' and _ndc.said().anonymous, 'note: a name typed finds the person, and their anonymity')
+    ok(_ndc.known_row.get_selected() == 2 and _ndc.said().person == 'u2' and _ndc.said().anonymous, 'note: a name typed finds the person, and their anonymity')
+    _ndc.name_row.set_text('old contact')
+    ok(_ndc.known_row.get_selected() == 0 and _ndc.known_row.get_subtitle() != '', 'note: someone of another project only is said to be known')
+    ok([_ndm._NameCard(_nd, _pn.Name('X', '', False, u)).said().person for u in ('u1', 'u3', 'gone')] == ['u1', 'u3', ''], 'note: opened again, the link is there')
+    from carnet.media_page import MediaPage as _NdPage
+    _nddb = Database(tmp / 'notelink' / 'carnet.db'); _ndp = _nddb.save_project(Project(None, 'Link'))
+    _ndid = _nddb.save_person(None, 'Ana Ruiz')
+    _ndpage = types.SimpleNamespace(db=_nddb, project=_ndp, _people={})
+    _ndgot = _NdPage._person_of_note(_ndpage, _pn.Name('A. Ruis', 'nurse', False, _nddb.person_uuid(_ndid)))
+    ok(_ndgot[0] == _ndid and [(r['name'], r['notes']) for r in _nddb.list_people()] == [('Ana Ruiz', 'nurse')] and len(_nddb.project_people(_ndp.id)) == 1, 'note: a linked name makes nobody new, and the person keeps their name')
+    _ndmedia = [dbm.Media(None, _ndp.id, 'photo', f'{n}.jpg', f'{n}.jpg', 1, n) for n in ('note', 'one', 'two')]
+    _nddb.save_media(_ndmedia)
+    _nditems = [types.SimpleNamespace(media=m) for m in _ndmedia]; _ndtold = []
+    _ndother = _nddb.save_person(None, 'Ana Lopez')
+    for _k, _v in dict(_items=_nditems, _anonymous=set(), renew=lambda i: None, save=lambda i: None, set_note=lambda *a: None, _fill_filters=lambda: None,
+                       window=types.SimpleNamespace(people_changed=lambda **k: None, toast=_ndtold.append), _person_of_note=lambda n: _NdPage._person_of_note(_ndpage, n)).items():
+        setattr(_ndpage, _k, _v)
+    _NdPage.use_note(_ndpage, _nditems[0], _pn.Read([_pn.Name('Ana', person=_nddb.person_uuid(_ndid), photos=[_ndmedia[1].uuid]), _pn.Name('Ana', person=_nddb.person_uuid(_ndother), photos=[_ndmedia[2].uuid])]), _pn.Read())
+    ok([m.people for m in _ndmedia] == [[], [_ndid], [_ndother]] and _ndtold[0].startswith('Ana Ruiz, Ana Lopez'), f'note: each photo gets who was chosen, even for the same name ({_ndtold})')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

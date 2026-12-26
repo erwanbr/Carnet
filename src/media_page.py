@@ -629,7 +629,8 @@ class MediaPage(Gtk.Stack):
         was accepted earlier, taken back where it changed."""
         ids = {}
         for name in read.names:
-            ids[name.name], name.person = self._person_of_note(name)
+            person, name.person = self._person_of_note(name)
+            ids[name.person] = person
         self.window.people_changed(from_media=True)
         self._people = {row['id']: row['name'] for row
                         in self.db.project_people(self.project.id)}
@@ -637,7 +638,7 @@ class MediaPage(Gtk.Stack):
         given: dict[str, list[int]] = {}
         for name in read.names:
             for uuid in name.photos:
-                given.setdefault(uuid, []).append(ids[name.name])
+                given.setdefault(uuid, []).append(ids[name.person])
         taken: dict[str, list[int]] = {}
         for name in before.names:
             person = self.db.person_id(name.person) if name.person else None
@@ -664,14 +665,19 @@ class MediaPage(Gtk.Stack):
         self.window.toast(ngettext(
             '%(names)s: %(count)d photo named', '%(names)s: %(count)d '
             'photos named', len(given)) % {
-                'names': ', '.join(n.name for n in read.names),
+                'names': ', '.join(dict.fromkeys(
+                    self._people[ids[n.person]] for n in read.names)),
                 'count': len(given)})
 
     def _person_of_note(self, name: photo_notes.Name) -> tuple[int, str]:
-        """The (id, uuid) of someone named in a note: someone of People,
-        of this project or another, else a new person."""
-        rows = {fold(row['name']): row for row in self.db.list_people()}
-        row = rows.get(fold(name.name))
+        """The (id, uuid) of someone named in a note: the one chosen, else
+        someone of People of that name, of this project or another, else
+        a new person."""
+        everyone = self.db.list_people()
+        row = next((r for r in everyone if r['uuid'] == name.person), None) \
+            if name.person else None
+        if row is None:
+            row = {fold(r['name']): r for r in everyone}.get(fold(name.name))
         if row is None:
             person = self.db.save_person(None, name.name, notes=name.about,
                                          anonymous=name.anonymous)
