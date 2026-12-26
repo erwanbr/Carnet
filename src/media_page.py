@@ -325,7 +325,7 @@ class MediaPage(Gtk.Stack):
         # The prints pinned in chapters: the order of the story.
         wall = Gtk.Button(
             child=Adw.ButtonContent(icon_name='view-paged-symbolic',
-                                    label=_('Wall')),
+                                    label=_('Story wall')),
             tooltip_text=_('Lay out the photos kept, sentences and slips '
                            'of paper to find the story, then use its '
                            'order'),

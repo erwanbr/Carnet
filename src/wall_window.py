@@ -53,11 +53,17 @@ RETOUCH_KEEP = 200
 LOOK_AGAIN = 20_000_000     # µs between two looks at the retouch folder
 
 
+def _named(one: Wall) -> str:
+    """The title of a wall; the first one was called « Wall »."""
+    return _('Story wall') if one.title in ('', 'Wall', _('Wall')) \
+        else one.title
+
+
 class WallWindow(Adw.Window):
     """The walls of one project."""
 
     def __init__(self, page):
-        super().__init__(title=_('Wall'), default_width=1400,
+        super().__init__(title=_('Story wall'), default_width=1400,
                          default_height=900,
                          application=page.window.get_application(),
                          css_classes=['lighttable-window'])
@@ -92,7 +98,7 @@ class WallWindow(Adw.Window):
         self._looked_at = GLib.get_monotonic_time()
 
         header = Adw.HeaderBar(css_classes=['lighttable-header'])
-        self.window_title = Adw.WindowTitle(title=_('Wall'))
+        self.window_title = Adw.WindowTitle(title=_('Story wall'))
         header.set_title_widget(self.window_title)
         self.chooser = Gtk.DropDown(model=Gtk.StringList(),
                                     tooltip_text=_('The walls of this '
@@ -243,10 +249,10 @@ class WallWindow(Adw.Window):
         `uuid` shown."""
         self._walls = self.db.walls(self.project.id)
         if not self._walls:
-            self._walls = [self._create(_('Wall'))]
+            self._walls = [self._create(_('Story wall'))]
         self._filling = True
         self.chooser.set_model(Gtk.StringList.new(
-            [f'{w.title or _("Wall")} · '
+            [f'{_named(w)} · '
              f'{len(wall.photos(wall.parse(w.content)))}'
              for w in self._walls]))
         self.chooser.set_selected(next(
@@ -322,7 +328,7 @@ class WallWindow(Adw.Window):
                         self._create(title).uuid))),
                 ('duplicate', lambda: self._ask(
                     _('Duplicate this wall'),
-                    _('%s (copy)') % (self.wall.title or _('Wall')),
+                    _('%s (copy)') % _named(self.wall),
                     lambda title: self._fill_chooser(self._create(
                         title, self.wall.content).uuid))),
                 ('rename', lambda: self._ask(
@@ -599,7 +605,7 @@ class WallWindow(Adw.Window):
         if quotes:
             parts.append(ngettext('%d quote', '%d quotes', len(quotes))
                          % len(quotes))
-        self.window_title.set_title(self.wall.title or _('Wall'))
+        self.window_title.set_title(_named(self.wall))
         self.window_title.set_subtitle(' · '.join(parts))
         self.veil_button.get_child().set_label(
             ngettext('%d veiled', '%d veiled', veiled) % veiled)
@@ -1317,8 +1323,7 @@ class WallWindow(Adw.Window):
         """A copy to take photos off, for something else."""
         def done(goal: wall.Goal) -> None:
             self._fill_chooser(self._create(
-                goal.name or _('%s (short)') % (self.wall.title
-                                                or _('Wall')),
+                goal.name or _('%s (short)') % _named(self.wall),
                 wall.dump(self.chapters, goal)).uuid)
         ask_goal(self, wall.Goal(), _('Shorter version'), _(
             'A copy of this wall, to take photos off: this one stays as it '
@@ -1629,7 +1634,7 @@ class WallWindow(Adw.Window):
     def _send_quotes(self, chapters: list[Chapter]) -> None:
         """A new paper edit, in the order of the wall: the others stay
         as they are."""
-        title = self.wall.title or _('Wall')
+        title = _named(self.wall)
         if len(chapters) == 1 and len(self.chapters) > 1:
             title = chapters[0].title or title
         sequence = Sequence(None, self.project.id, title)
