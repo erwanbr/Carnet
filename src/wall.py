@@ -16,12 +16,15 @@ A wall is kept as JSON (`db.Wall.content`): [{"title", "text", "items":
 of a chapter, in Markdown, is for the PDF offered to editors. Two prints
 with the same "pair" are shown side by side. What the wall is prepared
 for (`Goal`) is in the first chapter: an older Carnet still reads the wall.
+A chapter is kept tidy unless it says "tidy": false; the "hand" of a piece
+is where it had been put before.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from uuid import uuid4
 
@@ -34,6 +37,7 @@ BAND = 210              # the height of a chapter
 LEFT = 180              # its title, on the left
 GAP = 18
 PAIR_GAP = 8            # between the two prints of a pair
+PILE_GAP = 12           # between two papers, one under the other
 WIDEST, NARROWEST = 480, 70
 FARTHEST = 20_000
 LONGEST_TEXT = 20_000
@@ -59,10 +63,13 @@ class Piece:
     end: int = 0
     pair: str = ''              # of a print, shown beside the other one
     doubt: bool = False         # a print that does not fit, once read
+    hand: tuple[float, float] | None = None     # its place before `tidy`
 
     def as_dict(self) -> dict:
         data = {'kind': self.kind, 'x': round(self.x), 'y': round(self.y),
                 'w': round(self.w)}
+        if self.hand is not None:
+            data['hand'] = [round(place) for place in self.hand]
         if self.kind != SLIP:
             data['media'] = self.media
         if self.kind != PRINT:
@@ -81,6 +88,7 @@ class Chapter:
     title: str = ''
     pieces: list[Piece] = field(default_factory=list)
     text: str = ''              # Markdown of Carnet's rich text
+    tidy: bool = True           # laid out by Carnet, in the same order
 
     def ordered(self) -> list[Piece]:
         """As one reads: from the left (then from the top); nothing
@@ -142,6 +150,10 @@ def parse(text: str) -> list[Chapter]:
             piece = _piece(item)
             if piece is not None:
                 chapter.pieces.append(piece)
+        chapter.tidy = entry.get('tidy') is not False
+        if 'tidy' not in entry:     # laid out by hand, until now
+            for piece in chapter.pieces:
+                piece.hand = piece.x, piece.y
         chapters.append(chapter)
     return chapters
 
@@ -171,6 +183,10 @@ def _piece(item) -> Piece | None:
                   _number(item.get('w'), NARROWEST, WIDEST, WIDTHS[kind]),
                   texts['media'][:64], texts['text'][:4000],
                   texts['who'][:200])
+    hand = item.get('hand')
+    if isinstance(hand, list) and len(hand) == 2:
+        piece.hand = (_number(hand[0], LEFT, FARTHEST, LEFT),
+                      _number(hand[1], 0, BAND, GAP))
     if kind == PRINT:
         piece.pair = texts['pair'][:64]
         piece.doubt = item.get('doubt') is True
@@ -187,7 +203,8 @@ def _piece(item) -> Piece | None:
 
 def dump(chapters: list[Chapter], prepared: Goal | None = None) -> str:
     data = [{'title': c.title, **({'text': c.text} if c.text else {}),
-             'items': [p.as_dict() for p in c.pieces]} for c in chapters]
+             'tidy': c.tidy, 'items': [p.as_dict() for p in c.pieces]}
+            for c in chapters]
     if prepared and data:
         data[0]['for'] = asdict(prepared)
     return json.dumps(data, ensure_ascii=False)
@@ -219,16 +236,78 @@ def clips(chapters: list[Chapter]) -> list[Clip]:
             for p in story(chapters) if p.kind == QUOTE]
 
 
-def tidy(chapter: Chapter) -> None:
-    """The pieces of a chapter side by side, in the same order."""
+def _piles(chapter: Chapter, height: Callable[[Piece], float]
+           ) -> list[list[Piece]]:
+    """What is side by side in a tidy chapter: a print, or the papers
+    of a kind that follow each other, while they fit one under the
+    other."""
+    piles: list[list[Piece]] = []
+    for piece in chapter.ordered():
+        last = piles[-1] if piles else []
+        if last and piece.kind != PRINT and last[0].kind == piece.kind and \
+                sum(height(p) + PILE_GAP for p in last) + height(piece) \
+                <= BAND - 2 * PILE_GAP:
+            last.append(piece)
+        else:
+            piles.append([piece])
+    return piles
+
+
+def tidy(chapter: Chapter, height: Callable[[Piece], float]) -> None:
+    """The pieces of a chapter side by side, in the same order, halfway
+    up; short papers one under the other."""
     x = LEFT
     before = None
-    for piece in chapter.ordered():
+    for pile in _piles(chapter, height):
         if before is not None:
-            x += before.w + (PAIR_GAP if piece.pair
-                             and piece.pair == before.pair else GAP)
-        piece.x, piece.y = x, GAP
-        before = piece
+            x += PAIR_GAP if pile[0].pair and \
+                pile[0].pair == before.pair else GAP
+        heights = [height(piece) for piece in pile]
+        y = max(0, (BAND - sum(heights) - PILE_GAP * (len(pile) - 1)) / 2)
+        for piece, tall in zip(pile, heights):
+            piece.x, piece.y = x, y
+            y += tall + PILE_GAP
+        x += max(piece.w for piece in pile)
+        before = pile[0]
+
+
+def drop(chapter: Chapter, piece: Piece, x: float) -> None:
+    """Put a piece in a chapter where it is let go (`x`, its left, may be
+    before the first place). In a tidy one its place in the order is what
+    counts: over a paper, a paper goes above or under it."""
+    others = chapter.pieces
+    piece.x = min(FARTHEST, max(LEFT, x))
+    if chapter.tidy:
+        piece.hand = None
+        under = next((p for p in others if PRINT not in (p.kind, piece.kind)
+                      and p.x <= x + piece.w / 2 <= p.x + p.w), None)
+        if under is not None:
+            piece.x = under.x
+        elif x <= LEFT:
+            for other in others:
+                other.x += 1
+    chapter.pieces = [*others, piece]
+
+
+def keep_tidy(chapter: Chapter, wanted: bool) -> None:
+    """Whether Carnet lays this chapter out. When it no longer does, the
+    pieces go back where they had been put by hand, unless the story
+    changed since."""
+    chapter.tidy = wanted
+    if wanted:
+        for piece in chapter.pieces:
+            piece.hand = piece.x, piece.y
+        return
+    order = chapter.ordered()
+    now = [(piece.x, piece.y) for piece in order]
+    if all(piece.hand for piece in order):
+        for piece in order:
+            piece.x, piece.y = piece.hand
+        if any(a is not b for a, b in zip(order, chapter.ordered())):
+            for piece, place in zip(order, now):
+                piece.x, piece.y = place
+    for piece in order:
+        piece.hand = None
 
 
 # -- pairs ------------------------------------------------------------------

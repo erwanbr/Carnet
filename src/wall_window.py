@@ -294,6 +294,7 @@ class WallWindow(Adw.Window):
     def _save(self) -> None:
         """What was changed is kept, and can be undone."""
         wall.mend(self.chapters)
+        self._arrange()
         content = wall.dump(self.chapters, self.goal)
         if content != self.wall.content:
             self._undo = [*self._undo, self.wall.content][-UNDO:]
@@ -518,12 +519,33 @@ class WallWindow(Adw.Window):
             self._layout()
         return GLib.SOURCE_REMOVE
 
+    def _arrange(self) -> None:
+        """The chapters kept tidy, laid out again."""
+        items = self._items()
+        heights: dict[int, float] = {}
+
+        def height(piece: Piece) -> float:
+            if piece.kind == PRINT:
+                return piece.w * self._ratio(items.get(piece.media))
+            if id(piece) not in heights:
+                paper = self._draw(piece, None, 0)
+                self.canvas.put(paper, 0, 0)    # with the style it has there
+                width = round(piece.w * self._scale)
+                heights[id(piece)] = paper.measure(
+                    Gtk.Orientation.VERTICAL, width)[1] / self._scale
+                self.canvas.remove(paper)
+            return heights[id(piece)]
+        for chapter in self.chapters:
+            if chapter.tidy:
+                wall.tidy(chapter, height)
+
     def _layout(self) -> None:
         """Everything drawn again, from the chapters."""
         scale = self._scale
         clear_box(self.canvas)
         self._widgets = {}
         self._frames = []
+        self._arrange()
         items = self._items()
         width = max([p.x + p.w for c in self.chapters for p in c.pieces],
                     default=0) + 500
@@ -638,8 +660,7 @@ class WallWindow(Adw.Window):
                                    self._pin(Piece(SLIP, text=text,
                                                    w=wall.WIDTHS[SLIP]),
                                              index), long=True)),
-                ('tidy', _('Tidy up'), len(chapter.pieces) > 1,
-                 lambda: self._tidy(chapter)),
+                ('tidy', _('Tidy up'), True, lambda: self._tidy(chapter)),
                 ('up', _('Move up'), index > 0,
                  lambda: self._move_chapter(index, -1)),
                 ('down', _('Move down'), index < last,
@@ -647,7 +668,9 @@ class WallWindow(Adw.Window):
                 ('delete', _('Delete this chapter'), last > 0,
                  lambda: self._delete_chapter(index))):
             menu.append(label, f'chapter.{name}')
-            action = Gio.SimpleAction(name=name, enabled=usable)
+            action = Gio.SimpleAction(name=name, enabled=usable) \
+                if name != 'tidy' else Gio.SimpleAction.new_stateful(
+                    name, None, GLib.Variant('b', chapter.tidy))
             action.connect('activate', lambda _a, _v, cb=callback: cb())
             group.add_action(action)
         more = Gtk.MenuButton(icon_name='view-more-horizontal-symbolic',
@@ -758,7 +781,8 @@ class WallWindow(Adw.Window):
         self._save()
 
     def _tidy(self, chapter: Chapter) -> None:
-        wall.tidy(chapter)
+        """Kept tidy by Carnet, or laid out by hand."""
+        wall.keep_tidy(chapter, not chapter.tidy)
         self._save()
 
     def _new_chapter(self) -> None:
@@ -785,9 +809,12 @@ class WallWindow(Adw.Window):
         """Pin something in a chapter: there, or after the others."""
         self._current = index = max(0, min(index, len(self.chapters) - 1))
         chapter = self.chapters[index]
-        piece.x = chapter.free_place() if x is None else max(LEFT, x)
         piece.y = max(0, min(y, BAND - 60))
-        chapter.pieces.append(piece)
+        if x is None:
+            piece.x = chapter.free_place()
+            chapter.pieces.append(piece)
+        else:
+            wall.drop(chapter, piece, x)
         self._selected = [piece]
         self._save()
 
@@ -1012,10 +1039,9 @@ class WallWindow(Adw.Window):
                 index = couples.setdefault(piece.pair, index)
             chapter = self.chapters[self._where(piece)]
             chapter.pieces = [p for p in chapter.pieces if p is not piece]
-            piece.x = max(LEFT, min(x, wall.FARTHEST))
             piece.y = max(0, min(y - self._top(index),
                                  max(0, BAND - height)))
-            self.chapters[index].pieces.append(piece)
+            wall.drop(self.chapters[index], piece, x)
             self._current = index
         self._save()
 

@@ -5391,7 +5391,23 @@ ok(_wl.photos(_wlch) == ['a', 'b', 'c'] and [(c.media, c.start, c.end, c.who) fo
 ok(_wl.dump(_wl.parse(_wl.dump(_wlch))) == _wl.dump(_wlch), 'wall: read as it was written')
 _wlbad = json.dumps([3, {'title': 4, 'items': [{'kind': 'photo'}, {'kind': 'x'}, 7, {'kind': 'photo', 'media': 'm', 'x': -9, 'y': 'no', 'w': 1e99}, {'kind': 'quote', 'media': 'v', 'text': 'a', 'start': 5, 'end': 2}]}])
 ok([(p.media, p.x, p.y, p.w) for c in _wl.parse(_wlbad) for p in c.pieces] == [('m', _wl.LEFT, _wl.GAP, _wl.WIDEST)] and _wl.parse('{') == _wl.parse('null') == [], 'wall: what is not well formed is left out')
-_wl.tidy(_wlch[0]); ok([p.x for p in _wlch[0].ordered()] == [180, 398, 646] and _wl.photos(_wlch)[:2] == ['a', 'b'], 'wall: tidied, in the same order')
+_wlh = lambda p: 60 if p.kind == 'slip' else 90 if p.kind == 'quote' else 150
+_wl.tidy(_wlch[0], _wlh); ok([p.x for p in _wlch[0].ordered()] == [180, 398, 646] and _wl.photos(_wlch)[:2] == ['a', 'b'], 'wall: tidied, in the same order')
+# kept tidy: papers one under the other, dropped at their place, by hand again
+_wtP = _wl.Piece
+_wtc = _wl.Chapter('T', [_wtP('photo', 180, 0, 200, 'a'), _wtP('slip', 400, 90, 180, text='1'), _wtP('slip', 420, 10, 180, text='2'), _wtP('slip', 440, 0, 180, text='3'), _wtP('photo', 900, 9, 100, 'b')])
+_wl.tidy(_wtc, _wlh); _wtat = [(p.text or p.media, p.x, p.y) for p in _wtc.ordered()]
+ok(_wtat == [('a', 180, 30), ('1', 398, 39), ('2', 398, 111), ('3', 596, 75), ('b', 794, 30)], f'wall: tidied, short papers one under the other, halfway up ({_wtat})')
+_wl.tidy(_wtc, _wlh); ok([(p.text or p.media, p.x, p.y) for p in _wtc.ordered()] == _wtat, 'wall: tidied twice, nothing moves')
+def _wtmove(name, x, y):
+    piece = next(p for p in _wtc.pieces if name in (p.text, p.media)); _wtc.pieces = [p for p in _wtc.pieces if p is not piece]; piece.y = y
+    _wl.drop(_wtc, piece, x); _wl.tidy(_wtc, _wlh); return ''.join(p.text or p.media for p in _wtc.ordered())
+ok([_wtmove('3', 420, 100), _wtmove('b', -50, 150), _wtmove('a', 5000, 0)] == ['a132b', 'ba132', 'b132a'], 'wall: in a tidy chapter, a piece let go takes its place in the order')
+_wto = _wl.parse(json.dumps([{'title': 'Old', 'items': [{'kind': 'photo', 'media': 'a', 'x': 300, 'y': 40, 'w': 200}, {'kind': 'photo', 'media': 'b', 'x': 700, 'y': 5, 'w': 200}]}]))
+_wl.tidy(_wto[0], _wlh); _wto = _wl.parse(_wl.dump(_wto)); _wtt = [p.x for p in _wto[0].ordered()]; _wl.keep_tidy(_wto[0], False)
+ok(_wto[0].tidy is False and _wtt == [180, 398] and [(p.x, p.y) for p in _wto[0].ordered()] == [(300, 40), (700, 5)] and _wl.parse(_wl.dump(_wto))[0].tidy is False, 'wall: tidy unless told otherwise; laid out by hand again as it was')
+_wl.keep_tidy(_wto[0], True); _wl.tidy(_wto[0], _wlh); _wl.drop(_wto[0], _wto[0].pieces.pop(0), 5000); _wl.tidy(_wto[0], _wlh); _wl.keep_tidy(_wto[0], False)
+ok([(p.media, p.x) for p in _wto[0].ordered()] == [('b', 180), ('a', 398)], 'wall: the order changed since is kept, never the old places')
 # pairs, what a wall is for, and reading it
 _wmP = _wl.Piece
 def _wmch(): return [_wl.Chapter('One', [_wmP('photo', 180, 18, 200, 'a'), _wmP('photo', 400, 18, 200, 'b'), _wmP('photo', 620, 30, 100, 'c')]), _wl.Chapter('Two', [_wmP('photo', 180, 18, 200, 'd'), _wmP('quote', 400, 0, 230, 'v', 'Said', 'Ibrahim', 1000, 2000)], 'Words')]
@@ -5399,7 +5415,7 @@ _wmc = _wmch(); _wl.join(_wmc, _wmc[1].pieces[0], _wmc[0].pieces[0])
 ok(_wl.photos(_wmc) == ['a', 'd', 'b', 'c'] and [round(p.x) for p in _wmc[0].ordered()] == [180, 388, 606, 826] and set(_wl.pairs(_wmc)) == {'a', 'd'}, 'wall: two prints made a pair, the others make room')
 ok(_wl.dump(_wl.parse(_wl.dump(_wmc))) == _wl.dump(_wmc), 'wall: pairs are kept')
 _wmc[0].pieces[1].x = 300; ok(_wl.photos(_wmc)[:2] == ['a', 'd'], 'wall: nothing comes between the two prints of a pair')
-_wl.tidy(_wmc[0]); ok(_wmc[0].ordered()[1].x == 180 + 200 + _wl.PAIR_GAP, 'wall: tidied, a pair stays close')
+_wl.tidy(_wmc[0], _wlh); ok(_wmc[0].ordered()[1].x == 180 + 200 + _wl.PAIR_GAP, 'wall: tidied, a pair stays close')
 _wmc[0].pieces = [p for p in _wmc[0].pieces if p.media != 'd']; _wl.mend(_wmc); ok(not _wl.pairs(_wmc), 'wall: a print alone is no longer a pair')
 _wmg = _wl.Goal('Prize', 7, 10, 2000, 3)
 ok(_wl.goal(_wl.dump(_wmc, _wmg)) == _wmg and _wl.dump(_wl.parse(_wl.dump(_wmc, _wmg))) == _wl.dump(_wmc) and not _wl.goal(_wl.dump(_wmc)) and not any(_wl.goal(t) for t in ('', '{', '[]', '[{"for": 3}]', '[{"for": {"most": "x"}}]', '{"a": 1}')), 'wall: what it is for is kept, an older Carnet still reads the wall')
