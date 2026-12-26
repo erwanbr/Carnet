@@ -34,7 +34,6 @@ from .richtext import MARKDOWN, to_markdown, to_plain
 from .richtext import load as load_blocks
 from .wall import BAND, GAP, LEFT, PRINT, QUOTE, SLIP, Chapter, Piece
 from .wall_reading import Reading
-from .wall_ready import Checked, ReadyDialog, ask_goal, findings
 from .widgets import anonymity_mark, clear_box, veil, veil_mark
 
 TOP = 16                # above the first chapter
@@ -73,7 +72,6 @@ class WallWindow(Adw.Window):
         self.db = page.db
         self.project = page.project
         self.chapters: list[Chapter] = []
-        self.goal = wall.Goal()
         self._widgets: dict[int, Gtk.Widget] = {}   # id(piece) -> widget
         self._selected: list[Piece] = []
         self._current = 0               # the chapter that receives
@@ -108,9 +106,7 @@ class WallWindow(Adw.Window):
         walls = Gio.Menu()
         for label, action in ((_('New wall…'), 'new'),
                               (_('Duplicate this wall…'), 'duplicate'),
-                              (_('Shorter version…'), 'shorter'),
                               (_('Rename this wall…'), 'rename'),
-                              (_('What this wall is for…'), 'goal'),
                               (_('Text of the project…'), 'text'),
                               (_('Delete this wall…'), 'delete')):
             walls.append(label, f'wall.{action}')
@@ -133,8 +129,6 @@ class WallWindow(Adw.Window):
             label=_('Use this order'), css_classes=['suggested-action'],
             tooltip_text=_('From the top chapter to the last, and from '
                            'left to right'))
-        # Only when the wall is prepared for something: does it fit?
-        self.fit = Gtk.Button(visible=False, action_name='wall.ready')
         self.read = Gtk.Button(
             child=Adw.ButtonContent(
                 icon_name='media-playback-start-symbolic',
@@ -169,7 +163,6 @@ class WallWindow(Adw.Window):
         header.pack_end(help_button)
         header.pack_end(self.use)
         header.pack_end(self.read)
-        header.pack_end(self.fit)
 
         self.canvas = Gtk.Fixed(focusable=True, css_classes=['wall'])
         self.scroll = Gtk.ScrolledWindow(child=self.canvas, vexpand=True,
@@ -293,7 +286,6 @@ class WallWindow(Adw.Window):
 
     def _show(self, content: str) -> None:
         self.chapters = wall.parse(content) or [Chapter()]
-        self.goal = wall.goal(content)
         self._selected = []
         self._layout()
 
@@ -301,7 +293,7 @@ class WallWindow(Adw.Window):
         """What was changed is kept, and can be undone."""
         wall.mend(self.chapters)
         self._arrange()
-        content = wall.dump(self.chapters, self.goal)
+        content = wall.dump(self.chapters)
         if content != self.wall.content:
             self._undo = [*self._undo, self.wall.content][-UNDO:]
             self._redo = []
@@ -333,9 +325,6 @@ class WallWindow(Adw.Window):
                         title, self.wall.content).uuid))),
                 ('rename', lambda: self._ask(
                     _('Rename this wall'), self.wall.title, self._rename)),
-                ('shorter', self._shorter),
-                ('goal', self._ask_goal),
-                ('ready', self._check),
                 ('read', self._read),
                 ('text', self._write_project),
                 ('delete', self._delete_wall),
@@ -615,7 +604,6 @@ class WallWindow(Adw.Window):
         self.use.set_menu_model(self._use_menu())
         self.use.set_sensitive(bool(photos or quotes))
         self._actions['read'].set_enabled(bool(wall.steps(self.chapters)))
-        self._show_fit(len(photos))
         self._fill_tray()
         self._want_retouches()
 
@@ -1286,92 +1274,6 @@ class WallWindow(Adw.Window):
         self._layout()
         self.canvas.grab_focus()
 
-    # -- what the wall is for ---------------------------------------------
-
-    def _show_fit(self, count: int) -> None:
-        asked = self.goal.least or self.goal.most
-        self.fit.set_visible(bool(self.goal))
-        if not self.goal:
-            return
-        if asked:
-            least, most = self.goal.least, self.goal.most
-            limits = f'{least}–{most}' if least and most and least != most \
-                else str(most) if most else f'{least}+'
-            # Translators: photos on the wall, and how many are asked,
-            # such as "8 photos of 7–10".
-            text = ngettext('%(count)d photo of %(asked)s',
-                            '%(count)d photos of %(asked)s', count) % {
-                'count': count, 'asked': limits}
-        else:
-            text = _('Ready to send?')
-        self.fit.set_label(text)
-        self.fit.set_tooltip_text(
-            _('Ready to send?') if not self.goal.name
-            else _('Ready for %s?') % self.goal.name)
-        self.fit.set_css_classes(
-            ['wall-fits' if self.goal.fits(count) else 'wall-unfit']
-            if asked else [])
-
-    def _ask_goal(self) -> None:
-        def done(goal: wall.Goal) -> None:
-            self.goal = goal
-            self._save()
-        ask_goal(self, self.goal, _('What this wall is for'), _(
-            'Its limits, as its rules give them. 0: no limit.'), done)
-
-    def _shorter(self) -> None:
-        """A copy to take photos off, for something else."""
-        def done(goal: wall.Goal) -> None:
-            self._fill_chooser(self._create(
-                goal.name or _('%s (short)') % _named(self.wall),
-                wall.dump(self.chapters, goal)).uuid)
-        ask_goal(self, wall.Goal(), _('Shorter version'), _(
-            'A copy of this wall, to take photos off: this one stays as it '
-            'is. 0: no limit.'), done)
-
-    def checked(self) -> list[Checked]:
-        """The photos of the wall, as `findings` looks at them."""
-        exports, items = self._exports, self._items()
-        photos = wall.photos(self.chapters)
-        leaving = {m.uuid: path for m, path in exports.chosen(photos)}
-        ready = {m.uuid for m, _path in exports.deliverable(photos)}
-        pieces: dict[str, Piece] = {}
-        for piece in wall.story(self.chapters):
-            if piece.kind == PRINT:
-                pieces.setdefault(piece.media, piece)
-        found = []
-        for number, uuid in enumerate(photos, start=1):
-            item, piece = items.get(uuid), pieces[uuid]
-            if item is None:
-                found.append(Checked(uuid, number, leaves=False))
-                continue
-            media = item.media
-            found.append(Checked(
-                uuid, number, media.caption, media.place, media.captured_at,
-                media.camera, piece.pair, piece.doubt, uuid in leaving,
-                uuid in ready, exports.retouch(uuid) is not None,
-                media.veiled))
-        return found
-
-    def _check(self) -> None:
-        found = findings(self.checked(), self.goal)
-        ReadyDialog(self.goal, found, self._exports.looking, self._point_at,
-                    self._ask_goal, lambda: self._deliver(self.chapters)
-                    ).present(self)
-
-    def _point_at(self, uuids: list[str]) -> None:
-        """Select prints, and bring the first into view."""
-        pieces = [p for p in wall.story(self.chapters)
-                  if p.kind == PRINT and p.media in uuids]
-        self._select(pieces)
-        if pieces:
-            scale = self._scale
-            top = self._top(self._where(pieces[0]))
-            self.scroll.get_vadjustment().set_value((top - TOP) * scale)
-            self.scroll.get_hadjustment().set_value(
-                max(0, (pieces[0].x - LEFT) * scale))
-        self.canvas.grab_focus()
-
     # -- the tray ---------------------------------------------------------
 
     def _build_tray(self) -> Gtk.Widget:
@@ -1559,8 +1461,6 @@ class WallWindow(Adw.Window):
                 menu.append(_('Offer to an editor…'), f'wall.offer({index})')
                 menu.append(_('Deliver the photos…'),
                             f'wall.deliver({index})')
-                if index < 0:
-                    menu.append(_('Ready to send?'), 'wall.ready')
             if wall.clips(chapters):
                 menu.append(_('Send the quotes to the paper edit'),
                             f'wall.quotes({index})')
@@ -1612,7 +1512,7 @@ class WallWindow(Adw.Window):
             for index, text in zip(places, texts):
                 if index < len(self.chapters):
                     self.chapters[index].text = text
-            content = wall.dump(self.chapters, self.goal)
+            content = wall.dump(self.chapters)
             if content == self.wall.content:
                 return
             if undone:
@@ -1627,9 +1527,7 @@ class WallWindow(Adw.Window):
     def _deliver(self, chapters: list[Chapter]) -> None:
         story = self._story(chapters)
         if story:
-            self._exports.deliver(
-                story, self, self.goal if chapters is self.chapters
-                else None)
+            self._exports.deliver(story, self)
 
     def _send_quotes(self, chapters: list[Chapter]) -> None:
         """A new paper edit, in the order of the wall: the others stay

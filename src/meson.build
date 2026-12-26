@@ -141,7 +141,6 @@ carnet_sources = [
   'weather.py',
   'wall.py',
   'wall_reading.py',
-  'wall_ready.py',
   'wall_window.py',
   'widgets.py',
   'window.py',

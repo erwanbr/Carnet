@@ -14,8 +14,7 @@ GTK (see `wall_window`).
 A wall is kept as JSON (`db.Wall.content`): [{"title", "text", "items":
 [{"kind", "x", "y", "w", …}]}, …], in pixels at the normal size; the text
 of a chapter, in Markdown, is for the PDF offered to editors. Two prints
-with the same "pair" are shown side by side. What the wall is prepared
-for (`Goal`) is in the first chapter: an older Carnet still reads the wall.
+with the same "pair" are shown side by side.
 A chapter is kept tidy unless it says "tidy": false; the "hand" of a piece
 is where it had been put before.
 """
@@ -25,7 +24,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from uuid import uuid4
 
 from .db import Clip
@@ -42,10 +41,6 @@ WIDEST, NARROWEST = 480, 70
 FARTHEST = 20_000
 LONGEST_TEXT = 20_000
 WIDTHS = {PRINT: 210, QUOTE: 230, SLIP: 180}
-
-
-GOAL_LIMITS = {'least': 999, 'most': 999, 'longest': 20_000,
-               'megabytes': 9_999}
 
 
 @dataclass
@@ -105,25 +100,6 @@ class Chapter:
         return max((p.x + p.w + GAP for p in self.pieces), default=LEFT)
 
 
-@dataclass
-class Goal:
-    """What a wall is prepared for: a contest, a festival, a magazine…
-    0: no limit."""
-
-    name: str = ''
-    least: int = 0              # photos
-    most: int = 0
-    longest: int = 0            # pixels, of the files delivered
-    megabytes: int = 0          # of all of them together
-
-    def __bool__(self) -> bool:
-        return bool(self.name or self.least or self.most or self.longest
-                    or self.megabytes)
-
-    def fits(self, count: int) -> bool:
-        return count >= self.least and (not self.most or count <= self.most)
-
-
 def _number(value, low: float, high: float, default: float) -> float:
     if not isinstance(value, (int, float)) or isinstance(value, bool) or \
             value != value:
@@ -158,20 +134,6 @@ def parse(text: str) -> list[Chapter]:
     return chapters
 
 
-def goal(text: str) -> Goal:
-    """What the wall of this content is prepared for."""
-    try:
-        kept = json.loads(text or '[]')[0]['for']
-    except (ValueError, LookupError, TypeError):
-        return Goal()
-    if not isinstance(kept, dict):
-        return Goal()
-    name = kept.get('name')
-    return Goal(name[:200] if isinstance(name, str) else '',
-                *(int(_number(kept.get(key), 0, most, 0))
-                  for key, most in GOAL_LIMITS.items()))
-
-
 def _piece(item) -> Piece | None:
     if not isinstance(item, dict) or item.get('kind') not in KINDS:
         return None
@@ -201,12 +163,10 @@ def _piece(item) -> Piece | None:
     return piece
 
 
-def dump(chapters: list[Chapter], prepared: Goal | None = None) -> str:
+def dump(chapters: list[Chapter]) -> str:
     data = [{'title': c.title, **({'text': c.text} if c.text else {}),
              'tidy': c.tidy, 'items': [p.as_dict() for p in c.pieces]}
             for c in chapters]
-    if prepared and data:
-        data[0]['for'] = asdict(prepared)
     return json.dumps(data, ensure_ascii=False)
 
 

@@ -823,14 +823,6 @@ button.pitch-choice:checked {
   font-size: 0.8em;
   font-weight: 800;
 }
-.wall-fits,
-.wall-unfit {
-  background-color: #26a269;
-  color: white;
-}
-.wall-unfit {
-  background-color: #c64600;
-}
 .wall-reading {
   background-color: #0b0b0b;
 }

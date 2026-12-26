@@ -576,12 +576,10 @@ class ExportCard(Gtk.Box):
     # the project's: they would be hidden behind it.
 
     def deliver(self, story: list[str] | None = None,
-                over: Adw.Window | None = None,
-                goal: wall.Goal | None = None) -> None:
+                over: Adw.Window | None = None) -> None:
         """Deliver the chosen photos, or those of a `story`, in its
-        order and within the limits of its `goal`."""
-        self._warn_missing(lambda: self._deliver(story, over, goal), story,
-                           over)
+        order."""
+        self._warn_missing(lambda: self._deliver(story, over), story, over)
 
     def offer(self, story: list[str] | None = None,
               over: Adw.Window | None = None, chapters: list = (),
@@ -672,31 +670,21 @@ class ExportCard(Gtk.Box):
     # -- delivery ---------------------------------------------------------
 
     def _deliver(self, story: list[str] | None = None,
-                 over: Adw.Window | None = None,
-                 goal: wall.Goal | None = None) -> None:
+                 over: Adw.Window | None = None) -> None:
         dialog = Gtk.FileDialog(title=_('Folder to deliver into'))
         dialog.select_folder(over or self.window, None, self._on_target,
-                             story, over, goal)
+                             story, over)
 
     def _on_target(self, dialog, result, story: list[str] | None = None,
-                   over: Adw.Window | None = None,
-                   goal: wall.Goal | None = None) -> None:
+                   over: Adw.Window | None = None) -> None:
         try:
             chosen = dialog.select_folder_finish(result)
         except GLib.Error:
             return
         name = _('%s – photos') % self.project.title
         target = Path(chosen.get_path()) / name
-        files = self.deliverable(story)
-        goal = goal or wall.Goal()
-        if goal:
-            target = delivery.new_folder(target.parent, ' – '.join(
-                part for part in (self.project.title, goal.name) if part))
-            # A limit counts the photos: one version of each.
-            files = list({media.uuid: (media, path) for media, path
-                          in reversed(files)}.values())
         items, text, fields = self.prepare(
-            delivery.delivery_names(files, story=story))
+            delivery.delivery_names(self.deliverable(story), story=story))
         title = self.project.title
         stop = threading.Event()
         task = self.app.activity.add(_('Delivering %s') % title, stop.set)
@@ -716,16 +704,9 @@ class ExportCard(Gtk.Box):
             try:
                 made = delivery.deliver(
                     items, target, text, write, False,
-                    lambda n: GLib.idle_add(task.update,
-                                            min(1.0, n / len(items))),
-                    goal.longest, goal.megabytes * 1_000_000)
+                    lambda n: GLib.idle_add(task.update, n / len(items)))
             except InterruptedError:
                 error = _('Stopped')
-            except delivery.TooLarge as failure:
-                error = _('%(size)s at the smallest, more than the '
-                          '%(most)d MB asked') % {
-                    'size': GLib.format_size(failure.size),
-                    'most': goal.megabytes}
             except (OSError, GLib.Error) as failure:
                 error = str(failure)
             GLib.idle_add(self._delivered, task, made, len(items), error,

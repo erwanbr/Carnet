@@ -5417,20 +5417,10 @@ ok(_wl.dump(_wl.parse(_wl.dump(_wmc))) == _wl.dump(_wmc), 'wall: pairs are kept'
 _wmc[0].pieces[1].x = 300; ok(_wl.photos(_wmc)[:2] == ['a', 'd'], 'wall: nothing comes between the two prints of a pair')
 _wl.tidy(_wmc[0], _wlh); ok(_wmc[0].ordered()[1].x == 180 + 200 + _wl.PAIR_GAP, 'wall: tidied, a pair stays close')
 _wmc[0].pieces = [p for p in _wmc[0].pieces if p.media != 'd']; _wl.mend(_wmc); ok(not _wl.pairs(_wmc), 'wall: a print alone is no longer a pair')
-_wmg = _wl.Goal('Prize', 7, 10, 2000, 3)
-ok(_wl.goal(_wl.dump(_wmc, _wmg)) == _wmg and _wl.dump(_wl.parse(_wl.dump(_wmc, _wmg))) == _wl.dump(_wmc) and not _wl.goal(_wl.dump(_wmc)) and not any(_wl.goal(t) for t in ('', '{', '[]', '[{"for": 3}]', '[{"for": {"most": "x"}}]', '{"a": 1}')), 'wall: what it is for is kept, an older Carnet still reads the wall')
-ok([_wmg.fits(n) for n in (6, 7, 10, 11)] == [False, True, True, False] and _wl.Goal().fits(99), 'wall: the number of photos asked')
+ok(_wl.dump(_wl.parse('[{"title": "A", "for": {"most": 10}, "items": []}]')) == _wl.dump([_wl.Chapter('A')]), 'wall: what a wall had been prepared for is let go')
 _wmc = _wmch(); _wl.join(_wmc, _wmc[0].pieces[0], _wmc[0].pieces[1])
 ok([(s.chapter, s.text, [p.media for p in s.prints], [q.text for q in s.quotes]) for s in _wl.steps(_wmc)] == [(0, '', ['a', 'b'], []), (0, '', ['c'], []), (1, 'Words', [], []), (1, '', ['d'], ['Said'])], 'wall: read step by step, the quote beside the photo before it')
 ok(_wl.names_someone('Then Moussa left.', ['Ibrahim Moussa']) and not _wl.names_someone('He left.', ['Ibrahim Moussa']), 'wall: a sentence that names someone')
-from carnet.wall_ready import Checked as _WmC, findings as _wmf, count_text as _wmct
-_wmgood = [_WmC(c, i, 'A market', 'Agadez, Niger', f'2026-12-03T0{i}:00:00', 'Z6') for i, c in enumerate('abcdefg', 1)]
-ok([f.good for f in _wmf(_wmgood, _wmg)] == [True, True] and [f.good for f in _wmf(_wmgood[:6], _wmg)][0] is False and not _wmf([], _wl.Goal())[0].good, 'ready to send: nothing to say when all is there')
-import dataclasses as _wmdc
-_wmbad = [_wmdc.replace(p) for p in _wmgood]; _wmbad[0].caption = ' '; _wmbad[1].captured_at = '2026-12-03T01:00:04'; _wmbad[2].leaves = False; _wmbad[3].ready = False; _wmbad[4].developed = False; _wmbad[5].doubt = True
-ok([(f.good, f.uuids) for f in _wmf(_wmbad, _wmg)] == [(False, []), (False, ['c']), (False, ['d']), (False, ['f']), (False, ['a']), (False, ['a', 'b']), (False, ['e'])], f'ready to send: what is missing, photos taken at the same moment ({[(f.title, f.uuids) for f in _wmf(_wmbad, _wmg)]})')
-_wmbad[0].pair = _wmbad[1].pair = 'x'; ok(not any(f.uuids == ['a', 'b'] for f in _wmf(_wmbad, _wmg)), 'ready to send: a pair is meant to be alike')
-ok([_wmct(_wl.Goal('', *g)) for g in ((7, 10), (0, 10), (5, 0), (8, 8), (0, 0))] == ['7 to 10 photos', '10 photos at most', '5 photos at least', '8 photos', ''], 'ready to send: the number asked, in words')
 # the PDF: quotes where they are, pairs on one page
 _wmpp = lambda photos, page='portrait', **k: [(p.kind, p.numbers) for p in pt.preview(pt.Pitch('T', photos=photos, page=page, **k), {})][1:]
 _wmph = lambda rank, pair='', chapter=0, path=None: pt.Photo(path or _pvland, 'Caption', rank=rank, pair=pair, chapter=chapter)
@@ -5450,16 +5440,6 @@ ok([(q.text, q.who, q.chapter) for q in _wmcard.pitch_quotes(_wmsaid)] == [('One
 _wmcard.set_sign(2, 'A driver')
 ok([(q.text, q.who) for q in _wmcard.pitch_quotes(_wmsaid)] == [('One', 'Ibrahim Moussa'), ('Two', 'A driver'), ('Three', 'A driver'), ('Four', 'A driver')] and not any('Alhassane' in v for v in _wmset.values()), 'quotes: signed otherwise, a sentence that names them stays out')
 ok([o.secret for o in _WmE.wall_quotes(_wmcard, [_wl.Chapter('A', [_wmq('x', 'a', 'Alhassane'), _wmq('v', 'b', 'Oumarou, driver'), _wmq('w', 'c', 'Ibrahim Moussa'), _wmq('v', 'd', 'Ibrahim')])])] == [2, 2, 0, 0], 'quotes: a first name alone gives nobody away')
-# files within a limit of weight
-_wmdir = Path(tempfile.mkdtemp()); from gi.repository import GdkPixbuf as _WmPb, GLib as _WmGL
-_wmsrc = _wmdir / 'src.jpg'; _WmPb.Pixbuf.new_from_bytes(_WmGL.Bytes.new(os.urandom(600 * 400 * 3)), _WmPb.Colorspace.RGB, False, 8, 600, 400, 1800).scale_simple(2400, 1600, _WmPb.InterpType.BILINEAR).savev(str(_wmsrc), 'jpeg', ['quality'], ['90'])
-_wmit = [_wldel.Delivered(None, _wmsrc, f'0{n}.jpg') for n in (1, 2)]; _wmfull = _wmsrc.stat().st_size
-_wmout = _wldel.deliver(_wmit, _wmdir / 'out', '', lambda i, c: None, longest=2000, heaviest=int(_wmfull * 0.7))
-ok(sum(p.stat().st_size for p in _wmout.glob('*.jpg')) <= _wmfull * 0.7 and _wmsrc.stat().st_size == _wmfull and len(list(_wmout.glob('*.jpg'))) == 2, 'deliver: made smaller until they weigh what is asked, the originals untouched')
-try: _wldel.deliver(_wmit, _wmdir / 'none', '', lambda i, c: None, heaviest=1000); _wmbig = False
-except _wldel.TooLarge: _wmbig = True
-ok(_wmbig and not (_wmdir / 'none').exists(), 'deliver: said when they cannot be light enough, nothing left')
-ok(_wldel.new_folder(_wmdir, 'out').name == 'out (2)' and _wldel.new_folder(_wmdir, 'a/b').name == 'a-b', 'deliver: never mixed with another delivery')
 _wlw = _wldb.save_wall(_Wall(None, _wlp.id, ' The story ', _wl.dump(_wlch)))
 ok([w.title for w in _wldb.walls(_wlp.id)] == ['The story'], 'wall: kept')
 # notes: what Gemma answers, and what is kept
