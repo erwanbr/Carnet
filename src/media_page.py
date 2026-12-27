@@ -2013,10 +2013,13 @@ class MediaPage(Gtk.Stack):
         item = self.selection.get_model().get_item(position)
         self.open_item(item)
 
-    def open_item(self, item: MediaItem) -> None:
-        """Open with the application chosen for this kind of file."""
+    def open_item(self, item: MediaItem, window=None,
+                  choice: str | None = None) -> None:
+        """Open with the application chosen for this kind of file, or
+        with `choice` this once. `window`: the one it is asked from."""
+        window = window or self.window
         if item.path is None or not item.path.exists():
-            self.window.toast(self.absence_text(item))
+            window.toast(self.absence_text(item))
             return
         if item.media.veiled:
             dialog = Adw.AlertDialog(
@@ -2026,16 +2029,17 @@ class MediaPage(Gtk.Stack):
             dialog.add_response('cancel', _('Cancel'))
             dialog.add_response('open', _('Open'))
             dialog.set_close_response('cancel')
-            dialog.connect('response', lambda _d, answer: self._open(item)
-                           if answer == 'open' else None)
-            dialog.present(self.window)
+            dialog.connect('response', lambda _d, answer: self._open(
+                item, window, choice) if answer == 'open' else None)
+            dialog.present(window)
             return
-        self._open(item)
+        self._open(item, window, choice)
 
-    def _open(self, item: MediaItem) -> None:
+    def _open(self, item: MediaItem, window, choice: str | None) -> None:
         kind = kind_of_media(item.media)
-        open_media(self.window, item.path, kind,
-                   self.db.get_setting(f'open_with_{kind}'))
+        if choice is None:
+            choice = self.db.get_setting(f'open_with_{kind}')
+        open_media(window, item.path, kind, choice)
 
     def show_in_folder(self, item: MediaItem) -> None:
         if item.path is not None and item.path.exists():

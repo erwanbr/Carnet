@@ -69,6 +69,30 @@ def other_applications(kind: str) -> list[Gio.AppInfo]:
     return sorted(found, key=lambda info: info.get_name().lower())
 
 
+def open_with_menu(kind: str, chosen: str, action: str) -> Gio.Menu:
+    """The applications a media can be opened with, then the system's
+    chooser. `chosen`: the one of the Preferences, listed even when it
+    does not say it opens these files. `action` receives the choice."""
+    infos = applications(kind)
+    if chosen and chosen not in [info.get_id() for info in infos]:
+        infos = [info for info in other_applications(kind)
+                 if info.get_id() == chosen] + infos
+    named, asked = Gio.Menu(), Gio.Menu()
+    choices = [(named, info.get_name().replace('_', '__'), info.get_id())
+               for info in infos]
+    for part, label, choice in choices + [
+            (asked, _('Another application…'), ASK)]:
+        entry = Gio.MenuItem.new(label, None)
+        entry.set_action_and_target_value(action,
+                                          GLib.Variant('s', choice))
+        part.append_item(entry)
+    menu = Gio.Menu()
+    if infos:
+        menu.append_section(None, named)
+    menu.append_section(None, asked)
+    return menu
+
+
 def _with_file(info: Gio.AppInfo) -> Gio.AppInfo:
     """An application whose command line does not take a file (RapidRAW):
     the file is given as its argument all the same."""

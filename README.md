@@ -78,7 +78,8 @@ images.
   stacked as one image, and blurry photos are flagged. Hard photos can be
   blurred on the screen.
 - **Story wall**: arrange your photos and quotes on a wall, to find the
-  order of the story.
+  order of the story. A photo opens from there in your RAW developer, or
+  in another application.
 - **Metadata** written as the reporter works: XMP sidecars beside the
   photos imported, RAW or JPEG, which are never modified; IPTC and XMP
   inside the JPEGs delivered. Ratings, labels and keywords set in a RAW

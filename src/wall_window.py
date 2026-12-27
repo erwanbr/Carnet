@@ -29,6 +29,7 @@ from . import wall, wall_paper
 from .db import Sequence, Wall
 from .lighttable import label_name
 from .map_page import SquareThumb
+from .opening import kind_of_media, open_with_menu
 from .pictures import Pictures
 from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, to_markdown, to_plain
@@ -1168,7 +1169,27 @@ class WallWindow(Adw.Window):
         menu = Gio.Menu()
         group = Gio.SimpleActionGroup()
         entries = []
-        if piece.kind == PRINT and piece.media in self._items():
+        item = self._items().get(piece.media) \
+            if piece.kind in (PRINT, QUOTE) else None
+        if item is not None:
+            kind = kind_of_media(item.media)
+            files = Gio.Menu()
+            files.append(_('Open'), 'piece.open')
+            files.append_submenu(_('Open with'), open_with_menu(
+                kind, self.db.get_setting(f'open_with_{kind}'),
+                'piece.open-with'))
+            menu.append_section(None, files)
+            action = Gio.SimpleAction(name='open')
+            action.connect('activate', lambda _a, _v:
+                           self.page.open_item(item, self))
+            group.add_action(action)
+            action = Gio.SimpleAction(name='open-with',
+                                      parameter_type=GLib.VariantType('s'))
+            action.connect('activate', lambda _a, choice:
+                           self.page.open_item(item, self,
+                                               choice.unpack()))
+            group.add_action(action)
+        if piece.kind == PRINT and item is not None:
             entries += [('large', _('See it large'),
                          lambda: self._open_loupe(piece.media)),
                         ('media', _('Show in Media'),
@@ -1181,14 +1202,16 @@ class WallWindow(Adw.Window):
         if piece.doubt:
             entries.append(('fits', _('It fits: remove the mark'),
                             lambda: self._fits(piece)))
-        if piece.kind == QUOTE and piece.media in self._items():
+        if piece.kind == QUOTE and item is not None:
             entries.append(('media', _('Show the interview in Media'),
                             lambda: self._show_in_media(piece.media)))
         if piece.kind == SLIP:
             entries.append(('edit', _('Edit…'), lambda: self._edit(piece)))
         entries.append(('remove', _('Take off the wall'), self._remove))
+        others = Gio.Menu()
+        menu.append_section(None, others)
         for name, label, callback in entries:
-            menu.append(label, f'piece.{name}')
+            others.append(label, f'piece.{name}')
             action = Gio.SimpleAction(name=name)
             action.connect('activate', lambda _a, _v, cb=callback: cb())
             group.add_action(action)
@@ -1204,6 +1227,10 @@ class WallWindow(Adw.Window):
         popover.set_pointing_to(rect)
         popover.connect('closed', lambda p: GLib.idle_add(p.unparent))
         popover.popup()
+
+    def toast(self, message: str) -> None:
+        """What Media says of a file, said here."""
+        self.toasts.add_toast(Adw.Toast(title=message))
 
     def _show_in_media(self, uuid: str) -> None:
         window = self.page.window

@@ -1111,6 +1111,27 @@ ok([opening.kind_of_media(Media(None, 1, k, n, n, 1, 'k')) for k, n in (('photo'
 apps = {k: [a.get_id() for a in opening.applications(k)] for k in opening.KINDS}
 ok(all(isinstance(v, list) and len(v) == len(set(v)) for v in apps.values()), f'applications listed per kind, without doubles ({sum(map(len, apps.values()))} found)')
 
+_owm = opening.open_with_menu('photo', '', 'piece.open-with')
+_owl = [[_owm.get_item_link(i, 'section').get_item_attribute_value(j, 'target', None).unpack() for j in range(_owm.get_item_link(i, 'section').get_n_items())] for i in range(_owm.get_n_items())]
+ok(_owl == ([apps['photo']] if apps['photo'] else []) + [[opening.ASK]], f'open with: the applications of this kind, then the chooser ({_owl})')
+_owo = opening.other_applications('raw')
+if _owo:
+    _owm = opening.open_with_menu('raw', _owo[0].get_id(), 'piece.open-with')
+    ok(_owm.get_item_link(0, 'section').get_item_attribute_value(0, 'target', None).unpack() == _owo[0].get_id(), 'open with: the application of the Preferences is listed, even one that does not say what it opens')
+# opened from the wall: asked, said and opened there, with this application once
+from carnet import media_page as _owp
+_owsaid, _owopened = [], []
+_owwall = types.SimpleNamespace(toast=_owsaid.append)
+_owpage = types.SimpleNamespace(window=None, absence_text=lambda _i: 'absent', db=types.SimpleNamespace(get_setting=lambda k: k))
+_owpage._open = types.MethodType(_owp.MediaPage._open, _owpage)
+_owreal, _owp.open_media = _owp.open_media, lambda *a: _owopened.append(a)
+_owfile = Path(tempfile.mkdtemp()) / 'x.NEF'; _owfile.write_bytes(b'x')
+_owmedia = Media(None, 1, 'photo', 'x.NEF', 'x.NEF', 1, 'k')
+for _owpath, _owchoice in ((_owfile, None), (_owfile, opening.ASK), (None, None)):
+    _owp.MediaPage.open_item(_owpage, types.SimpleNamespace(path=_owpath, media=_owmedia), _owwall, _owchoice)
+_owp.open_media = _owreal
+ok(_owopened == [(_owwall, _owfile, 'raw', 'open_with_raw'), (_owwall, _owfile, 'raw', opening.ASK)] and _owsaid == ['absent'], f'open: from the wall, with the usual application or another one ({_owopened}, {_owsaid})')
+
 # waveforms of sounds
 from array import array as _array
 ok(med.waveform_peaks(_array('h', [0, 100, -200, 50, 0, 0, 400, -400]), 4) == [0.25, 0.5, 0.0, 1.0] and med.waveform_peaks(_array('h'), 3) == [0.0, 0.0, 0.0] and med.waveform_peaks(_array('h', [0, 0]), 2) == [0.0, 0.0], 'waveform peaks, scaled to the loudest moment')
