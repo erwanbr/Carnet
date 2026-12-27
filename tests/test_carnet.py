@@ -816,10 +816,10 @@ laptop.stored_path(doc_name).write_bytes(b'%PDF contrat')
 doc = laptop.save_file(StoredFile(None, lp.id, admin.id, 'contrat.pdf', doc_name, 'contrat.pdf', 'application/pdf', 12, tags=['urgent']))
 shot = Media(None, lp.id, 'photo', 'Photos/2026-12-02/DSC_1.NEF', 'DSC_1.NEF', 10, 'dsc_1.nef|10', 'blake2b:x', '2026-12-02T09:00:00', tags=['mine'], people=[moussa])
 laptop.save_media(shot)
-laptop.set_media_root(lp.uuid, '/media/erwan/SSD/Sahel')
+laptop.set_media_root(lp.uuid, '/media/me/SSD/Sahel')
 r1 = sync.synchronize(laptop, shared)
 state_file = shared / 'devices' / sync.device_id(laptop) / 'state.json'
-ok(r1.wrote and state_file.is_file() and not list(shared.rglob('*.db')) and '/media/erwan/SSD' not in state_file.read_text(), 'the laptop writes its state: no database, no media folder')
+ok(r1.wrote and state_file.is_file() and not list(shared.rglob('*.db')) and '/media/me/SSD' not in state_file.read_text(), 'the laptop writes its state: no database, no media folder')
 ok(not sync.synchronize(laptop, shared).wrote, 'nothing changed: the state is not rewritten (no needless traffic)')
 # back home, on the desktop
 r2 = sync.synchronize(desktop, str(shared))
@@ -1053,8 +1053,8 @@ if xmp.gexiv2() is not None:
 else:
     print('SKIP JPEG writing (GExiv2 not installed)')
 fm = Media(None, 1, 'photo', 'P/a.jpg', 'a.jpg', 1, 'a|1', caption='C', tags=['t'], people=[7, 99], rating=2, captured_at='2026-12-02T09:00:00')
-ff = xmp.fields_for(fm, 'Sahel', {7: 'Amadou'}, 'Erwan', '©')
-ok((ff.caption, ff.tags, ff.people, ff.rating, ff.event, ff.author, ff.rights, ff.created) == ('C', ['t'], ['Amadou'], 2, 'Sahel', 'Erwan', '©', '2026-12-02T09:00:00'), 'fields of a media')
+ff = xmp.fields_for(fm, 'Sahel', {7: 'Amadou'}, 'Awa', '©')
+ok((ff.caption, ff.tags, ff.people, ff.rating, ff.event, ff.author, ff.rights, ff.created) == ('C', ['t'], ['Amadou'], 2, 'Sahel', 'Awa', '©', '2026-12-02T09:00:00'), 'fields of a media')
 
 # receipts and the expense report ----------------------------------------
 rc = Database(tmp / 'receipts' / 'carnet.db')
@@ -1188,11 +1188,11 @@ from carnet import db as _pdb, places as _ppl, sync as _psync, backup as _pbk, x
 from types import SimpleNamespace as _PSN
 _pm = lambda u, lat, src='', when='2026-12-02T09:20:00': _PSN(uuid=u, captured_at=when, latitude=lat, position_source=src)
 ok(geo.to_locate([_pm('n', None), _pm('t', 13.0, 'track'), _pm('g', 13.0), _pm('h', 13.0, 'hand'), _pm('x', None, when='')]) == [('n', '2026-12-02T09:20:00')] and [u for u, _c in geo.to_locate([_pm('n', None), _pm('t', 13.0, 'track'), _pm('g', 13.0), _pm('h', 13.0, 'hand'), _pm('x', 13.0, when='')], True)] == ['n', 't', 'g', 'h'], 'locating media: those without a position, or all of them when replacing')
-ok(_ppl.may_name('', False) and _ppl.may_name('Vannes, France', True) and not _ppl.may_name('Golfe du Morbihan', False), 'places: Carnet names an empty Place, renames its own, never one written')
+ok(_ppl.may_name('', False) and _ppl.may_name('Rennes, France', True) and not _ppl.may_name('Baie de Somme', False), 'places: Carnet names an empty Place, renames its own, never one written')
 _pd = _pdb.Database(tmp / 'possrc' / 'carnet.db')
 ok({'position_source', 'place_auto'} <= {r[1] for r in _pd.conn.execute('PRAGMA table_info(media)')}, 'migration: where a position comes from, whether Carnet named the Place')
 _pp = _pd.save_project(_pdb.Project(None, 'P'))
-_pmed = _pdb.Media(None, _pp.id, 'photo', 'a.jpg', 'a.jpg', 10, 'k', latitude=47.6, longitude=-2.9, place='Vannes, France', position_source=_pdb.TRACK, place_auto=True)
+_pmed = _pdb.Media(None, _pp.id, 'photo', 'a.jpg', 'a.jpg', 10, 'k', latitude=48.1, longitude=-1.7, place='Rennes, France', position_source=_pdb.TRACK, place_auto=True)
 _pd.save_media(_pmed)
 _back = _pd.media(_pp.id)[0]
 ok((_back.position_source, _back.place_auto) == ('track', True) and _pdb.Media(None, 1, 'photo', 'b', 'b', 1, 'k2').place_auto is False, 'media: the source of the position and the Place named kept (a boolean)')
@@ -1203,9 +1203,9 @@ _mad = _psync._Merger._build_media(_PSN(people={}), _sd | {'position_source': 's
 ok(_sd['position_source'] == 'track' and _sd['place_auto'] is True and (_built.position_source, _built.place_auto) == ('track', True) and (_old.position_source, _old.place_auto) == ('', False) and (_mad.position_source, _mad.place_auto) == ('', False), 'sync: the source of a position travels with the media; an older Carnet\'s, or a mad one, says nothing')
 _be = _pbk._media_entry(_back, {})
 ok(_be['position_source'] == 'track' and _be['place_auto'] is True, 'backups: the source of a position and the Place named kept')
-_xo = _PSN(values={'latitude': 48.0, 'longitude': -3.0, 'place': 'Lorient'})
+_xo = _PSN(values={'latitude': 48.0, 'longitude': -3.0, 'place': 'Rennes'})
 _pxw.apply(_back, _xo)
-ok((_back.position_source, _back.place_auto, _back.place) == ('', False, 'Lorient'), 'XMP: a position and a Place written by another program are theirs')
+ok((_back.position_source, _back.place_auto, _back.place) == ('', False, 'Rennes'), 'XMP: a position and a Place written by another program are theirs')
 ok(geo.xmp_coordinate(13.512, 'N', 'S') == '13,30.720000N' and geo.xmp_coordinate(-2.25, 'E', 'W') == '2,15.000000W', 'XMP GPS coordinates')
 ok(geo.bounds([(1, 2), (3, -4)]) == (1, -4, 3, 2) and geo.bounds([]) is None and 2 <= geo.zoom_for((13, 2, 14, 3), 800, 600) <= 16, 'map bounds and zoom')
 gps_raw = xdir / 'DSC_0200.NEF'; gps_raw.write_bytes(b'raw')
@@ -3555,11 +3555,11 @@ from carnet import geo as _carnet_geo
 _gt = _carnet_geo.Track('t', [(_dtt(2026, 7, 2, 12, tzinfo=timezone.utc), 40.7, -74.0), (_dtt(2026, 7, 1, 23, tzinfo=timezone.utc), 40.7, -74.0)])
 if _sun.time_zone(40.7, -74.0) is not None:
     ok(_carnet_geo.track_offset_minutes([_gt]) == -240 and _carnet_geo.track_offset_minutes([]) is None, 'locating media: the camera time zone proposed is that of the track, summer time included')
-_vn = _carnet_geo.Track('v', [(_dtt(2026, 12, 21, 23, 30, tzinfo=timezone.utc), 47.665, -2.752)])
-if _sun.time_zone(47.665, -2.752, 'FR') is not None:
-    ok(str(_sun.time_zone(47.665, -2.752, 'FR')) == 'Europe/Paris' and _carnet_geo.track_offset_minutes([_vn], lambda la, lo: 'FR') == 60, 'locating media: near Vannes, with its country, the camera is at UTC+1 in winter (not Jersey)')
-    ok(_carnet_geo.local_day(_vn.points[0][0], 47.665, -2.752, {}, lambda la, lo: 'FR') == '2026-12-22', 'track days: half past midnight in Vannes is the next day')
-ok(_carnet_geo.country_near(47.66, -2.75, [(48.86, 2.35, 'FR'), (13.51, 2.11, 'NE')]) == 'FR' and _carnet_geo.country_near(13.5, 2.1, [(48.86, 2.35, 'FR')]) == '', 'time zones: the country of a known place nearby, none too far')
+_vn = _carnet_geo.Track('v', [(_dtt(2026, 12, 21, 23, 30, tzinfo=timezone.utc), 48.114, -1.681)])
+if _sun.time_zone(48.114, -1.681, 'FR') is not None:
+    ok(str(_sun.time_zone(48.114, -1.681, 'FR')) == 'Europe/Paris' and _carnet_geo.track_offset_minutes([_vn], lambda la, lo: 'FR') == 60, 'locating media: near Rennes, with its country, the camera is at UTC+1 in winter (not Jersey)')
+    ok(_carnet_geo.local_day(_vn.points[0][0], 48.114, -1.681, {}, lambda la, lo: 'FR') == '2026-12-22', 'track days: half past midnight in Rennes is the next day')
+ok(_carnet_geo.country_near(48.11, -1.68, [(48.86, 2.35, 'FR'), (13.51, 2.11, 'NE')]) == 'FR' and _carnet_geo.country_near(13.5, 2.1, [(48.86, 2.35, 'FR')]) == '', 'time zones: the country of a known place nearby, none too far')
 if _sun.time_zone(40.7, -74.0) is not None:
     ny_ = [(_dtt(2026, 12, 3, 3, tzinfo=timezone.utc), 40.70, -74.0), (_dtt(2026, 12, 3, 3, 30, tzinfo=timezone.utc), 40.75, -74.0)]
     ok(_drp.report('2026-12-02', [], [], [], {}, ny_).km > 5 and _drp.report('2026-12-03', [], [], [], {}, ny_).km == 0, 'day report: a walk at 10 pm in New York is on that day, wherever the computer is')
@@ -3677,8 +3677,8 @@ pr_ = _ip.prompt('And   the rice?', 'en', 'fr')
 ok('English sentence below into French' in pr_ and 'English sentence: And the rice?' in pr_ and 'number, quantity, fraction' in pr_ and pr_.rstrip().endswith('<start_of_turn>model'), 'interpreter: the sentence and the languages asked, nothing else')
 ok(_ip.clean('Translation: « Et le riz ? »<end_of_turn>') == 'Et le riz ?' and _ip.clean('\n Et le riz ?\n') == 'Et le riz ?' and _ip.clean('') == '', 'interpreter: the translation alone')
 ok(_ip.first_name(' Mohamed  Ag Alhassane') == 'Mohamed' and _ip.first_name('') == '', 'interpreter: a person called by their first name')
-en_ = _ip.entry([t1_, t2_], {_ip.ME: 'Erwan', _ip.THEM: 'Amadou'})
-ok(en_.startswith('**10:05** · conversation through the interpreter (French – English)') and '**Erwan:** Combien coûte le mil ?\n> How much is millet?' in en_ and '**Amadou:** A third more' in en_ and _ip.entry([]) == '', "interpreter: the conversation for the day's note")
+en_ = _ip.entry([t1_, t2_], {_ip.ME: 'Awa', _ip.THEM: 'Amadou'})
+ok(en_.startswith('**10:05** · conversation through the interpreter (French – English)') and '**Awa:** Combien coûte le mil ?\n> How much is millet?' in en_ and '**Amadou:** A third more' in en_ and _ip.entry([]) == '', "interpreter: the conversation for the day's note")
 ok(_ip.add_to_body('', 'b') == 'b' and _ip.add_to_body('a\n', 'b') == 'a\n\nb', 'interpreter: added after the note')
 ok(_ip.heard([(0, 900, ' Et le  riz'), (900, 1500, ' ?'), (1500, 1600, '  ')]) == 'Et le riz ?', 'interpreter: what whisper heard, in one line')
 fake_srv = tmp / 'fake-llama-server'
@@ -4019,7 +4019,7 @@ ok(syb.media_by_uuid(sym.uuid).rating == 3 and syb.media_by_uuid(sym.uuid).check
 swdb = Database(tmp / 'sweep' / 'carnet.db')
 swp = swdb.save_project(Project(None, 'Rattrapage'))
 swroot = Path(tempfile.mkdtemp()); swdb.set_media_root(swp.uuid, str(swroot))
-swdb.set_setting('author_name', 'Erwan B.')
+swdb.set_setting('author_name', 'Awa B.')
 (swroot / 'A.NEF').write_bytes(b'raw a')
 _PbW.Pixbuf.new(_PbW.Colorspace.RGB, False, 8, 64, 48).savev(str(swroot / 'B.JPG'), 'jpeg', [], [])
 _swp1 = swdb.save_person(None, 'Mariama'); swdb.link_person(swp.id, _swp1)
@@ -4034,10 +4034,10 @@ _sww = MetadataWriter(swdb); _swtold = []
 _sww.on_written.append(lambda: _swtold.append(1))
 _swfirst = _sww.sweep(); _swheld = set(_sww.unwritten); _sww.flush()
 _swa_txt = _xw.sidecar_path(swroot / 'A.NEF').read_text()
-ok(_swfirst == {_A, _B} and _swheld == {_A, _B} and 'Erwan B.' in _swa_txt and 'Mariama' in _swa_txt and 'Rattrapage' in _swa_txt, f'sweep: imported photos get their metadata, without a button ({_swfirst})')
+ok(_swfirst == {_A, _B} and _swheld == {_A, _B} and 'Awa B.' in _swa_txt and 'Mariama' in _swa_txt and 'Rattrapage' in _swa_txt, f'sweep: imported photos get their metadata, without a button ({_swfirst})')
 ok(not _sww.unwritten and _swtold and set(swdb.written_digests()) == {_A, _B}, 'sweep: once written, they are let go to the servers, and remembered')
 if _xw.gexiv2() is not None:
-    ok(swdb.media_by_uuid(_B).checksum == med.checksum(swroot / 'B.JPG') and _xw.holds(swroot / 'B.JPG', _xw.fields_for(swdb.media_by_uuid(_B), 'Rattrapage', {_swp1: 'Mariama'}, 'Erwan B.', ''), False), 'sweep: the sidecars of a JPEG say it all, the JPEG is as it was')
+    ok(swdb.media_by_uuid(_B).checksum == med.checksum(swroot / 'B.JPG') and _xw.holds(swroot / 'B.JPG', _xw.fields_for(swdb.media_by_uuid(_B), 'Rattrapage', {_swp1: 'Mariama'}, 'Awa B.', ''), False), 'sweep: the sidecars of a JPEG say it all, the JPEG is as it was')
 _swm = {p: p.stat().st_mtime_ns for p in swroot.iterdir()}
 ok(_sww.sweep() == set() and {p: p.stat().st_mtime_ns for p in swroot.iterdir()} == _swm, 'sweep: nothing written twice')
 # a person renamed (the media itself unchanged): written again
@@ -4047,10 +4047,10 @@ _sww.flush()
 ok('Mariama Issa' in _xw.sidecar_path(swroot / 'A.NEF').read_text(), 'sweep: with her new name')
 # the project retitled and the author changed: every photo
 swp = swdb.get_project(swp.id); swp.title = 'Rattrapage 2'; swdb.save_project(swp)
-swdb.set_setting('copyright', '© Erwan')
+swdb.set_setting('copyright', '© Awa')
 ok(_sww.sweep() == {_A, _B}, 'sweep: a project retitled, a copyright given: every photo again')
 _sww.flush()
-ok('Rattrapage 2' in _xw.sidecar_path(swroot / 'A.NEF').read_text() and '© Erwan' in _xw.sidecar_path(swroot / 'A.NEF').read_text(), 'sweep: with the new title and copyright')
+ok('Rattrapage 2' in _xw.sidecar_path(swroot / 'A.NEF').read_text() and '© Awa' in _xw.sidecar_path(swroot / 'A.NEF').read_text(), 'sweep: with the new title and copyright')
 # a crash: changed, never written, Carnet started again
 swa = swdb.media_by_uuid(_A); swa.caption = 'Avant la panne'; swdb.save_media([swa])
 del _sww
@@ -4105,7 +4105,7 @@ from carnet import xmp_watch as _xwt
 kpdb = Database(tmp / 'keep' / 'carnet.db')
 kpp = kpdb.save_project(Project(None, 'Garder'))
 kproot = Path(tempfile.mkdtemp()); kpdb.set_media_root(kpp.uuid, str(kproot))
-kpdb.set_setting('author_name', 'Erwan B.')
+kpdb.set_setting('author_name', 'Awa B.')
 (kproot / 'D.NEF').write_bytes(b'raw d')
 _xw.write_sidecar(kproot / 'D.NEF', _xw.Fields(caption='Déjà là', tags=['Agadez'], rating=2))
 kpe = _Media(None, kpp.id, 'photo', 'E.NEF', 'E.NEF', 5, 'kpe', '', '2026-12-02T10:00:01', caption='La mienne', tags=['Moi'])
@@ -4127,7 +4127,7 @@ _kpw = MetadataWriter(kpdb); _kptold = []
 _kpw.on_taken.append(lambda projects, people: _kptold.append((projects, people)))
 _kpw.sweep(); _kpw.flush()
 kpd, kpe = kpdb.media_by_uuid(kpd.uuid), kpdb.media_by_uuid(kpe.uuid)
-ok((kpd.caption, kpd.tags, kpd.rating) == ('Déjà là', ['Agadez'], 2) and 'Déjà là' in _xw.sidecar_path(kproot / 'D.NEF').read_text() and 'Erwan B.' in _xw.sidecar_path(kproot / 'D.NEF').read_text(), f'keep: a sidecar already there is taken into Carnet, not written over ({kpd.caption!r}, {kpd.tags})')
+ok((kpd.caption, kpd.tags, kpd.rating) == ('Déjà là', ['Agadez'], 2) and 'Déjà là' in _xw.sidecar_path(kproot / 'D.NEF').read_text() and 'Awa B.' in _xw.sidecar_path(kproot / 'D.NEF').read_text(), f'keep: a sidecar already there is taken into Carnet, not written over ({kpd.caption!r}, {kpd.tags})')
 ok((kpe.caption, sorted(kpe.tags), kpe.place) == ('La mienne', ['Eux', 'Moi'], 'Zinder') and 'La mienne' in _xw.sidecar_path(kproot / 'E.NEF').read_text(), f'keep: what Carnet has stays, what it lacks is added ({kpe.caption!r}, {kpe.tags}, {kpe.place!r})')
 ok(_kptold and kpp.uuid in _kptold[0][0], 'keep: the media page is told, and shows them again')
 if _xw.gexiv2() is not None:
@@ -4135,21 +4135,21 @@ if _xw.gexiv2() is not None:
     _kpnames = {r['id']: r['name'] for r in kpdb.project_people(kpp.id)}
     _kpfv = _xwt.file_values(kproot / 'F.JPG')
     ok((kpf.caption, kpf.tags, kpf.rating) == ('Légende du confrère', ['Niamey'], 3) and [_kpnames.get(p) for p in kpf.people] == ['Aïcha'], f'keep: a JPEG\'s caption, keywords, stars and people are taken ({kpf.caption!r}, {kpf.tags}, {kpf.rating}, {kpf.people})')
-    ok(_kpfv.get('caption') == 'Légende du confrère' and _kpfv.get('people') == ['Aïcha'] and _kpfv.get('author') == 'Erwan B.' and (kproot / 'F.JPG').read_bytes() == _kpfb, f'keep: and written beside, the JPEG as it was, signed with the name of the photographer here ({_kpfv})')
+    ok(_kpfv.get('caption') == 'Légende du confrère' and _kpfv.get('people') == ['Aïcha'] and _kpfv.get('author') == 'Awa B.' and (kproot / 'F.JPG').read_bytes() == _kpfb, f'keep: and written beside, the JPEG as it was, signed with the name of the photographer here ({_kpfv})')
 _kpm = {p: p.stat().st_mtime_ns for p in kproot.iterdir()}
 ok(_kpw.sweep() == set() and {p: p.stat().st_mtime_ns for p in kproot.iterdir()} == _kpm, 'keep: then nothing more to write')
 # darktable changes the stars after Carnet wrote: taken, never lost
 _kpdt = _xw.darktable_sidecar_path(kproot / 'D.NEF')
 _kpdt.write_text(_xw.update_sidecar_text(_kpdt.read_text(), _xw.Fields(caption='Déjà là', tags=['Agadez'], rating=5)))
 os.utime(_kpdt, ns=(time.time_ns() + 5 * 10**9,) * 2)
-kpdb.set_setting('copyright', '© Erwan')        # Carnet writes them all again
+kpdb.set_setting('copyright', '© Awa')        # Carnet writes them all again
 ok(_kpw.sweep() >= {kpd.uuid}, 'darktable: a copyright given, the photos are to be written again')
 _kpw.flush()
-ok(kpdb.media_by_uuid(kpd.uuid).rating == 5 and _xwt.sidecar_fields(_kpdt, True).get('rating') == 5 and _xwt.sidecar_fields(_xw.sidecar_path(kproot / 'D.NEF')).get('rating') == 5 and '© Erwan' in _kpdt.read_text(), 'darktable: its five stars are taken first, then everything is written')
+ok(kpdb.media_by_uuid(kpd.uuid).rating == 5 and _xwt.sidecar_fields(_kpdt, True).get('rating') == 5 and _xwt.sidecar_fields(_xw.sidecar_path(kproot / 'D.NEF')).get('rating') == 5 and '© Awa' in _kpdt.read_text(), 'darktable: its five stars are taken first, then everything is written')
 # Lightroom changes the stars inside a JPEG Carnet wrote: taken too
 if _xw.gexiv2() is not None:
     kpf = kpdb.media_by_uuid(kpf.uuid)
-    _lrf = _xw.fields_for(kpf, 'Garder', {p: n for p, n in ((r['id'], r['name']) for r in kpdb.project_people(kpp.id))}, 'Erwan B.', '© Erwan')
+    _lrf = _xw.fields_for(kpf, 'Garder', {p: n for p, n in ((r['id'], r['name']) for r in kpdb.project_people(kpp.id))}, 'Awa B.', '© Awa')
     _lrf.rating = 5
     _xw.write_inside(kproot / 'F.JPG', _lrf); os.utime(kproot / 'F.JPG', ns=(time.time_ns() + 7 * 10**9,) * 2)
     _lrst = {p: m for f in kpdb.written_files().values() for p, m in f.items()}
@@ -4170,7 +4170,7 @@ if _xw.gexiv2() is not None:
     ok(_xwt.look([(kpdb.media_by_uuid(kpf.uuid), kproot / 'F.JPG')], {}, _lrst, kpdb.read_inside()) == [], 'JPEG: touched only, its old stars are not taken')
     (kproot / 'sub').mkdir(); shutil.move(kproot / 'F.JPG', kproot / 'sub' / 'F.JPG')
     kpdb.set_media_paths({kpf.uuid: str(kproot / 'sub' / 'F.JPG')})
-    kpdb.set_setting('copyright', '© E. Briand'); _kpw.sweep(); _kpw.flush()
+    kpdb.set_setting('copyright', '© A. Diallo'); _kpw.sweep(); _kpw.flush()
     _kpn = kpdb.media_by_uuid(kpf.uuid)
     ok((_kpn.rating, _kpn.caption) == (0, 'Corrigée') and 'Corrigée' in (kproot / 'sub' / 'F.xmp').read_text(), 'JPEG: moved, its old stars are not taken')
     kpdb.conn.execute('DELETE FROM metadata_written'); kpdb.conn.commit()
@@ -4462,7 +4462,7 @@ ok(abs((_gpm.latitude or 0) - 13.512) < 1e-5 and abs((_gpm.longitude or 0) - 2.1
 ok(_xwt._coordinate('13,30.72N') == 13.512 and _xwt._coordinate('13,30,43.2S') == -13.512 and _xwt._coordinate('2.5E') == 2.5 and _xwt._coordinate('x') is None, 'keep: XMP coordinates read in their three forms')
 from carnet.media import author_name as _aun
 _audb = Database(tmp / 'author' / 'carnet.db')
-ok(_aun(_audb) == '' and (_audb.set_setting('author_name', ' Erwan B. ') or _aun(_audb) == 'Erwan B.'), 'author: only the one of the Preferences, nothing taken from the session')
+ok(_aun(_audb) == '' and (_audb.set_setting('author_name', ' Awa B. ') or _aun(_audb) == 'Awa B.'), 'author: only the one of the Preferences, nothing taken from the session')
 from carnet.media import first_author as _fau
 _audb2 = Database(tmp / 'author2' / 'carnet.db')
 ok(_aun(_audb2) == '' and _fau(_audb2, ' Clémence Duvernois ') == 'Clémence Duvernois' and _aun(_audb2) == 'Clémence Duvernois' and (_audb2.set_setting('author_name', '') or _fau(_audb2, 'Clémence Duvernois') == '') and _aun(_audb2) == '' and (_audb2.set_setting('author_name', 'E. B.') or _fau(_audb2, 'X') == 'E. B.'), 'author: the session name only fills the first opening of the Preferences, emptied it stays empty')
@@ -4811,8 +4811,8 @@ if Gtk.init_check():
         return _mp4.MapPage._area(_SN(_coordinates=lambda: list(shown), _stored_tracks=lambda: [(None, t) for t in tracks],
                                       window=_SN(media=_SN(_items=list(items)), dashboard=_SN(first_place=lambda: place))))
     _near4 = _map4(place=(48.1, -1.7, 'FR', 'Rennes'))
-    ok(_map4(shown=[(1, 2)], items=[_where4(47.6, -2.9)]) == [(1, 2)]
-       and _map4(items=[_where4(47.6, -2.9), _where4(None, None)], tracks=[_pt4]) == [(47.6, -2.9), (47.9, -3.1)]
+    ok(_map4(shown=[(1, 2)], items=[_where4(48.1, -1.7)]) == [(1, 2)]
+       and _map4(items=[_where4(48.1, -1.7), _where4(None, None)], tracks=[_pt4]) == [(48.1, -1.7), (47.9, -3.1)]
        and len(_near4) == 2 and _near4[0][0] < 48.1 < _near4[1][0] and _map4() == [],
        'map: a day without a position shows the area of the reportage')
 # end of the day: the track imported there opens « Locate the media » at
@@ -4845,7 +4845,7 @@ if Gtk.init_check():
     ok(not _shown5 and _said5 == [({'before'}, 'told')], 'end of the day: nothing opens when the track places no media of today')
 # photos taken after the track stopped: the map tells they have no
 # position, and an export already there says when it ends
-ok(_geo.local_time(_dt.fromisoformat('2026-12-22T17:01:06+00:00'), 47.648, -2.916, lambda *_a: 'FR').strftime('%d %H:%M') == '22 18:01', 'track: its end told in the time of the place')
+ok(_geo.local_time(_dt.fromisoformat('2026-12-10T17:01:06+00:00'), 48.114, -1.681, lambda *_a: 'FR').strftime('%d %H:%M') == '10 18:01', 'track: its end told in the time of the place')
 if Gtk.init_check():
     from types import SimpleNamespace as _SN
     from carnet import map_page as _mp6
@@ -4921,7 +4921,7 @@ if _sun.time_zone(12.4, -1.5, 'BF') is not None:
 # every project stores its media where the Preferences say; those it
 # already has stay where they are, a disk unplugged is told
 from carnet import disks as _dk
-_sdb = Database(tmp / 'storage' / 'carnet.db'); _sp = _sdb.save_project(Project(None, 'Bretagne'))
+_sdb = Database(tmp / 'storage' / 'carnet.db'); _sp = _sdb.save_project(Project(None, 'Sahel'))
 _sold = Path(tempfile.mkdtemp()); _snew = Path(tempfile.mkdtemp()); _slib = Path(tempfile.mkdtemp())
 def _smedia(name, kind='photo'):
     return _Media(None, _sp.id, kind, name, Path(name).name, 1, name, '', '2026-12-21T10:00:00')
@@ -4929,11 +4929,11 @@ _s1, _s2, _s3 = _smedia('Photos/a.JPG'), _smedia('Photos/never.JPG'), _smedia('P
 _sdb.save_media([_s1, _s2, _s3]); (_sold / 'Photos').mkdir(); (_sold / 'Photos' / 'a.JPG').write_bytes(b'a')
 _sdb.set_media_root(_sp.uuid, str(_sold)); _sdb.set_kind_root(_sp.uuid, 'photo', str(_sold)); _sdb.set_media_paths({_s3.uuid: '/x/elsewhere.JPG'})
 _sdb.set_setting('default_media_base', str(_snew)); _sdb.set_setting('default_folder_video', str(_slib))
-ok(med.follow_preferences(_sdb, _sp) and _sdb.kind_roots(_sp.uuid) == {'photo': str(_snew / 'Bretagne'), 'video': str(_slib), 'audio': str(_snew / 'Bretagne')} and not med.follow_preferences(_sdb, _sp),
+ok(med.follow_preferences(_sdb, _sp) and _sdb.kind_roots(_sp.uuid) == {'photo': str(_snew / 'Sahel'), 'video': str(_slib), 'audio': str(_snew / 'Sahel')} and not med.follow_preferences(_sdb, _sp),
    'storage: a project made with other folders follows the Preferences')
 ok(_sdb.media_paths([_s1, _s2, _s3]) == {_s1.uuid: str(_sold / 'Photos' / 'a.JPG'), _s3.uuid: '/x/elsewhere.JPG'}, 'storage: the media already there stay where they are')
 _sdb.set_setting('default_media_base', '/run/media/nobody/away/Pool'); med.follow_preferences(_sdb, _sp); _sdb.set_setting('default_media_base', str(_snew)); med.follow_preferences(_sdb, _sp)
-ok(_sdb.media_paths([_s2]) == {_s2.uuid: '/run/media/nobody/away/Pool/Bretagne/Photos/never.JPG'}, 'storage: on a disk that is not there, noted where it was')
+ok(_sdb.media_paths([_s2]) == {_s2.uuid: '/run/media/nobody/away/Pool/Sahel/Photos/never.JPG'}, 'storage: on a disk that is not there, noted where it was')
 _away = _dk.Disks(_sdb, []).absence('/run/media/nobody/away/Pool/x.JPG')
 _vol = _dk.Volume('U1', 'away', '', object())
 ok((_away.state, _away.name) == (_dk.UNPLUGGED, 'away') and _dk.Disks(_sdb, [_vol]).absence('/run/media/nobody/away/Pool/x.JPG').state == _dk.UNMOUNTED and _dk.Disks(_sdb, []).absence(str(_snew / 'gone.JPG')).state == _dk.HERE,
@@ -5448,10 +5448,10 @@ ok([(n.name, n.about, n.anonymous) for n in _pnn] == [('Ibrahim Moussa', '34 ans
 ok(_pn.names_of('PERSON | Rue Victor Hugo\nPERSON | École Jean Jaurès | \nPERSON | Martin Luther King Street\nPERSON | Boulevard de la République') == [] and [n.name for n in _pn.names_of('PERSON | Placide Rueda\nPERSON | Hugo Pontier\nPERSON | Victor Street-Hall')] == ['Placide Rueda', 'Hugo Pontier', 'Victor Street-Hall'], 'notes: a street named after someone is not a person')
 # llama-cli repeats the request before the answer: nothing of it is a name
 def _pnids(answer): return [(n.name, n.about) for n in _pn.names_of(answer)]
-ok(_pnids('Duvernois | PERSON | Clémence Duvernois | \nLORIENT | PLACE | LORIENT | Place of birth') == [('Clémence Duvernois', '')], 'notes: an identity card, the text before what it is')
-ok(_pnids('DUVERNOIS | PERSON | DUVERNOIS | Nom / Surname\nx | PERSON | Clémence | Prénoms / Given names\nx | PERSON | Odile |\nLORIENT | PLACE | LORIENT |') == [('Clémence Odile DUVERNOIS', '')], 'notes: the surname and the given names of a card are one person')
-ok(_pnids('Duvernois | PERSON | DUVERNOIS | Given names: Clémence; Age: 39; Place of birth: Lorient; Document No: X4RTBPFW4 | None') == [('Clémence DUVERNOIS', '')], 'notes: a card said on one line: one person, its number not kept')
-ok(_pnids('Duverno | PERSON | DUVERNOIS | Surname\nx | PERSON | Clémence, Odile, Jeanne\nLORIENT | PLACE | LORIENT |') == [('Clémence DUVERNOIS', '')], 'notes: a card, the given names without their label')
+ok(_pnids('Duvernois | PERSON | Clémence Duvernois | \nDIJON | PLACE | DIJON | Place of birth') == [('Clémence Duvernois', '')], 'notes: an identity card, the text before what it is')
+ok(_pnids('DUVERNOIS | PERSON | DUVERNOIS | Nom / Surname\nx | PERSON | Clémence | Prénoms / Given names\nx | PERSON | Odile |\nDIJON | PLACE | DIJON |') == [('Clémence Odile DUVERNOIS', '')], 'notes: the surname and the given names of a card are one person')
+ok(_pnids('Duvernois | PERSON | DUVERNOIS | Given names: Clémence; Age: 39; Place of birth: Dijon; Document No: X4RTBPFW4 | None') == [('Clémence DUVERNOIS', '')], 'notes: a card said on one line: one person, its number not kept')
+ok(_pnids('Duverno | PERSON | DUVERNOIS | Surname\nx | PERSON | Clémence, Odile, Jeanne\nDIJON | PLACE | DIJON |') == [('Clémence DUVERNOIS', '')], 'notes: a card, the given names without their label')
 ok(_pnids('PERSON | Marthe | nom changé\nPERSON | Paul | nommé en 2019') == [('Marthe', 'nom changé'), ('Paul', 'nommé en 2019')] and _pnids('PERSON | Marthe | nom changé\nPERSON | Paul | prénom usuel') == [('Marthe', 'nom changé'), ('Paul', 'prénom usuel')], 'notes: two people of a notebook stay two')
 _pncase = {n: _pn.usual_case(n) for n in ('Clémence DUVERNOIS', 'JEAN-MARC LE GOFF', "Aoife O'BRIEN", "Jeanne D'ARC", 'Éléonore DE LA TOUR', 'JP MARTIN', 'Hadiza A.', 'Solenn Kervadec', 'Ian McDonald', 'ÉMILE ZOLA', 'DU PONT Marie', 'Henri IV')}
 ok(list(_pncase.values()) == ['Clémence Duvernois', 'Jean-Marc Le Goff', "Aoife O'Brien", "Jeanne d'Arc", 'Éléonore de La Tour', 'JP Martin', 'Hadiza A.', 'Solenn Kervadec', 'Ian McDonald', 'Émile Zola', 'Du Pont Marie', 'Henri IV'], f'notes: names without their capitals ({_pncase})')
@@ -5465,7 +5465,7 @@ ok(_pn.looks_like_note([(0, 0, .07, .04)] * 6) and not _pn.looks_like_note([(0, 
 ok([(n.name, n.anonymous) for n in _pn.names_of('OTHER | Marthe D. - ne pas nommer\nOTHER | Pas de photo\nOTHER | Tomates | 3 €\nPLACE | Doëlan | ne pas citer')] == [('Marthe D.', True)], 'notes: someone who asks not to be named is never passed over')
 from carnet import ocr as _oc
 def _oclines(*lines): return [_oc.Line([(w, c) for w in t.split()]) for t, c in lines]
-_ocid = _oclines(("CARTE NATIONALE D'IDENTITÉ / IDENTITY CARD", 90), ('NOM / Surname', 60), ('DUVERNOIS', 92), ('Ex >', 40), ('Clémence, Odile', 95), ('F FRA 14 03 1987', 90), ('LORIENT', 95))
+_ocid = _oclines(("CARTE NATIONALE D'IDENTITÉ / IDENTITY CARD", 90), ('NOM / Surname', 60), ('DUVERNOIS', 92), ('Ex >', 40), ('Clémence, Odile', 95), ('F FRA 14 03 1987', 90), ('DIJON', 95))
 ok(_oc.identity(_ocid) == 'Clémence Odile DUVERNOIS' and _oc.identity(_oclines(('Nom', 90), ('DUVERNOIS', 92), ('Clémence', 95))) == '', 'ocr: the names of an identity card, by their labels, its other label misread')
 ok(_oc.identity(_ocid[:4] + _ocid[5:]) == '', 'ocr: the given names misread, the place of birth is not taken for them')
 ok(_oc.identity(_oclines(('Passeport', 90), ('Nom : DURAND', 90), ('Prénom(s) : Paul', 90))) == 'Paul DURAND', 'ocr: the names beside their labels')

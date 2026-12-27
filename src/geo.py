@@ -376,7 +376,7 @@ def track_offset_minutes(tracks: list[Track],
     time zone, summer time included, at their first point): the time a
     camera is usually set to. None without points or zone table.
     `country_at` tells the country of a point: without it the nearest
-    zone's city decides, and Jersey is nearer Vannes than Paris."""
+    zone's city decides, and Jersey is nearer Rennes than Paris."""
     points = [p for t in tracks for p in t.points]
     if not points:
         return None
