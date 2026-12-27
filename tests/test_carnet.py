@@ -4972,6 +4972,14 @@ if Gtk.init_check():
     _mp6.MapPage.import_gpx(_SN(project=_SN(id=1, start_date='2026-12-21', end_date='2026-12-29'), _stored_tracks=lambda: [(None, _kept6)],
                                 db=_SN(pins=lambda _p: []), _country_at=lambda *_a: 'FR'), _g6, _said6.append)
     ok(len(_said6) == 1 and _said6[0].startswith('Nothing new') and _said6[0].endswith('18:01'), f'map: a track already there says when it ends ({_said6})')
+    # a pin added where a photo is: the click goes to the map, it does not
+    # open the photo in Media
+    from gi.repository import Shumate as _Sh7
+    _map7 = _Sh7.SimpleMap(); _layers7 = [_Sh7.MarkerLayer.new(_map7.get_viewport()) for _i in range(2)]
+    _page7 = _SN(map=_map7, photo_layer=_layers7[0], pin_layer=_layers7[1]); _hit7 = []
+    for _on7 in (True, False):
+        _mp6.MapPage._on_add_toggled(_page7, _SN(get_active=lambda: _on7)); _hit7.append([layer.get_can_target() for layer in _layers7])
+    ok(_hit7 == [[False, False], [True, True]], f'map: adding a pin, a click on a photo is one on the map ({_hit7})')
 # the time zone a camera writes in its photos, used to locate them
 def _exif_zone(zone, order='<', tag=0x9011):
     text = zone.encode() + b'\0'

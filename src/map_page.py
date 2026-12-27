@@ -503,6 +503,10 @@ class MapPage(Gtk.Box):
         self._adding = button.get_active()
         self.map.get_map().set_cursor_from_name(
             'crosshair' if self._adding else None)
+        # The click is for the map, also where a photo or a pin is: it
+        # opened the photo in Media, or the pin there.
+        for layer in (self.photo_layer, self.pin_layer):
+            layer.set_can_target(not self._adding)
 
     def _on_map_click(self, gesture, n_press: int, x: float,
                       y: float) -> None:
