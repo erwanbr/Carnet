@@ -155,12 +155,20 @@ class ThumbnailLoader:
         # Shown; whether they are outdated is looked at once nothing else
         # waits.
         self._shown: list[MediaItem] = []
+        # Their file was not there: looked at again once it is (`retry`).
+        self._away: list[MediaItem] = []
         mark_thumbnails(folder)
         threading.Thread(target=self._work, daemon=True).start()
 
     def request(self, item: MediaItem) -> None:
         if not item.requested:
             item.requested = True
+            self._queue.put(item)
+
+    def retry(self) -> None:
+        """Files are back (their disk was plugged in)."""
+        away, self._away = self._away, []
+        for item in away:
             self._queue.put(item)
 
     def _work(self) -> None:
@@ -172,8 +180,10 @@ class ThumbnailLoader:
                 continue
             media = item.media
             path = thumbnail_file(self.folder, media.uuid)
-            if path is None and item.path is not None and \
-                    item.path.is_file():
+            here = item.path is not None and item.path.is_file()
+            if not here:
+                self._away.append(item)
+            elif path is None:
                 path = make_thumbnail(item.path, media.kind, self.folder,
                                       media.uuid)
                 if path is None and media.kind == PHOTO:
@@ -185,7 +195,7 @@ class ThumbnailLoader:
             except GLib.Error:
                 continue
             GLib.idle_add(self._set, item, texture)
-            if media.kind != AUDIO and item.path is not None:
+            if media.kind != AUDIO and here:
                 self._shown.append(item)
 
     def _renew(self, item: MediaItem) -> None:
@@ -668,10 +678,11 @@ class MediaPage(Gtk.Stack):
             return
         new = list(new)
         if self.videos is not None:
+            here = [(item.media, item.path) for item in self._items
+                    if item.media.kind == VIDEO and item.path is not None]
             self.videos.ask(self.project, new)
-            self.videos.scan(self.project, [
-                (item.media, item.path) for item in self._items
-                if item.media.kind == VIDEO and item.path is not None])
+            self.videos.ask_unknown(self.project, [m for m, _p in here])
+            self.videos.scan(self.project, here)
         if self.sounds is None:
             return
         if new and sounds_enabled(self.db):
@@ -1422,11 +1433,12 @@ class MediaPage(Gtk.Stack):
                       checked: list[MediaItem]) -> bool:
         absent = set(map(id, missing))
         shown = set(map(id, self.panel._items))
-        changed = False
+        changed = back = False
         for item in checked:
             available = id(item) not in absent
             if item.available != available:
                 item.available = available
+                back = back or available
                 changed = changed or id(item) in shown
         # Where each media was seen is noted: a file gone since is then
         # told from one that never was on this computer.
@@ -1455,6 +1467,9 @@ class MediaPage(Gtk.Stack):
         if changed:     # never rebuilt for nothing (it loses what is typed)
             self.panel.refresh()
         self._show_copies()
+        self.loader.retry()
+        if back:
+            self._listen()      # and the videos not checked yet
         return GLib.SOURCE_REMOVE
 
     def _fill_days(self) -> None:

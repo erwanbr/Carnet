@@ -6019,6 +6019,19 @@ if _tvsh.which('ffmpeg'):
         thumbnails.mark_thumbnails(_tvd); _tvold = _tvd / 'old.jpg'; _tvold.write_bytes(b'x'); os.utime(_tvold, (1, 1))
         _tvasked = [thumbnails.is_outdated(_tvold, _tvd / 'up.mov', 'video'), thumbnails.is_outdated(_tvold, _tvd / 'plain.mov', 'video'), thumbnails.is_outdated(_tvold, _tvd / 'up.mov', 'video')]
         ok(_tvasked == [True, False, False], f'videos filmed upright: a sideways thumbnail is made again, any other looked at once ({_tvasked})')
+        # its disk plugged in once Carnet is open: looked at then
+        from carnet.media_page import MediaItem as _TvItem, ThumbnailLoader as _TvLoader
+        import time as _tvtime
+        _tvth = _tvd / 'thumbs'; _tvth.mkdir(); _tvload = _TvLoader(_tvth)
+        thumbnails.video_frame(_tvd / 'plain.mov').savev(str(_tvth / 'late.jpg'), 'jpeg', [], []); os.utime(_tvth / 'late.jpg', (1, 1))
+        _tvitem = _TvItem(Media(None, 1, 'video', 'late.mov', 'late.mov', 1, 'l', uuid='late'), _tvd / 'late.mov')
+        def _tvwait(test):
+            end = _tvtime.monotonic() + 15
+            while not test() and _tvtime.monotonic() < end: GLib.MainContext.default().iteration(False); _tvtime.sleep(0.01)
+        def _tvsize(): return (_tvitem.texture.get_width(), _tvitem.texture.get_height()) if _tvitem.texture else None
+        _tvload.request(_tvitem); _tvwait(_tvsize); _tvsizes = [_tvsize()]
+        _tvsh.copy(_tvd / 'up.mov', _tvd / 'late.mov'); _tvload.retry(); _tvwait(lambda: _tvsize() == (64, 128)); _tvsizes.append(_tvsize())
+        ok(_tvsizes == [(128, 64), (64, 128)], f'videos filmed upright: turned too when their disk comes later ({_tvsizes})')
 # a video played from its wave is seen above, in place of its thumbnail
 if Gtk.init_check():
     class _TvPlayer(_LnPlayer):
@@ -6067,6 +6080,9 @@ if _vc.available():
     while _vcsv.busy(_vcp) and _vctime.monotonic() < _vcend:
         GLib.MainContext.default().iteration(False); _vctime.sleep(0.01)
     ok(_vcasked == ['half.mov', 'gone.mov'] and _vcsv.todo(_vcp) == ['gone.mov'] and {u: v.state for u, v in _vcsv.found(_vcp).items()} == {'half.mov': 'cut'}, 'video check: in the background, a file away waits for its disk')
+    _vcold = Media(None, _vcp.id, 'video', 'good.mov', 'good.mov', 1, 'g', uuid='good.mov'); _vcsv.ask_unknown(_vcp, [*_vcm, _vcold]); _vcasked = [_vcsv.todo(_vcp)]
+    _vcsv._checked(_vcp, 'good.mov', None); _vcsv.ask_unknown(_vcp, [*_vcm, _vcold]); _vcasked.append(_vcsv.todo(_vcp))
+    ok(_vcasked == [['gone.mov', 'good.mov'], ['gone.mov']], f'video check: those imported before too, once, not one that failed ({_vcasked})')
     ok(_vcs.explain(_vcsv.found(_vcp)['half.mov']).startswith('This video stops at 0:0') and _vcs.problem_name(_vcf['junk']) == 'Unreadable', 'video check: what is said of it')
 # photographed notes read in the background: with the lowest priority, and
 # each photo noted as soon as it is looked at

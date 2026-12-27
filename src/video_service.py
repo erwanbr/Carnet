@@ -4,8 +4,8 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The videos just imported, checked in the background (`video_check`).
-What was found is kept on this computer: it is about the files here."""
+"""The videos of a project, each checked once in the background
+(`video_check`). What was found is kept on this computer: it is about the files here."""
 
 from __future__ import annotations
 
@@ -50,6 +50,7 @@ class VideosService(GObject.Object):
         self._running = ''              # the project being looked at
         self._again: dict[str, tuple] = {}
         self._stopped: set[str] = set()     # projects, for this session
+        self._failed: set[str] = set()      # media, for this session
 
     @staticmethod
     def ready() -> bool:
@@ -95,6 +96,15 @@ class VideosService(GObject.Object):
         if wanted:
             self._stopped.discard(project.uuid)
             self._keep(project, {**self._kept(project), **wanted})
+
+    def ask_unknown(self, project, media: Iterable[Media]) -> None:
+        """Remember to check those never checked: imported by an earlier
+        Carnet, or on another computer."""
+        kept = self._kept(project)
+        wanted = {m.uuid: None for m in media if m.kind == VIDEO
+                  and m.uuid not in kept and m.uuid not in self._failed}
+        if wanted and project.uuid not in self._stopped:
+            self._keep(project, {**kept, **wanted})
 
     def scan(self, project, items: Iterable[tuple[Media, Path]]) -> None:
         """Check what is left to check among `items` (media, path)."""
@@ -159,6 +169,8 @@ class VideosService(GObject.Object):
                 if u in known and u != uuid}
         if video is not None and uuid in known:
             kept[uuid] = video_check.dump(video)
+        elif video is None:
+            self._failed.add(uuid)
         self._keep(project, kept)
         self.emit('changed', project.uuid)
         return GLib.SOURCE_REMOVE
