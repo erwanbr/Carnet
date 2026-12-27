@@ -30,6 +30,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
+from .application_dialog import ApplicationDialog
 from .calendar_view import MonthCalendar
 from .dates import (day_label, day_number, format_date, format_day,
                     upper_first)
@@ -50,7 +51,7 @@ from .media import (CATEGORIES, Cancelled, caption_codes,
                     free_name, in_folder, is_raw, looks_like_card, pairs,
                     project_folder, source_file)
 from .transcription import TranscriptionError
-from .opening import kind_of_media, open_media
+from .opening import kind_of_media, open_media, remember
 from .places import may_name, place_text, world_places
 from .textutils import fold, merge_edit, unique_names
 from .thumbnails import (has_old_colours, make_thumbnail, mark_colours,
@@ -2018,6 +2019,21 @@ class MediaPage(Gtk.Stack):
         """Open with the application chosen for this kind of file, or
         with `choice` this once. `window`: the one it is asked from."""
         window = window or self.window
+        self._when_openable(item, window,
+                            lambda: self._open(item, window, choice))
+
+    def open_item_with(self, item: MediaItem, window) -> None:
+        """Open with any application, which is then remembered."""
+        kind = kind_of_media(item.media)
+
+        def chosen(choice: str) -> None:
+            remember(self.db, kind, choice)
+            self._open(item, window, choice)
+        self._when_openable(item, window, lambda: ApplicationDialog(
+            kind, chosen).present(window))
+
+    def _when_openable(self, item: MediaItem, window, then) -> None:
+        """A file that is there and, veiled, that may be shown."""
         if item.path is None or not item.path.exists():
             window.toast(self.absence_text(item))
             return
@@ -2029,11 +2045,11 @@ class MediaPage(Gtk.Stack):
             dialog.add_response('cancel', _('Cancel'))
             dialog.add_response('open', _('Open'))
             dialog.set_close_response('cancel')
-            dialog.connect('response', lambda _d, answer: self._open(
-                item, window, choice) if answer == 'open' else None)
+            dialog.connect('response', lambda _d, answer: then()
+                           if answer == 'open' else None)
             dialog.present(window)
             return
-        self._open(item, window, choice)
+        then()
 
     def _open(self, item: MediaItem, window, choice: str | None) -> None:
         kind = kind_of_media(item.media)

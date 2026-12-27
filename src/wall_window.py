@@ -1172,16 +1172,19 @@ class WallWindow(Adw.Window):
         item = self._items().get(piece.media) \
             if piece.kind in (PRINT, QUOTE) else None
         if item is not None:
-            kind = kind_of_media(item.media)
             files = Gio.Menu()
             files.append(_('Open'), 'piece.open')
             files.append_submenu(_('Open with'), open_with_menu(
-                kind, self.db.get_setting(f'open_with_{kind}'),
-                'piece.open-with'))
+                self.db, kind_of_media(item.media), 'piece.open-with',
+                'piece.open-other'))
             menu.append_section(None, files)
             action = Gio.SimpleAction(name='open')
             action.connect('activate', lambda _a, _v:
                            self.page.open_item(item, self))
+            group.add_action(action)
+            action = Gio.SimpleAction(name='open-other')
+            action.connect('activate', lambda _a, _v:
+                           self.page.open_item_with(item, self))
             group.add_action(action)
             action = Gio.SimpleAction(name='open-with',
                                       parameter_type=GLib.VariantType('s'))

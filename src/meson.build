@@ -33,6 +33,7 @@ carnet_sources = [
   'agency_prefs.py',
   'agency_send.py',
   'application.py',
+  'application_dialog.py',
   'backup.py',
   'border.py',
   'budget.py',

@@ -24,6 +24,7 @@ from .media import is_raw
 
 ASK = '@ask'
 RAW = 'raw'
+USED = 5                # applications remembered for a kind of file
 # kind -> MIME types of the files it covers (to list the applications).
 KINDS = {
     PHOTO: ('image/jpeg', 'image/png', 'image/tiff', 'image/heif',
@@ -69,27 +70,40 @@ def other_applications(kind: str) -> list[Gio.AppInfo]:
     return sorted(found, key=lambda info: info.get_name().lower())
 
 
-def open_with_menu(kind: str, chosen: str, action: str) -> Gio.Menu:
-    """The applications a media can be opened with, then the system's
-    chooser. `chosen`: the one of the Preferences, listed even when it
-    does not say it opens these files. `action` receives the choice."""
-    infos = applications(kind)
-    if chosen and chosen not in [info.get_id() for info in infos]:
-        infos = [info for info in other_applications(kind)
-                 if info.get_id() == chosen] + infos
-    named, asked = Gio.Menu(), Gio.Menu()
-    choices = [(named, info.get_name().replace('_', '__'), info.get_id())
-               for info in infos]
-    for part, label, choice in choices + [
-            (asked, _('Another application…'), ASK)]:
-        entry = Gio.MenuItem.new(label, None)
-        entry.set_action_and_target_value(action,
-                                          GLib.Variant('s', choice))
-        part.append_item(entry)
-    menu = Gio.Menu()
-    if infos:
+def used(db, kind: str) -> list[str]:
+    """The applications found in the whole list for this kind of file,
+    the last one first (this computer's setting)."""
+    return [name for name in db.get_setting(f'opened_with_{kind}')
+            .split('\n') if name]
+
+
+def remember(db, kind: str, choice: str) -> None:
+    """This application will be in the menu itself."""
+    names = [choice] + [n for n in used(db, kind) if n != choice]
+    db.set_setting(f'opened_with_{kind}', '\n'.join(names[:USED]))
+
+
+def open_with_menu(db, kind: str, action: str, other: str) -> Gio.Menu:
+    """The applications a media can be opened with: that of the
+    Preferences, those used before, those that say they open it. `action`
+    receives the choice; `other` shows every application."""
+    usual = applications(kind)
+    # Uninstalled since, an application is in neither list.
+    known = {info.get_id(): info for info in
+             usual + other_applications(kind)}
+    names = [db.get_setting(f'open_with_{kind}'), *used(db, kind),
+             *(info.get_id() for info in usual)]
+    named = Gio.Menu()
+    for name in dict.fromkeys(n for n in names if n in known):
+        entry = Gio.MenuItem.new(
+            known[name].get_name().replace('_', '__'), None)
+        entry.set_action_and_target_value(action, GLib.Variant('s', name))
+        named.append_item(entry)
+    menu, last = Gio.Menu(), Gio.Menu()
+    if named.get_n_items():
         menu.append_section(None, named)
-    menu.append_section(None, asked)
+    last.append(_('Another application…'), other)
+    menu.append_section(None, last)
     return menu
 
 

@@ -1111,25 +1111,58 @@ ok([opening.kind_of_media(Media(None, 1, k, n, n, 1, 'k')) for k, n in (('photo'
 apps = {k: [a.get_id() for a in opening.applications(k)] for k in opening.KINDS}
 ok(all(isinstance(v, list) and len(v) == len(set(v)) for v in apps.values()), f'applications listed per kind, without doubles ({sum(map(len, apps.values()))} found)')
 
-_owm = opening.open_with_menu('photo', '', 'piece.open-with')
-_owl = [[_owm.get_item_link(i, 'section').get_item_attribute_value(j, 'target', None).unpack() for j in range(_owm.get_item_link(i, 'section').get_n_items())] for i in range(_owm.get_n_items())]
-ok(_owl == ([apps['photo']] if apps['photo'] else []) + [[opening.ASK]], f'open with: the applications of this kind, then the chooser ({_owl})')
-_owo = opening.other_applications('raw')
-if _owo:
-    _owm = opening.open_with_menu('raw', _owo[0].get_id(), 'piece.open-with')
-    ok(_owm.get_item_link(0, 'section').get_item_attribute_value(0, 'target', None).unpack() == _owo[0].get_id(), 'open with: the application of the Preferences is listed, even one that does not say what it opens')
+_owset = {}
+_owdb = types.SimpleNamespace(get_setting=lambda k, d='': _owset.get(k, d), set_setting=_owset.__setitem__)
+def _owlist():
+    menu = opening.open_with_menu(_owdb, 'raw', 'piece.open-with', 'piece.open-other')
+    parts = [menu.get_item_link(i, 'section') for i in range(menu.get_n_items())]
+    return [p.get_item_attribute_value(i, 'target', None).unpack() for p in parts[:-1] for i in range(p.get_n_items())], parts[-1].get_item_attribute_value(0, 'action', None).unpack()
+def _owapp(name):
+    return types.SimpleNamespace(get_id=lambda: name, get_name=lambda: name, get_icon=lambda: None)
+_owkeep = opening.applications, opening.other_applications
+opening.applications, opening.other_applications = lambda _k: [_owapp('gimp')], lambda _k: [_owapp(n) for n in ('Éditeur', 'RapidRAW', 'zed')]
+_owgot = [_owlist()]
+opening.remember(_owdb, 'raw', 'RapidRAW'); opening.remember(_owdb, 'raw', 'gimp'); opening.remember(_owdb, 'raw', 'gone'); _owgot.append(_owlist())
+_owset['open_with_raw'] = 'zed'; _owgot.append(_owlist())
+ok(_owgot == [(['gimp'], 'piece.open-other'), (['gimp', 'RapidRAW'], 'piece.open-other'), (['zed', 'gimp', 'RapidRAW'], 'piece.open-other')], f'open with: the usual application, those used before, those that say they open the file; none uninstalled ({_owgot})')
+for _n in 'abcdeca':
+    opening.remember(_owdb, 'photo', _n)
+ok(opening.used(_owdb, 'photo') == ['a', 'c', 'e', 'd', 'b'] and opening.used(_owdb, 'video') == [], 'open with: the last five are remembered, for this kind of file')
+from gi.repository import Gtk
+if Gtk.init_check():
+    from carnet import application_dialog as _owd
+    _owdkeep = _owd.applications, _owd.other_applications
+    _owd.applications, _owd.other_applications = opening.applications, opening.other_applications
+    _owchosen = []
+    _owdlg = _owd.ApplicationDialog('raw', _owchosen.append)
+    def _owshown(): return [r.choice for r in _owdlg._rows if r.get_visible()]
+    _owfound = [_owshown()]
+    for _n in ('raw', 'edit', 'nothing'):
+        _owdlg.search.set_text(_n); _owfound.append(_owshown()); _owdlg.search.emit('activate')
+    _owd.applications, _owd.other_applications = _owdkeep
+    ok(_owfound == [['gimp', 'Éditeur', 'RapidRAW', 'zed'], ['RapidRAW'], ['Éditeur'], []] and _owchosen == ['RapidRAW', 'Éditeur'] and _owdlg.stack.get_visible_child_name() == 'none', f'open with: every application is found by its name, Enter takes the first ({_owfound}, {_owchosen})')
+opening.applications, opening.other_applications = _owkeep
 # opened from the wall: asked, said and opened there, with this application once
 from carnet import media_page as _owp
 _owsaid, _owopened = [], []
 _owwall = types.SimpleNamespace(toast=_owsaid.append)
 _owpage = types.SimpleNamespace(window=None, absence_text=lambda _i: 'absent', db=types.SimpleNamespace(get_setting=lambda k: k))
-_owpage._open = types.MethodType(_owp.MediaPage._open, _owpage)
+for _n in ('_open', '_when_openable'):
+    setattr(_owpage, _n, types.MethodType(getattr(_owp.MediaPage, _n), _owpage))
 _owreal, _owp.open_media = _owp.open_media, lambda *a: _owopened.append(a)
 _owfile = Path(tempfile.mkdtemp()) / 'x.NEF'; _owfile.write_bytes(b'x')
 _owmedia = Media(None, 1, 'photo', 'x.NEF', 'x.NEF', 1, 'k')
 for _owpath, _owchoice in ((_owfile, None), (_owfile, opening.ASK), (None, None)):
     _owp.MediaPage.open_item(_owpage, types.SimpleNamespace(path=_owpath, media=_owmedia), _owwall, _owchoice)
-_owp.open_media = _owreal
+_owpage.db = _owdb
+_owdialog, _owp.ApplicationDialog = _owp.ApplicationDialog, lambda _k, done: types.SimpleNamespace(present=lambda _w: done('RapidRAW'))
+_owset.clear()
+_owusual, _owmissing = _owopened[:], _owsaid[:]
+for _owpath in (_owfile, None):
+    _owp.MediaPage.open_item_with(_owpage, types.SimpleNamespace(path=_owpath, media=_owmedia), _owwall)
+_owp.ApplicationDialog, _owp.open_media = _owdialog, _owreal
+ok(_owopened[2:] == [(_owwall, _owfile, 'raw', 'RapidRAW')] and _owsaid == ['absent'] * 2 and _owset == {'opened_with_raw': 'RapidRAW'}, f'open with another application: opened, and remembered; nothing asked for a missing file ({_owset})')
+_owopened, _owsaid = _owusual, _owmissing
 ok(_owopened == [(_owwall, _owfile, 'raw', 'open_with_raw'), (_owwall, _owfile, 'raw', opening.ASK)] and _owsaid == ['absent'], f'open: from the wall, with the usual application or another one ({_owopened}, {_owsaid})')
 
 # waveforms of sounds
