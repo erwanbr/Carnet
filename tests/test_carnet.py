@@ -5993,6 +5993,44 @@ if Gtk.init_check():
         ok(_pbsaid == [False, True, False, True], f'paper edit: shown with a transcript or sentences already chosen ({_pbsaid})')
     finally:
         _lnw.Player = _lnreal
+# photographed notes read in the background: with the lowest priority, and
+# each photo noted as soon as it is looked at
+from carnet import notes_service as _nbs, transcription as _nbt
+_nbdir = Path(tempfile.mkdtemp())
+_nbt._run(['sh', '-c', 'nice'], None, output=_nbdir / 'a'); _nbmany = _nbt.threads_for_model()
+with _nbt.in_background():
+    _nbt._run(['sh', '-c', 'nice'], None, output=_nbdir / 'b'); _nbfew = _nbt.threads_for_model()
+    try:
+        _nbt._run(['sh', '-c', 'exit 3'], None); _nberror = ''
+    except _nbt.TranscriptionError as _nbfailure:
+        _nberror = str(_nbfailure)
+ok((_nbdir / 'b').read_text().strip() == '19' and int((_nbdir / 'a').read_text()) < 19 and _nbfew <= min(4, _nbmany) and _nberror.startswith('sh failed') and _nbt.threads_for_model() == _nbmany,
+   f'models in the background: lowest priority and few threads, only then ({_nbfew}, {_nbmany}, {_nberror})')
+_nbdb = Database(_nbdir / 'n.db'); _nbp = _nbdb.save_project(Project(None, 'Notes'))
+_nbapp = types.SimpleNamespace(db=_nbdb, transcriber=types.SimpleNamespace(models_folder=_nbdir, data_dir=_nbdir, translation_model=lambda: None),
+                               activity=types.SimpleNamespace(add=lambda *_a: types.SimpleNamespace(update=lambda *_a: None, finish=lambda: None)))
+_nbservice = _nbs.NotesService(_nbapp); _nbservice.ready = lambda: True
+_nbgate, _nbquiet = threading.Event(), []
+_nbkeep = _nbs.photo_notes.Finder, _nbs.photo_notes.read_names, _nbs.faces.load_image
+_nbs.photo_notes.Finder = lambda _f: types.SimpleNamespace(lines=lambda _i: [(0, 0, .9, .2)] * 3)
+_nbs.faces.load_image = lambda path, _raw: str(path)
+def _nbread(image, *_a):
+    _nbquiet.append(getattr(_nbt._quiet, 'on', False))
+    if image.endswith('2.jpg'): _nbgate.wait(10)
+    return []
+_nbs.photo_notes.read_names = _nbread
+_nbseen = lambda: json.loads(_nbdb.get_setting(f'notes_looked:{_nbp.uuid}') or '[]')
+def _nbwait(test):
+    until = time.monotonic() + 10
+    while not test() and time.monotonic() < until:
+        GLib.MainContext.default().iteration(False); time.sleep(0.005)
+    return test()
+try:
+    _nbservice.scan(_nbp, [(types.SimpleNamespace(uuid=f'u{n}', kind='photo', note='', veiled=False), Path(f'/x/{n}.jpg')) for n in (1, 2)])
+    _nbfirst = _nbwait(lambda: _nbseen() == ['u1']); _nbgate.set(); _nbboth = _nbwait(lambda: _nbseen() == ['u1', 'u2'] and not _nbservice._running)
+finally:
+    _nbs.photo_notes.Finder, _nbs.photo_notes.read_names, _nbs.faces.load_image = _nbkeep
+ok(_nbfirst and _nbboth and _nbquiet == [True, True], 'photographed notes: a photo looked at is noted before the next one, Carnet closed meanwhile does not begin again')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

@@ -24,7 +24,6 @@ What was read is kept with the media (`Media.note_read`, JSON):
 from __future__ import annotations
 
 import json
-import os
 import re
 import tempfile
 import threading
@@ -33,7 +32,8 @@ from datetime import datetime
 from pathlib import Path
 
 from . import faces, ocr
-from .transcription import Model, TranscriptionError, _run
+from .transcription import (Model, TranscriptionError, _run,
+                            threads_for_model)
 
 DETECTOR = Model(
     'text_detection_en_ppocrv3_2023may.onnx', 'PP-OCRv3', 2_423_490,
@@ -387,7 +387,7 @@ def names_in_text(lines: list[str], model: Path,
     if llama is None:
         raise TranscriptionError('llama.cpp is not installed')
     text = '\n'.join(lines)
-    threads = max(1, min(8, (os.cpu_count() or 2) - 1))
+    threads = threads_for_model()
     with tempfile.TemporaryDirectory(dir=work_dir,
                                      prefix='.note-') as folder:
         answer = Path(folder) / 'answer.txt'
@@ -469,7 +469,7 @@ def read_names(image, lines: list, model: Path, projector: Path,
     else by Gemma; raises TranscriptionError or Cancelled."""
     import cv2
     from .caption_suggest import answer_of_cli, vision_program
-    threads = max(1, min(8, (os.cpu_count() or 2) - 1))
+    threads = threads_for_model()
     with tempfile.TemporaryDirectory(dir=work_dir,
                                      prefix='.note-') as folder:
         picture = Path(folder) / 'note.jpg'

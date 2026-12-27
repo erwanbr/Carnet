@@ -90,7 +90,6 @@ class NotesService(GObject.Object):
             stop.set)
         folder, reader = self.folder, self._reader()
         work_dir = self.app.transcriber.data_dir
-        done: list[str] = []
 
         def look(finder, uuid: str, path: Path) -> None:
             image = faces.load_image(path, is_raw(path))
@@ -98,8 +97,9 @@ class NotesService(GObject.Object):
                 return
             lines = finder.lines(image)
             if photo_notes.looks_like_note(lines):
-                names = photo_notes.read_names(image, lines, *reader, stop,
-                                               work_dir)
+                with transcription.in_background():
+                    names = photo_notes.read_names(image, lines, *reader,
+                                                   stop, work_dir)
                 if names:
                     GLib.idle_add(self._found, project, uuid,
                                   photo_notes.Read(names, lines))
@@ -123,16 +123,21 @@ class NotesService(GObject.Object):
                     break
                 except Exception as failure:  # noqa: BLE001 a bad file
                     print(f'carnet: notes of {path}: {failure}')
-                done.append(uuid)
-                GLib.idle_add(task.update, (index + 1) / len(todo), '')
+                GLib.idle_add(looked_at, uuid, (index + 1) / len(todo))
             GLib.idle_add(finished)
+
+        def looked_at(uuid: str, fraction: float) -> bool:
+            # Noted at once: Carnet closed meanwhile does not begin again.
+            looked.add(uuid)
+            db.set_setting(key, json.dumps(sorted(looked)))
+            task.update(fraction, '')
+            return GLib.SOURCE_REMOVE
 
         def finished() -> bool:
             task.finish()
             self._running = False
             if stop.is_set():
                 self._stopped.add(project.uuid)
-            db.set_setting(key, json.dumps(sorted(looked | set(done))))
             if self._again:
                 _uuid, (again, others) = self._again.popitem()
                 self.scan(again, others)
