@@ -786,6 +786,15 @@ try:
 finally:
     importer.Gio = _gio5
 ok(_found5 == [('Galaxy', _ph5, True), ('ssd', _vol5, False)] and importer.is_card(_phone5), f'import: a phone is offered as a card is, not a server ({_found5})')
+_names5 = [phones.name_of(types.SimpleNamespace(get_name=lambda n=n: n)) for n in ('samsung SM-S911B', 'iPhone', 'Galaxy S24', 'samsung', '')]
+ok(_names5 == ['Samsung SM-S911B', 'iPhone', 'Galaxy S24', 'Samsung', ''], f'phone: its name with a capital, unless it has one of its own ({_names5})')
+importer.Gio = types.SimpleNamespace(VOLUME_IDENTIFIER_KIND_UNIX_DEVICE='unix-device', VolumeMonitor=types.SimpleNamespace(
+    get=lambda: types.SimpleNamespace(get_mounts=lambda: [_ssd5, _Phone5(_ph5, 'mtp', 'samsung SM-S911B')])))
+try:
+    _found5 = [name for name, _folder, _card in importer.removable_sources()]
+finally:
+    importer.Gio = _gio5
+ok(_found5 == ['Samsung SM-S911B', 'ssd'], f'import: a phone has its capital, a disk its exact name ({_found5})')
 try:
     phones.scan(_ph5, True); ok(False, 'locked phone')
 except phones.Locked:

@@ -213,7 +213,8 @@ class ImportDialog(Adw.Dialog):
         self._closed_rows = []
         for volume in phones.unopened():
             row = Adw.ActionRow(
-                title=volume.get_name(), use_markup=False, activatable=True,
+                title=phones.name_of(volume), use_markup=False,
+                activatable=True,
                 subtitle=_('Unlock it, allow access to its files, then '
                            'click here'))
             row.add_prefix(Gtk.Image(icon_name='phone-symbolic'))
@@ -301,7 +302,7 @@ class ImportDialog(Adw.Dialog):
         self._files, self._new, self._day_checks = [], {}, {}
         self.spinner.set_visible(True)
         self.summary.set_label(_('Reading %s…') % (
-            mount.get_name() if cable else folder))
+            phones.name_of(mount) if cable else folder))
         self._refresh()
         if cable:
             whole = mount.get_root().get_path() == str(folder)

@@ -57,6 +57,16 @@ def scheme_of(source: Gio.Mount | Gio.Volume | None) -> str:
     return scheme if scheme in SCHEMES else ''
 
 
+def name_of(source: Gio.Mount | Gio.Volume) -> str:
+    """The name of a device, as it gives it, but for the capital some
+    makers leave out: “samsung SM-S911B”. “iPhone” stays."""
+    name = source.get_name()
+    first = name.split(' ', 1)[0]
+    if first == first.lower():
+        name = name[:1].upper() + name[1:]
+    return name
+
+
 def unopened() -> list[Gio.Volume]:
     """The devices plugged in that the system has not opened, most often
     phones that were locked (main thread only)."""

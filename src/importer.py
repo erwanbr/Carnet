@@ -313,7 +313,7 @@ def removable_sources(library: Iterable[Path] = (),
         if not path or mount.is_shadowed():
             continue
         if phones.scheme_of(mount):     # said neither to be ejectable
-            found.append((mount.get_name(), Path(path), True))
+            found.append((phones.name_of(mount), Path(path), True))
             continue
         drive = mount.get_drive()
         removable = mount.can_eject() or (
