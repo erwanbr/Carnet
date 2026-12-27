@@ -67,8 +67,9 @@ from .sound_service import Overview, enabled as sounds_enabled
 from .sound_widgets import (ICONS as SOUND_ICONS, explain,
                             level_text, problem_name)
 from .sounds_window import Listener, SoundsWindow, record_again
-from .video_check import Video, rate_text
-from .video_service import explain as explain_video
+from .video_check import Video, goes_with, rate_text
+from .video_service import edit_rate, explain as explain_video
+from .video_service import enabled as videos_enabled
 from .video_service import problem_name as video_problem
 from .lighttable import LightTable, label_name, table_items
 from .metadata_writer import NEW
@@ -677,7 +678,7 @@ class MediaPage(Gtk.Stack):
         if self._importing:
             return
         new = list(new)
-        if self.videos is not None:
+        if self.videos is not None and videos_enabled(self.db):
             here = [(item.media, item.path) for item in self._items
                     if item.media.kind == VIDEO and item.path is not None]
             self.videos.ask(self.project, new)
@@ -704,7 +705,7 @@ class MediaPage(Gtk.Stack):
         return self._videos.get(uuid)
 
     def _videos_changed(self, _service, project_uuid: str) -> None:
-        if project_uuid != self.project.uuid:
+        if project_uuid not in ('', self.project.uuid):
             return
         self._videos = None
         for item in self._items:
@@ -2839,7 +2840,8 @@ class MediaPanel(Gtk.ScrolledWindow):
 
         info = Adw.PreferencesGroup(title=_('Details'))
         for title, value in _details(
-                media, item, self.page.video_of(media.uuid)):
+                media, item, self.page.video_of(media.uuid),
+                edit_rate(self.page.db)):
             info.add(_property_row(title, value))
         if media.latitude is not None:
             row = _property_row(_('Position'),
@@ -3611,7 +3613,8 @@ def _property_row(title: str, value: str) -> Adw.ActionRow:
 
 
 def _details(media: Media, item: MediaItem,
-             video: Video | None = None) -> list[tuple[str, str]]:
+             video: Video | None = None,
+             edit: float = 0.0) -> list[tuple[str, str]]:
     rows = []
     if media.captured_at:
         when = datetime.fromisoformat(media.captured_at)
@@ -3633,8 +3636,11 @@ def _details(media: Media, item: MediaItem,
     rows.append((_('Size'), ' · '.join(size)))
     if video is not None and video.rate:
         rate = _('%s fps') % rate_text(video.rate)
-        rows.append((_('Frame rate'), _('%s, variable') % rate
-                     if video.variable else rate))
+        if video.variable:
+            rate = _('%s, variable') % rate
+        elif edit and not goes_with(video.rate, edit):
+            rate += ' · ' + _('you edit at %s fps') % rate_text(edit)
+        rows.append((_('Frame rate'), rate))
     if media.original_name != Path(media.rel_path).name:
         rows.append((_('Original name'), media.original_name))
     rows.append((_('File'), home_relative(item.path) if item.path

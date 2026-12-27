@@ -29,6 +29,7 @@ from .sound_widgets import ICONS, summary
 from .sounds_window import who
 from .thumbnails import thumbnail_file
 from .video_check import CUT, rate_text
+from .video_service import edit_rate, enabled as videos_enabled
 
 MOST_SOUNDS = 3                 # problems named here; the rest is counted
 MOST_NAMES = 4
@@ -191,7 +192,8 @@ class ImportReport(Gtk.Box):
         self._video_group = Adw.PreferencesGroup(visible=False)
         self.append(self._video_group)
         videos = self.page.videos
-        if self._filmed and videos is not None and videos.ready():
+        if self._filmed and videos is not None and videos.ready() and \
+                videos_enabled(self.page.db):
             self._video_handler = videos.connect(
                 'changed', lambda _s, _uuid: self._show_videos())
             self._show_videos()
@@ -248,18 +250,20 @@ class ImportReport(Gtk.Box):
             if not any(v.damaged for v in new.values()):
                 add(_('The videos can be read to their end'), (), '',
                     'object-select-symbolic', 'success')
-            self._show_settings(new, known, add)
+            self._show_settings(new, known, add, edit_rate(self.page.db))
         self._video_group.set_visible(bool(self._video_rows))
 
     @staticmethod
-    def _show_settings(new: dict, known: dict, add: Callable) -> None:
+    def _show_settings(new: dict, known: dict, add: Callable,
+                       edit: float) -> None:
         icon = 'dialog-information-symbolic', 'dim-label'
-        usual, odd = video_check.other_rates(new, known)
+        usual, odd = video_check.other_rates(new, known, edit)
         for rate, uuids in sorted(odd.items()):
             add(ngettext('%(count)d video at %(rate)s fps',
                          '%(count)d videos at %(rate)s fps', len(uuids)) % {
                              'count': len(uuids), 'rate': rate_text(rate)},
-                uuids, _('The others are at %s fps').replace(
+                uuids, (_('You edit at %s fps') if edit
+                        else _('The others are at %s fps')).replace(
                     '%s', rate_text(usual)) + ' · %s', *icon)
         variable = [u for u, v in new.items() if v.variable]
         if variable:

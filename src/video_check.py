@@ -237,20 +237,25 @@ def _usual(values: Iterable):
     return found[0][0] if found else None
 
 
-def other_rates(new: dict[str, Video], known: dict[str, Video]
-                ) -> tuple[float, dict[float, list[str]]]:
-    """(the usual rate of `known`, the videos of `new` that do not go
-    with it, by rate). A variable rate is told on its own."""
+def goes_with(rate: float, edit: float) -> bool:
+    """Whether a video can be edited at a rate, without jerks."""
+    return bool(families(rate) & families(edit)) or \
+        abs(rate - edit) < 0.02 * edit
+
+
+def other_rates(new: dict[str, Video], known: dict[str, Video],
+                edit: float = 0.0) -> tuple[float, dict[float, list[str]]]:
+    """(the rate of the edit, the videos of `new` that do not go with it,
+    by rate). `edit`: 0 for the usual rate of `known`. A variable rate is
+    told on its own."""
     def steady(videos: dict[str, Video]) -> dict[str, float]:
         return {u: v.rate for u, v in videos.items()
                 if v.rate and not v.variable}
 
-    usual = _usual(steady(known).values()) or 0.0
+    usual = edit or _usual(steady(known).values()) or 0.0
     odd: dict[float, list[str]] = {}
     for uuid, rate in steady(new).items():
-        same = families(rate) & families(usual) or \
-            abs(rate - usual) < 0.02 * usual
-        if not same:
+        if not goes_with(rate, usual):
             odd.setdefault(rate, []).append(uuid)
     return usual, odd
 

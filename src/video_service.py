@@ -22,6 +22,20 @@ from .db import VIDEO, Media
 from .media import Cancelled, duration_text
 from .video_check import CUT, Video
 
+EDIT_RATES = ('24', '25', '30')
+
+
+def enabled(db) -> bool:
+    """Videos checked (Preferences › General)."""
+    return db.get_setting('video_check', '1') == '1'
+
+
+def edit_rate(db) -> float:
+    """The rate the reporter edits at (Preferences › General; 0: that of
+    most videos of the project)."""
+    found = db.get_setting('edit_rate')
+    return float(found) if found in EDIT_RATES else 0.0
+
 
 def problem_name(video: Video) -> str:
     return _('Cut short') if video.state == CUT else _('Unreadable')
@@ -108,7 +122,8 @@ class VideosService(GObject.Object):
 
     def scan(self, project, items: Iterable[tuple[Media, Path]]) -> None:
         """Check what is left to check among `items` (media, path)."""
-        if project.uuid in self._stopped or not self.ready():
+        if project.uuid in self._stopped or not self.ready() or \
+                not enabled(self.app.db):
             return
         wanted = set(self.todo(project))
         if not wanted:

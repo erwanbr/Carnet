@@ -120,7 +120,7 @@ class Problem:
 
 @dataclass
 class Limits:
-    """What the Preferences ask for."""
+    """What is called a problem."""
 
     clipped: bool = True
     lost: bool = True

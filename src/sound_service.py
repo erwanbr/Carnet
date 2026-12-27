@@ -39,17 +39,6 @@ def enabled(db) -> bool:
     return db.get_setting('sound_check', '1') == '1'
 
 
-def limits(db) -> Limits:
-    """What the Preferences call a problem."""
-    try:
-        low = float(db.get_setting('sound_low')
-                    or sound_check.LOW_LEVEL)
-    except ValueError:
-        low = sound_check.LOW_LEVEL
-    return Limits(db.get_setting('sound_clipped', '1') == '1',
-                  db.get_setting('sound_silent', '1') == '1', low)
-
-
 def _moment(media: Media) -> datetime | None:
     try:
         found = datetime.fromisoformat(media.captured_at)
@@ -63,7 +52,7 @@ class Overview:
 
     def __init__(self, db, project_id: int,
                  media: Iterable[Media] | None = None):
-        self.limits = limits(db)
+        self.limits = Limits()
         self.media = {m.uuid: m for m in (
             db.media(project_id) if media is None else media)
             if m.kind in (AUDIO, VIDEO)}

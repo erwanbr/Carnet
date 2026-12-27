@@ -42,7 +42,7 @@ from .opening import (ASK, KINDS, applications, default_application,
                       other_applications)
 from .xmp import ADOBE, BOTH, DARKTABLE, split_place
 from .opening import kind_title as open_kind_title
-from .sound_service import limits as sound_limits
+from .video_service import EDIT_RATES
 from .widgets import (FolderRow, kind_folder_title, mark_invalid,
                       section_separators, sectioned_model, template_preview)
 
@@ -169,7 +169,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         developed = Adw.PreferencesGroup()
         developed.add(self._developed_row())
         page.add(developed)
-        page.add(self._sound_group())
+        page.add(self._checks_group())
 
         page.add(self._open_with_group())
 
@@ -1241,44 +1241,52 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self._open_rows.append(row)
         return group
 
-    def _sound_group(self) -> Adw.PreferencesGroup:
-        """The sounds listened to after an import, and what is told of
-        them (see `sound_check`)."""
+    def _checks_group(self) -> Adw.PreferencesGroup:
+        """What is looked at after an import: `sound_check` and
+        `video_check`."""
         group = Adw.PreferencesGroup(
-            title=_('Sound of videos and recordings'))
-        check = Adw.ExpanderRow(
-            title=_('Check the sound after an import'),
-            subtitle=_('On this computer; the files are never changed'),
-            show_enable_switch=True, enable_expansion=self.db.get_setting(
-                'sound_check', '1') == '1')
-        check.connect('notify::enable-expansion', lambda r, _p:
-                      self.db.set_setting('sound_check', '1' if
-                                          r.get_enable_expansion() else '0'))
-        for key, title, subtitle in (
-                ('sound_clipped', _('Clipped'),
-                 _('The loudest words are cut off')),
-                ('sound_silent', _('Silent, or mic lost'),
-                 _('Nothing was recorded, or the sound stops on the way'))):
-            row = Adw.SwitchRow(title=title, subtitle=subtitle)
-            row.set_active(self.db.get_setting(key, '1') == '1')
-            row.connect('notify::active', lambda r, _p, k=key:
-                        self._set_sound(k, '1' if r.get_active() else '0'))
-            check.add_row(row)
-        low = Adw.SpinRow.new_with_range(-60, -20, 1)
-        low.set_title(_('Voice too low under'))
-        low.set_subtitle(_('Decibels, on average while someone speaks'))
-        low.set_value(sound_limits(self.db).low)
-        low.connect('notify::value', lambda r, _p: self._set_sound(
-            'sound_low', str(int(r.get_value()))))
-        check.add_row(low)
-        group.add(check)
+            title=_('Checks after an import'),
+            description=_('On this computer; the files are never changed'))
+        self.sound_row, self.video_row = (Adw.SwitchRow(
+            title=title, subtitle=subtitle,
+            active=self.db.get_setting(key, '1') == '1')
+            for key, title, subtitle in (
+                ('sound_check', _('Sound'),
+                 _('Clipped, too low, silent, or mic lost')),
+                ('video_check', _('Videos'),
+                 _('Unreadable, cut short, or filmed with other '
+                   'settings'))))
+        rates = ('', *EDIT_RATES)
+        self.edit_rate_row = Adw.ComboRow(
+            title=_('Frame rate of your edits'),
+            subtitle=_('The videos that do not go with it are told'),
+            model=Gtk.StringList.new([
+                _('That of most videos'), _('24 fps'), _('25 fps (or 50)'),
+                _('30 fps (or 60)')]))
+        current = self.db.get_setting('edit_rate')
+        self.edit_rate_row.set_selected(
+            rates.index(current) if current in rates else 0)
+        self.video_row.bind_property('active', self.edit_rate_row,
+                                     'sensitive',
+                                     GObject.BindingFlags.SYNC_CREATE)
+        self.sound_row.connect('notify::active', lambda r, _p:
+                               self.db.set_setting(
+                                   'sound_check',
+                                   '1' if r.get_active() else '0'))
+        self.video_row.connect('notify::active', lambda r, _p:
+                               self._set_video(
+                                   'video_check',
+                                   '1' if r.get_active() else '0'))
+        self.edit_rate_row.connect('notify::selected', lambda r, _p:
+                                   self._set_video(
+                                       'edit_rate', rates[r.get_selected()]))
+        for row in (self.sound_row, self.video_row, self.edit_rate_row):
+            group.add(row)
         return group
 
-    def _set_sound(self, key: str, value: str) -> None:
-        """What is a problem changed: the windows open follow, without
-        listening again."""
+    def _set_video(self, key: str, value: str) -> None:
         self.db.set_setting(key, value)
-        service = getattr(Gio.Application.get_default(), 'sounds', None)
+        service = getattr(Gio.Application.get_default(), 'videos', None)
         if service is not None:
             service.emit('changed', '')
 

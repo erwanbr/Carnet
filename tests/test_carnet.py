@@ -6057,6 +6057,11 @@ ok(not _vc.is_variable(_vceven) and not _vc.is_variable(_vceven[:50] + _vceven[5
 _vcnew = {'a': _vc.Video(rate=25.0, width=3840, height=2160), 'b': _vc.Video(rate=30.0, width=2160, height=3840), 'c': _vc.Video(rate=50.0, width=1920, height=1080), 'd': _vc.Video(rate=29.8, variable=True, width=3840, height=2160)}
 _vcall = {**_vcnew, 'x': _vc.Video(rate=25.0, width=3840, height=2160)}
 ok(_vc.other_rates(_vcnew, _vcall) == (25.0, {30.0: ['b']}) and _vc.other_sizes(_vcnew, _vcall) == ((3840, 2160), {(1920, 1080): ['c']}), 'video check: other settings than the rest, held upright or not')
+ok(_vc.other_rates(_vcnew, _vcall, 30.0) == (30.0, {25.0: ['a'], 50.0: ['c']}) and _vc.goes_with(59.94, 30) and not _vc.goes_with(24, 25), 'video check: compared to the rate of the edit, once chosen')
+from carnet.media_page import _details as _vcdet
+_vcone = Media(None, 1, 'video', 'v.mov', 'v.mov', 1, 'k')
+ok([dict(_vcdet(_vcone, types.SimpleNamespace(texture=None, path=None, copies=[]), _vcnew[u], e)).get('Frame rate') for u, e in (('a', 25.0), ('b', 25.0), ('b', 0.0), ('d', 25.0))] == ['25 fps', '30 fps · you edit at 25 fps', '30 fps', '29.8 fps, variable'], 'video check: the rate in the details')
+ok([_vcs.edit_rate(types.SimpleNamespace(get_setting=lambda _k: v)) for v in ('', '25', 'x')] == [0.0, 25.0, 0.0], 'video check: the rate of the edit, or that of most videos')
 ok(_vc.parse(_vc.dump(_vcnew['d'])) == _vcnew['d'] and _vc.parse({'state': 'ok'}) is None and _vc.parse(None) is None, 'video check: kept and read again')
 if _vc.available():
     _vcd = Path(tempfile.mkdtemp())
@@ -6080,6 +6085,8 @@ if _vc.available():
     while _vcsv.busy(_vcp) and _vctime.monotonic() < _vcend:
         GLib.MainContext.default().iteration(False); _vctime.sleep(0.01)
     ok(_vcasked == ['half.mov', 'gone.mov'] and _vcsv.todo(_vcp) == ['gone.mov'] and {u: v.state for u, v in _vcsv.found(_vcp).items()} == {'half.mov': 'cut'}, 'video check: in the background, a file away waits for its disk')
+    _vcdb.set_setting('video_check', '0'); _vcsv.scan(_vcp, [(_vcm[1], _vcd / 'good.mov')]); _vcoff = _vcsv.busy(_vcp); _vcdb.set_setting('video_check', '1')
+    ok(not _vcoff and _vcsv.todo(_vcp) == ['gone.mov'], 'video check: nothing once turned off in the Preferences')
     _vcold = Media(None, _vcp.id, 'video', 'good.mov', 'good.mov', 1, 'g', uuid='good.mov'); _vcsv.ask_unknown(_vcp, [*_vcm, _vcold]); _vcasked = [_vcsv.todo(_vcp)]
     _vcsv._checked(_vcp, 'good.mov', None); _vcsv.ask_unknown(_vcp, [*_vcm, _vcold]); _vcasked.append(_vcsv.todo(_vcp))
     ok(_vcasked == [['gone.mov', 'good.mov'], ['gone.mov']], f'video check: those imported before too, once, not one that failed ({_vcasked})')
