@@ -17,13 +17,13 @@ images.
 <table>
   <tr>
     <td align="center"><a href="data/screenshots/media.png"><img src="data/screenshots/media.png" width="260" alt="The media of a reportage, and the details of a photo"></a></td>
-    <td align="center"><a href="data/screenshots/map.png"><img src="data/screenshots/map.png" width="260" alt="The map of a reportage: pins, the GPS track and the photos"></a></td>
     <td align="center"><a href="data/screenshots/lighttable.png"><img src="data/screenshots/lighttable.png" width="260" alt="The light table: bursts opened, a soft photo pointed out"></a></td>
+    <td align="center"><a href="data/screenshots/story-wall.png"><img src="data/screenshots/story-wall.png" width="260" alt="The story wall: photos, quotes and slips of paper laid out in chapters"></a></td>
   </tr>
   <tr>
     <td align="center">Media</td>
-    <td align="center">Map</td>
     <td align="center">Light table</td>
+    <td align="center">Story wall</td>
   </tr>
   <tr>
     <td align="center"><a href="data/screenshots/budget.png"><img src="data/screenshots/budget.png" width="260" alt="The budget of a reportage, in several currencies"></a></td>
