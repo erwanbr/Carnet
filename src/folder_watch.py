@@ -7,8 +7,8 @@
 """What changed in a project's media folder behind Carnet's back.
 
 Photos, videos and sounds copied into the folder by hand (from a
-recorder, a phone, a colleague) become media of the project, where they
-are: nothing is copied. A file moved (or renamed) within the folder is
+recorder, a phone, a colleague) are offered (see `found_files`), to become
+media of the project where they are: nothing is copied. A file moved (or renamed) within the folder is
 followed, and keeps its caption, tags and people: where it now is is
 remembered for this computer only (`media_paths`), as "Link Media…"
 does. A file that is nowhere is shown as missing, until it is found
@@ -19,7 +19,7 @@ A kind of media may have a folder of its own, shared by every project
 only the project's subfolders are looked at: those its naming template
 gives for the days of the reportage (2026-12-03/, sahel/rush/…) and
 those already holding its media; the rest of the library is not the
-project's. A file of another project is never taken.
+project's. A file of another project is never offered.
 
 Left alone: hidden files and folders, files still being written (too
 recent), the folder of the developed JPEGs, folders holding a delivery
@@ -53,14 +53,14 @@ class Place:
     root: Path
     kinds: set[str]
     scopes: list[Path] | None = None    # only these subfolders (shared)
-    adopt: bool = True                  # new files become media
+    adopt: bool = True                  # new files are offered
 
 
 @dataclass
 class Changes:
     """What `look` found."""
 
-    new: list[Path] = field(default_factory=list)     # to import
+    new: list[Path] = field(default_factory=list)     # to offer
     roots: dict[Path, Path] = field(default_factory=dict)  # new -> root
     moved: dict[str, Path] = field(default_factory=dict)   # uuid -> path
     missing: list[str] = field(default_factory=list)  # uuids nowhere

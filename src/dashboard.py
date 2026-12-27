@@ -904,6 +904,11 @@ class DashboardPage(Gtk.ScrolledWindow):
                      self._save_item, self._delete_item,
                      item=item).present(self.window)
 
+    def add_item(self, item: AgendaItem) -> None:
+        """An event or a task made from another page."""
+        self._save_item(item)
+        self.window.toast(_('Added to the agenda'))
+
     def _save_item(self, item: AgendaItem) -> None:
         self.db.save_agenda_item(item)
         if item.day:
@@ -924,7 +929,8 @@ class AgendaDialog(RecordDialog):
                  on_save: Callable[[AgendaItem], None],
                  on_delete: Callable[[AgendaItem], None],
                  item: AgendaItem | None = None):
-        editing = item is not None
+        # An item never saved is a new one, already filled.
+        editing = item is not None and item.id is not None
         self._item = item
         self._project_id = project_id
         if editing:
@@ -953,7 +959,7 @@ class AgendaDialog(RecordDialog):
         self.content.append(self.kind)
         self.content.append(group)
 
-        if editing:
+        if item is not None:
             self.title_row.set_text(item.title)
             self.start_row.set_value(item.start_time)
             self.end_row.set_value(item.end_time)

@@ -35,8 +35,10 @@ src/export_page.py
 src/faces_service.py
 src/facts_window.py
 src/files_page.py
+src/found_files.py
 src/geonames.py
 src/import_dialog.py
+src/import_report.py
 src/importer.py
 src/interpreter.py
 src/interpreter_window.py
@@ -67,6 +69,10 @@ src/search.py
 src/search_dialog.py
 src/searchfield.py
 src/shortcuts-dialog.ui
+src/soft_photos.py
+src/sound_service.py
+src/sound_widgets.py
+src/sounds_window.py
 src/sun.py
 src/sync.py
 src/sync_service.py

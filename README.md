@@ -107,8 +107,9 @@ images.
 
 - **Import** from a memory card or a folder: days to import chosen,
   every copy verified, files sorted by date and kind. Files added by hand
-  into the project's folders are picked up too, and moved ones are
-  followed.
+  into the project's folders are offered too, and moved ones are
+  followed. The summary counts the photos, finds the soft ones, and says
+  which sounds are clipped, too low, silent or lost the microphone.
 - **Media** by day: photos, RAW files, videos and sounds, with captions,
   tags, people, places, shot types and ratings; batch editing; a local AI
   can suggest a caption by looking at the picture and knowing the

@@ -23,7 +23,6 @@ where Lightroom, darktable and the other developers find them.
 
 from __future__ import annotations
 
-import json
 import threading
 from gettext import gettext as _
 from gettext import ngettext
@@ -31,7 +30,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
-from . import culling
+from . import culling, soft_photos
 from .db import LABELS, PHOTO, REJECTED
 from .dates import day_label
 from .media import is_raw
@@ -324,63 +323,14 @@ class LightTable(Adw.Window):
     # -- soft photos ----------------------------------------------------
 
     def _measure(self) -> None:
-        """How sharp each print is: kept on this computer (by file size
-        and date), the others measured in the background."""
-        if not culling.available():
-            return
-        db = self.page.db
-        key = f'sharpness:{self.page.project.uuid}'
-        try:
-            kept = json.loads(db.get_setting(key) or '{}')
-        except ValueError:
-            kept = {}
-        todo = []
-        for item in self._prints:
-            path = item.path
-            if path is None or not item.available:
-                continue
-            try:
-                stat = path.stat()
-            except OSError:
-                continue
-            signature = [stat.st_size, stat.st_mtime_ns]
-            known = kept.get(item.media.uuid)
-            if isinstance(known, list) and len(known) == 3 and \
-                    known[:2] == signature:
-                self._scores[item.media.uuid] = known[2]
-            else:
-                todo.append((item.media.uuid, path, signature))
-        self._show_soft()
-        if not todo:
-            return
-        app = self.get_application()
-        task = app.activity.add(_('Looking for soft photos'),
-                                self._stop_measure.set)
-        stop = self._stop_measure
+        """How sharp each print is (see `soft_photos`)."""
+        def told(scores: dict[str, float], _finished: bool) -> None:
+            self._scores.update(scores)
+            self._show_soft()
 
-        def work() -> None:
-            found = {}
-            for done, (uuid, path, signature) in enumerate(todo, 1):
-                if stop.is_set():
-                    break
-                score = culling.sharpness(path)
-                if score is not None:
-                    found[uuid] = signature + [round(score, 3)]
-                GLib.idle_add(task.update, done / len(todo))
-            GLib.idle_add(finished, found)
-
-        def finished(found: dict) -> bool:
-            task.finish()
-            kept.update(found)
-            known = {i.media.uuid for i in self._prints}
-            db.set_setting(key, json.dumps(
-                {u: v for u, v in kept.items() if u in known}))
-            self._scores.update({u: v[2] for u, v in found.items()})
-            if not stop.is_set():
-                self._show_soft()
-            return GLib.SOURCE_REMOVE
-
-        threading.Thread(target=work, daemon=True).start()
+        soft_photos.measure(self.get_application(), self.page.db,
+                            self.page.project, self._prints,
+                            self._stop_measure, told)
 
     def _show_soft(self) -> None:
         medias = [i.media for i in self._prints]

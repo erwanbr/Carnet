@@ -42,6 +42,7 @@ from .opening import (ASK, KINDS, applications, default_application,
                       other_applications)
 from .xmp import ADOBE, BOTH, DARKTABLE, split_place
 from .opening import kind_title as open_kind_title
+from .sound_service import limits as sound_limits
 from .widgets import (FolderRow, kind_folder_title, mark_invalid,
                       section_separators, sectioned_model, template_preview)
 
@@ -168,7 +169,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         developed = Adw.PreferencesGroup()
         developed.add(self._developed_row())
         page.add(developed)
-        page.add(self._watch_group())
+        page.add(self._sound_group())
 
         page.add(self._open_with_group())
 
@@ -1240,31 +1241,46 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self._open_rows.append(row)
         return group
 
-    def _watch_group(self) -> Adw.PreferencesGroup:
-        """Whether files added by hand to the media folders are imported
-        (`folder_watch`)."""
+    def _sound_group(self) -> Adw.PreferencesGroup:
+        """The sounds listened to after an import, and what is told of
+        them (see `sound_check`)."""
         group = Adw.PreferencesGroup(
-            title=_('Media folders'),
-            description=_('Moved files are always followed, and missing '
-                          'ones shown.'))
-        watch = Adw.SwitchRow(
-            title=_('Import files added by hand'),
-            subtitle=_('Photos, videos and sounds copied into a '
-                       "project's folders become its media"))
-        others = Adw.SwitchRow(
-            title=_("Leave other projects' files"),
-            subtitle=_('In a folder shared by every project (a photo '
-                       'library), a media of another project is not '
-                       'taken'))
-        for row, key in ((watch, 'watch_folders'),
-                         (others, 'watch_skip_others')):
+            title=_('Sound of videos and recordings'))
+        check = Adw.ExpanderRow(
+            title=_('Check the sound after an import'),
+            subtitle=_('On this computer; the files are never changed'),
+            show_enable_switch=True, enable_expansion=self.db.get_setting(
+                'sound_check', '1') == '1')
+        check.connect('notify::enable-expansion', lambda r, _p:
+                      self.db.set_setting('sound_check', '1' if
+                                          r.get_enable_expansion() else '0'))
+        for key, title, subtitle in (
+                ('sound_clipped', _('Clipped'),
+                 _('The loudest words are cut off')),
+                ('sound_silent', _('Silent, or mic lost'),
+                 _('Nothing was recorded, or the sound stops on the way'))):
+            row = Adw.SwitchRow(title=title, subtitle=subtitle)
             row.set_active(self.db.get_setting(key, '1') == '1')
-            row.connect('notify::active', lambda r, _p, k=key: (
-                self.db.set_setting(k, '1' if r.get_active() else '0')))
-            group.add(row)
-        watch.bind_property('active', others, 'sensitive',
-                            GObject.BindingFlags.SYNC_CREATE)
+            row.connect('notify::active', lambda r, _p, k=key:
+                        self._set_sound(k, '1' if r.get_active() else '0'))
+            check.add_row(row)
+        low = Adw.SpinRow.new_with_range(-60, -20, 1)
+        low.set_title(_('Voice too low under'))
+        low.set_subtitle(_('Decibels, on average while someone speaks'))
+        low.set_value(sound_limits(self.db).low)
+        low.connect('notify::value', lambda r, _p: self._set_sound(
+            'sound_low', str(int(r.get_value()))))
+        check.add_row(low)
+        group.add(check)
         return group
+
+    def _set_sound(self, key: str, value: str) -> None:
+        """What is a problem changed: the windows open follow, without
+        listening again."""
+        self.db.set_setting(key, value)
+        service = getattr(Gio.Application.get_default(), 'sounds', None)
+        if service is not None:
+            service.emit('changed', '')
 
     def _developed_row(self) -> Adw.ActionRow:
         """Where darktable, Lightroom, RapidRaw… export the JPEGs: Carnet

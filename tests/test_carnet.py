@@ -5646,6 +5646,139 @@ if Gtk.init_check():
     def _ndshown(media):
         _NdPanel._fill_notes(_ndpanel, types.SimpleNamespace(media=media)); return _ndpanel._notes_box.get_first_child() is not None
     ok([_ndshown(m) for m in _ndmedia[1:]] == [True, False], 'note: its names are shown on a photo the person was put on by hand, not on another')
+# the sound of videos and recordings, listened to after an import
+from carnet import sound_check as _sc, sound_service as _ss, backup as _scbk, sync as _scsync, found_files as _ff, folder_watch as _scfw
+from carnet.media import Cancelled as _ScStopped
+from gi.repository import GLib, Gtk
+import threading
+from carnet.db import MediaSound as _MSound, sound_uuid as _suuid
+_scT = _sc.Track
+def _scs(duration=100.0, tracks=None, **kw): return _sc.Sound(duration, tracks if tracks is not None else [_scT(-22, -50, -4)], **kw)
+_sckinds = lambda s, *a: [p.kind for p in _sc.problems(s, *a)]
+ok(_sckinds(_scs()) == [] and _sckinds(_sc.Sound()) == [], 'sound: a good one, and a video without sound, have no problem')
+ok(_sckinds(_scs(clipped=[(3, 4, 1)], lost=[(50, 60, 1)])) == ['lost', 'clipped'], 'sound: the worst problem first')
+ok(_sckinds(_scs(tracks=[_scT(-44, -62, -20)])) == ['low'] and _sckinds(_scs(tracks=[_scT(-44, -50, -30)])) == [], 'sound: a low voice is told, not the sound of a place')
+ok(_sckinds(_scs(tracks=[_scT(-20, -50, -1), _scT(-44, -70, -22)])) == [], 'sound: a safety track recorded lower is no problem')
+ok(_sckinds(_scs(tracks=[_scT(-44, -62, -20)]), 'ambience') == [] and _sckinds(_scs(tracks=[_scT(-44, -62, -20)]), '', _sc.Limits(low=-50)) == [], 'sound: too low by category and by the Preferences')
+_scmute = _scs(tracks=[_scT(silent=True)])
+ok(_sckinds(_scmute) == ['silent'] and _sckinds(_scmute, 'drone') == [] and _sckinds(_scmute, '', _sc.Limits(lost=False)) == [], 'sound: nothing recorded, but for a drone')
+_scone = _scs(tracks=[_scT(-22, -50, -4), _scT(silent=True)])
+ok(_sckinds(_scone) == [] and _scone.empty_tracks == [2], 'sound: one empty track of two is only said')
+ok(_sc.problems(_scs(tracks=[_scT(-22, -50, -4)] * 2, lost=[(5, 9, 2)]))[0].tracks == [2] and _sc.problems(_scs(tracks=[_scT(-22, -50, -4)] * 2, lost=[(5, 9, 2), (5, 8, 1)]))[0].tracks == [], 'sound: the track concerned, when it is not all of them')
+_scp = _sc.problems(_scs(lost=[(50, 60, 1)]))[0]
+ok([_sc.covers(_scp, *a) for a in ((_scs(200), -20), (_scs(30), 40), (_scs(15), 40), (_scs(200, lost=[(75, 90, 1)]), -20), (_scs(200, lost=[(5, 9, 1)]), -20), (_scmute, 0))] == [True, True, False, False, True, False], 'sound: another recording is good only where this one is not')
+_scfull = _scs(clipped=[(1.5, 2, 1)], lost=[(5, 9, 1)], matches=[('m2', -7.3, 0.8)])
+ok(_sc.parse(_sc.dump(_scfull)) == _scfull, 'sound: read as it was written')
+_scbad = _sc.parse('{"duration": NaN, "tracks": [[1], [-20, -50, -3, 0], "x"], "clipped": [[5, 2, 1], [1, 2, 9], [1, 2, 1]], "lost": 4, "matches": [["a", 1], ["b", 1, true], ["c", 1, 0.5]]}')
+ok(_scbad.duration == 0 and len(_scbad.tracks) == 1 and _scbad.clipped == [(1, 2, 1)] and [m[0] for m in _scbad.matches] == ['c'] and _sc.parse('[') == _sc.parse('null') == _sc.Sound(), 'sound: what is not well formed is left out')
+# kept, synchronised, saved, forgotten with the media
+_sctmp = Path(tempfile.mkdtemp()); _scdb = Database(_sctmp / 'a' / 'carnet.db'); _scpr = _scdb.save_project(Project(None, 'Sounds'))
+def _scm(db, pid, name, at, kind='audio', dur=100.0, **kw):
+    one = Media(None, pid, kind, name, name, 5, name + ':5', captured_at=at, duration=dur, **kw); db.save_media(one); return one
+_sca = _scm(_scdb, _scpr.id, 'A.WAV', '2026-12-28T10:00:00'); _scb = _scm(_scdb, _scpr.id, 'B.WAV', '2026-12-28T13:00:00'); _scc = _scm(_scdb, _scpr.id, 'C.WAV', '2026-12-28T10:00:30')
+_scd = lambda s: _sc.dump(_sc.parse(_sc.dump(s)))
+_scdb.save_sound(_MSound(None, _scpr.id, _sca.uuid, _scd(_scs(lost=[(50, 60, 1)], matches=[(_scb.uuid, -7.3, 0.8), ('gone', 0, 0.9)]))))
+_scdb.save_sound(_MSound(None, _scpr.id, _scb.uuid, _scd(_scs()))); _scdb.set_levels(_sca.uuid, b'\x10\x20')
+_sctouched = _scdb.get_project(_scpr.id).updated_at; time.sleep(0.01)
+_scdb.save_sound(_MSound(None, _scpr.id, _scc.uuid, _scd(_scs(clipped=[(1, 2, 1)]))), touch=False, stamp=True)
+ok(len(_scdb.sounds(_scpr.id)) == 3 and _scdb.get_project(_scpr.id).updated_at == _sctouched and _scdb.sound_of(_sca.uuid).uuid == _suuid(_sca.uuid), 'sound: kept once by media, the project not modified by listening')
+_scv = _ss.Overview(_scdb, _scpr.id)
+ok(_scv.waiting() == [_scc.uuid, _sca.uuid] and [(m.uuid, o, g) for m, o, g in _scv.others(_sca.uuid)] == [(_scb.uuid, -7.3, True)] and _scv.covered(_sca.uuid) and not _scv.covered(_scc.uuid), 'sounds: those without another good recording first; a media removed is no other recording')
+ok([m.uuid for m in _scv.by_clock(_sca.uuid)] == [_scc.uuid], 'sounds: what recorded at that time by the clocks, without the same sound')
+_scdb2 = Database(_sctmp / 'b' / 'carnet.db'); _scsh = _sctmp / 'shared'; _scsh.mkdir()
+_scr = _scdb.sound_of(_scc.uuid); _scr.state = 'fine'; _scdb.save_sound(_scr)
+_scsync.synchronize(_scdb, _scsh); _scsync.synchronize(_scdb2, _scsh); _scp2 = _scdb2.find_project_by_uuid(_scpr.uuid)
+ok({r.media_uuid: (r.content, r.state) for r in _scdb2.sounds(_scp2.id)} == {r.media_uuid: (r.content, r.state) for r in _scdb.sounds(_scpr.id)} and _scdb2.levels(_sca.uuid) == b'', 'sounds: heard once for every computer, decisions with them; the levels stay here')
+_scbk.export_backup(_scdb, _sctmp / 's.zip'); _scdb3 = Database(_sctmp / 'c' / 'carnet.db'); _scbk.import_backup(_scdb3, _sctmp / 's.zip')
+ok(sorted((r.content, r.state) for r in _scdb3.sounds(_scdb3.list_projects()[0].id)) == sorted((r.content, r.state) for r in _scdb.sounds(_scpr.id)), 'sounds: in the backup')
+time.sleep(0.01); _scdb.forget_media([_scdb.media_by_uuid(_sca.uuid).id])
+ok(_scdb.sound_of(_sca.uuid) is None and _scdb.levels(_sca.uuid) == b'', 'sounds: forgotten with their media')
+_scsync.synchronize(_scdb, _scsh); _scsync.synchronize(_scdb2, _scsh)
+ok(_scdb2.sound_of(_sca.uuid) is None and _scdb2.sound_of(_scb.uuid) is not None, 'sounds: forgotten on the other computer too')
+_scdb.set_levels(_scb.uuid, b'\x01'); _scdb.delete_project(_scpr.id)
+ok(_scdb.levels(_scb.uuid) == b'', 'sounds: nothing left of a deleted project')
+if _sc.available():
+    import numpy as _np, wave as _wave
+    _scr8 = 48000; _scrng = _np.random.default_rng(4); _scvoice = _np.zeros(60 * _scr8)
+    _scat = 0.5                 # syllables of random lengths and levels
+    while _scat < 59:
+        _sclen = _scrng.uniform(0.08, 0.35); _sci = int(_scat * _scr8); _scn = int(_sclen * _scr8); _sct = _np.arange(_scn) / _scr8
+        _scvoice[_sci:_sci + _scn] += _scrng.uniform(0.05, 0.4) * _np.sin(_np.pi * _np.arange(_scn) / _scn) * _np.sin(2 * _np.pi * _scrng.uniform(120, 220) * _sct + 2 * _np.sin(2 * _np.pi * 400 * _sct))
+        _scat += _sclen + _scrng.choice([0.05, 0.1, 0.6, 1.4], p=[.5, .25, .15, .1])
+    _scnoise = lambda n, a: _scrng.standard_normal(n) * a
+    def _scw(name, *tracks):
+        with _wave.open(str(_sctmp / name), 'wb') as f:
+            f.setnchannels(len(tracks)); f.setsampwidth(2); f.setframerate(_scr8)
+            f.writeframes((_np.clip(_np.stack(tracks, 1), -1, 32767 / 32768) * 32768).astype('<i2').tobytes())
+        return _sctmp / name
+    _scgood = _scvoice + _scnoise(len(_scvoice), 0.002)
+    _sccut = _scgood.copy(); _sccut[20 * _scr8:26 * _scr8] = 0
+    _scfiles = {'good': _scw('good.wav', _scgood), 'low': _scw('low.wav', _scgood * 0.03), 'cut': _scw('cut.wav', _sccut), 'mute': _scw('mute.wav', _scgood * 0), 'two': _scw('two.wav', _scgood, _scgood * 0),
+                'clip': _scw('clip.wav', _scgood * _np.where(_np.arange(len(_scgood)) // _scr8 // 10 == 3, 12, 1)), 'place': _scw('place.wav', _scnoise(len(_scvoice), 0.004))}
+    _schk = {k: _sc.check(p) for k, p in _scfiles.items()}
+    _sck = {k: _sckinds(s) for k, (s, _l) in _schk.items()}
+    ok(_sck == {'good': [], 'low': ['low'], 'cut': ['lost'], 'mute': ['silent'], 'two': [], 'clip': ['clipped'], 'place': []}, f'sound: each fault found by listening, none in a good one nor in the sound of a place ({_sck})')
+    ok(_schk['cut'][0].lost == [(20.0, 26.0, 1)] and _schk['two'][0].empty_tracks == [2] and all(30 <= s and e <= 40 for s, e, _t in _schk['clip'][0].clipped), f"sound: where it is ({_schk['cut'][0].lost}, {_schk['clip'][0].clipped})")
+    ok(len(_schk['good'][1]) == 1200 and len(_sc.wave(_schk['good'][1], 80)) == 80 and max(_sc.wave(_schk['good'][1], 80)) > 0.8 > max(_sc.wave(_schk['low'][1], 80)), 'sound: the wave drawn from the levels kept')
+    import subprocess as _scsp
+    _scsp.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=64x64:d=2', str(_sctmp / 'novoice.mp4')], check=True)
+    _scsp.run(['ffmpeg', '-v', 'error', '-i', str(_scfiles['good']), '-i', str(_scfiles['mute']), '-map', '0:a', '-map', '1:a', '-c:a', 'pcm_s16le', str(_sctmp / 'streams.mov')], check=True)
+    ok(_sc.check(_sctmp / 'novoice.mp4') == (_sc.Sound(), b'') and _sc.check(_sctmp / 'streams.mov')[0].empty_tracks == [2], 'sound: a video without sound, and one stream for each microphone')
+    (_sctmp / 'bad.wav').write_bytes(b'no sound at all' * 50)
+    try: _sc.check(_sctmp / 'bad.wav'); _scgot = 'read'
+    except _sc.SoundError: _scgot = 'refused'
+    _scstop = threading.Event(); _scstop.set()
+    try: _sc.check(_scfiles['good'], _scstop); _scgot += ' read'
+    except _ScStopped: _scgot += ' stopped'
+    ok(_scgot == 'refused stopped', f'sound: a file that is no sound, and a stop ({_scgot})')
+    # the same moment by another device, started 7.3 s before, far and noisy
+    _scfar = _np.r_[_scnoise(int(7.3 * _scr8), 0.01), _scvoice * 0.2 + _scnoise(len(_scvoice), 0.01)]
+    _scfarp = _scw('far.wav', _scfar); _scother = _scw('other.wav', _np.roll(_scvoice[::-1], 9 * _scr8) + _scnoise(len(_scvoice), 0.002))
+    _scsh1, _scsh2, _scsh3 = (_sc.shape(_sc.check(p)[1]) for p in (_scfiles['cut'], _scfarp, _scother))
+    _scmt = _sc.match(_scsh1, _scsh2)
+    ok(_scmt is not None and abs(_scmt[0] + 7.3) <= 0.1 and _sc.match(_scsh1, _scsh3) is None and _sc.shape(b'\x10' * 100) is None, f'sound: the same moment found by the wave, to a tenth of a second; another one is not ({_scmt})')
+    _scdb = Database(_sctmp / 'd' / 'carnet.db'); _scpr = _scdb.save_project(Project(None, 'Heard')); _sctold = []
+    _scapp = types.SimpleNamespace(db=_scdb, activity=types.SimpleNamespace(add=lambda *a: types.SimpleNamespace(update=lambda *a: None, finish=lambda: None)))
+    _scsv = _ss.SoundsService(_scapp); _scsv.connect('changed', lambda _s, u: _sctold.append(u))
+    # Clocks three hours apart: the waves still agree.
+    _sci = [(_scm(_scdb, _scpr.id, n + '.wav', at, dur=60.0), _sctmp / f'{n}.wav') for n, at in (('cut', '2026-12-28T10:00:00'), ('far', '2026-12-28T13:00:00'), ('other', '2026-12-28T10:00:00'), ('bad', '2026-12-28T11:00:00'))]
+    _scsv.ask(_scpr, [m for m, _p in _sci]); _scsv.scan(_scpr, [(m, p if m.rel_path != 'other.wav' else _sctmp / 'away.wav') for m, p in _sci])
+    _scctx = GLib.MainContext.default(); _scend = time.monotonic() + 40
+    def _scwait():
+        while (_scsv._running or _scctx.pending()) and time.monotonic() < _scend: _scctx.iteration(True)
+    _scwait()
+    ok(_scsv.todo(_scpr) == [_sci[2][0].uuid] and _scsv.failed == {_sci[3][0].uuid} and len(_sctold) == 3, f'sounds: heard in the background; a file away stays to hear, one that cannot be read is told ({_sctold})')
+    _scsv.scan(_scpr, _sci); _scwait(); _scv = _ss.Overview(_scdb, _scpr.id)
+    ok(_scsv.todo(_scpr) == [] and [(m.rel_path, round(o, 1), g) for m, o, g in _scv.others(_sci[0][0].uuid)] == [('far.wav', _scmt[0], True)] and [(m.rel_path, o) for m, o, _g in _scv.others(_sci[1][0].uuid)] == [('cut.wav', -_scmt[0])], f'sounds: each knows the other recording of its moment ({[(m.rel_path, o, g) for m, o, g in _scv.others(_sci[0][0].uuid)]})')
+    _scsv.decide(_scpr, _sci[0][0].uuid, 'other')
+    ok(_ss.Overview(_scdb, _scpr.id).waiting() == [], 'sounds: decided, no longer to check')
+    _scsv.ask(_scpr, [_sci[0][0]]); _scsv.scan(_scpr, _sci); _scwait()
+    ok(_scdb.sound_of(_sci[0][0].uuid).state == 'other', 'sounds: heard again, the decision stays')
+else:
+    print('SKIP sound: listening (ffmpeg or numpy missing)')
+# files added by hand: offered, or never again
+_ffdb = Database(_sctmp / 'f' / 'carnet.db'); _ffp = _ffdb.save_project(Project(None, 'Hand')); _ffroot = _sctmp / 'hand'; _ffroot.mkdir()
+for _n in ('one.jpg', 'two.jpg'):
+    (_ffroot / _n).write_bytes(_n.encode()); os.utime(_ffroot / _n, (1, 1))
+_ffnew = lambda: [p.name for p in _scfw.look(_ffroot, [], {}, removed=_ffdb.removed_files(_ffp.uuid) | _ff.left_out(_ffdb, _ffp)).new]
+_ffk = _ff.leave_out(_ffdb, _ffp, [_ffroot / 'one.jpg', _ffroot / 'gone.jpg'])
+ok(_ffnew() == ['two.jpg'], 'files added by hand: one left out is not offered again')
+_ff.take_back(_ffdb, _ffp, _ffk); ok(_ffnew() == ['one.jpg', 'two.jpg'], 'files added by hand: offered again after an undo')
+if Gtk.init_check():
+    _fftold = []
+    _ffd = _ff.FoundFiles([_ffroot / 'one.jpg', _ffroot / 'two.jpg'], lambda p: _fftold.append(('take', p)), lambda p: _fftold.append(('leave', p)))
+    _ffevery = _ffd._folders[0][0]; _ffstart = (_ffd.take.get_label(), _ffevery.get_active())
+    _ffd._checks[_ffroot / 'two.jpg'].set_active(False)
+    ok(_ffstart == ('Import 2 files', True) and _ffd.take.get_label() == 'Import 1 file' and _ffevery.get_inconsistent(), 'files added by hand: all chosen at first, one can be left')
+    _ffd.leave.emit('clicked'); ok(_fftold == [('leave', [_ffroot / 'one.jpg'])], 'files added by hand: only those chosen are concerned')
+    from carnet.dashboard import AgendaDialog as _ScAgenda
+    from carnet import sounds_window as _scwin, sound_widgets as _scui
+    _scpage = types.SimpleNamespace(people_names=lambda: {1: 'Ana Ruiz'}, project=types.SimpleNamespace(id=7))
+    _scmed = types.SimpleNamespace(people=[1], rel_path='a/Z13.WAV', place='Agadez')
+    _scitem = _scwin.again_item(_scpage, _scmed, _sc.problems(_scs(400.0, lost=[(250, 324, 1)])), _scs(400.0, lost=[(250, 324, 1)]))
+    _scgiven = []; _scdlg = _ScAgenda(7, 'event', date.fromisoformat(_scitem.day), _scgiven.append, lambda _i: None, _scitem); _scdlg.save()
+    ok(_scdlg.get_title() == 'New event' and [(i.id, i.title, i.location, i.details) for i in _scgiven] == [(None, 'Record again: Ana Ruiz', 'Agadez', 'Nothing from 4:10 to 5:24 (Z13.WAV)')], f'sounds: recorded again, a new event already filled ({_scgiven})')
+    ok(_scui.summary(_sc.problems(_scs(400.0, lost=[(250, 324, 1)]))) == 'Mic lost · 1 min 14 s' and _scui.level_text(-23.4) == '−23 dB', 'sounds: what is said of a problem')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

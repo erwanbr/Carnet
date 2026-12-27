@@ -399,9 +399,14 @@ class ProgressDialog(Adw.Dialog):
                  root: Path | dict[str, Path],
                  templates: dict, counters: dict, mount: Gio.Mount | None,
                  on_media: Callable[[Media], None],
-                 on_finished: Callable[[], None]):
-        super().__init__(title=_('Importing'), content_width=480,
+                 on_finished: Callable[[], None], page=None):
+        """`page` (Media): what was imported is told in the end (see
+        `import_report`)."""
+        super().__init__(title=_('Importing'), follows_content_size=True,
                          can_close=False)
+        self._page = page
+        self._media: list[Media] = []
+        self._report = None
         self.window = window
         self._mount = mount
         self._on_media = on_media
@@ -435,17 +440,21 @@ class ProgressDialog(Adw.Dialog):
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                       margin_top=24, margin_bottom=24,
-                      margin_start=32, margin_end=32)
+                      margin_start=32, margin_end=32, width_request=416)
         for widget in (self.icon, self.title, self.bar, self.counts,
                        self.current, self.speed, self.details, self.errors):
             box.append(widget)
         self.button.set_margin_top(12)
         box.append(self.button)
-        self.set_child(box)
+        self.set_child(Gtk.ScrolledWindow(
+            child=box, propagate_natural_height=True,
+            hscrollbar_policy=Gtk.PolicyType.NEVER))
+        self.connect('closed', lambda _d: self._report.let_go()
+                     if self._report is not None else None)
 
         self.job = ImportJob(files, root, templates, window.project,
                              window.thumbnails_dir, counters,
-                             self._progress, on_media, self._done,
+                             self._progress, self._imported, self._done,
                              [m.rel_path for m in window.db.media(
                                  window.project.id)])
         self._progress(self.job.progress)
@@ -467,6 +476,10 @@ class ProgressDialog(Adw.Dialog):
             self.speed.set_label(_('%(speed)s/s · %(left)s left') % {
                 'speed': GLib.format_size(int(state.speed)),
                 'left': _duration_text(remaining)})
+
+    def _imported(self, media: Media) -> None:
+        self._media.append(media)
+        self._on_media(media)
 
     def _on_button(self) -> None:
         if self.get_can_close():
@@ -507,6 +520,13 @@ class ProgressDialog(Adw.Dialog):
         else:
             self._notify(heading, lines)
         self._on_finished()
+        if self._page is not None and self._media:
+            from .import_report import ImportReport
+            self._report = ImportReport(self._page, self._media,
+                                        self.close)
+            box = self.button.get_parent()
+            box.set_size_request(480, -1)
+            box.insert_child_after(self._report, self.errors)
 
     def _finish(self, heading: str, icon: str, lines: list[str],
                 result: Result) -> None:

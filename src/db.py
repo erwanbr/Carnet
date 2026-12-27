@@ -60,7 +60,8 @@ KINDS = {'agenda': 'agenda', 'transactions': 'transaction', 'notes': 'note',
          'pins': 'pin', 'transcripts': 'transcript',
          'documents': 'document', 'sequences': 'sequence',
          'fact_checks': 'fact_check',
-         'media_faces': 'faces', 'walls': 'wall'}
+         'media_faces': 'faces', 'walls': 'wall',
+         'media_sounds': 'sound'}
 
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
@@ -578,6 +579,26 @@ MIGRATIONS = [
         updated_at TEXT NOT NULL DEFAULT ''
     );
     """,
+    # What was heard in a video or a recording, and what the reporter
+    # decided about it (JSON, see `sound_check`). Synchronised; its
+    # levels every tenth of a second are kept by this computer only.
+    """
+    CREATE TABLE media_sounds (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        media_uuid TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '{}',
+        state TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX media_sounds_media ON media_sounds(media_uuid);
+    CREATE TABLE media_levels (
+        media_uuid TEXT PRIMARY KEY,
+        levels BLOB NOT NULL
+    );
+    """,
 ]
 
 
@@ -1065,6 +1086,21 @@ class MediaFaces:
     updated_at: str = ''
 
 
+@dataclass
+class MediaSound:
+    """What was heard in a video or a recording (`sound_check.parse`
+    reads `content`), and what the reporter decided about it (`state`,
+    see `sound_check.STATES`). Its uuid comes from the media's."""
+
+    id: int | None
+    project_id: int
+    media_uuid: str
+    content: str = '{}'
+    state: str = ''
+    uuid: str = ''
+    updated_at: str = ''
+
+
 def _project_folder_ok(project_uuid: str) -> bool:
     """Whether a project's files can be kept in `files/<project_uuid>`
     (never `files/personal`, nor a path)."""
@@ -1074,6 +1110,12 @@ def _project_folder_ok(project_uuid: str) -> bool:
 def faces_uuid(media_uuid: str) -> str:
     """The uuid of the faces of a media (the same everywhere)."""
     return hashlib.blake2b(f'faces:{media_uuid}'.encode(),
+                           digest_size=16).hexdigest()
+
+
+def sound_uuid(media_uuid: str) -> str:
+    """The uuid of what was heard in a media (the same everywhere)."""
+    return hashlib.blake2b(f'sound:{media_uuid}'.encode(),
                            digest_size=16).hexdigest()
 
 
@@ -1392,6 +1434,7 @@ class Database:
             if project is not None and remember:
                 self._bury('project', project.uuid, project.uuid,
                            deleted_at)
+            self._forget_levels(project_id)
             self.conn.execute(
                 'DELETE FROM projects WHERE id = ?', (project_id,))
         if project is not None:
@@ -2337,9 +2380,10 @@ class Database:
             'SELECT stored_name FROM files WHERE project_id = ?',
             (project_id,))]
         with self.conn:
+            self._forget_levels(project_id)
             tables = ['agenda', 'transactions', 'notes', 'files', 'folders',
                       'pins', 'transcripts', 'documents', 'sequences',
-                      'fact_checks', 'media_faces', 'walls']
+                      'fact_checks', 'media_faces', 'walls', 'media_sounds']
             if with_media:
                 tables.append('media')
             for table in tables:
@@ -2559,6 +2603,12 @@ class Database:
                 self.conn.execute(
                     'DELETE FROM media_faces WHERE media_uuid = ?',
                     (row['uuid'],))
+                self._bury('sound', sound_uuid(row['uuid']),
+                           row['project_uuid'], deleted_at)
+                for table in ('media_sounds', 'media_levels'):
+                    self.conn.execute(
+                        f'DELETE FROM {table} WHERE media_uuid = ?',
+                        (row['uuid'],))
             projects = [row['project_id'] for row in self.conn.execute(
                 f'SELECT DISTINCT project_id FROM media WHERE id IN ({marks})',
                 ids)]
@@ -2939,6 +2989,55 @@ class Database:
                                  'id')
         return [MediaFaces(**dict(row)) for row in self.conn.execute(
             'SELECT * FROM media_faces ORDER BY id')]
+
+    # -- what is wrong with the sound -------------------------------------
+
+    def save_sound(self, record: MediaSound, touch: bool = True,
+                   stamp: bool | None = None) -> MediaSound:
+        """`touch`: the reporter decided something (the project changed);
+        a sound merely listened to gets a new time only."""
+        record.uuid = record.uuid or sound_uuid(record.media_uuid)
+        if record.id is None:
+            found = self.record_by_uuid(MediaSound, 'media_sounds',
+                                        record.uuid)
+            if found is not None:
+                record.id = found.id
+        with self.conn:
+            self._save_record('media_sounds', record, touch, stamp)
+        return record
+
+    def delete_sound(self, record_id: int,
+                     deleted_at: str | None = None) -> None:
+        self._delete_record('media_sounds', record_id, deleted_at)
+
+    def sound_of(self, media_uuid: str) -> MediaSound | None:
+        return self.record_by_uuid(MediaSound, 'media_sounds',
+                                   sound_uuid(media_uuid))
+
+    def sounds(self, project_id: int) -> list[MediaSound]:
+        """What was heard in the media of a project."""
+        return self._records(MediaSound, 'media_sounds', project_id, 'id')
+
+    def levels(self, media_uuid: str) -> bytes:
+        """The levels of a sound, as this computer heard it (b'': it did
+        not)."""
+        row = self.conn.execute(
+            'SELECT levels FROM media_levels WHERE media_uuid = ?',
+            (media_uuid,)).fetchone()
+        return bytes(row['levels']) if row is not None else b''
+
+    def set_levels(self, media_uuid: str, levels: bytes) -> None:
+        with self.conn:
+            self.conn.execute(
+                'INSERT OR REPLACE INTO media_levels (media_uuid, levels) '
+                'VALUES (?, ?)', (media_uuid, levels))
+
+    def _forget_levels(self, project_id: int) -> None:
+        """Nothing is left here of the sounds of a project removed."""
+        self.conn.execute(
+            'DELETE FROM media_levels WHERE media_uuid IN '
+            '(SELECT media_uuid FROM media_sounds WHERE project_id = ?)',
+            (project_id,))
 
     # -- transcripts ------------------------------------------------------
 

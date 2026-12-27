@@ -859,6 +859,19 @@ button.pitch-choice:checked {
   background-color: #232323;
 }
 
+/* What is wrong with the sound of a video or a recording. */
+.sound-badge {
+  padding: 1px 9px;
+  border-radius: 999px;
+  background-color: #e5a50a;
+  color: #241f31;
+  font-size: 0.8em;
+  font-weight: 800;
+}
+.sound-icon {
+  color: var(--warning-color);
+}
+
 /* A photo that is a note, and the check of its names. */
 .note-badge {
   padding: 1px 9px;

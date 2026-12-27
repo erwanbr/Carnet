@@ -40,6 +40,7 @@ from . import disks
 from .copies import load_disks
 from .cloud_service import disk_moved
 from .import_dialog import ImportDialog, ProgressDialog
+from .found_files import FoundFiles, leave_out, left_out, take_back
 from .folder_watch import Changes, look, others_files, places
 from .importer import library_folders, make_media, removable_sources
 from .media import (CATEGORIES, Cancelled, caption_codes,
@@ -60,6 +61,11 @@ from .transcript_window import open_transcript
 from .widgets import (anonymity_banner, anonymity_mark, anonymity_sign,
                       clear_box, follow, veil, veil_mark)
 from .notes_dialog import open_notes, state_of
+from .sound_check import FINE, OTHER, PROBLEMS
+from .sound_service import Overview, enabled as sounds_enabled
+from .sound_widgets import (ICONS as SOUND_ICONS, SoundWave, explain,
+                            level_text, problem_name)
+from .sounds_window import SoundsWindow, record_again
 from .lighttable import LightTable, label_name, table_items
 from .metadata_writer import NEW
 from .xmp import written_for
@@ -299,10 +305,26 @@ class MediaPage(Gtk.Stack):
         self.integrity_banner = Adw.Banner(button_label=_('Details…'))
         self.integrity_banner.connect('button-clicked',
                                       lambda _b: self._integrity_details())
+        # Files copied into the folders of the reportage by hand: `_found`
+        # is where each is -> the folder of its kind.
+        self._found: dict[Path, Path] = {}
+        self._adding = False
+        self.found_banners = (Adw.Banner(button_label=_('Look…')),
+                              Adw.Banner(button_label=_('Look…')))
+        for banner in self.found_banners:
+            banner.connect('button-clicked',
+                           lambda _b: self.look_at_found())
+        empty_page.insert_child_after(self.found_banners[1],
+                                      self.storage_banners[1])
         # Photos that are notes: the names read in them are to be checked.
         self.notes_banner = Adw.Banner(button_label=_('Check the names…'))
         self.notes_banner.connect('button-clicked',
                                   lambda _b: self._check_notes())
+        # Videos and recordings whose sound has a problem.
+        self.sound_banner = Adw.Banner(button_label=_('Listen…'))
+        self.sound_banner.connect('button-clicked',
+                                  lambda _b: self.open_sounds())
+        self._sound_view: Overview | None = None
         self._verified_once = False
         self._problems: list = []
 
@@ -382,6 +404,13 @@ class MediaPage(Gtk.Stack):
         self._categories: list[str] = []
         self.category_filter.connect('notify::selected',
                                      lambda *_a: self._refilter())
+        # Shown when a sound of the reportage has a problem.
+        self.sound_filter = Gtk.DropDown.new_from_strings(
+            [_('Any sound'), _('To check'),
+             *[problem_name(kind) for kind in PROBLEMS]])
+        self.sound_filter.set_visible(False)
+        self.sound_filter.connect('notify::selected',
+                                  lambda *_a: self._refilter())
         # Stars and colour labels, as on the light table.
         self._ratings = (None, 1, 2, 3, 4, 5, 0, REJECTED)
         self.rating_filter = Gtk.DropDown.new_from_strings(
@@ -402,11 +431,12 @@ class MediaPage(Gtk.Stack):
         # hand only when that is off.
         if self.db.get_setting('write_metadata_auto', '1') != '1':
             menu.append(_('Write metadata of all photos'), 'media.write')
+        menu.append(_('Check the sound of the reportage'), 'media.listen')
         more = Gtk.MenuButton(icon_name='view-more-symbolic', menu_model=menu,
-                              tooltip_text=_('More'),
-                              visible=menu.get_n_items() > 0)
+                              tooltip_text=_('More'))
         group = Gio.SimpleActionGroup()
         for name, callback in (('link', lambda: self.link_media(True)),
+                               ('listen', self.check_sounds),
                                ('write', lambda: self.write_metadata(
                                    list(self._items)))):
             action = Gio.SimpleAction(name=name)
@@ -418,7 +448,8 @@ class MediaPage(Gtk.Stack):
 
         filters = Gtk.Box(spacing=6, margin_top=12, margin_bottom=6,
                           margin_start=12, margin_end=12)
-        for widget in (self.kind_filter, self.rating_filter,
+        for widget in (self.kind_filter, self.sound_filter,
+                       self.rating_filter,
                        self.label_filter, self.category_filter,
                        self.camera_filter, self.person_filter, more):
             filters.append(widget)
@@ -469,6 +500,8 @@ class MediaPage(Gtk.Stack):
         notes_service = getattr(window.get_application(), 'notes', None)
         if notes_service is not None:
             follow(window, notes_service, 'found', self._notes_found)
+        if self.sounds is not None:
+            follow(window, self.sounds, 'changed', self._sounds_changed)
         transcriber = getattr(window.get_application(), 'transcriber', None)
         if transcriber is not None:   # "Transcribing…", then the text
             for signal in ('finished', 'progress'):
@@ -485,8 +518,10 @@ class MediaPage(Gtk.Stack):
         page.append(self.card_banner)
         page.append(self.storage_banners[0])
         page.append(self.missing_banner)
+        page.append(self.found_banners[0])
         page.append(self.integrity_banner)
         page.append(self.notes_banner)
+        page.append(self.sound_banner)
         page.append(split)
         self.add_named(page, 'media')
 
@@ -509,6 +544,20 @@ class MediaPage(Gtk.Stack):
     @property
     def project(self):
         return self.window.project
+
+    @property
+    def sounds(self):
+        """The service that listens to the sounds (see `sound_service`)."""
+        return getattr(self.window.get_application(), 'sounds', None)
+
+    def items(self) -> list[MediaItem]:
+        """Every media of the project."""
+        return list(self._items)
+
+    def path_of(self, uuid: str) -> Path | None:
+        """Where a media of the project is on this computer."""
+        return next((i.path for i in self._items if i.media.uuid == uuid),
+                    None)
 
     @property
     def importing(self) -> bool:
@@ -551,6 +600,8 @@ class MediaPage(Gtk.Stack):
         self._check_available()
         self._show_copies()
         self._show_notes()
+        self._show_sounds()
+        self._listen()
         self._faces_soon()
         self._follow_wall()
         dashboard = getattr(self.window, 'dashboard', None)
@@ -582,6 +633,77 @@ class MediaPage(Gtk.Stack):
                 if item.raw is None
                 and item.available and item.path is not None])
         return GLib.SOURCE_REMOVE
+
+    # -- sounds -----------------------------------------------------------
+
+    def _listen(self, new: Iterable[Media] = ()) -> None:
+        """Listen to what is just imported (`new`), and to what was left
+        to hear, in the background."""
+        if self.sounds is None or self._importing:
+            return
+        new = list(new)
+        if new and sounds_enabled(self.db):
+            self.sounds.ask(self.project, new)
+        self.sounds.scan(self.project, [
+            (item.media, item.path) for item in self._items
+            if item.media.kind in (AUDIO, VIDEO) and item.path is not None])
+
+    def check_sounds(self, items: list[MediaItem] | None = None) -> None:
+        """Listen to these videos and recordings, or to all of them."""
+        here = [i.media for i in (self._items if items is None else items)
+                if i.media.kind in (AUDIO, VIDEO) and i.available
+                and i.path is not None]
+        if self.sounds is None or not self.sounds.ready():
+            self.window.toast(
+                _('ffmpeg and numpy are needed (python3-numpy)'))
+        elif not here:
+            self.window.toast(_('No video or sound on this computer'))
+        else:
+            self.sounds.ask(self.project, here)
+            self._listen()
+            self.panel.refresh_sound()
+
+    def _sounds_changed(self, _service, project_uuid: str) -> None:
+        if project_uuid in ('', self.project.uuid):
+            self._show_sounds()
+
+    def sound_view(self) -> Overview:
+        if self._sound_view is None:
+            self._show_sounds()
+        return self._sound_view
+
+    def _show_sounds(self) -> None:
+        """The badges, the banner and the filter, as the sounds are."""
+        view = self._sound_view = Overview(
+            self.db, self.project.id, [i.media for i in self._items])
+        for item in self._items:
+            if item.media.kind in (AUDIO, VIDEO):
+                item.version += 1
+        waiting = view.waiting()
+        alone = sum(not view.covered(uuid) for uuid in waiting)
+        title = ngettext('%d sound to check', '%d sounds to check',
+                         len(waiting)) % len(waiting)
+        if alone:
+            title += ' · ' + ngettext(
+                '%d has no other good recording',
+                '%d have no other good recording', alone) % alone
+        self.sound_banner.set_title(title)
+        self.sound_banner.set_revealed(bool(waiting))
+        self.sound_filter.set_visible(
+            self.sound_filter.get_selected() > 0
+            or any(view.problems(uuid) for uuid in view.sounds))
+        if self.sound_filter.get_selected():
+            self._refilter()
+        self.panel.refresh_sound()
+
+    def open_sounds(self, uuid: str = '') -> None:
+        """The sounds to check, on this one."""
+        window = getattr(self, '_sounds_window', None)
+        if window is None or not window.get_visible():
+            window = self._sounds_window = SoundsWindow(self, uuid)
+        elif uuid:
+            window.show_sound(uuid)
+        window.present()
 
     # -- notes ------------------------------------------------------------
 
@@ -720,8 +842,7 @@ class MediaPage(Gtk.Stack):
     def _check_available(self) -> None:
         """Look at the files in a thread (a NAS can be slow): those
         missing, and what changed in the media folder (see
-        `folder_watch`): new files become media, moved ones are
-        followed."""
+        `folder_watch`): new files are offered, moved ones followed."""
         if self._looking:
             self._look_again = True
             return
@@ -742,19 +863,18 @@ class MediaPage(Gtk.Stack):
         for place in where:
             place.adopt = not self._in_mirror(str(place.root))
         # In a folder shared by every project, another one's files are
-        # not taken (unless Preferences › General say otherwise).
-        foreign = others_files(self.db, project) \
-            if self.db.get_setting('watch_skip_others', '1') == '1' \
-            and (any(place.scopes is not None for place in where)
-                 # Another project of the same title has the same folder.
-                 or any(project_folder(self.db, other) ==
-                        project_folder(self.db, project)
-                        for other in self.db.list_projects()
-                        if other.uuid != project.uuid)) else set()
-        # Files added by hand imported (moved ones are always followed).
-        adopt = not self._importing and \
-            self.db.get_setting('watch_folders', '1') == '1'
-        removed = self.db.removed_files(project.uuid)
+        # not offered.
+        shared = any(place.scopes is not None for place in where) or any(
+            # Another project of the same title has the same folder.
+            project_folder(self.db, other) == project_folder(self.db,
+                                                             project)
+            for other in self.db.list_projects()
+            if other.uuid != project.uuid)
+        foreign = others_files(self.db, project) if shared else set()
+        # Files added by hand are offered (moved ones are followed).
+        adopt = not self._importing
+        removed = self.db.removed_files(project.uuid) \
+            | left_out(self.db, project)
         # What RAW editors changed in the XMP files.
         sidecars = [(item.media, item.path) for item in items
                     if item.path is not None]
@@ -763,32 +883,13 @@ class MediaPage(Gtk.Stack):
         stamps = {path: mtime for files in self.db.written_files().values()
                   for path, mtime in files.items()}
         said = self.db.read_inside()
-        thumbs = self.window.thumbnails_dir
-
-        names = {m.rel_path for m in media}
 
         def work() -> None:
-            changes, new = Changes(), []
-            places_of: dict[str, str] = {}
+            changes = Changes()
             try:
                 if where:
                     changes = look(where, media, paths, skip, adopt,
                                    foreign=foreign, removed=removed)
-                for path in changes.new:
-                    source = source_file(path, media_info)
-                    if source is None:
-                        continue
-                    root = changes.roots[path]
-                    found = make_media(
-                        source, project.id, root,
-                        path.relative_to(root).as_posix(),
-                        checksum(path), thumbs)
-                    # A name in the project another media has, in another
-                    # folder: the file keeps its own.
-                    found.rel_path = free_name(found.rel_path, names)
-                    names.add(found.rel_path)
-                    places_of[found.uuid] = str(path)
-                    new.append(found)
             except (OSError, Cancelled) as error:
                 print(f'carnet: looking at the media folder: {error}',
                       file=sys.stderr)
@@ -802,8 +903,8 @@ class MediaPage(Gtk.Stack):
             missing = [item for item in items
                        if item.media.uuid not in moved
                        and (item.path is None or not item.path.exists())]
-            GLib.idle_add(self._changes_found, changes, moved, new, missing,
-                          items, outside, places_of)
+            GLib.idle_add(self._changes_found, changes, moved, missing,
+                          items, outside)
         threading.Thread(target=work, daemon=True).start()
 
     def _allow_link(self, allowed: bool) -> None:
@@ -1066,10 +1167,9 @@ class MediaPage(Gtk.Stack):
         return cloud is not None and cloud.in_mirror(root)
 
     def _changes_found(self, changes: Changes, moved: dict[str, str],
-                       new: list[Media], missing: list[MediaItem],
+                       missing: list[MediaItem],
                        checked: list[MediaItem],
-                       outside: list[xmp_watch.Outside] = (),
-                       places_of: dict[str, str] | None = None) -> bool:
+                       outside: list[xmp_watch.Outside] = ()) -> bool:
         self._looking = False
         if self.window.get_application() is None:
             return GLib.SOURCE_REMOVE   # closed since: seen next time
@@ -1079,24 +1179,12 @@ class MediaPage(Gtk.Stack):
             for item in checked:
                 if item.media.uuid in moved:
                     item.path = Path(moved[item.media.uuid])
-        known = {item.media.uuid for item in self._items}
-        for media in new:
-            if media.uuid not in known:
-                self._on_imported(media, (places_of or {}).get(media.uuid))
-        self._offer_locating({m.uuid for m in new if m.uuid not in known})
         self._show_missing(missing, checked)
-        if new or moved:
-            parts = []
-            if new:
-                parts.append(ngettext(
-                    '%d new file of the media folder added',
-                    '%d new files of the media folder added',
-                    len(new)) % len(new))
-            if moved:
-                parts.append(ngettext('%d moved file followed',
-                                      '%d moved files followed',
-                                      len(moved)) % len(moved))
-            self.window.toast(' · '.join(parts))
+        self._show_found(changes)
+        if moved:
+            self.window.toast(ngettext('%d moved file followed',
+                                       '%d moved files followed',
+                                       len(moved)) % len(moved))
             self._fill_days()
             self._fill_filters()
             self._refilter()
@@ -1104,6 +1192,114 @@ class MediaPage(Gtk.Stack):
             GLib.timeout_add_seconds(
                 2 if self._look_again else 25, self._look_later)
         return GLib.SOURCE_REMOVE
+
+    # -- files added by hand ----------------------------------------------
+
+    def _show_found(self, changes: Changes) -> None:
+        """Offer the files copied into the folders of the reportage."""
+        before = set(self._found)
+        self._found = {} if self._importing or self._adding else {
+            path: changes.roots[path] for path in changes.new}
+        count = len(self._found)
+        title = ngettext('%d file added by hand', '%d files added by hand',
+                         count) % count
+        for banner in self.found_banners:
+            banner.set_title(title)
+            banner.set_revealed(count > 0)
+        stack = getattr(self.window, 'stack', None)
+        if set(self._found) - before and stack is not None and \
+                stack.get_visible_child() is not self:
+            toast = Adw.Toast(title=title, button_label=_('Look…'),
+                              timeout=10)
+            toast.connect('button-clicked', lambda _t: (
+                stack.set_visible_child_name('media'), self.look_at_found()))
+            self.window.toast_overlay.add_toast(toast)
+
+    def look_at_found(self) -> None:
+        """The files added by hand, to import or to leave."""
+        if self._found:
+            FoundFiles(list(self._found), self.take_found,
+                       self._leave_found).present(self.window)
+
+    def _leave_found(self, paths: list[Path]) -> None:
+        keys = leave_out(self.db, self.project, paths)
+        self._check_available()
+        toast = Adw.Toast(
+            title=ngettext('%d file will not be offered again',
+                           '%d files will not be offered again',
+                           len(paths)) % len(paths),
+            button_label=_('Undo'))
+        toast.connect('button-clicked', lambda _t: (
+            take_back(self.db, self.project, keys),
+            self._check_available()))
+        self.window.toast_overlay.add_toast(toast)
+
+    def take_found(self, paths: list[Path]) -> None:
+        """Make media of these files, where they are."""
+        project = self.project
+        # Another reportage may have taken them since they were found.
+        taken = others_files(self.db, project)
+        wanted = [(path, self._found[path]) for path in paths
+                  if path in self._found and path not in taken]
+        if not wanted or self._adding:
+            self._check_available()
+            return
+        self._adding = True
+        for banner in self.found_banners:
+            banner.set_revealed(False)
+        stop = threading.Event()
+        task = self.window.get_application().activity.add(
+            ngettext('Importing %d file', 'Importing %d files',
+                     len(wanted)) % len(wanted), stop.set)
+        names = {item.media.rel_path for item in self._items}
+        thumbs = self.window.thumbnails_dir
+
+        def work() -> None:
+            new: list[tuple[Media, str]] = []
+            for done, (path, root) in enumerate(wanted, 1):
+                if stop.is_set():
+                    break
+                try:
+                    source = source_file(path, media_info)
+                    if source is None:
+                        continue
+                    found = make_media(
+                        source, project.id, root,
+                        path.relative_to(root).as_posix(),
+                        checksum(path, cancelled=stop.is_set), thumbs)
+                except Cancelled:
+                    break
+                except (OSError, ValueError) as error:
+                    print(f'carnet: {path} not imported: {error}',
+                          file=sys.stderr)
+                    continue
+                # A name in the project another media has, in another
+                # folder: the file keeps its own.
+                found.rel_path = free_name(found.rel_path, names)
+                names.add(found.rel_path)
+                new.append((found, str(path)))
+                GLib.idle_add(task.update, done / len(wanted), path.name)
+            GLib.idle_add(finished, new)
+
+        def finished(new: list[tuple[Media, str]]) -> bool:
+            task.finish()
+            self._adding = False
+            if self.window.get_application() is None:
+                return GLib.SOURCE_REMOVE       # closed: offered again
+            for media, path in new:
+                self._on_imported(media, path)
+            self._offer_locating({media.uuid for media, _path in new})
+            self._listen(media for media, _path in new)
+            self.window.toast(ngettext('%d file imported',
+                                       '%d files imported', len(new))
+                              % len(new))
+            self._fill_days()
+            self._fill_filters()
+            self._refilter()
+            self._check_available()
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _take_outside(self, outside: list[xmp_watch.Outside]) -> None:
         """Take what a RAW editor wrote into XMP files (rating, label,
@@ -1306,6 +1502,7 @@ class MediaPage(Gtk.Stack):
         self.label_filter.set_selected(0)
         self.camera_filter.set_selected(0)
         self.category_filter.set_selected(0)
+        self.sound_filter.set_selected(0)
         self.person_filter.set_selected(
             1 + self._person_ids.index(person)
             if person in self._person_ids else 0)
@@ -1326,6 +1523,7 @@ class MediaPage(Gtk.Stack):
         self.label_filter.set_selected(0)
         self.camera_filter.set_selected(0)
         self.category_filter.set_selected(0)
+        self.sound_filter.set_selected(0)
         if person_id in self._person_ids:
             self.person_filter.set_selected(
                 1 + self._person_ids.index(person_id))
@@ -1356,6 +1554,14 @@ class MediaPage(Gtk.Stack):
                 return False
         elif rating is not None and media.rating < rating:
             return False
+        sound = self.sound_filter.get_selected()
+        if sound:
+            view = self.sound_view()
+            wrong = view.problems(media.uuid)
+            if not wrong or (sound == 1 and view.state(media.uuid)) or (
+                    sound > 1 and PROBLEMS[sound - 2]
+                    not in [p.kind for p in wrong]):
+                return False
         colour = self.label_filter.get_selected()
         if 0 < colour <= len(LABELS) and media.label != LABELS[colour - 1]:
             return False
@@ -1448,8 +1654,14 @@ class MediaPage(Gtk.Stack):
         note = Gtk.Label(halign=Gtk.Align.CENTER, valign=Gtk.Align.START,
                          margin_top=6, visible=False,
                          css_classes=['note-badge'])
+        # What is wrong with its sound.
+        sound = Gtk.Box(spacing=4, halign=Gtk.Align.CENTER,
+                        valign=Gtk.Align.START, margin_top=6, visible=False,
+                        css_classes=['sound-badge'])
+        sound.append(Gtk.Image(pixel_size=13))
+        sound.append(Gtk.Label())
         for widget in (veiled, icon, band, badge, badge_icon, missing,
-                       danger, note):
+                       danger, note, sound):
             overlay.add_overlay(widget)
         name = Gtk.Label(ellipsize=Pango.EllipsizeMode.MIDDLE,
                          max_width_chars=18,
@@ -1465,6 +1677,7 @@ class MediaPage(Gtk.Stack):
         cell.danger = danger
         cell.veiled = veiled
         cell.note = note
+        cell.sound = sound
         cell.handlers = []
         # A right click (or a long press): what can be done with it.
         click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
@@ -1529,6 +1742,7 @@ class MediaPage(Gtk.Stack):
                                     and item.texture is not None)
             cell.note.set_label(state_of(media))
             cell.note.set_visible(bool(state_of(media)))
+            self._show_sound_badge(cell.sound, media)
             if item.available:
                 overlay.remove_css_class('unavailable')
             else:
@@ -1542,6 +1756,16 @@ class MediaPage(Gtk.Stack):
         cell.item = item
         update()
         self.loader.request(item)
+
+    def _show_sound_badge(self, badge: Gtk.Box, media: Media) -> None:
+        view = self._sound_view
+        wrong = view.problems(media.uuid) if view is not None and \
+            not view.state(media.uuid) else []
+        badge.set_visible(bool(wrong))
+        if wrong:
+            badge.get_first_child().set_from_icon_name(
+                SOUND_ICONS[wrong[0].kind])
+            badge.get_last_child().set_label(problem_name(wrong[0].kind))
 
     @staticmethod
     def _unbind_cell(_factory, list_item: Gtk.ListItem) -> None:
@@ -1573,6 +1797,7 @@ class MediaPage(Gtk.Stack):
         self.label_filter.set_selected(0)
         self.camera_filter.set_selected(0)
         self.category_filter.set_selected(0)
+        self.sound_filter.set_selected(0)
         self.person_filter.set_selected(0)
         self._refilter()
         model = self.selection.get_model()
@@ -1605,6 +1830,8 @@ class MediaPage(Gtk.Stack):
             first.append(_('Show in folder'), 'item.folder')
             if single.media.kind in (AUDIO, VIDEO):
                 first.append(_('Transcript…'), 'item.transcript')
+                if self.sound_view().problems(single.media.uuid):
+                    first.append(_('Listen to the problem…'), 'item.sound')
             first.append(_('Copy the path'), 'item.path')
         if single is not None and single.media.latitude is not None:
             first.append(_('Show on the map'), 'item.map')
@@ -1660,6 +1887,7 @@ class MediaPage(Gtk.Stack):
         add('open', lambda _v: self.open_item(single))
         add('folder', lambda _v: self.show_in_folder(single))
         add('transcript', lambda _v: open_transcript(self, single))
+        add('sound', lambda _v: self.open_sounds(single.media.uuid))
         add('path', lambda _v: self.get_clipboard().set(str(single.path)))
         add('map', lambda _v: self._show_on_map(single))
         add('place', lambda _v: self.place_on_map(items))
@@ -1859,11 +2087,14 @@ class MediaPage(Gtk.Stack):
         self._imported_now: set[str] = set()
         ProgressDialog(self.window, files, root, templates, counters, mount,
                        self._on_imported,
-                       self._import_finished).present(self.window)
+                       self._import_finished,
+                       page=self).present(self.window)
 
     def _import_finished(self) -> None:
         self._importing = False
+        now = getattr(self, '_imported_now', set())
         self.refresh()
+        self._listen(i.media for i in self._items if i.media.uuid in now)
         map_page = getattr(self.window, 'map', None)
         if map_page is not None:
             map_page.refresh()      # its media, and those it cannot place
@@ -2083,6 +2314,8 @@ class MediaPage(Gtk.Stack):
                                    [item.media.uuid for item in items])
         for item in items:
             item.version += 1           # redraw the cells
+        if any(i.media.kind in (AUDIO, VIDEO) for i in items):
+            self._show_sounds()         # the category counts
         self._fill_categories()
         self._refilter()
         self.window.people.refresh()   # how many media each person is in
@@ -2121,8 +2354,9 @@ class MediaPage(Gtk.Stack):
         if window is not None and window.get_visible():
             window.refresh()
 
-    def open_light_table(self) -> None:
-        """The light table, with the RAW photos shown (see table_items)."""
+    def open_light_table(self, soft: bool = False) -> None:
+        """The light table, with the RAW photos shown (see table_items);
+        on the soft ones only (`soft`)."""
         # The whole reportage, opened on the day shown here.
         if not table_items(self._items):
             self.window.toast(_('No photos to edit here'))
@@ -2130,6 +2364,8 @@ class MediaPage(Gtk.Stack):
         self._table = LightTable(self, self._items, self._day)
         self._table.fullscreen()    # the whole screen for the prints
         self._table.present()
+        if soft and self._table.soft_button.get_visible():
+            self._table.soft_button.set_active(True)
 
     # -- metadata in the files --------------------------------------------
 
@@ -2417,6 +2653,9 @@ class MediaPanel(Gtk.ScrolledWindow):
         self.box.append(buttons)
         if media.kind in (AUDIO, VIDEO):
             self._add_transcript_button(item)
+        self._sound_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.box.append(self._sound_box)
+        self._fill_sound(item)
 
         self._build_fields(single=True)
         self.caption.set_text(media.caption)
@@ -2633,6 +2872,107 @@ class MediaPanel(Gtk.ScrolledWindow):
         group = Adw.PreferencesGroup(description=subtitle)
         group.add(row)
         self.box.append(group)
+
+    def refresh_sound(self) -> None:
+        """Something was heard or decided: its section shown again."""
+        box = getattr(self, '_sound_box', None)
+        if len(self._items) == 1 and box is not None and \
+                box.get_root() is not None:
+            self._fill_sound(self._items[0])
+
+    def _fill_sound(self, item: MediaItem) -> None:
+        """What is wrong with its sound, and its levels."""
+        clear_box(self._sound_box)
+        media, service = item.media, self.page.sounds
+        if service is None or media.kind not in (AUDIO, VIDEO):
+            return
+        view = self.page.sound_view()
+        sound = view.sound(media.uuid)
+        group = Adw.PreferencesGroup(title=_('Sound'))
+        if sound is None:
+            if not service.ready() or not item.available:
+                return
+            waiting = media.uuid in service.todo(self.page.project)
+            row = Adw.ActionRow(
+                title=_('Listening to it…') if waiting
+                else _('It could not be read')
+                if media.uuid in service.failed else _('Not checked yet'))
+            if not waiting:
+                button = Gtk.Button(label=_('Check'),
+                                    valign=Gtk.Align.CENTER)
+                button.connect('clicked', lambda _b:
+                               self.page.check_sounds([item]))
+                row.add_suffix(button)
+            group.add(row)
+            self._sound_box.append(group)
+            return
+        problems, state = view.problems(media.uuid), view.state(media.uuid)
+        if not sound.tracks:
+            group.add(Adw.ActionRow(title=_('This video has no sound')))
+            self._sound_box.append(group)
+            return
+        levels = self.page.db.levels(media.uuid)
+        if levels:
+            wave = SoundWave(84, lambda _seconds:
+                             self.page.open_sounds(media.uuid))
+            wave.show_sound(levels, sound, problems)
+            wave.set_tooltip_text(_('Listen…'))
+            for side in ('top', 'bottom', 'start', 'end'):
+                getattr(wave, f'set_margin_{side}')(12)
+            group.add(Adw.PreferencesRow(child=wave, activatable=False))
+        for problem in problems:
+            row = Adw.ActionRow(title=problem_name(problem.kind),
+                                subtitle=explain(problem, sound)[0],
+                                use_markup=False, activatable=True)
+            row.add_prefix(Gtk.Image(icon_name=SOUND_ICONS[problem.kind],
+                                     css_classes=['sound-icon']))
+            row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
+            row.connect('activated', lambda _r:
+                        self.page.open_sounds(media.uuid))
+            group.add(row)
+        spoken = sound.spoken
+        if spoken:
+            voice = max(t.voice for t in spoken)
+            group.add(_property_row(
+                _('Voice level'), f'{level_text(voice)} · ' + (
+                    _('good') if voice >= view.limits.low else _('low'))))
+        if not sound.silent:
+            group.add(_property_row(_('Highest peak'), level_text(
+                max(t.peak for t in sound.tracks))))
+        if sound.empty_tracks:
+            group.add(_property_row(_('Track with nothing on it'), ', '.join(
+                map(str, sound.empty_tracks))))
+        self._add_sound_decision(group, media, problems, state)
+        self._sound_box.append(group)
+
+    def _add_sound_decision(self, group, media: Media, problems,
+                            state: str) -> None:
+        page = self.page
+
+        def decide(value: str) -> None:
+            page.sounds.decide(page.project, media.uuid, value)
+
+        if state and problems:
+            row = Adw.ActionRow(title={
+                FINE: _('You said it is fine'),
+                OTHER: _('Another recording is enough')}.get(
+                    state, _('To be recorded again')))
+            undo = Gtk.Button(label=_('Undo'), valign=Gtk.Align.CENTER)
+            undo.connect('clicked', lambda _b: decide(''))
+            row.add_suffix(undo)
+            group.add(row)
+        elif problems:
+            buttons = Gtk.Box(spacing=8, margin_top=8, margin_bottom=8,
+                              margin_start=12, margin_end=12)
+            fine = Gtk.Button(label=_('It is fine'))
+            fine.connect('clicked', lambda _b: decide(FINE))
+            again = Gtk.Button(label=_('Record again…'))
+            again.connect('clicked', lambda _b: record_again(
+                page, media, page.window))
+            buttons.append(fine)
+            buttons.append(again)
+            group.add(Adw.PreferencesRow(child=buttons,
+                                         activatable=False))
 
     # -- several media ----------------------------------------------------
 

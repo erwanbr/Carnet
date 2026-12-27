@@ -34,11 +34,13 @@ from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
                  POSITION_SOURCES,
                  MEDIA_KINDS, TASK, AgendaItem, Database, Document,
                  FactCheck, Folder,
-                 Media, MediaFaces, NOTE_STATES, Note, PersonalDocument,
+                 Media, MediaFaces, MediaSound, NOTE_STATES, Note,
+                 PersonalDocument,
                  Pin, Project, Sequence,
                  StoredFile,
                  Transaction,
-                 Transcript, Wall, faces_uuid, now_iso, transcript_uuid,
+                 Transcript, Wall, faces_uuid, now_iso, sound_uuid,
+                 transcript_uuid,
                  valid_stamp)
 from .contacts import contact_entry, read_contact
 from .guards import clean_records
@@ -58,7 +60,7 @@ COVERS_DIR = 'covers'
 FILES_DIR = 'files'
 CONTENT_KEYS = ('agenda', 'transactions', 'notes', 'folders', 'files',
                 'media', 'pins', 'transcripts', 'documents', 'sequences',
-                'fact_checks', 'faces', 'walls')
+                'fact_checks', 'faces', 'walls', 'sounds')
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp')
 MAX_COVER_BYTES = 20 * 1024 * 1024
 
@@ -217,6 +219,10 @@ def _project_content(db: Database, project: Project,
                    'faces': json.loads(x.faces or '[]'), 'model': x.model,
                    'updated_at': x.updated_at}
                   for x in db.all_faces(project.id)],
+        'sounds': [{'media_uuid': x.media_uuid,
+                    'content': json.loads(x.content or '{}'),
+                    'state': x.state, 'updated_at': x.updated_at}
+                   for x in db.sounds(project.id)],
         'transcripts': [{
             'media_uuid': said.media_uuid, 'language': said.language,
             'model': said.model, 'segments': said.parts(),
@@ -708,6 +714,18 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
             None, pid, media_uuid, faces.dump(faces.parse(json.dumps(found))),
             _text(item.get('model'))[:80], faces_uuid(media_uuid),
             when(item)), touch=False)
+
+    from . import sound_check
+    for item in _entries(entry, 'sounds'):
+        media_uuid = _text(item.get('media_uuid'))
+        if not media_uuid:
+            continue
+        state = _text(item.get('state'))
+        db.save_sound(MediaSound(
+            None, pid, media_uuid, sound_check.dump(sound_check.parse(
+                json.dumps(item.get('content')))),
+            state if state in sound_check.STATES else '',
+            sound_uuid(media_uuid), when(item)), touch=False)
 
     for item in _entries(entry, 'transcripts'):
         media_uuid = _text(item.get('media_uuid'))

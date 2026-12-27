@@ -46,9 +46,10 @@ from .contacts import contact_entry, read_contact
 from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS,
                  POSITION_SOURCES, TASK,
                  AgendaItem, Database, Document, FactCheck, Folder, Media,
-                 MediaFaces, NOTE_STATES, Note,
+                 MediaFaces, MediaSound, NOTE_STATES, Note,
                  PersonalDocument, Pin, Project, Sequence, StoredFile,
                  Transcript, Wall, transcript_uuid, faces_uuid,
+                 sound_uuid,
                  Transaction, now_iso, observe_time, safe_filename)
 from .guards import clean_records, valid_id, valid_stamp
 from .richtext import MARKDOWN, PLAIN
@@ -77,6 +78,7 @@ RECORDS = {
     'fact_check': (FactCheck, 'fact_checks'),
     'faces': (MediaFaces, 'media_faces'),
     'wall': (Wall, 'walls'),
+    'sound': (MediaSound, 'media_sounds'),
 }
 # Fields that belong to this machine only, never sent.
 LOCAL_FIELDS = {'id', 'project_id', 'stored_name', 'parent_id', 'folder_id'}
@@ -304,6 +306,7 @@ def build_state(db: Database) -> tuple[dict, list, list]:
             'fact_check': db.fact_checks(project.id),
             'faces': db.all_faces(project.id),
             'wall': db.walls(project.id),
+            'sound': db.sounds(project.id),
         }
         for kind, records in lists.items():
             for record in records:
@@ -536,7 +539,7 @@ class _Merger:
         self._personal_documents()
         for kind in ('agenda', 'transaction', 'note', 'file', 'media',
                      'pin', 'transcript', 'document', 'sequence',
-                     'fact_check', 'faces', 'wall'):
+                     'fact_check', 'faces', 'wall', 'sound'):
             for data in _dicts(records.get(kind)):
                 try:
                     self._record(kind, data)
@@ -821,7 +824,8 @@ class _Merger:
                 'sequence': self.db.save_sequence,
                 'fact_check': self.db.save_fact_check,
                 'faces': self.db.save_faces,
-                'wall': self.db.save_wall}.get(kind)
+                'wall': self.db.save_wall,
+                'sound': self.db.save_sound}.get(kind)
         if kind == 'media':
             if local is None or any(
                     getattr(local, name) != getattr(record, name)
@@ -926,6 +930,18 @@ class _Merger:
                               faces.dump(faces.parse(_text(
                                   data.get('faces')))),
                               _text(data.get('model'))[:80], uuid, updated)
+        if kind == 'sound':
+            media_uuid = _text(data.get('media_uuid'))
+            if uuid != sound_uuid(media_uuid) or \
+                    self.db.media_by_uuid(media_uuid) is None:
+                return None
+            from . import sound_check
+            state = _text(data.get('state'))
+            return MediaSound(record_id, pid, media_uuid,
+                              sound_check.dump(sound_check.parse(_text(
+                                  data.get('content')))),
+                              state if state in sound_check.STATES else '',
+                              uuid, updated)
         if kind == 'transcript':
             media_uuid = _text(data.get('media_uuid'))
             if uuid != transcript_uuid(media_uuid) or \
@@ -1104,7 +1120,8 @@ class _Merger:
                       'sequence': self.db.delete_sequence,
                       'fact_check': self.db.delete_fact_check,
                       'faces': self.db.delete_faces,
-                      'wall': self.db.delete_wall}.get(kind)
+                      'wall': self.db.delete_wall,
+                      'sound': self.db.delete_sound}.get(kind)
             if kind == 'media':
                 self.db.forget_media([local.id], when)
             else:
