@@ -2800,13 +2800,13 @@ ok(len(blocks_) == len(cues_) + 2 and blocks_[-1].endswith('Oui.') and srt_.ends
 from carnet import agency as _ag, delivery as _dl2
 from carnet.media import expand_codes, caption_codes, set_caption_codes
 cap_m = _Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='cap1', caption='Un orpailleur remonte du puits.')
-vals_ = {'caption': cap_m.caption, 'city': 'Kalsaka', 'country': 'Burkina Faso', 'date': '3 Dec 2026', 'credit': 'Erwan Briand / Collectif'}
-ok(_dl2.caption_text('{CITY}, {country} — {date}: {caption} ({credit})', cap_m, vals_) == 'KALSAKA, Burkina Faso — 3 Dec 2026: Un orpailleur remonte du puits. (Erwan Briand / Collectif)', 'captions: the agency\'s template, capitals where asked')
+vals_ = {'caption': cap_m.caption, 'city': 'Kalsaka', 'country': 'Burkina Faso', 'date': '3 Dec 2026', 'credit': 'Clémence Duvernois / Collectif'}
+ok(_dl2.caption_text('{CITY}, {country} — {date}: {caption} ({credit})', cap_m, vals_) == 'KALSAKA, Burkina Faso — 3 Dec 2026: Un orpailleur remonte du puits. (Clémence Duvernois / Collectif)', 'captions: the agency\'s template, capitals where asked')
 got_cap = _dl2.caption_text('{CITY}, {country} — {date}: {caption} ({credit})', cap_m, {'caption': cap_m.caption, 'city': 'Kalsaka'})
 ok('()' not in got_cap and ', —' not in got_cap and got_cap == 'KALSAKA: Un orpailleur remonte du puits.', f'captions: empty fields leave no stray punctuation ({got_cap})')
 ok(_dl2.caption_text('', cap_m, vals_) == cap_m.caption, 'captions: no template, the caption')
 _ct = lambda t, **v: _dl2.caption_text(t, cap_m, v)
-ok(_dl2.caption_text(_dl2.SCENE_FIRST, cap_m, vals_) == 'Un orpailleur remonte du puits. — Kalsaka, Burkina Faso, 3 Dec 2026 (Erwan Briand / Collectif)' and _ct(_dl2.SCENE_FIRST, caption='A', country='Niger') == 'A, Niger', 'captions: place and date after the scene')
+ok(_dl2.caption_text(_dl2.SCENE_FIRST, cap_m, vals_) == 'Un orpailleur remonte du puits. — Kalsaka, Burkina Faso, 3 Dec 2026 (Clémence Duvernois / Collectif)' and _ct(_dl2.SCENE_FIRST, caption='A', country='Niger') == 'A, Niger', 'captions: place and date after the scene')
 ok(_ct(_dl2.DATELINE, city='Agadez', country='Niger', date='3 Dec 2026', credit='E') == 'AGADEZ, Niger — 3 Dec 2026 (E)', 'captions: a photo not captioned yet, its place and date')
 ok(_ct(_dl2.DATELINE) == '' and _ct(_dl2.DATELINE, caption='A') == 'A' and _ct('({author} / {agency})', author='E') == '(E)' and _ct('({author} / {agency})', agency='C') == '(C)', 'captions: nothing left of the empty fields')
 _own = 'He said :  «go» -- then, - left ( )\nTwo lines, {city} -'
@@ -4158,7 +4158,7 @@ if _xw.gexiv2() is not None:
     ok(_lrsaid[kpf.uuid].get('rating') == 3, f'JPEG: what it says inside is noted ({_lrsaid})')
     _lrout = _xwt.look([(kpf, kproot / 'F.JPG')], _lrseen, _lrst, _lrsaid)
     ok(len(_lrout) == 1 and _lrout[0].values == {'rating': 5} and _xwt.look([(kpf, kproot / 'F.JPG')], _lrseen, _lrst, _lrsaid) == [], f'Lightroom: the stars it put inside a JPEG are seen ({[o.values for o in _lrout]})')
-    kpdb.set_setting('copyright', '© Erwan Briand')
+    kpdb.set_setting('copyright', '© Clémence Duvernois')
     _kpw.sweep(); _kpw.flush()
     ok(kpdb.media_by_uuid(kpf.uuid).rating == 5 and _xwt.file_values(kproot / 'F.JPG').get('rating') == 5, 'Lightroom: its five stars win over the three of Carnet, then the sidecar is written')
     # changed in Carnet since, the JPEG only touched, moved, or received
@@ -4465,7 +4465,7 @@ _audb = Database(tmp / 'author' / 'carnet.db')
 ok(_aun(_audb) == '' and (_audb.set_setting('author_name', ' Erwan B. ') or _aun(_audb) == 'Erwan B.'), 'author: only the one of the Preferences, nothing taken from the session')
 from carnet.media import first_author as _fau
 _audb2 = Database(tmp / 'author2' / 'carnet.db')
-ok(_aun(_audb2) == '' and _fau(_audb2, ' Erwan Briand ') == 'Erwan Briand' and _aun(_audb2) == 'Erwan Briand' and (_audb2.set_setting('author_name', '') or _fau(_audb2, 'Erwan Briand') == '') and _aun(_audb2) == '' and (_audb2.set_setting('author_name', 'E. B.') or _fau(_audb2, 'X') == 'E. B.'), 'author: the session name only fills the first opening of the Preferences, emptied it stays empty')
+ok(_aun(_audb2) == '' and _fau(_audb2, ' Clémence Duvernois ') == 'Clémence Duvernois' and _aun(_audb2) == 'Clémence Duvernois' and (_audb2.set_setting('author_name', '') or _fau(_audb2, 'Clémence Duvernois') == '') and _aun(_audb2) == '' and (_audb2.set_setting('author_name', 'E. B.') or _fau(_audb2, 'X') == 'E. B.'), 'author: the session name only fills the first opening of the Preferences, emptied it stays empty')
 # two writers of the same sidecar never share their temporary file
 import concurrent.futures as _cf
 _sc = Path(tempfile.mkdtemp()) / 'X.NEF'; _sc.write_bytes(b'r')
@@ -5453,6 +5453,8 @@ ok(_pnids('DUVERNOIS | PERSON | DUVERNOIS | Nom / Surname\nx | PERSON | Clémenc
 ok(_pnids('Duvernois | PERSON | DUVERNOIS | Given names: Clémence; Age: 39; Place of birth: Lorient; Document No: X4RTBPFW4 | None') == [('Clémence DUVERNOIS', '')], 'notes: a card said on one line: one person, its number not kept')
 ok(_pnids('Duverno | PERSON | DUVERNOIS | Surname\nx | PERSON | Clémence, Odile, Jeanne\nLORIENT | PLACE | LORIENT |') == [('Clémence DUVERNOIS', '')], 'notes: a card, the given names without their label')
 ok(_pnids('PERSON | Marthe | nom changé\nPERSON | Paul | nommé en 2019') == [('Marthe', 'nom changé'), ('Paul', 'nommé en 2019')] and _pnids('PERSON | Marthe | nom changé\nPERSON | Paul | prénom usuel') == [('Marthe', 'nom changé'), ('Paul', 'prénom usuel')], 'notes: two people of a notebook stay two')
+_pncase = {n: _pn.usual_case(n) for n in ('Clémence DUVERNOIS', 'JEAN-MARC LE GOFF', "Aoife O'BRIEN", "Jeanne D'ARC", 'Éléonore DE LA TOUR', 'JP MARTIN', 'Hadiza A.', 'Solenn Kervadec', 'Ian McDonald', 'ÉMILE ZOLA', 'DU PONT Marie', 'Henri IV')}
+ok(list(_pncase.values()) == ['Clémence Duvernois', 'Jean-Marc Le Goff', "Aoife O'Brien", "Jeanne d'Arc", 'Éléonore de La Tour', 'JP Martin', 'Hadiza A.', 'Solenn Kervadec', 'Ian McDonald', 'Émile Zola', 'Du Pont Marie', 'Henri IV'], f'notes: names without their capitals ({_pncase})')
 def _pncli(answer): return _pn.names_of(_cap.answer_of_cli(f"build: 1\n\n> {_pn.PROMPT}\n\n{answer}\n\n[ Prompt: 1 t/s ]\n\nExiting...\n"))
 ok('\n' not in _pn.PROMPT and _pncli('NONE') == [] and [n.name for n in _pncli('PERSON | Hadiza A. | vend du mil')] == ['Hadiza A.'], 'notes: nothing of the request is read as a name')
 ok(all(_pn.asks_to_hide(t) for t in ('visage flouté', 'flouter le visage', 'ne veut pas être reconnue', 'ne pas citer', "ne pas l'identifier", 'pas de prénom', 'ne veut pas être photographiée', 'do not identify', 'off the record', 'photo refusée', "refuse d'être filmé", "don't show")), 'notes: other ways to ask not to be shown')

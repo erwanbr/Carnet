@@ -303,6 +303,27 @@ def _one_identity(found: list[Name]) -> list[Name]:
     return [whole, *rest]
 
 
+_SMALL = ('de', 'du', 'des', 'd', 'von', 'van', 'da', 'di', 'dos', 'al')
+
+
+def usual_case(name: str) -> str:
+    """A name as it is written in a text: "Jean-Marc LE GOFF" on a card
+    is Jean-Marc Le Goff. Initials (JP) and what already has small
+    letters stay."""
+    def word(match: re.Match) -> str:
+        text = match[0]
+        if len(text) == 1 and match.string[match.end():][:1] not in "'’" \
+                or not text.isupper() or text in ('II', 'III', 'IV') or \
+                (len(text) < 4 and not re.search('[AEIOUY]', ocr.fold(
+                    text).upper())
+                 and match.string[match.end():][:1] not in "'’"):
+            return text
+        if match.start() and text.casefold() in _SMALL:
+            return text.lower()
+        return text[0] + text[1:].lower()
+    return re.sub(r'[^\W\d_]+', word, name)
+
+
 def _hides_someone(parts: list[str]) -> bool:
     """Whether what is written is a name, then a request to hide it."""
     name, *more = re.split(r'\s[-–—]\s|[,;(:]', parts[0], maxsplit=1)
@@ -435,6 +456,12 @@ def _read_print(picture: Path, seen: int, model: Path,
                          work_dir)
 
 
+def _usual(names: list[Name]) -> list[Name]:
+    for name in names:
+        name.name = usual_case(name.name)
+    return names
+
+
 def read_names(image, lines: list, model: Path, projector: Path,
                cancel: threading.Event | None = None,
                work_dir: Path | None = None) -> list[Name]:
@@ -453,7 +480,7 @@ def read_names(image, lines: list, model: Path, projector: Path,
         picture.write_bytes(data.tobytes())
         printed = _read_print(picture, len(lines), model, cancel, work_dir)
         if printed is not None:
-            return printed
+            return _usual(printed)
         answer = Path(folder) / 'answer.txt'
         # The same call as for the captions (see `caption_suggest`).
         _run([vision_program(), '-m', str(model), '--mmproj',
@@ -461,8 +488,8 @@ def read_names(image, lines: list, model: Path, projector: Path,
               '-n', '400', '--temp', '0', '-t', str(threads), '-st',
               '--no-display-prompt', '--no-warmup', '--no-show-timings',
               '--log-disable', '--simple-io'], cancel, output=answer)
-        return names_of(answer_of_cli(
-            answer.read_text(encoding='utf-8', errors='replace')))
+        return _usual(names_of(answer_of_cli(
+            answer.read_text(encoding='utf-8', errors='replace'))))
 
 
 # -- the photos around ---------------------------------------------------
