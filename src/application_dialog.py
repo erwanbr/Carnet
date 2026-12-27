@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from gettext import gettext as _
 
-from gi.repository import Adw, Gdk, Gio, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from .opening import applications, other_applications
 from .textutils import fold
@@ -59,7 +59,9 @@ class ApplicationDialog(Adw.Dialog):
         view.add_top_bar(Adw.HeaderBar())
         view.add_top_bar(self.search)
         self.set_child(view)
-        self.set_focus(self.search)
+        # Once shown: the menu it comes from, closing, takes the focus.
+        self.connect('map', lambda _d: GLib.idle_add(
+            lambda: self.search.grab_focus() and False))
         self._filter()
 
     @staticmethod

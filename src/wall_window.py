@@ -1220,10 +1220,13 @@ class WallWindow(Adw.Window):
             group.add_action(action)
         popover = Gtk.PopoverMenu.new_from_model(menu)
         popover.insert_action_group('piece', group)
-        popover.set_parent(self.scroll)
+        # Not in the scrolled window: it never lets its menus grow, and
+        # the end of « Open with » would be cut off.
+        over = self.scroll.get_parent()
+        popover.set_parent(over)
         popover.set_has_arrow(False)
         found, point = self.canvas.compute_point(
-            self.scroll, Graphene.Point().init(x, y))
+            over, Graphene.Point().init(x, y))
         rect = Gdk.Rectangle()
         rect.x, rect.y = (int(point.x), int(point.y)) if found else (0, 0)
         rect.width = rect.height = 1
