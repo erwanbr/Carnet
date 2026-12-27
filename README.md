@@ -106,7 +106,8 @@ images.
 
 ## In your workflow
 
-- **Import** from a memory card or a folder: days to import chosen,
+- **Import** from a memory card, a phone or a camera plugged in by USB,
+  or a folder: days to import chosen,
   every copy verified, files sorted by date and kind. Files added by hand
   into the project's folders are offered too, and moved ones are
   followed. The summary counts the photos, finds the soft ones, and says

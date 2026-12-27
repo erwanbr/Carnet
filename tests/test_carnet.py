@@ -765,12 +765,55 @@ finally:
     importer.Gio, importer._holds_library = _gio5, _holds5
 ok(_found5 == ['card'] and not _iscard5 and _read5 and str(_srv5.p) not in _read5,
    'import: a server mounted in Files is never read when looking for cards')
+# a phone or a camera plugged in by its cable: GVfs says of it neither a
+# drive nor that it can be ejected
+from carnet import phones
+class _Root5:
+    def __init__(self, path, scheme): self.p, self.s = path, scheme
+    def get_path(self): return str(self.p)
+    def get_uri_scheme(self): return self.s
+class _Phone5(_Mount5):
+    def __init__(self, path, scheme, name): super().__init__(path, None); self.s, self.n = scheme, name
+    def get_root(self): return _Root5(self.p, self.s)
+    def get_name(self): return self.n
+    def is_shadowed(self): return False
+    def can_unmount(self): return True
+_ph5 = Path(tempfile.mkdtemp()); _phone5 = _Phone5(_ph5, 'mtp', 'Galaxy')
+importer.Gio = types.SimpleNamespace(VOLUME_IDENTIFIER_KIND_UNIX_DEVICE='unix-device', VolumeMonitor=types.SimpleNamespace(
+    get=lambda: types.SimpleNamespace(get_mounts=lambda: [_ssd5, _phone5, _Phone5(_ph5, 'sftp', 'server')])))
+try:
+    _found5 = importer.removable_sources()
+finally:
+    importer.Gio = _gio5
+ok(_found5 == [('Galaxy', _ph5, True), ('ssd', _vol5, False)] and importer.is_card(_phone5), f'import: a phone is offered as a card is, not a server ({_found5})')
+try:
+    phones.scan(_ph5, True); ok(False, 'locked phone')
+except phones.Locked:
+    ok(True, 'phone: locked, it shows nothing, and is told from an empty one')
+for _p5 in ('DCIM/Camera/20261227_143210.jpg', 'DCIM/Camera/20261227_150000.mp4', 'DCIM/Camera/notes.txt', 'DCIM/.thumbnails/1.jpg', 'DCIM/Screenshots/Screenshot_1.jpg',
+            'Recordings/Voice Recorder/Voice 001.m4a', 'Recordings/Call/Ana.m4a', 'Android/media/WhatsApp/IMG-20261227-WA0001.jpg', 'Music/song.mp3'):
+    (_ph5 / 'Internal storage' / _p5).parent.mkdir(parents=True, exist_ok=True); (_ph5 / 'Internal storage' / _p5).write_bytes(b'x')
+    os.utime(_ph5 / 'Internal storage' / _p5, (time.mktime((2026, 12, 26, 9, 0, 0, 0, 0, -1)),) * 2)
+(_ph5 / 'SD card' / 'DCIM').mkdir(parents=True); shutil.copy(src_photo, _ph5 / 'SD card' / 'DCIM' / 'IMG_0009.jpg')
+os.utime(_ph5 / 'SD card' / 'DCIM' / 'IMG_0009.jpg', (time.mktime((2026, 12, 20, 9, 0, 0, 0, 0, -1)),) * 2)
+_list5 = phones.scan(_ph5, True)
+ok([(f.name, f.captured_at) for f in _list5] == [('IMG_0009.jpg', '2026-12-20T09:00:00'), ('Voice 001.m4a', '2026-12-26T09:00:00'), ('20261227_143210.jpg', '2026-12-27T14:32:10'), ('20261227_150000.mp4', '2026-12-27T15:00:00')]
+   and all(f.unread for f in _list5), f'phone: its camera and its recordings only, dated without opening a file ({[(f.name, f.captured_at) for f in _list5]})')
+ok([f.name for f in phones.scan(_ph5 / 'Internal storage' / 'DCIM' / 'Screenshots', False)] == ['Screenshot_1.jpg'], 'phone: everything of a folder chosen in it')
+ok((phones.named_time('IMG_20261227_143210.jpg'), phones.named_time('PXL_20261227_143210123.jpg'), phones.named_time('20261327_143210.jpg')) == ('2026-12-27T14:32:10', '', ''), 'phone: the time in the names, unless it is in UTC')
+results.clear(); saved.clear()
+job = importer.ImportJob([f for f in _list5 if f.kind == 'photo'], Path(tempfile.mkdtemp()), {'photo': '{date}/{name}{ext}', 'video': '{name}{ext}', 'audio': '{name}{ext}'}, mp, thumbs, {}, lambda p: None, saved.append, finished)
+job.start(); loop = GLib.MainLoop(); GLib.timeout_add_seconds(60, loop.quit); loop.run()
+ok([(m.rel_path, m.captured_at) for m in saved] == [('2026-12-02/IMG_0009.jpg', '2026-12-02T09:15:00'), ('2026-12-27/20261227_143210.jpg', '2026-12-27T14:32:10')] and not results[0].errors,
+   f'phone: what is imported is read then, and dated by its EXIF ({[(m.rel_path, m.captured_at) for m in saved]}, {results[0].errors})')
+ok(med.kind_of('GOPR0042.GPR') == 'photo' and med.is_raw('GOPR0042.GPR') and exif.is_raw_name('GOPR0042.GPR') and med.kind_of('GX010042.LRV') is None, 'GoPro: its RAW photos are taken, not its low resolution copies')
 end = datetime(2026, 11, 30, 7, 11, 0)
 ok(med.recording_time('2026-11-30T06:10:00+00:00', end, 60) == '2026-11-30T07:10:00', 'video date in UTC: shown in local time')
 ok(med.recording_time('2026-11-30T07:10:00+00:00', end, 60) == '2026-11-30T07:10:00', 'camera wrote its local time as UTC: the card date decides')
 ok(med.recording_time('2026-11-30T07:10:00', end, 60) == '2026-11-30T07:10:00' and med.recording_time('1904-01-01T00:00:00+00:00', end, 60) == '' and med.recording_time('junk', end, 0) == '', 'dates without zone, unset clocks, junk')
 ok(med.recording_time('2026-11-30T12:10:00+00:00', end, 60) == '2026-11-30T07:10:00', 'camera on New York time, computer on Paris time: the camera clock wins, like the photos')
 ok(med.recording_time('2026-11-30T05:40:00+00:00', datetime(2026, 11, 30, 11, 11, 0), 60) == '2026-11-30T11:10:00', 'half-hour time zones (India)')
+ok(med.recording_time('2026-11-30T07:11:00+00:00', end, 520) == '2026-11-30T07:11:00' and med.recording_time('2026-11-30T06:11:01+00:00', end, 520) == '2026-11-30T07:11:01', 'a long take whose file has the date of its start: not a quarter of an hour early')
 ok(med.recording_time('2026-11-30T06:10:00+00:00', datetime(1980, 1, 1), 60) == '2026-11-30T07:10:00', 'card date unusable: this computer time zone')
 clip = rec / 'CLIP0001.MOV'; clip.write_bytes(b'\0' * 100)
 os.utime(clip, (time.mktime((2026, 11, 30, 7, 11, 0, 0, 0, -1)),) * 2)
@@ -5349,6 +5392,35 @@ if Gtk.init_check():
     _imd.removable_sources = _imfound
     _imrows = [_imdlg.days_box.get_row_at_index(i).get_title() for i in range(3)]
     ok([('2' in t.split('·')[0], '3' in t.split('·')[0], '4' in t.split('·')[0]) for t in _imrows] == [(False, False, True), (False, True, False), (True, False, False)] and [f.day[-1] for f in _imdlg._selected()] == ['2', '3', '4'], f'import: the last day is shown first, the files are still numbered from the oldest ({_imrows})')
+    # a phone: locked at first, then read once it is not
+    _imphone = Path(tempfile.mkdtemp())
+    _imkeep = _imd.mount_of, _imd.cable_of, _imd.phones.unopened, _imd.phones.open_device, _imd.Gtk.MountOperation
+    _imd.Gtk.MountOperation = lambda **_k: None; _imd.phones.open_device = lambda volume, *_a: _imopened.append(volume)
+    _imd.mount_of = lambda path: _Phone5(_imphone, 'mtp', 'Galaxy') if path == _imphone else None
+    _imd.cable_of = lambda path: 'mtp' if path == _imphone else ''
+    _imopened = []; _imvolume = types.SimpleNamespace(get_name=lambda: 'Galaxy')
+    _imd.removable_sources = lambda _library: []; _imd.phones.unopened = lambda: [_imvolume]
+    def _imwait(test, seconds=10):
+        end_ = time.monotonic() + seconds
+        while not test() and time.monotonic() < end_:
+            GLib.MainContext.default().iteration(False); time.sleep(0.005)
+        return test()
+    try:
+        _imdlg = _imd.ImportDialog(_imwin, print)
+        _imclosed = [r.get_title() for r in _imdlg._closed_rows]; _imdlg._closed_rows[0].emit('activated')
+        _imd.removable_sources = lambda _library: [('Galaxy', _imphone, True)]; _imd.phones.unopened = lambda: []
+        _imdlg._volumes_changed()
+        ok(_imclosed == ['Galaxy'] and len(_imopened) == 1 and not _imdlg._closed_rows and _imdlg._source == _imphone and _imdlg._folder_checks[_imphone].get_active(),
+           'import: a phone not opened yet is shown, and chosen once it is')
+        ok(_imwait(lambda: _imdlg.summary.get_label().startswith('Unlock the phone')) and not _imdlg.eject_row.get_visible(), 'import: a locked phone is said to be')
+        (_imphone / 'Internal storage' / 'DCIM').mkdir(parents=True); (_imphone / 'Internal storage' / 'DCIM' / '20261227_143210.jpg').write_bytes(b'x')
+        ok(_imwait(lambda: [f.name for f in _imdlg._files] == ['20261227_143210.jpg']) and len(_imdlg._selected()) == 1, 'import: the phone unlocked, its photos are found alone')
+        _imd.removable_sources = lambda _library: [('card', _imcard, True)]
+        _imdlg._volumes_changed()
+        ok(_imdlg._source == _imcard and list(_imdlg._source_rows) == [_imcard] and not _imdlg._selected(), 'import: the phone unplugged, the card put in is read')
+        _imdlg._scan_cancel.set()
+    finally:
+        _imd.mount_of, _imd.cable_of, _imd.phones.unopened, _imd.phones.open_device, _imd.Gtk.MountOperation = _imkeep; _imd.removable_sources = _imfound
 # media linked again though none is missing (their storage was moved)
 _lkold, _lknew = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
 _lkfiles = {'a/DSC_1.NEF': b'one', 'b/DSC_1.NEF': b'two', 'c.NEF': b'three', 'd.NEF': b'four', 'e.NEF': b'five'}

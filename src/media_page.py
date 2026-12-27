@@ -43,7 +43,8 @@ from .cloud_service import disk_moved
 from .import_dialog import ImportDialog, ProgressDialog
 from .found_files import FoundFiles, leave_out, left_out, take_back
 from .folder_watch import Changes, look, others_files, places
-from .importer import library_folders, make_media, removable_sources
+from .importer import (cable_of, library_folders, make_media,
+                       removable_sources)
 from .media import (CATEGORIES, Cancelled, caption_codes,
                     categories_for, expand_codes,
                     category_label, checksum, developed_folder,
@@ -2109,7 +2110,8 @@ class MediaPage(Gtk.Stack):
     # -- import -----------------------------------------------------------
 
     def _check_cards(self, inserted: bool = False) -> None:
-        """Offer to import a card (camera, sound recorder…) just inserted;
+        """Offer to import a card (camera, sound recorder…) just inserted,
+        or a phone just plugged in, which is not read to know (slow);
         never an external disk, nor the one of the media library.
 
         Nothing is imported without the person asking: a banner in this
@@ -2118,16 +2120,20 @@ class MediaPage(Gtk.Stack):
         library = library_folders(self.db, self.project)
         cards = [(name, path) for name, path, card
                  in removable_sources(library)
-                 if card and looks_like_card(path)]
+                 if card and (cable_of(path) or looks_like_card(path))]
         self._card = cards[0][1] if cards else None
+        title = ''
+        if cards:
+            title = (_('“%s” plugged in') if cable_of(cards[0][1])
+                     else _('Memory card “%s” inserted')) % cards[0][0]
         for banner in (self.card_banner, self.empty_banner):
             if cards:
-                banner.set_title(_('Memory card “%s” inserted') % cards[0][0])
+                banner.set_title(title)
             banner.set_revealed(bool(cards))
         if inserted and cards and \
                 self.window.stack.get_visible_child() is not self:
             toast = Adw.Toast(
-                title=_('Memory card “%s” inserted') % cards[0][0],
+                title=title,
                 button_label=_('Import…'), timeout=10)
             card = cards[0][1]
             toast.connect('button-clicked',

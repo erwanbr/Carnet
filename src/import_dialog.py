@@ -20,9 +20,10 @@ from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 from .dates import day_number, format_day, upper_first
 from .db import AUDIO, MEDIA_KINDS, PHOTO, VIDEO, Media
-from . import disks
+from . import disks, phones
 from .cloud_service import disk_moved
-from .importer import ImportJob, Progress, Result, eject, mount_of
+from .importer import (ImportJob, Progress, Result, cable_of, eject,
+                       mount_of)
 from .thumbnails import media_info
 from .importer import is_card, library_folders, removable_sources
 from .media import (Cancelled, SourceFile, TemplateError,
@@ -103,6 +104,9 @@ class ImportDialog(Adw.Dialog):
         page.add(self.sources)
         self._source_checks: list[Gtk.CheckButton] = []
         self._folder_checks: dict[Path, Gtk.CheckButton] = {}
+        self._source_rows: dict[Path, Adw.ActionRow] = {}
+        self._closed_rows: list[Adw.ActionRow] = []
+        self._opening = False       # a phone, see `_open_device`
         self._library = library_folders(window.db, window.project)
         sources = removable_sources(self._library)
         for name, folder, card in sources:
@@ -118,6 +122,7 @@ class ImportDialog(Adw.Dialog):
         self.other_row.connect('activated',
                                lambda _row: self._choose_source())
         self.sources.add(self.other_row)
+        self._show_unopened()
 
         # What.
         self.days = Adw.PreferencesGroup(title=_('Days to import'))
@@ -151,7 +156,8 @@ class ImportDialog(Adw.Dialog):
         toolbar.set_content(page)
         self.set_child(toolbar)
         monitor = Gio.VolumeMonitor.get()
-        handlers = [monitor.connect(signal, lambda *_a: self._refresh())
+        handlers = [monitor.connect(signal,
+                                    lambda *_a: self._volumes_changed())
                     for signal in ('mount-added', 'mount-removed',
                                    'volume-added', 'volume-removed')]
         self.connect('closed', lambda _dialog: (
@@ -163,8 +169,7 @@ class ImportDialog(Adw.Dialog):
         elif sources and sources[0][2]:     # a card, never a disk
             self._source_checks[0].set_active(True)
         else:
-            self.summary.set_label(_('Insert a memory card, or choose a '
-                                     'folder.'))
+            self._ask_source()
         self._refresh()
 
     # -- source -----------------------------------------------------------
@@ -186,10 +191,77 @@ class ImportDialog(Adw.Dialog):
         self._folder_checks[folder] = check
         row.add_prefix(check)
         row.set_activatable_widget(check)
+        cable = cable_of(folder) if card else ''
+        if cable:                   # its folder is one of GVfs: no use
+            row.set_subtitle(_('By its USB cable'))
         row.add_prefix(Gtk.Image(
-            icon_name='media-flash-symbolic' if card
+            icon_name='phone-symbolic' if cable in phones.PHONE_SCHEMES
+            else 'camera-photo-symbolic' if cable
+            else 'media-flash-symbolic' if card
             else 'drive-harddisk-symbolic'))
+        self._source_rows[folder] = row
         self.sources.add(row)
+
+    def _ask_source(self) -> None:
+        self.summary.set_label(_('Insert a memory card, plug in a phone, '
+                                 'or choose a folder.'))
+
+    def _show_unopened(self) -> None:
+        """The phones plugged in that the system could not open."""
+        for row in self._closed_rows:
+            self.sources.remove(row)
+        self._closed_rows = []
+        for volume in phones.unopened():
+            row = Adw.ActionRow(
+                title=volume.get_name(), use_markup=False, activatable=True,
+                subtitle=_('Unlock it, allow access to its files, then '
+                           'click here'))
+            row.add_prefix(Gtk.Image(icon_name='phone-symbolic'))
+            row.connect('activated',
+                        lambda _row, v=volume: self._open_device(v))
+            self._closed_rows.append(row)
+            self.sources.add(row)
+
+    def _open_device(self, volume: Gio.Volume) -> None:
+        self._opening = True        # chosen as soon as it is there
+        phones.open_device(volume, Gtk.MountOperation(parent=self.window),
+                           self.window.toast)
+
+    def _volumes_changed(self) -> None:
+        """A card, a disk or a phone came or went: the rows follow."""
+        sources = removable_sources(self._library)
+        there = {folder for _name, folder, _card in sources}
+        for folder in [f for f in self._source_rows if f not in there]:
+            check = self._folder_checks.pop(folder)
+            chosen = check.get_active()
+            self._source_checks.remove(check)
+            check.set_group(None)
+            self.sources.remove(self._source_rows.pop(folder))
+            if chosen:
+                self._forget_source()
+        new = [s for s in sources if s[1] not in self._source_rows]
+        if new:
+            self.sources.remove(self.other_row)     # kept last
+            for name, folder, card in new:
+                self._add_source_row(name, folder, card)
+            self.sources.add(self.other_row)
+        self._show_unopened()
+        for _name, folder, card in new:
+            if card and (self._source is None or self._opening):
+                self._opening = False
+                self._folder_checks[folder].set_active(True)
+                break
+        self._refresh()
+
+    def _forget_source(self) -> None:
+        """What was being read or shown is no longer plugged in."""
+        self._scan_cancel.set()
+        self._source = None
+        clear_box(self.days_box)
+        self._files, self._new, self._day_checks = [], {}, {}
+        self.spinner.set_visible(False)
+        self.eject_row.set_visible(False)
+        self._ask_source()
 
     def _choose_source(self) -> None:
         dialog = Gtk.FileDialog(title=_('Import from'))
@@ -218,8 +290,9 @@ class ImportDialog(Adw.Dialog):
     def _select_source(self, folder: Path) -> None:
         self._source = folder
         mount = mount_of(folder)
-        self.eject_row.set_visible(mount is not None)
-        self.eject_row.set_active(mount is not None
+        cable = phones.scheme_of(mount)     # simply unplugged
+        self.eject_row.set_visible(mount is not None and not cable)
+        self.eject_row.set_active(mount is not None and not cable
                                   and is_card(mount, self._library))
         self._scan_cancel.set()
         self._scan_cancel = threading.Event()
@@ -227,13 +300,30 @@ class ImportDialog(Adw.Dialog):
         clear_box(self.days_box)
         self._files, self._new, self._day_checks = [], {}, {}
         self.spinner.set_visible(True)
-        self.summary.set_label(_('Reading %s…') % folder)
+        self.summary.set_label(_('Reading %s…') % (
+            mount.get_name() if cable else folder))
         self._refresh()
+        if cable:
+            whole = mount.get_root().get_path() == str(folder)
+            self._read(lambda: phones.scan(folder, whole, cancel.is_set),
+                       cancel)
+        else:
+            self._read(lambda: scan(folder, cancel.is_set, media_info),
+                       cancel)
+
+    def _read(self, look: Callable[[], list[SourceFile]],
+              cancel: threading.Event) -> bool:
+        """Look for the files in a thread, then show them."""
+        if cancel.is_set():
+            return GLib.SOURCE_REMOVE
 
         def work() -> None:
             try:
-                files = scan(folder, cancel.is_set, media_info)
+                files = look()
             except Cancelled:
+                return
+            except phones.Locked:
+                GLib.idle_add(self._locked, look, cancel)
                 return
             except OSError as error:
                 GLib.idle_add(self._scan_failed, str(error),
@@ -242,6 +332,18 @@ class ImportDialog(Adw.Dialog):
             if not cancel.is_set():
                 GLib.idle_add(self._scanned, files, cancel)
         threading.Thread(target=work, daemon=True).start()
+        return GLib.SOURCE_REMOVE
+
+    def _locked(self, look: Callable[[], list[SourceFile]],
+                cancel: threading.Event) -> bool:
+        """A phone that shows nothing yet: said, and looked at again."""
+        if not cancel.is_set():
+            self.summary.set_label(_(
+                'Unlock the phone and allow access to its files. If it '
+                'asks nothing, choose “File transfer” in its USB '
+                'notification.'))
+            GLib.timeout_add_seconds(3, self._read, look, cancel)
+        return GLib.SOURCE_REMOVE
 
     def _scan_failed(self, message: str,
                      cancel: threading.Event | None = None) -> bool:

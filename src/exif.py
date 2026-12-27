@@ -547,7 +547,7 @@ def is_raw_name(path: str | Path) -> bool:
 RAW_SUFFIXES = frozenset({
     '.nef', '.nrw', '.cr2', '.cr3', '.crw', '.arw', '.srf', '.sr2', '.dng',
     '.raf', '.orf', '.rw2', '.pef', '.srw', '.x3f', '.3fr', '.iiq', '.erf',
-    '.kdc', '.mrw', '.mos'})
+    '.kdc', '.mrw', '.mos', '.gpr'})
 
 
 def _tiff_preview(handle) -> bytes | None:

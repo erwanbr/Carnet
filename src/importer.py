@@ -24,11 +24,11 @@ from uuid import uuid4
 
 from gi.repository import Gio, GLib
 
-from . import thumbnails
+from . import phones, thumbnails
 from .db import MEDIA_KINDS, PHOTO, Media
 from .media import (Cancelled, SourceFile, VerifyError, checksum,
                     base_directory, copy_verified, default_kind_roots,
-                    render, template_values, unique_path)
+                    render, source_file, template_values, unique_path)
 
 
 @dataclass
@@ -173,6 +173,8 @@ class ImportJob:
         if not root.is_dir():       # its disk unplugged: never made anew
             raise OSError(_('The folder of the media is not there: %s')
                           % root)
+        if source.unread:
+            source = read_now(source)
         relative = render(self.templates[source.kind], self._values(source))
         target = root / relative
         if target.is_file() and target.stat().st_size == source.size:
@@ -205,6 +207,18 @@ class ImportJob:
         return make_media(source, self.project.id,
                           Path(self.roots[source.kind]), relative, total,
                           self.thumbs_dir)
+
+
+def read_now(source: SourceFile) -> SourceFile:
+    """A file that was only listed, with what it says of itself. Its date
+    stays the one it was listed with, if it says none."""
+    found = source_file(source.path, thumbnails.media_info)
+    if found is None:
+        raise OSError(_('It could not be read: is the device still '
+                        'plugged in and unlocked?'))
+    if not found.meta.get('captured_at'):
+        found.captured_at = source.captured_at
+    return found
 
 
 def make_media(source: SourceFile, project_id: int, root: Path,
@@ -240,6 +254,12 @@ def mount_of(path: Path) -> Gio.Mount | None:
     return mount
 
 
+def cable_of(path: Path) -> str:
+    """How the device holding `path` is plugged in (see
+    `phones.scheme_of`), '' if it is a card, a disk or the computer."""
+    return phones.scheme_of(mount_of(path))
+
+
 def library_folders(db, project) -> list[Path]:
     """Where Carnet keeps media on this computer: the Base Directory and
     the folders of Preferences › General, and those of the project."""
@@ -261,8 +281,10 @@ def is_card(mount: Gio.Mount, library: Iterable[Path] = ()) -> bool:
     disk: what is taken out of its reader, when an SSD or a hard disk is
     unplugged whole. The disk holding the media library (`library`, see
     `library_folders`) never is one."""
+    if phones.scheme_of(mount):     # a camera or a phone, by its cable
+        return True
     drive = mount.get_drive()
-    if drive is None:               # a camera or a phone, by its cable
+    if drive is None:
         card = mount.can_eject()
     else:
         device = drive.get_identifier(
@@ -289,6 +311,9 @@ def removable_sources(library: Iterable[Path] = (),
         root = mount.get_root()
         path = root.get_path() if root else None
         if not path or mount.is_shadowed():
+            continue
+        if phones.scheme_of(mount):     # said neither to be ejectable
+            found.append((mount.get_name(), Path(path), True))
             continue
         drive = mount.get_drive()
         removable = mount.can_eject() or (

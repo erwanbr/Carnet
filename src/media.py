@@ -38,7 +38,7 @@ def N_(message: str) -> str:  # noqa: N802
 RAW_EXTENSIONS = frozenset({
     '.nef', '.nrw', '.cr2', '.cr3', '.crw', '.arw', '.srf', '.sr2', '.dng',
     '.raf', '.orf', '.rw2', '.pef', '.srw', '.x3f', '.3fr', '.iiq', '.erf',
-    '.kdc', '.mrw', '.mos'})
+    '.kdc', '.mrw', '.mos', '.gpr'})
 PHOTO_EXTENSIONS = RAW_EXTENSIONS | {
     '.jpg', '.jpeg', '.png', '.tif', '.tiff', '.heic', '.heif', '.hif',
     '.webp', '.avif'}
@@ -150,6 +150,8 @@ class SourceFile:
     size: int
     captured_at: str            # 'YYYY-MM-DDTHH:MM:SS'
     meta: dict = field(default_factory=dict)
+    # Only listed (see `phones.scan`): read when it is imported.
+    unread: bool = False
 
     @property
     def name(self) -> str:
@@ -209,6 +211,11 @@ def wav_info(path: str | Path) -> dict:
     return found
 
 
+def _off_quarter(seconds: float) -> float:
+    """How far from a whole number of quarters of an hour."""
+    return abs(seconds - 900 * round(seconds / 900))
+
+
 def recording_time(tag: str, file_time: datetime, duration: float) -> str:
     """When a video or sound started, by the clock of the camera (ISO).
 
@@ -217,7 +224,8 @@ def recording_time(tag: str, file_time: datetime, duration: float) -> str:
     and some cameras write their local time there instead. The file's
     date on the card, written by the camera's clock when the take ended,
     tells which: the gap between the two, rounded to a quarter of an hour,
-    is the camera's time zone. When the card's date is unusable (more than
+    is the camera's time zone. Some action cameras date the file from the
+    start of the take instead: used when it is the one that fits. When the card's date is unusable (more than
     14 hours away), the container date is shown in this computer's time
     zone. A date without time zone is taken as is; '' if unusable.
     """
@@ -231,7 +239,10 @@ def recording_time(tag: str, file_time: datetime, duration: float) -> str:
     if moment.tzinfo is None:
         return naive.isoformat(timespec='seconds')
     utc = moment.astimezone(timezone.utc).replace(tzinfo=None)
-    gap = (file_time - (utc + timedelta(seconds=duration))).total_seconds()
+    since_start = (file_time - utc).total_seconds()
+    gap = since_start - duration
+    if _off_quarter(gap) > 30 and _off_quarter(since_start) <= 5:
+        gap = since_start
     quarters = round(gap / 900)
     if abs(quarters) <= 14 * 4:
         start = utc + timedelta(minutes=15 * quarters)
