@@ -55,15 +55,14 @@ from .transcription import TranscriptionError
 from .opening import kind_of_media, open_media, remember
 from .places import may_name, place_text, world_places
 from .textutils import fold, merge_edit, unique_names
-from .thumbnails import (has_old_colours, make_thumbnail, mark_colours,
-                         media_info, thumbnail_file,
-                         video_frame)
+from .thumbnails import (is_outdated, make_thumbnail, mark_thumbnails,
+                         media_info, thumbnail_file, video_frame)
 from .tokenentry import TokenEntryRow
 from .transcript_window import open_transcript
 from .widgets import (anonymity_banner, anonymity_mark, anonymity_sign,
                       clear_box, follow, veil, veil_mark)
 from .notes_dialog import open_notes, state_of
-from .sound_check import FINE, OTHER, PROBLEMS
+from .sound_check import FINE, OTHER, PROBLEMS, Sound
 from .sound_service import Overview, enabled as sounds_enabled
 from .sound_widgets import (ICONS as SOUND_ICONS, explain,
                             level_text, problem_name)
@@ -150,9 +149,10 @@ class ThumbnailLoader:
     def __init__(self, folder: Path):
         self.folder = folder
         self._queue: queue.LifoQueue = queue.LifoQueue()
-        # Shown; their colours are looked at once nothing else waits.
+        # Shown; whether they are outdated is looked at once nothing else
+        # waits.
         self._shown: list[MediaItem] = []
-        mark_colours(folder)
+        mark_thumbnails(folder)
         threading.Thread(target=self._work, daemon=True).start()
 
     def request(self, item: MediaItem) -> None:
@@ -165,7 +165,7 @@ class ThumbnailLoader:
             try:
                 item = self._queue.get(block=not self._shown)
             except queue.Empty:
-                self._renew_colours(self._shown.pop())
+                self._renew(self._shown.pop())
                 continue
             media = item.media
             path = thumbnail_file(self.folder, media.uuid)
@@ -182,15 +182,17 @@ class ThumbnailLoader:
             except GLib.Error:
                 continue
             GLib.idle_add(self._set, item, texture)
-            if media.kind == PHOTO and item.path is not None:
+            if media.kind != AUDIO and item.path is not None:
                 self._shown.append(item)
 
-    def _renew_colours(self, item: MediaItem) -> None:
-        """Make again a thumbnail older than the reading of colours."""
+    def _renew(self, item: MediaItem) -> None:
+        """Make again a thumbnail older than the reading of colours, or
+        than the turning of videos."""
         path = thumbnail_file(self.folder, item.media.uuid)
-        if path is None or not has_old_colours(path, item.path):
+        kind = item.media.kind
+        if path is None or not is_outdated(path, item.path, kind):
             return
-        path = make_thumbnail(item.path, PHOTO, self.folder,
+        path = make_thumbnail(item.path, kind, self.folder,
                               item.media.uuid)
         if path is not None:
             try:
@@ -2096,6 +2098,7 @@ class MediaPage(Gtk.Stack):
         then()
 
     def _open(self, item: MediaItem, window, choice: str | None) -> None:
+        self.panel.pause()              # not played twice at once
         kind = kind_of_media(item.media)
         if choice is None:
             choice = self.db.get_setting(f'open_with_{kind}')
@@ -2552,9 +2555,11 @@ def _to_trash(paths: list[Path]) -> int:
     return failed
 
 
-def is_upright(texture: Gdk.Texture | None) -> bool:
-    """Whether a thumbnail is taller than wide (a portrait, a phone…)."""
-    return texture is not None and texture.get_height() > texture.get_width()
+def is_upright(picture: Gdk.Paintable | None) -> bool:
+    """Whether a thumbnail or a video is taller than wide (a portrait, a
+    phone…)."""
+    return picture is not None and picture.get_intrinsic_height() > \
+        picture.get_intrinsic_width()
 
 
 def kind_name(kind: str) -> str:
@@ -2676,7 +2681,7 @@ class MediaPanel(Gtk.ScrolledWindow):
             self._shown_veiled = None
         if self._listener is not None and \
                 [i.media.uuid for i in items] != [self._listener.uuid]:
-            self.pause()
+            self._listener.close()
             self._listener = None
         clear_box(self.box)
         if not items:
@@ -2692,20 +2697,34 @@ class MediaPanel(Gtk.ScrolledWindow):
         media = item.media
         picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN,
                               height_request=200, paintable=item.texture,
+                              tooltip_text=_('Open'),
                               css_classes=['media-preview'])
+        picture.set_cursor_from_name('pointer')
+        click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
+        click.connect('released', lambda _g, presses, _x, _y:
+                      self.page.open_item(item) if presses == 1 else None)
+        picture.add_controller(click)
 
         def show_preview(*_args) -> None:
-            picture.set_paintable(item.texture)
-            if is_upright(item.texture):
+            # The video itself once it is played, else its thumbnail.
+            shown = self._listener.picture if media.kind == VIDEO and \
+                self._listener is not None else None
+            shown = shown or item.texture
+            picture.set_paintable(shown)
+            if is_upright(shown):
                 picture.add_css_class('letterbox')
             else:
                 picture.remove_css_class('letterbox')
-        show_preview()
+        self._show_preview = show_preview
         self._watch = (item, item.connect('notify::texture', show_preview))
         frame = Gtk.Overlay(child=picture, overflow=Gtk.Overflow.HIDDEN)
         self.box.append(frame)
         if media.veiled:
             self._veil_preview(item, picture, frame)
+        self._player_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.box.append(self._player_box)
+        self._fill_player(item)
+        show_preview()
         self.box.append(Gtk.Label(label=Path(media.rel_path).name, xalign=0,
                                   wrap=True, selectable=True,
                                   wrap_mode=Pango.WrapMode.WORD_CHAR,
@@ -2962,7 +2981,31 @@ class MediaPanel(Gtk.ScrolledWindow):
         box = getattr(self, '_sound_box', None)
         if len(self._items) == 1 and box is not None and \
                 box.get_root() is not None:
+            self._fill_player(self._items[0])
             self._fill_sound(self._items[0])
+
+    def _fill_player(self, item: MediaItem) -> None:
+        """Under the picture of a video, its wave: played from a click,
+        and seen above."""
+        clear_box(self._player_box)
+        media = item.media
+        self._player_box.set_visible(False)
+        if media.kind != VIDEO:
+            return
+        view = self.page.sound_view()
+        sound = view.sound(media.uuid)
+        if sound is None and not item.available:
+            return
+        self._player_box.set_visible(True)
+        listener = self._listen_here(item)
+        # Not listened to yet, or without sound: it is played all the same.
+        listener.show_sound(self.page.db.levels(media.uuid) or b'',
+                            sound or Sound(media.duration),
+                            view.problems(media.uuid))
+        group = Adw.PreferencesGroup()
+        group.add(listener)
+        self._player_box.append(group)
+        self._show_preview()
 
     def _fill_sound(self, item: MediaItem) -> None:
         """What is wrong with its sound, and its levels."""
@@ -2995,8 +3038,9 @@ class MediaPanel(Gtk.ScrolledWindow):
             group.add(Adw.ActionRow(title=_('This video has no sound')))
             self._sound_box.append(group)
             return
+        # That of a video is under its picture.
         levels = self.page.db.levels(media.uuid)
-        if levels:
+        if levels and media.kind == AUDIO:
             listener = self._listen_here(item)
             listener.show_sound(levels, sound, problems)
             group.add(listener)
@@ -3037,8 +3081,10 @@ class MediaPanel(Gtk.ScrolledWindow):
             if old.get_parent() is not None:    # the former group's list
                 old.get_parent().remove(old)
             return old
-        self.pause()
-        self._listener = Listener(item.media.uuid, path)
+        if old is not None:
+            old.close()
+        self._listener = Listener(item.media.uuid, path,
+                                  lambda: self._show_preview())
         return self._listener
 
     def pause(self) -> None:
@@ -3511,7 +3557,11 @@ def _details(media: Media, item: MediaItem) -> list[tuple[str, str]]:
         rows.append((_('Camera'), camera))
     size = []
     if media.width and media.height:
-        size.append(f'{media.width} × {media.height}')
+        width, height = media.width, media.height
+        if media.kind == VIDEO and is_upright(item.texture):
+            # Imported before Carnet knew which way it was filmed.
+            width, height = sorted((width, height))
+        size.append(f'{width} × {height}')
     if media.duration:
         size.append(duration_text(media.duration))
     size.append(GLib.format_size(media.size))

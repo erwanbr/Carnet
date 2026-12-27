@@ -171,6 +171,10 @@ class SoundWave(Gtk.DrawingArea):
             cr.fill()
         style = self.get_color()
         bars = len(self._bars)
+        if not bars:            # no sound, or not listened to yet
+            cr.set_source_rgba(style.red, style.green, style.blue, 0.3)
+            cr.rectangle(0, tall / 2 - 1, width, 2)
+            cr.fill()
         for index, level in enumerate(self._bars):
             since = index / bars * length
             until = (index + 1) / bars * length

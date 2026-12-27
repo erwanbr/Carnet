@@ -1198,7 +1198,7 @@ opening.applications, opening.other_applications = _owkeep
 from carnet import media_page as _owp
 _owsaid, _owopened = [], []
 _owwall = types.SimpleNamespace(toast=_owsaid.append)
-_owpage = types.SimpleNamespace(window=None, absence_text=lambda _i: 'absent', db=types.SimpleNamespace(get_setting=lambda k: k))
+_owpage = types.SimpleNamespace(window=None, panel=types.SimpleNamespace(pause=lambda: None), absence_text=lambda _i: 'absent', db=types.SimpleNamespace(get_setting=lambda k: k))
 for _n in ('_open', '_when_openable'):
     setattr(_owpage, _n, types.MethodType(getattr(_owp.MediaPage, _n), _owpage))
 _owreal, _owp.open_media = _owp.open_media, lambda *a: _owopened.append(a)
@@ -5334,10 +5334,10 @@ else:
     _pin = bytes([128, 128, 128, 200, 100, 50, 0, 0, 255, 255, 255, 255, 0, 0, 0, 9, 9, 9]) * 5
     _pout = _pcol.adobe_to_srgb(_pin, 2, 5, 18, 3)
     ok(all(abs(a - b) <= 1 for a, b in zip(_pout[:6], (129, 129, 129, 227, 100, 42))) and _pout[:6] == _pout[-18:-12] and len(_pout) == 90, f'colours: Adobe RGB to sRGB, greys kept, in bands ({list(_pout[:6])})')
-_pth2.mark_colours(_pd); _pold = _pd / 'old.jpg'; _pold.write_bytes(b'x'); _pos.utime(_pold, (1, 1))
-ok(_pth2.has_old_colours(_pold, _pd / 'a.jpg') and _pth2.has_old_colours(_pold, _pd / 'a.jpg'), 'colours: the thumbnail of an Adobe RGB photo made before is made again')
-ok(not _pth2.has_old_colours(_pold, _pd / 'gone.jpg') and _pold.stat().st_mtime == 1, 'colours: its photo missing, it is looked at another time')
-ok(not _pth2.has_old_colours(_pold, _pd / 'b.jpg') and not _pth2.has_old_colours(_pold, _pd / 'a.jpg'), 'colours: any other is looked at once, and kept')
+_pth2.mark_thumbnails(_pd); _pold = _pd / 'old.jpg'; _pold.write_bytes(b'x'); _pos.utime(_pold, (1, 1))
+ok(_pth2.is_outdated(_pold, _pd / 'a.jpg', 'photo') and _pth2.is_outdated(_pold, _pd / 'a.jpg', 'photo'), 'colours: the thumbnail of an Adobe RGB photo made before is made again')
+ok(not _pth2.is_outdated(_pold, _pd / 'gone.jpg', 'photo') and _pold.stat().st_mtime == 1, 'colours: its photo missing, it is looked at another time')
+ok(not _pth2.is_outdated(_pold, _pd / 'b.jpg', 'photo') and not _pth2.is_outdated(_pold, _pd / 'a.jpg', 'photo'), 'colours: any other is looked at once, and kept')
 # the times of an event: hours and minutes, typed in one go
 if Gtk.init_check():
     Adw.init()
@@ -6000,6 +6000,39 @@ if Gtk.init_check():
         _pbdb.delete_sequence(_pbseq.id); _pbsaid.append(_pbon())
         _pbt = _PbTr(None, _pbp.id, 'm', 'en'); _pbt.set_parts([(0, 1000, 'Yes')]); _pbdb.save_transcript(_pbt); _pbsaid.append(_pbon())
         ok(_pbsaid == [False, True, False, True], f'paper edit: shown with a transcript or sentences already chosen ({_pbsaid})')
+    finally:
+        _lnw.Player = _lnreal
+# videos filmed upright: thumbnails and size as they are seen
+import shutil as _tvsh, subprocess as _tvsp
+if _tvsh.which('ffmpeg'):
+    _tvd = Path(tempfile.mkdtemp())
+    def _tvff(*args): return _tvsp.run(['ffmpeg', '-v', 'error', '-y', *map(str, args)], capture_output=True).returncode == 0
+    _tvok = _tvff('-f', 'lavfi', '-i', 'color=red:s=64x64:r=10:d=1[a];color=blue:s=64x64:r=10:d=1[b];[a][b]hstack', '-c:v', 'mjpeg', '-pix_fmt', 'yuvj420p', _tvd / 'plain.mov') \
+        and _tvff('-display_rotation', '90', '-i', _tvd / 'plain.mov', '-c', 'copy', _tvd / 'up.mov')
+    if _tvok:
+        _tvup, _tvpl = thumbnails.video_frame(_tvd / 'up.mov'), thumbnails.video_frame(_tvd / 'plain.mov')
+        def _tvat(pixbuf, x, y): i = y * pixbuf.get_rowstride() + x * 3; r, _g, b = pixbuf.get_pixels()[i:i + 3]; return 'red' if r > b else 'blue'
+        _tvsaid = [(_tvup.get_width(), _tvup.get_height()), (_tvpl.get_width(), _tvpl.get_height()), _tvat(_tvup, 32, 10), _tvat(_tvup, 32, 118)]
+        ok(_tvsaid == [(64, 128), (128, 64), 'blue', 'red'], f'videos filmed upright: the thumbnail is turned, the others are not ({_tvsaid})')
+        _tvinfo = [(i['width'], i['height']) for i in (thumbnails.media_info(_tvd / 'up.mov'), thumbnails.media_info(_tvd / 'plain.mov'))]
+        ok(_tvinfo == [(64, 128), (128, 64)], f'videos filmed upright: their size too ({_tvinfo})')
+        thumbnails.mark_thumbnails(_tvd); _tvold = _tvd / 'old.jpg'; _tvold.write_bytes(b'x'); os.utime(_tvold, (1, 1))
+        _tvasked = [thumbnails.is_outdated(_tvold, _tvd / 'up.mov', 'video'), thumbnails.is_outdated(_tvold, _tvd / 'plain.mov', 'video'), thumbnails.is_outdated(_tvold, _tvd / 'up.mov', 'video')]
+        ok(_tvasked == [True, False, False], f'videos filmed upright: a sideways thumbnail is made again, any other looked at once ({_tvasked})')
+# a video played from its wave is seen above, in place of its thumbnail
+if Gtk.init_check():
+    class _TvPlayer(_LnPlayer):
+        def __init__(self, path, told, changed):
+            super().__init__(path, told, changed); self.wide, self.heard, self.closed = 0, [], False
+            self.stream = types.SimpleNamespace(get_ended=lambda: False, get_intrinsic_width=lambda: self.wide, connect=lambda name, call: self.heard.append((name, call)))
+        def close(self): self.closed = True
+    _lnreal, _lnw.Player = _lnw.Player, _TvPlayer
+    try:
+        _tvtold = []; _tvl = _lnw.Listener('v', Path('/v.mov'), lambda: _tvtold.append(_tvl.picture is not None))
+        _tvsaid = [_tvl.picture]; _tvl.play(4.0); _tvsaid.append(_tvl.picture)
+        _tvp = _tvl._player; _tvp.wide = 640; _tvp.heard[0][1](_tvp.stream)
+        ok(_tvsaid == [None, None] and _tvtold == [True] and _tvl.picture is _tvp.stream and _tvp.heard[0][0] == 'invalidate-size', 'video: its picture is shown once there is one')
+        _tvl.close(); ok(_tvp.closed and _tvl.picture is None, 'video: its file is let go once another media is shown')
     finally:
         _lnw.Player = _lnreal
 # photographed notes read in the background: with the lowest priority, and

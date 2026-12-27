@@ -118,16 +118,24 @@ class Player:
         self._wanted = None
         self.stream.pause()
 
+    def close(self) -> None:
+        """Done with the file."""
+        self.pause()
+        self.stream.clear()
+
 
 class Listener(Adw.PreferencesRow):
-    """The wave of one sound, played where it is clicked (the panel of
-    Media). `path`: None when the file cannot be played here."""
+    """The wave of one sound or video, played where it is clicked (the
+    panel of Media). `path`: None when the file cannot be played here;
+    `pictured`: called when the picture of a video can be shown."""
 
     __gtype_name__ = 'CarnetListener'
 
-    def __init__(self, uuid: str, path: Path | None):
+    def __init__(self, uuid: str, path: Path | None,
+                 pictured: Callable[[], None] | None = None):
         super().__init__(activatable=False)
         self.uuid, self.path = uuid, path
+        self._pictured = pictured
         self._player: Player | None = None      # once asked for
         self._length = 0.0
         self.wave = SoundWave(84, self.play if path else None)
@@ -169,6 +177,9 @@ class Listener(Adw.PreferencesRow):
     def play(self, seconds: float) -> None:
         if self._player is None:
             self._player = Player(self.path, self._at, self._changed)
+            if self._pictured is not None:
+                self._player.stream.connect(
+                    'invalidate-size', lambda _s: self._pictured())
         self._at(seconds)
         self._player.play(seconds)
 
@@ -184,6 +195,19 @@ class Listener(Adw.PreferencesRow):
     def pause(self) -> None:
         if self._player is not None:
             self._player.pause()
+
+    def close(self) -> None:
+        if self._player is not None:
+            self._player.close()
+            self._player = None
+
+    @property
+    def picture(self) -> Gdk.Paintable | None:
+        """The video being played, once it has a picture."""
+        if self._player is None or \
+                self._player.stream.get_intrinsic_width() <= 0:
+            return None
+        return self._player.stream
 
 
 class SoundsWindow(Adw.Window):

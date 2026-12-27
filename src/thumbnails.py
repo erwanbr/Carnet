@@ -36,6 +36,8 @@ from .media import waveform_peaks  # noqa: E402
 THUMB_SIDE = 480
 # Its date: when Carnet began to follow the colours of Adobe RGB photos.
 COLOURS_MARK = '.colours'
+# Its date: when Carnet began to turn the videos filmed upright.
+TURNED_MARK = '.turned'
 TIMEOUT = 10 * Gst.SECOND
 _init_lock = threading.Lock()
 
@@ -55,25 +57,29 @@ def thumbnail_file(folder: Path, uuid: str) -> Path | None:
     return None
 
 
-def mark_colours(folder: Path) -> None:
+def mark_thumbnails(folder: Path) -> None:
     """Note, once, that the thumbnails made from now on have the right
-    colours."""
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / COLOURS_MARK).touch(exist_ok=False)
-    except OSError:
-        pass                    # already there, or a read-only folder
+    colours, and are the right way up."""
+    for mark in (COLOURS_MARK, TURNED_MARK):
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / mark).touch(exist_ok=False)
+        except OSError:
+            pass                # already there, or a read-only folder
 
 
-def has_old_colours(thumbnail: Path, source: Path) -> bool:
-    """Whether the thumbnail of a photo was made before Carnet followed
-    its colours, and is to be made again. The answer is noted (the date of
-    the thumbnail): a photo is only looked at once."""
+def is_outdated(thumbnail: Path, source: Path, kind: str) -> bool:
+    """Whether a thumbnail is to be made again: that of a photo made
+    before Carnet followed its colours, that of a video made before it was
+    turned as it was filmed. The answer is noted (the date of the
+    thumbnail): a media is only looked at once."""
+    mark, wrong = (TURNED_MARK, is_turned) if kind == VIDEO \
+        else (COLOURS_MARK, exif.is_adobe_rgb)
     try:
-        mark = (thumbnail.parent / COLOURS_MARK).stat().st_mtime_ns
-        if thumbnail.stat().st_mtime_ns >= mark or not source.is_file():
+        since = (thumbnail.parent / mark).stat().st_mtime_ns
+        if thumbnail.stat().st_mtime_ns >= since or not source.is_file():
             return False
-        if exif.is_adobe_rgb(source):
+        if wrong(source):
             return True
         os.utime(thumbnail)
     except OSError:
@@ -103,6 +109,32 @@ def _photo(source: Path) -> GdkPixbuf.Pixbuf | None:
     return images.load_photo(source, THUMB_SIDE)
 
 
+def _discover(source: Path) -> GstPbutils.DiscovererInfo | None:
+    _init_gst()
+    try:
+        discoverer = GstPbutils.Discoverer.new(TIMEOUT)
+        return discoverer.discover_uri(
+            GLib.filename_to_uri(str(Path(source).resolve())))
+    except GLib.Error:
+        return None
+
+
+def _orientation(stream: GstPbutils.DiscovererVideoInfo) -> str:
+    """How the pictures of a video are to be turned to be seen
+    ('rotate-90', 'flip-rotate-0'…; '' if they are not)."""
+    tags = stream.get_tags()
+    ok, value = tags.get_string(Gst.TAG_IMAGE_ORIENTATION) \
+        if tags is not None else (False, '')
+    return value if ok and value != 'rotate-0' else ''
+
+
+def is_turned(source: Path) -> bool:
+    """Whether a video was filmed with the camera on its side."""
+    found = _discover(source)
+    return found is not None and any(
+        _orientation(stream) for stream in found.get_video_streams())
+
+
 def media_info(source: Path) -> dict:
     """Duration (seconds), size and recorded date of a video or sound.
 
@@ -110,13 +142,9 @@ def media_info(source: Path) -> dict:
     text, with its time zone if it has one; '' if none). See
     `media.recording_time` for what to make of it.
     """
-    _init_gst()
     info = {'duration': 0.0, 'width': 0, 'height': 0, 'recorded': ''}
-    try:
-        discoverer = GstPbutils.Discoverer.new(TIMEOUT)
-        uri = GLib.filename_to_uri(str(Path(source).resolve()))
-        found = discoverer.discover_uri(uri)
-    except GLib.Error:
+    found = _discover(source)
+    if found is None:
         return info
     duration = found.get_duration()
     if duration and duration != Gst.CLOCK_TIME_NONE:
@@ -124,6 +152,8 @@ def media_info(source: Path) -> dict:
     for stream in found.get_video_streams():
         info['width'] = stream.get_width()
         info['height'] = stream.get_height()
+        if _orientation(stream).endswith(('90', '270')):
+            info['width'], info['height'] = info['height'], info['width']
         break
     tags = found.get_tags()
     if tags is not None:
@@ -135,12 +165,14 @@ def media_info(source: Path) -> dict:
 
 
 def video_frame(source: Path) -> GdkPixbuf.Pixbuf | None:
-    """A frame from the first seconds of a video, downscaled."""
+    """A frame from the first seconds of a video, downscaled, turned as
+    it was filmed."""
     _init_gst()
     uri = GLib.filename_to_uri(str(Path(source).resolve()))
     try:
         pipeline = Gst.parse_launch(
-            f'uridecodebin uri="{uri}" ! videoconvert ! videoscale ! '
+            f'uridecodebin uri="{uri}" ! videoconvert ! '
+            'videoflip video-direction=auto ! videoscale ! '
             'video/x-raw,format=RGB,pixel-aspect-ratio=1/1 ! '
             'appsink name=sink sync=false')
     except GLib.Error:
