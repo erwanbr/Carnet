@@ -73,8 +73,16 @@ class _NameCard(Adw.PreferencesGroup):
             title=_('Asked for anonymity'), active=name.anonymous,
             subtitle=_('Carnet then warns before their face or name '
                        'leaves'))
+        # The person linked takes the name of the note, unless refused.
+        self.rename_row = Adw.SwitchRow(
+            title=_('Use this name in People'), visible=False)
+        self._rename_said = False       # the reporter chose, not Carnet
+        self.rename_row.connect('notify::active',
+                                lambda *_a: self._rename_chosen())
+        self.anonymous_row.connect('notify::active',
+                                   lambda *_a: self._show_rename())
         for row in (self.name_row, self.about_row, self.known_row,
-                    self.anonymous_row):
+                    self.rename_row, self.anonymous_row):
             self.add(row)
         self.photos = Gtk.Box(spacing=8, margin_top=8, margin_bottom=8,
                               margin_start=10, margin_end=10)
@@ -120,7 +128,42 @@ class _NameCard(Adw.PreferencesGroup):
         known = person if person is not None else other
         if known is not None and known['anonymous']:
             self.anonymous_row.set_active(True)
+        self._show_rename()
         self.dialog.names_changed()
+
+    def _show_rename(self) -> None:
+        """Whether the person's name becomes the note's: yes at first,
+        but not for a name they may be hidden behind, nor for one that
+        says less than theirs, nor when it was accepted before: they
+        were renamed in People since."""
+        person = self._person()
+        differs = person is not None and bool(self.text) and \
+            fold(person['name']) != fold(self.text)
+        self.rename_row.set_visible(differs)
+        if not differs:
+            return
+        self.rename_row.set_subtitle(GLib.markup_escape_text(
+            _('“%(old)s” becomes “%(new)s”, in every project') % {
+                'old': person['name'], 'new': self.text}))
+        if not self._rename_said:
+            accepted = person['uuid'] == self.name.person and \
+                fold(self.text) == fold(self.name.name)
+            self._following = True
+            self.rename_row.set_active(
+                not accepted and not person['anonymous']
+                and not self.anonymous_row.get_active()
+                and not set(fold(self.text).split())
+                <= set(fold(person['name']).split()))
+            self._following = False
+
+    def _rename_chosen(self) -> None:
+        if not self._following:
+            self._rename_said = True
+
+    @property
+    def renames(self) -> bool:
+        return self.rename_row.get_visible() and \
+            self.rename_row.get_active()
 
     def _person_chosen(self) -> None:
         """Someone chosen in the list: the name read is theirs. Both
@@ -131,6 +174,7 @@ class _NameCard(Adw.PreferencesGroup):
         if index == Gtk.INVALID_LIST_POSITION:
             return
         self.linked = self.people[index - 1]['uuid'] if index else ''
+        self._rename_said = False       # someone else: asked again
         self._show_known()      # the same name still is that person
 
     def _fill_photos(self) -> None:
@@ -464,9 +508,12 @@ class NotesDialog(Adw.Dialog):
         self._next()
 
     def _accept(self) -> None:
-        names = [card.said() for card in self.cards if card.text]
+        cards = [card for card in self.cards if card.text]
+        names = [card.said() for card in cards]
+        renamed = {name.person for card, name in zip(cards, names)
+                   if card.renames}
         self.page.use_note(self.item, photo_notes.Read(names, self._lines),
-                           self.before)
+                           self.before, renamed)
         self._next()
 
 

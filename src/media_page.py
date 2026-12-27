@@ -623,13 +623,16 @@ class MediaPage(Gtk.Stack):
             dashboard.media_sorted()
 
     def use_note(self, item: MediaItem, read: photo_notes.Read,
-                 before: photo_notes.Read) -> None:
+                 before: photo_notes.Read,
+                 renamed: set[str] = frozenset()) -> None:
         """The names of a note, as the reporter accepted them: people of
         the project, each on the photos chosen for them. `before`: what
-        was accepted earlier, taken back where it changed."""
+        was accepted earlier, taken back where it changed. `renamed`:
+        the people (uuid) who take the name of the note."""
         ids = {}
         for name in read.names:
-            person, name.person = self._person_of_note(name)
+            person, name.person = self._person_of_note(
+                name, name.person in renamed)
             ids[name.person] = person
         self.window.people_changed(from_media=True)
         self._people = {row['id']: row['name'] for row
@@ -669,7 +672,8 @@ class MediaPage(Gtk.Stack):
                     self._people[ids[n.person]] for n in read.names)),
                 'count': len(given)})
 
-    def _person_of_note(self, name: photo_notes.Name) -> tuple[int, str]:
+    def _person_of_note(self, name: photo_notes.Name,
+                        rename: bool = False) -> tuple[int, str]:
         """The (id, uuid) of someone named in a note: the one chosen, else
         someone of People of that name, of this project or another, else
         a new person."""
@@ -687,9 +691,11 @@ class MediaPage(Gtk.Stack):
             if name.about and fold(name.about) not in fold(notes):
                 notes = f'{notes}\n{name.about}'.strip()
             hidden = bool(row['anonymous']) or name.anonymous
-            if notes != row['notes'] or hidden != bool(row['anonymous']):
+            called = name.name if rename else row['name']
+            if notes != row['notes'] or called != row['name'] or \
+                    hidden != bool(row['anonymous']):
                 self.db.save_person(
-                    person, row['name'], row['role'], notes, hidden,
+                    person, called, row['role'], notes, hidden,
                     phone=row['phone'], email=row['email'],
                     social=row['social'])
         if person not in self._people:
