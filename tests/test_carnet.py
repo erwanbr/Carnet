@@ -3547,6 +3547,13 @@ _fdb.save_note(_FNo(None, _fpr.id, '2026-12-03', 'Prices', 'Millet up by a third
 _fg = _fc.gather(_fdb, _fpr)
 ok([(c.source, c.text, c.who, c.at_ms) for c in _fg] == [('transcript', 'We are three hundred drivers now.', 'Ibrahim Moussa', 0), ('transcript', 'The UNHCR said so in March.', 'Speaker 2', 4000), ('note', 'Millet up by a third since the border closed.', '', 0)], f'facts: the sentences of the interviews (who, when), then of the notes, a quote once ({[(c.source, c.text, c.who) for c in _fg]})')
 ok(_fc.gather(_fdb, _fpr)[0].key == _fg[0].key == _fc.key_of(_fpr.uuid, 'transcript', 'fa1', 'We are  three hundred drivers now.'), 'facts: a sentence keeps its key')
+# quoted into the notes as the transcript does it: neither twice, nor its signature
+from carnet.transcript_window import quote_markdown as _fqm
+_fqm1 = _FNo(None, _fpr.id, '2026-12-03', 'Q', _fqm('We are three hundred  drivers now.', 'Speaker 1', 32000) + '\n\n' + _fqm('Nous sommes trois cents.', 'Speaker 2', 0, 'en') + '\n\n' + _fqm('Il y en a mille.', 'Speaker 1', 3723000) + '\n\nOn 3 December, 10:30', body_format='markdown', role='quotes:fa1')
+_fqn = _fdb.save_note(_fqm1); _fqg = _fc.gather(_fdb, _fpr); _fqnew = [c.text for c in _fqg if c.key not in {o.key for o in _fg}]
+ok(_fqnew == ['« Il y en a mille.', 'On 3 December, 10:30'], f'facts: a quote of an interview is not listed again, translated or not, nor who said it ({_fqnew})')
+_fdb.delete_note(_fqm1.id)
+ok([c.key for c in _fc.gather(_fdb, _fpr)] == [c.key for c in _fg], 'facts: the others keep their key')
 _fdb.save_fact_check(_FCk(None, _fpr.id, 'wrong', 'The union says 240', _fg[0].key))
 _fbz = tmp / 'facts.zip'; backup.export_backup(_fdb, _fbz, [_fpr.id])
 _fdb2 = Database(tmp / 'fc2' / 'carnet.db'); backup.import_backup(_fdb2, _fbz)
@@ -5827,7 +5834,7 @@ if _sc.available():
     def _scwait():
         while (_scsv._running or _scctx.pending()) and time.monotonic() < _scend: _scctx.iteration(True)
     _scwait()
-    ok(_scsv.todo(_scpr) == [_sci[2][0].uuid] and _scsv.failed == {_sci[3][0].uuid} and len(_sctold) == 3, f'sounds: heard in the background; a file away stays to hear, one that cannot be read is told ({_sctold})')
+    ok(_scsv.todo(_scpr) == [_sci[2][0].uuid] and _scsv.failed == {_sci[3][0].uuid} and len(_sctold) == 4 and not _scsv.busy(_scpr), f'sounds: heard in the background; a file away stays to hear, one that cannot be read is told ({_sctold})')
     _scsv.scan(_scpr, _sci); _scwait(); _scv = _ss.Overview(_scdb, _scpr.id)
     ok(_scsv.todo(_scpr) == [] and [(m.rel_path, round(o, 1), g) for m, o, g in _scv.others(_sci[0][0].uuid)] == [('far.wav', _scmt[0], True)] and [(m.rel_path, o) for m, o, _g in _scv.others(_sci[1][0].uuid)] == [('cut.wav', -_scmt[0])], f'sounds: each knows the other recording of its moment ({[(m.rel_path, o, g) for m, o, g in _scv.others(_sci[0][0].uuid)]})')
     _scsv.decide(_scpr, _sci[0][0].uuid, 'other')

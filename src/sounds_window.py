@@ -230,11 +230,7 @@ class SoundsWindow(Adw.Window):
             min_sidebar_width=240, max_sidebar_width=320)
         self.stack = Gtk.Stack()
         self.stack.add_named(split, 'sounds')
-        self.nothing = Adw.StatusPage(
-            icon_name='object-select-symbolic',
-            title=_('Nothing left to check'),
-            description=_('The sounds heard have no problem, or you have '
-                          'decided for each of them.'))
+        self.nothing = Adw.StatusPage()
         self.stack.add_named(self.nothing, 'nothing')
         view = Adw.ToolbarView(content=self.stack)
         header = Adw.HeaderBar(title_widget=self.heading)
@@ -268,9 +264,12 @@ class SoundsWindow(Adw.Window):
         if self._uuid and self._uuid not in waiting and again and \
                 self._view.sound(self._uuid) is not None:
             waiting.insert(0, self._uuid)
-        self.heading.set_subtitle(ngettext(
-            '%d sound', '%d sounds', len(waiting)) % len(waiting)
-            if waiting else '')
+        busy = self.service.busy(self.page.project)
+        self.heading.set_subtitle(' · '.join(filter(None, (
+            ngettext('%d sound', '%d sounds', len(waiting)) % len(waiting)
+            if waiting else '',
+            _('listening to the others…') if waiting and busy else ''))))
+        self._say_nothing(busy)
         rows = [(u, summary(p) if (p := self._view.problems(u)) else '',
                  self._view.covered(u)) for u in waiting]
         self.stack.set_visible_child_name('sounds' if rows else 'nothing')
@@ -292,6 +291,29 @@ class SoundsWindow(Adw.Window):
             waiting[index])
         self.list.select_row(self.list.get_row_at_index(index))
         self._filling = False
+
+    def _say_nothing(self, busy: bool) -> None:
+        """What the window shows without a sound to check."""
+        if busy:
+            left = len(self.service.todo(self.page.project))
+            self.nothing.set_icon_name('audio-volume-high-symbolic')
+            self.nothing.set_title(_('Listening to the sounds…'))
+            self.nothing.set_description(ngettext(
+                '%d left. It will be shown here if it has a problem.',
+                '%d left. Those with a problem will be shown here.',
+                left) % left)
+            return
+        if not self.service.ready():
+            self.nothing.set_icon_name('dialog-information-symbolic')
+            self.nothing.set_title(_('The sounds cannot be checked'))
+            self.nothing.set_description(
+                _('ffmpeg and numpy are needed (python3-numpy)'))
+            return
+        self.nothing.set_icon_name('object-select-symbolic')
+        self.nothing.set_title(_('Nothing left to check'))
+        self.nothing.set_description(
+            _('The sounds heard have no problem, or you have decided for '
+              'each of them.'))
 
     def _as_now(self, uuid: str) -> tuple:
         return (uuid, self._view.problems(uuid), self._view.others(uuid),

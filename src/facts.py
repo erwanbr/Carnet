@@ -57,6 +57,10 @@ _PATTERNS = [
     re.compile(r'\b[A-Z][A-Z0-9]{1,6}\b'),
 ]
 _NOT_ACRONYMS = {'OK', 'TV', 'AM', 'PM', 'I', 'A', 'AU', 'OH', 'AH', 'EH'}
+# An interview quoted into a note: « words », then who said them and when.
+_QUOTED = re.compile(r'«.*»\s*')
+_SAID_BY = re.compile(r'—\s.*,\s(?:(\d+):)?(\d{1,2}):(\d\d)'
+                      r'(?:\s\([^()]*\))?\s*')
 _SENTENCE = re.compile(r'[^.!?…]+[.!?…]*["»”]?')
 
 
@@ -127,10 +131,31 @@ def from_transcript(project: str, media_uuid: str, title: str, day: str,
     return found
 
 
+def _said_at(line: str, after: str) -> int | None:
+    """When the words of `line` were said (in seconds), if they are a
+    quote and `after` tells who said them."""
+    match = _SAID_BY.fullmatch(after) if _QUOTED.fullmatch(line) else None
+    if match is None:
+        return None
+    hours, minutes, seconds = (int(n or 0) for n in match.groups())
+    return hours * 3600 + minutes * 60 + seconds
+
+
 def from_note(project: str, note_uuid: str, title: str, day: str,
-              text: str) -> list[Claim]:
+              text: str, listed: Iterable[int] = ()) -> list[Claim]:
+    """The claims of a note. `listed`: the seconds at which the interview
+    it quotes already has some; what was said then is not repeated."""
     found = []
-    for line in text.split('\n'):
+    lines = text.split('\n')
+    signature = False
+    for line, after in zip(lines, [*lines[1:], '']):
+        if signature:           # « — Speaker 1, 0:32 » states nothing
+            signature = False
+            continue
+        at = _said_at(line, after)
+        signature = at is not None
+        if signature and at in listed:
+            continue
         for sentence in sentences(line):
             marks = marks_of(sentence)
             if marks:
@@ -138,6 +163,11 @@ def from_note(project: str, note_uuid: str, title: str, day: str,
                     key_of(project, 'note', note_uuid, sentence),
                     sentence, marks, 'note', note_uuid, title, 0, '', day))
     return found
+
+
+def _words(text: str) -> str:
+    """The words alone, to know a sentence between quotation marks."""
+    return ' '.join(re.sub(r'[^\w]+', ' ', fold(text)).split())
 
 
 def unique(claims: Iterable[Claim]) -> list[Claim]:
@@ -155,10 +185,12 @@ def gather(db, project) -> list[Claim]:
     notes; a sentence quoted from an interview into a note is kept once,
     with the interview."""
     from pathlib import Path
+    from . import roles
     from .richtext import to_plain
     media = {m.uuid: m for m in db.media(project.id)}
     found = []
     said = set()
+    listed: dict[str, set[int]] = {}    # role of its quotes -> seconds
     for transcript in db.transcripts(project.id):
         item = media.get(transcript.media_uuid)
         if item is None:
@@ -167,13 +199,16 @@ def gather(db, project) -> list[Claim]:
             project.uuid, item.uuid, Path(item.rel_path).name,
             item.day if len(item.day) == 10 else '', transcript.parts(),
             transcript.speaker_of)
-        said |= {' '.join(fold(c.text).split()) for c in claims}
+        said |= {_words(c.text) for c in claims}
+        listed[roles.quotes_role(item.uuid)] = {
+            c.at_ms // 1000 for c in claims}
         found += claims
     for note in db.notes(project.id):
         for claim in from_note(project.uuid, note.uuid,
                                note.title or '', note.day or '',
-                               to_plain(note.body, note.body_format)):
-            words = ' '.join(fold(claim.text).split())
+                               to_plain(note.body, note.body_format),
+                               listed.get(note.role, ())):
+            words = _words(claim.text)
             if words not in said:       # once, where first said
                 said.add(words)
                 found.append(claim)

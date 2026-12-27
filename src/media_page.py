@@ -367,6 +367,15 @@ class MediaPage(Gtk.Stack):
             margin_end=12)
         paper.connect('clicked', lambda _btn: self.open_paper_edit())
         sidebar.append(paper)
+        # The sounds with a problem, those never heard being listened to.
+        self.sound_button = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='audio-volume-high-symbolic',
+                                    label=_('Sound checks')),
+            css_classes=['pill'], margin_top=6, margin_start=12,
+            margin_end=12)
+        self.sound_button.connect('clicked',
+                                  lambda _btn: self.open_sound_checks())
+        sidebar.append(self.sound_button)
         sidebar.append(self.calendar)
         sidebar.append(Gtk.Separator())
         sidebar.append(Gtk.ScrolledWindow(
@@ -432,12 +441,11 @@ class MediaPage(Gtk.Stack):
         # hand only when that is off.
         if self.db.get_setting('write_metadata_auto', '1') != '1':
             menu.append(_('Write metadata of all photos'), 'media.write')
-        menu.append(_('Check the sound of the reportage'), 'media.listen')
         more = Gtk.MenuButton(icon_name='view-more-symbolic', menu_model=menu,
-                              tooltip_text=_('More'))
+                              tooltip_text=_('More'),
+                              visible=menu.get_n_items() > 0)
         group = Gio.SimpleActionGroup()
         for name, callback in (('link', lambda: self.link_media(True)),
-                               ('listen', self.check_sounds),
                                ('write', lambda: self.write_metadata(
                                    list(self._items)))):
             action = Gio.SimpleAction(name=name)
@@ -649,9 +657,9 @@ class MediaPage(Gtk.Stack):
             (item.media, item.path) for item in self._items
             if item.media.kind in (AUDIO, VIDEO) and item.path is not None])
 
-    def check_sounds(self, items: list[MediaItem] | None = None) -> None:
-        """Listen to these videos and recordings, or to all of them."""
-        here = [i.media for i in (self._items if items is None else items)
+    def check_sounds(self, items: list[MediaItem]) -> None:
+        """Listen to these videos and recordings."""
+        here = [i.media for i in items
                 if i.media.kind in (AUDIO, VIDEO) and i.available
                 and i.path is not None]
         if self.sounds is None or not self.sounds.ready():
@@ -690,12 +698,30 @@ class MediaPage(Gtk.Stack):
                 '%d have no other good recording', alone) % alone
         self.sound_banner.set_title(title)
         self.sound_banner.set_revealed(bool(waiting))
+        self.sound_button.set_sensitive(bool(view.media))
+        self.sound_button.set_tooltip_text(
+            _('Clipped, too low or silent sounds and lost microphones; '
+              'those never checked are listened to') if view.media
+            else _('No video or sound in this reportage'))
         self.sound_filter.set_visible(
             self.sound_filter.get_selected() > 0
             or any(view.problems(uuid) for uuid in view.sounds))
         if self.sound_filter.get_selected():
             self._refilter()
         self.panel.refresh_sound()
+
+    def open_sound_checks(self) -> None:
+        """The sounds to check; those never heard are listened to."""
+        view = self.sound_view()
+        unheard = [
+            i for i in self._items if i.media.kind in (AUDIO, VIDEO)
+            and i.available and i.path is not None
+            and view.sound(i.media.uuid) is None
+            and self.sounds is not None
+            and i.media.uuid not in self.sounds.failed]
+        if unheard:
+            self.check_sounds(unheard)
+        self.open_sounds()
 
     def open_sounds(self, uuid: str = '') -> None:
         """The sounds to check, on this one."""

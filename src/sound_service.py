@@ -160,6 +160,10 @@ class SoundsService(GObject.Object):
         self._stopped: set[str] = set()     # projects, for this session
         self.failed: set[str] = set()       # media that cannot be read
 
+    def busy(self, project) -> bool:
+        """Sounds of this project are being listened to, or about to."""
+        return project.uuid == self._running or project.uuid in self._again
+
     # -- what is left to hear ---------------------------------------------
 
     def _key(self, project) -> str:
@@ -281,10 +285,10 @@ class SoundsService(GObject.Object):
         def finished() -> bool:
             task.finish()
             self._running = ''
-            if stop.is_set():           # asked again from Media's menu
+            if stop.is_set():           # asked again with « Sound checks »
                 self._stopped.add(project.uuid)
                 self._set_todo(project, [])
-                self.emit('changed', project.uuid)
+            self.emit('changed', project.uuid)
             if self._again:
                 _uuid, (again, items) = self._again.popitem()
                 self.scan(again, items)
