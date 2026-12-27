@@ -1,0 +1,164 @@
+# video_service.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""The videos just imported, checked in the background (`video_check`).
+What was found is kept on this computer: it is about the files here."""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Iterable
+from gettext import gettext as _
+from pathlib import Path
+
+from gi.repository import GLib, GObject
+
+from . import video_check
+from .db import VIDEO, Media
+from .media import Cancelled, duration_text
+from .video_check import CUT, Video
+
+
+def problem_name(video: Video) -> str:
+    return _('Cut short') if video.state == CUT else _('Unreadable')
+
+
+def explain(video: Video) -> str:
+    """What is wrong with a damaged video."""
+    if video.state != CUT:
+        return _('This video cannot be read')
+    if not video.stops:
+        return _('This video stops before its end')
+    return _('This video stops at %(stop)s of %(length)s') % {
+        'stop': duration_text(video.stops),
+        'length': duration_text(video.duration)}
+
+
+class VideosService(GObject.Object):
+    """`changed` (project uuid): a video was checked."""
+
+    __gsignals__ = {'changed': (GObject.SignalFlags.RUN_FIRST, None,
+                                (str,))}
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self._running = ''              # the project being looked at
+        self._again: dict[str, tuple] = {}
+        self._stopped: set[str] = set()     # projects, for this session
+
+    @staticmethod
+    def ready() -> bool:
+        return video_check.available()
+
+    def busy(self, project) -> bool:
+        return project.uuid == self._running or project.uuid in self._again
+
+    # -- what is known ----------------------------------------------------
+
+    @staticmethod
+    def _key(project) -> str:
+        return f'videos:{project.uuid}'
+
+    def _kept(self, project) -> dict:
+        """uuid -> what was found, None if it is still to be checked."""
+        try:
+            found = json.loads(self.app.db.get_setting(self._key(project))
+                               or '{}')
+        except ValueError:
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    def _keep(self, project, kept: dict) -> None:
+        self.app.db.set_setting(self._key(project), json.dumps(kept))
+
+    def found(self, project) -> dict[str, Video]:
+        """The videos checked (uuid -> what was found)."""
+        videos = {uuid: video_check.parse(data)
+                  for uuid, data in self._kept(project).items()
+                  if data is not None}
+        return {uuid: v for uuid, v in videos.items() if v is not None}
+
+    def todo(self, project) -> list[str]:
+        return [uuid for uuid, data in self._kept(project).items()
+                if data is None]
+
+    # -- checking ---------------------------------------------------------
+
+    def ask(self, project, media: Iterable[Media]) -> None:
+        """Remember to check these media (`scan` does it)."""
+        wanted = {m.uuid: None for m in media if m.kind == VIDEO}
+        if wanted:
+            self._stopped.discard(project.uuid)
+            self._keep(project, {**self._kept(project), **wanted})
+
+    def scan(self, project, items: Iterable[tuple[Media, Path]]) -> None:
+        """Check what is left to check among `items` (media, path)."""
+        if project.uuid in self._stopped or not self.ready():
+            return
+        wanted = set(self.todo(project))
+        if not wanted:
+            return
+        if self._running:
+            self._again[project.uuid] = (project, items)
+            return
+        files = [(media.uuid, Path(path)) for media, path in items
+                 if media.uuid in wanted]
+        if not files:
+            return
+        self._running = project.uuid
+        stop = threading.Event()
+        task = self.app.activity.add(
+            _('Checking the videos of %s') % project.title, stop.set)
+
+        def work() -> None:
+            for done, (uuid, path) in enumerate(files, 1):
+                if stop.is_set():
+                    break
+                # Asked here: a server that does not answer keeps only
+                # this thread waiting. A file away stays to be checked.
+                if not path.is_file():
+                    continue
+                try:
+                    video = video_check.check(path, stop)
+                except Cancelled:
+                    break
+                except Exception as failure:  # noqa: BLE001 a bad file
+                    if not path.is_file():
+                        continue        # its disk is away: another time
+                    print(f'carnet: video {path}: {failure}')
+                    video = None
+                GLib.idle_add(task.update, done / len(files), path.name)
+                GLib.idle_add(self._checked, project, uuid, video)
+            GLib.idle_add(finished)
+
+        def finished() -> bool:
+            task.finish()
+            self._running = ''
+            if stop.is_set():
+                self._stopped.add(project.uuid)
+                self._keep(project, {u: d for u, d in
+                                     self._kept(project).items()
+                                     if d is not None})
+            self.emit('changed', project.uuid)
+            if self._again:
+                _uuid, (again, left) = self._again.popitem()
+                self.scan(again, left)
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _checked(self, project, uuid: str, video: Video | None) -> bool:
+        """Kept; one that could not be checked is not tried for ever."""
+        known = {m.uuid for m in self.app.db.media(project.id)}
+        kept = {u: d for u, d in self._kept(project).items()
+                if u in known and u != uuid}
+        if video is not None and uuid in known:
+            kept[uuid] = video_check.dump(video)
+        self._keep(project, kept)
+        self.emit('changed', project.uuid)
+        return GLib.SOURCE_REMOVE

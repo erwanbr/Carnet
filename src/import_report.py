@@ -6,12 +6,13 @@
 
 """What an import brought, told while one can still go back: the photos
 first (how many, the soft ones, those that cannot be shown), then the
-videos and the sounds, and those to listen to again."""
+videos and the sounds: those that cannot be read to the end, filmed with
+other settings, or to listen to again."""
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date
 from gettext import gettext as _
 from gettext import ngettext
@@ -19,7 +20,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gtk
 
-from . import culling, soft_photos
+from . import culling, soft_photos, video_check
 from .dates import format_date
 from .db import AUDIO, PHOTO, VIDEO, Media
 from .media import duration_text, one_each
@@ -27,6 +28,7 @@ from .sound_service import Overview, enabled
 from .sound_widgets import ICONS, summary
 from .sounds_window import who
 from .thumbnails import thumbnail_file
+from .video_check import CUT, rate_text
 
 MOST_SOUNDS = 3                 # problems named here; the rest is counted
 MOST_NAMES = 4
@@ -69,7 +71,9 @@ class ImportReport(Gtk.Box):
         self._leave = leave
         self._stop = threading.Event()
         self._handler = 0
+        self._video_handler = 0
         self._sound_rows: list[Gtk.Widget] = []
+        self._video_rows: list[Gtk.Widget] = []
         photos = one_each(m for m in media if m.kind == PHOTO)
         others = [m for m in media if m.kind in (VIDEO, AUDIO)]
         if photos:
@@ -84,6 +88,9 @@ class ImportReport(Gtk.Box):
         if self._handler:
             self.page.sounds.disconnect(self._handler)
             self._handler = 0
+        if self._video_handler:
+            self.page.videos.disconnect(self._video_handler)
+            self._video_handler = 0
 
     def _then(self, action: Callable[[], None]) -> None:
         self._leave()
@@ -180,6 +187,14 @@ class ImportReport(Gtk.Box):
             else 'audio-x-generic-symbolic'))
         self.append(self._others)
         self._heard = media
+        self._filmed = {m.uuid: m for m in media if m.kind == VIDEO}
+        self._video_group = Adw.PreferencesGroup(visible=False)
+        self.append(self._video_group)
+        videos = self.page.videos
+        if self._filmed and videos is not None and videos.ready():
+            self._video_handler = videos.connect(
+                'changed', lambda _s, _uuid: self._show_videos())
+            self._show_videos()
         service = self.page.sounds
         if service is None or not enabled(self.page.db):
             return
@@ -192,6 +207,75 @@ class ImportReport(Gtk.Box):
         self._handler = service.connect(
             'changed', lambda _s, _uuid: self._show_sounds())
         self._show_sounds()
+
+    def _show_videos(self) -> None:
+        """The videos that cannot be read to their end, then those filmed
+        with other settings than the rest of the project."""
+        for row in self._video_rows:
+            self._video_group.remove(row)
+        self._video_rows = []
+
+        def add(title: str, media: Iterable[str], said: str = '%s',
+                *look: str) -> Adw.ActionRow:
+            row = self._row(title, said.replace('%s', _names(
+                [self._filmed[u] for u in media])), *look)
+            self._video_group.add(row)
+            self._video_rows.append(row)
+            return row
+
+        service, project = self.page.videos, self.page.project
+        known = service.found(project)
+        new = {u: known[u] for u in self._filmed if u in known}
+        left = len(self._filmed.keys() & set(service.todo(project)))
+        for cut in (False, True):
+            wrong = [u for u, v in new.items() if v.damaged
+                     and (v.state == CUT) == cut]
+            if wrong:
+                add((ngettext('%d video stops before its end',
+                              '%d videos stop before their end', len(wrong))
+                     if cut else
+                     ngettext('%d video cannot be read',
+                              '%d videos cannot be read', len(wrong)))
+                    % len(wrong), wrong,
+                    _('%s: keep the card as it is, the rest may still be '
+                      'recovered'), 'dialog-warning-symbolic', 'warning')
+        if left and service.busy(project):
+            add(_('Checking the videos…'), (), _(
+                '%(done)d of %(total)d') % {
+                    'done': len(self._filmed) - left,
+                    'total': len(self._filmed)}).add_prefix(Adw.Spinner())
+        elif new:
+            if not any(v.damaged for v in new.values()):
+                add(_('The videos can be read to their end'), (), '',
+                    'object-select-symbolic', 'success')
+            self._show_settings(new, known, add)
+        self._video_group.set_visible(bool(self._video_rows))
+
+    @staticmethod
+    def _show_settings(new: dict, known: dict, add: Callable) -> None:
+        icon = 'dialog-information-symbolic', 'dim-label'
+        usual, odd = video_check.other_rates(new, known)
+        for rate, uuids in sorted(odd.items()):
+            add(ngettext('%(count)d video at %(rate)s fps',
+                         '%(count)d videos at %(rate)s fps', len(uuids)) % {
+                             'count': len(uuids), 'rate': rate_text(rate)},
+                uuids, _('The others are at %s fps').replace(
+                    '%s', rate_text(usual)) + ' · %s', *icon)
+        variable = [u for u, v in new.items() if v.variable]
+        if variable:
+            add(ngettext('%d video with a variable frame rate',
+                         '%d videos with a variable frame rate',
+                         len(variable)) % len(variable), variable,
+                _('The sound may drift in the edit: give them a constant '
+                  'rate first') + ' · %s', *icon)
+        (width, height), sizes = video_check.other_sizes(new, known)
+        for size, uuids in sorted(sizes.items()):
+            add(ngettext('%(count)d video in %(size)s',
+                         '%(count)d videos in %(size)s', len(uuids)) % {
+                             'count': len(uuids),
+                             'size': f'{size[0]} × {size[1]}'},
+                uuids, _('The others are in %s').replace(
+                    '%s', f'{width} × {height}') + ' · %s', *icon)
 
     def _show_sounds(self) -> None:
         for row in self._sound_rows:

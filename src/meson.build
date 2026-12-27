@@ -147,6 +147,8 @@ carnet_sources = [
   'translation.py',
   'trash.py',
   'vault.py',
+  'video_check.py',
+  'video_service.py',
   'voice_memo.py',
   'weather.py',
   'wall.py',

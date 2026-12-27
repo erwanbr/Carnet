@@ -6035,6 +6035,39 @@ if Gtk.init_check():
         _tvl.close(); ok(_tvp.closed and _tvl.picture is None, 'video: its file is let go once another media is shown')
     finally:
         _lnw.Player = _lnreal
+# videos checked after an import: read to their end, and filmed alike
+from carnet import video_check as _vc, video_service as _vcs
+import time as _vctime
+ok([_vc.families(r) for r in (25, 50, 29.97, 23.976, 120, 28.5)] == [{25}, {25}, {30}, {24}, {24, 30}, set()], 'video check: the rates that go together')
+_vceven = [i / 25 for i in range(100)]
+ok(not _vc.is_variable(_vceven) and not _vc.is_variable(_vceven[:50] + _vceven[51:]) and not _vc.is_variable([round(i / 60, 3) for i in range(200)]) and _vc.is_variable([i / 30 + (i % 3) * 0.008 for i in range(100)]), 'video check: an uneven rate, not a missing picture nor rounded times')
+_vcnew = {'a': _vc.Video(rate=25.0, width=3840, height=2160), 'b': _vc.Video(rate=30.0, width=2160, height=3840), 'c': _vc.Video(rate=50.0, width=1920, height=1080), 'd': _vc.Video(rate=29.8, variable=True, width=3840, height=2160)}
+_vcall = {**_vcnew, 'x': _vc.Video(rate=25.0, width=3840, height=2160)}
+ok(_vc.other_rates(_vcnew, _vcall) == (25.0, {30.0: ['b']}) and _vc.other_sizes(_vcnew, _vcall) == ((3840, 2160), {(1920, 1080): ['c']}), 'video check: other settings than the rest, held upright or not')
+ok(_vc.parse(_vc.dump(_vcnew['d'])) == _vcnew['d'] and _vc.parse({'state': 'ok'}) is None and _vc.parse(None) is None, 'video check: kept and read again')
+if _vc.available():
+    _vcd = Path(tempfile.mkdtemp())
+    _tvff('-f', 'lavfi', '-i', 'testsrc=s=320x180:r=25:d=12', '-c:v', 'mjpeg', '-movflags', '+faststart', _vcd / 'good.mov')
+    _vcraw = (_vcd / 'good.mov').read_bytes(); _vchalf = len(_vcraw) // 2
+    (_vcd / 'half.mov').write_bytes(_vcraw[:_vchalf]); (_vcd / 'zeros.mov').write_bytes(_vcraw[:_vchalf] + bytes(len(_vcraw) - _vchalf)); (_vcd / 'junk.mov').write_bytes(_vcraw[_vchalf:])
+    _vcf = {n: _vc.check(_vcd / f'{n}.mov') for n in ('good', 'half', 'zeros', 'junk')}
+    ok([_vcf[n].state for n in _vcf] == ['ok', 'cut', 'cut', 'unreadable'] and (_vcf['good'].rate, _vcf['good'].width, _vcf['good'].variable) == (25.0, 320, False) and 3 < _vcf['half'].stops < 9, f'video check: whole, cut short, its end empty, not a video ({_vcf})')
+    try:
+        _vc.check(_vcd / 'gone.mov'); ok(False, 'video check: gone')
+    except _vc.CheckError:
+        ok(True, 'video check: nothing is said of a file that is away')
+    # the service: what is asked is checked once, a file away waits
+    _vcdb = Database(_vcd / 'v.db'); _vcp = _vcdb.save_project(Project(None, 'Videos'))
+    _vcm = [Media(None, _vcp.id, k, n, n, 1, n, uuid=n) for k, n in (('video', 'half.mov'), ('video', 'gone.mov'), ('photo', 'p.jpg'))]
+    _vcdb.save_media(_vcm)
+    _vcs_app = types.SimpleNamespace(db=_vcdb, activity=types.SimpleNamespace(add=lambda _t, _c: types.SimpleNamespace(update=lambda *a: None, finish=lambda: None)))
+    _vcsv = _vcs.VideosService(_vcs_app); _vcsv.ask(_vcp, _vcm); _vcasked = _vcsv.todo(_vcp)
+    _vcsv.scan(_vcp, [(m, _vcd / m.rel_path) for m in _vcm])
+    _vcend = _vctime.monotonic() + 30
+    while _vcsv.busy(_vcp) and _vctime.monotonic() < _vcend:
+        GLib.MainContext.default().iteration(False); _vctime.sleep(0.01)
+    ok(_vcasked == ['half.mov', 'gone.mov'] and _vcsv.todo(_vcp) == ['gone.mov'] and {u: v.state for u, v in _vcsv.found(_vcp).items()} == {'half.mov': 'cut'}, 'video check: in the background, a file away waits for its disk')
+    ok(_vcs.explain(_vcsv.found(_vcp)['half.mov']).startswith('This video stops at 0:0') and _vcs.problem_name(_vcf['junk']) == 'Unreadable', 'video check: what is said of it')
 # photographed notes read in the background: with the lowest priority, and
 # each photo noted as soon as it is looked at
 from carnet import notes_service as _nbs, transcription as _nbt

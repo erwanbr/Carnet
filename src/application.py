@@ -111,6 +111,8 @@ class CarnetApplication(Adw.Application):
         self.notes = NotesService(self)
         from .sound_service import SoundsService
         self.sounds = SoundsService(self)
+        from .video_service import VideosService
+        self.videos = VideosService(self)
         self.cloud = CloudService(self)
         self.cloud.start()
         self.backup = BackupService(self)

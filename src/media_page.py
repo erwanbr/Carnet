@@ -67,6 +67,9 @@ from .sound_service import Overview, enabled as sounds_enabled
 from .sound_widgets import (ICONS as SOUND_ICONS, explain,
                             level_text, problem_name)
 from .sounds_window import Listener, SoundsWindow, record_again
+from .video_check import Video, rate_text
+from .video_service import explain as explain_video
+from .video_service import problem_name as video_problem
 from .lighttable import LightTable, label_name, table_items
 from .metadata_writer import NEW
 from .xmp import written_for
@@ -518,6 +521,9 @@ class MediaPage(Gtk.Stack):
             follow(window, notes_service, 'found', self._notes_found)
         if self.sounds is not None:
             follow(window, self.sounds, 'changed', self._sounds_changed)
+        self._videos: dict[str, Video] | None = None    # as checked
+        if self.videos is not None:
+            follow(window, self.videos, 'changed', self._videos_changed)
         transcriber = getattr(window.get_application(), 'transcriber', None)
         if transcriber is not None:   # "Transcribing…", then the text
             for signal in ('finished', 'progress'):
@@ -657,15 +663,43 @@ class MediaPage(Gtk.Stack):
 
     def _listen(self, new: Iterable[Media] = ()) -> None:
         """Listen to what is just imported (`new`), and to what was left
-        to hear, in the background."""
-        if self.sounds is None or self._importing:
+        to hear, in the background; the videos are checked too."""
+        if self._importing:
             return
         new = list(new)
+        if self.videos is not None:
+            self.videos.ask(self.project, new)
+            self.videos.scan(self.project, [
+                (item.media, item.path) for item in self._items
+                if item.media.kind == VIDEO and item.path is not None])
+        if self.sounds is None:
+            return
         if new and sounds_enabled(self.db):
             self.sounds.ask(self.project, new)
         self.sounds.scan(self.project, [
             (item.media, item.path) for item in self._items
             if item.media.kind in (AUDIO, VIDEO) and item.path is not None])
+
+    @property
+    def videos(self):
+        """Checks the videos (a VideosService)."""
+        return getattr(self.window.get_application(), 'videos', None)
+
+    def video_of(self, uuid: str) -> Video | None:
+        """What was found of a video, once checked."""
+        if self._videos is None:
+            self._videos = self.videos.found(self.project) \
+                if self.videos is not None else {}
+        return self._videos.get(uuid)
+
+    def _videos_changed(self, _service, project_uuid: str) -> None:
+        if project_uuid != self.project.uuid:
+            return
+        self._videos = None
+        for item in self._items:
+            if item.media.kind == VIDEO:
+                item.version += 1
+        self.panel.refresh_sound()
 
     def check_sounds(self, items: list[MediaItem]) -> None:
         """Listen to these videos and recordings."""
@@ -1805,6 +1839,13 @@ class MediaPage(Gtk.Stack):
         self.loader.request(item)
 
     def _show_sound_badge(self, badge: Gtk.Box, media: Media) -> None:
+        video = self.video_of(media.uuid) if media.kind == VIDEO else None
+        if video is not None and video.damaged:
+            badge.get_first_child().set_from_icon_name(
+                'dialog-warning-symbolic')
+            badge.get_last_child().set_label(video_problem(video))
+            badge.set_visible(True)
+            return
         view = self._sound_view
         wrong = view.problems(media.uuid) if view is not None and \
             not view.state(media.uuid) else []
@@ -2782,7 +2823,8 @@ class MediaPanel(Gtk.ScrolledWindow):
         self._fill_faces(item)
 
         info = Adw.PreferencesGroup(title=_('Details'))
-        for title, value in _details(media, item):
+        for title, value in _details(
+                media, item, self.page.video_of(media.uuid)):
             info.add(_property_row(title, value))
         if media.latitude is not None:
             row = _property_row(_('Position'),
@@ -2997,6 +3039,13 @@ class MediaPanel(Gtk.ScrolledWindow):
         if sound is None and not item.available:
             return
         self._player_box.set_visible(True)
+        video = self.page.video_of(media.uuid)
+        if video is not None and video.damaged:
+            self._player_box.append(Gtk.Label(
+                label=_('%s: keep its card as it is, the rest may still be '
+                        'recovered') % explain_video(video),
+                xalign=0, wrap=True, margin_bottom=12,
+                css_classes=['warning', 'caption']))
         listener = self._listen_here(item)
         # Not listened to yet, or without sound: it is played all the same.
         listener.show_sound(self.page.db.levels(media.uuid) or b'',
@@ -3546,7 +3595,8 @@ def _property_row(title: str, value: str) -> Adw.ActionRow:
     return row
 
 
-def _details(media: Media, item: MediaItem) -> list[tuple[str, str]]:
+def _details(media: Media, item: MediaItem,
+             video: Video | None = None) -> list[tuple[str, str]]:
     rows = []
     if media.captured_at:
         when = datetime.fromisoformat(media.captured_at)
@@ -3566,6 +3616,10 @@ def _details(media: Media, item: MediaItem) -> list[tuple[str, str]]:
         size.append(duration_text(media.duration))
     size.append(GLib.format_size(media.size))
     rows.append((_('Size'), ' · '.join(size)))
+    if video is not None and video.rate:
+        rate = _('%s fps') % rate_text(video.rate)
+        rows.append((_('Frame rate'), _('%s, variable') % rate
+                     if video.variable else rate))
     if media.original_name != Path(media.rel_path).name:
         rows.append((_('Original name'), media.original_name))
     rows.append((_('File'), home_relative(item.path) if item.path

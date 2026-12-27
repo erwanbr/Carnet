@@ -78,6 +78,7 @@ src/sun.py
 src/sync.py
 src/sync_service.py
 src/transcript_window.py
+src/video_service.py
 src/transcription_service.py
 src/voice_memo.py
 src/weather.py
