@@ -5616,7 +5616,7 @@ if Gtk.init_check():
     _nditems = [types.SimpleNamespace(media=m) for m in _ndmedia]; _ndtold = []
     _ndother = _nddb.save_person(None, 'Ana Lopez')
     for _k, _v in dict(_items=_nditems, _anonymous=set(), renew=lambda i: None, save=lambda i: None, set_note=lambda *a: None, _fill_filters=lambda: None,
-                       window=types.SimpleNamespace(people_changed=lambda **k: None, toast=_ndtold.append), _person_of_note=lambda n, r=False: _NdPage._person_of_note(_ndpage, n, r)).items():
+                       window=types.SimpleNamespace(people_changed=lambda **k: None, toast=_ndtold.append), _person_of_note=lambda n, r=False, f=False: _NdPage._person_of_note(_ndpage, n, r, f)).items():
         setattr(_ndpage, _k, _v)
     _NdPage.use_note(_ndpage, _nditems[0], _pn.Read([_pn.Name('Ana', person=_nddb.person_uuid(_ndid), photos=[_ndmedia[1].uuid]), _pn.Name('Ana', person=_nddb.person_uuid(_ndother), photos=[_ndmedia[2].uuid])]), _pn.Read())
     ok([m.people for m in _ndmedia] == [[], [_ndid], [_ndother]] and _ndtold[0].startswith('Ana Ruiz, Ana Lopez'), f'note: each photo gets who was chosen, even for the same name ({_ndtold})')
@@ -5631,6 +5631,15 @@ if Gtk.init_check():
     ok(not _ndc.renames, 'note: refused, the name of People stays, even if the spelling is corrected after')
     _NdPage.use_note(_ndpage, _nditems[0], _pn.Read([_pn.Name('Ana Ruiz Lopez', person=_nddb.person_uuid(_ndid)), _pn.Name('A. Lopez', person=_nddb.person_uuid(_ndother))]), _pn.Read(), {_nddb.person_uuid(_ndid)})
     ok({r['id']: (r['name'], r['notes']) for r in _nddb.list_people()} == {_ndid: ('Ana Ruiz Lopez', 'nurse'), _ndother: ('Ana Lopez', '')}, 'note: only who was accepted is renamed, the rest of the sheet kept')
+    _ndc = _ndm._NameCard(_nd, _pn.Name('Ana Ruiz')); _ndfirst = lambda: _ndc.known_row.get_model().get_string(0)
+    _ndbefore = _ndc.known_row.get_selected(); _ndc.known_row.set_selected(0)
+    ok(_ndbefore == 1 and _ndc.known_row.get_selected() == 0 and _ndc.fresh and _ndc.said().person == '' and _ndfirst() == 'Create “Ana Ruiz”' and _ndc.known_row.get_subtitle(), 'note: someone new can be chosen though the name is known')
+    _ndc.name_row.set_text('Ana Ruiz B.'); _ndsame = (_ndfirst(), _ndc.known_row.get_selected()); _ndc.known_row.set_selected(2)
+    ok(_ndsame == ('Create “Ana Ruiz B.”', 0) and _ndc.said().person == 'u2' and not _ndc.fresh and _ndc.known_row.get_selected() == 2, 'note: the list says who will be created, and someone else can still be chosen')
+    ok(_ndm._NameCard(_nd, _pn.Name('Old Contact')).known_row.get_model().get_string(0) == 'Add “Old Contact” to the project' and _ndm._NameCard(_nd, _pn.Name('')).known_row.get_model().get_string(0) == 'A new person', 'note: someone of another project is added, not created')
+    _ndtwin = _pn.Name('Ana Lopez'); _ndcount = len(_nddb.list_people())
+    _NdPage.use_note(_ndpage, _nditems[0], _pn.Read([_ndtwin]), _pn.Read(), set(), [_ndtwin])
+    ok(len(_nddb.list_people()) == _ndcount + 1 and _ndtwin.person not in ('', _nddb.person_uuid(_ndother)), 'note: someone new of a known name has a sheet of their own')
     from carnet.media_page import MediaPanel as _NdPanel
     _ndmedia[0].note, _ndmedia[0].note_read = dbm.NOTE, _pn.dump(_pn.Read([_pn.Name('A. Ruis', 'nurse', person=_nddb.person_uuid(_ndid))]))
     _ndpanel = types.SimpleNamespace(page=types.SimpleNamespace(db=_nddb, _items=[types.SimpleNamespace(media=m, raw=None) for m in _ndmedia]), _notes_box=Gtk.Box())

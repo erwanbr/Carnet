@@ -51,6 +51,8 @@ class _NameCard(Adw.PreferencesGroup):
         # linked before stays, even if no longer in the project.
         self.people = list(dialog.people)
         self.linked = name.person       # chosen: the uuid, else ''
+        self.fresh = False              # chosen: someone new, for sure
+        self._fresh_name = ''           # … of this name, no other
         if self.linked and self.linked not in (
                 row['uuid'] for row in self.people):
             row = next((r for r in dialog.everyone.values()
@@ -105,26 +107,41 @@ class _NameCard(Adw.PreferencesGroup):
         return ' '.join(self.name_row.get_text().split())
 
     def _person(self):
-        """Who it is in the project: chosen, else of the same name."""
+        """Who it is in the project: chosen, else of the same name; None
+        for someone new."""
+        if self.linked:
+            return next((r for r in self.people if r['uuid'] == self.linked),
+                        None)
+        return None if self.fresh else self._of_that_name()
+
+    def _of_that_name(self):
         wanted = fold(self.text)
-        return next((r for r in self.people if r['uuid'] == self.linked),
-                    None) if self.linked else next(
-            (r for r in self.people if wanted and fold(r['name']) == wanted),
-            None)
+        return next((r for r in self.people
+                     if wanted and fold(r['name']) == wanted), None)
 
     def _show_known(self) -> None:
+        if fold(self.text) != self._fresh_name:
+            self.fresh = False          # another name: looked for again
         person = self._person()
-        index = 0 if person is None else self.people.index(person) + 1
-        if index != self.known_row.get_selected():
-            self._following = True
-            self.known_row.set_selected(index)
-            self._following = False
         # Known elsewhere only: not made twice, and said.
         other = self.dialog.person_named(self.text) if person is None \
-            else None
+            and not self.fresh else None
+        # The first of the list says what will be done.
+        first = _('A new person') if not self.text else (
+            _('Add “%s” to the project') if other is not None
+            else _('Create “%s”')) % self.text
+        model = self.known_row.get_model()
+        index = 0 if person is None else self.people.index(person) + 1
+        self._following = True
+        if model.get_string(0) != first:
+            model.splice(0, 1, [first])
+        if index != self.known_row.get_selected():
+            self.known_row.set_selected(index)
+        self._following = False
         self.known_row.set_subtitle(
-            _('Already met in another project: added to this one')
-            if other is not None else '')
+            _('Already met in another project') if other is not None
+            else _('Someone else of this name is in the project')
+            if self.fresh and self._of_that_name() is not None else '')
         known = person if person is not None else other
         if known is not None and known['anonymous']:
             self.anonymous_row.set_active(True)
@@ -174,8 +191,10 @@ class _NameCard(Adw.PreferencesGroup):
         if index == Gtk.INVALID_LIST_POSITION:
             return
         self.linked = self.people[index - 1]['uuid'] if index else ''
+        self.fresh = not index
+        self._fresh_name = fold(self.text)
         self._rename_said = False       # someone else: asked again
-        self._show_known()      # the same name still is that person
+        self._show_known()
 
     def _fill_photos(self) -> None:
         runs = photo_notes.around(self.dialog.item.media,
@@ -513,7 +532,9 @@ class NotesDialog(Adw.Dialog):
         renamed = {name.person for card, name in zip(cards, names)
                    if card.renames}
         self.page.use_note(self.item, photo_notes.Read(names, self._lines),
-                           self.before, renamed)
+                           self.before, renamed,
+                           [name for card, name in zip(cards, names)
+                            if card.fresh])
         self._next()
 
 

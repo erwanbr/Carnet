@@ -16,6 +16,7 @@ and is greyed while every file is found.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import math
 import queue
 import sys
@@ -624,15 +625,18 @@ class MediaPage(Gtk.Stack):
 
     def use_note(self, item: MediaItem, read: photo_notes.Read,
                  before: photo_notes.Read,
-                 renamed: set[str] = frozenset()) -> None:
+                 renamed: set[str] = frozenset(),
+                 fresh: Iterable[photo_notes.Name] = ()) -> None:
         """The names of a note, as the reporter accepted them: people of
         the project, each on the photos chosen for them. `before`: what
         was accepted earlier, taken back where it changed. `renamed`:
-        the people (uuid) who take the name of the note."""
+        the people (uuid) who take the name of the note; `fresh`: the
+        names of someone new, even if another has the same."""
         ids = {}
         for name in read.names:
             person, name.person = self._person_of_note(
-                name, name.person in renamed)
+                name, name.person in renamed,
+                any(name is one for one in fresh))
             ids[name.person] = person
         self.window.people_changed(from_media=True)
         self._people = {row['id']: row['name'] for row
@@ -673,14 +677,15 @@ class MediaPage(Gtk.Stack):
                 'count': len(given)})
 
     def _person_of_note(self, name: photo_notes.Name,
-                        rename: bool = False) -> tuple[int, str]:
+                        rename: bool = False,
+                        fresh: bool = False) -> tuple[int, str]:
         """The (id, uuid) of someone named in a note: the one chosen, else
         someone of People of that name, of this project or another, else
         a new person."""
         everyone = self.db.list_people()
         row = next((r for r in everyone if r['uuid'] == name.person), None) \
             if name.person else None
-        if row is None:
+        if row is None and not fresh:
             row = {fold(r['name']): r for r in everyone}.get(fold(name.name))
         if row is None:
             person = self.db.save_person(None, name.name, notes=name.about,
