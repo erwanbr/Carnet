@@ -64,9 +64,9 @@ from .widgets import (anonymity_banner, anonymity_mark, anonymity_sign,
 from .notes_dialog import open_notes, state_of
 from .sound_check import FINE, OTHER, PROBLEMS
 from .sound_service import Overview, enabled as sounds_enabled
-from .sound_widgets import (ICONS as SOUND_ICONS, SoundWave, explain,
+from .sound_widgets import (ICONS as SOUND_ICONS, explain,
                             level_text, problem_name)
-from .sounds_window import SoundsWindow, record_again
+from .sounds_window import Listener, SoundsWindow, record_again
 from .lighttable import LightTable, label_name, table_items
 from .metadata_writer import NEW
 from .xmp import written_for
@@ -699,6 +699,7 @@ class MediaPage(Gtk.Stack):
 
     def open_sounds(self, uuid: str = '') -> None:
         """The sounds to check, on this one."""
+        self.panel.pause()
         window = getattr(self, '_sounds_window', None)
         if window is None or not window.get_visible():
             window = self._sounds_window = SoundsWindow(self, uuid)
@@ -2572,6 +2573,8 @@ class MediaPanel(Gtk.ScrolledWindow):
         self._watch: tuple[MediaItem, int] | None = None
         self._shown_transcript: tuple | None = None
         self._shown_veiled: MediaItem | None = None     # its veil lifted
+        self._listener: Listener | None = None  # plays the sound shown
+        self.connect('unmap', lambda _p: self.pause())
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                            margin_top=12, margin_bottom=18,
                            margin_start=12, margin_end=12)
@@ -2615,6 +2618,10 @@ class MediaPanel(Gtk.ScrolledWindow):
         self._items = items
         if self._shown_veiled not in items:
             self._shown_veiled = None
+        if self._listener is not None and \
+                [i.media.uuid for i in items] != [self._listener.uuid]:
+            self.pause()
+            self._listener = None
         clear_box(self.box)
         if not items:
             return
@@ -2769,6 +2776,7 @@ class MediaPanel(Gtk.ScrolledWindow):
             veil(picture, False)
             button.set_visible(False)
             self._fill_faces(item)
+            self.refresh_sound()        # it can be heard too
 
         button.connect('clicked', reveal)
         frame.add_overlay(button)
@@ -2933,13 +2941,9 @@ class MediaPanel(Gtk.ScrolledWindow):
             return
         levels = self.page.db.levels(media.uuid)
         if levels:
-            wave = SoundWave(84, lambda _seconds:
-                             self.page.open_sounds(media.uuid))
-            wave.show_sound(levels, sound, problems)
-            wave.set_tooltip_text(_('Listen…'))
-            for side in ('top', 'bottom', 'start', 'end'):
-                getattr(wave, f'set_margin_{side}')(12)
-            group.add(Adw.PreferencesRow(child=wave, activatable=False))
+            listener = self._listen_here(item)
+            listener.show_sound(levels, sound, problems)
+            group.add(listener)
         for problem in problems:
             row = Adw.ActionRow(title=problem_name(problem.kind),
                                 subtitle=explain(problem, sound)[0],
@@ -2964,6 +2968,26 @@ class MediaPanel(Gtk.ScrolledWindow):
                 map(str, sound.empty_tracks))))
         self._add_sound_decision(group, media, problems, state)
         self._sound_box.append(group)
+
+    def _listen_here(self, item: MediaItem) -> Listener:
+        """Plays its sound; the same one while this media is shown, so
+        that what plays goes on when the panel is filled again."""
+        # The sound of a veiled video is veiled with it.
+        path = item.path if item.available and (
+            not item.media.veiled or self._shown_veiled is item) else None
+        old = self._listener
+        if old is not None and (old.uuid, old.path) == (item.media.uuid,
+                                                        path):
+            if old.get_parent() is not None:    # the former group's list
+                old.get_parent().remove(old)
+            return old
+        self.pause()
+        self._listener = Listener(item.media.uuid, path)
+        return self._listener
+
+    def pause(self) -> None:
+        if self._listener is not None:
+            self._listener.pause()
 
     def _add_sound_decision(self, group, media: Media, problems,
                             state: str) -> None:

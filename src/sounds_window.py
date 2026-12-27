@@ -119,6 +119,73 @@ class Player:
         self.stream.pause()
 
 
+class Listener(Adw.PreferencesRow):
+    """The wave of one sound, played where it is clicked (the panel of
+    Media). `path`: None when the file cannot be played here."""
+
+    __gtype_name__ = 'CarnetListener'
+
+    def __init__(self, uuid: str, path: Path | None):
+        super().__init__(activatable=False)
+        self.uuid, self.path = uuid, path
+        self._player: Player | None = None      # once asked for
+        self._length = 0.0
+        self.wave = SoundWave(84, self.play if path else None)
+        self.wave.set_tooltip_text(_('Play from here') if path else None)
+        self.button = Gtk.Button(
+            icon_name='media-playback-start-symbolic',
+            tooltip_text=_('Play or pause'), sensitive=path is not None,
+            css_classes=['circular'])
+        self.button.connect('clicked', lambda _b: self.toggle())
+        self.clock = Gtk.Label(css_classes=['numeric', 'dim-label'])
+        line = Gtk.Box(spacing=12)
+        line.append(self.button)
+        line.append(self.clock)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                      margin_top=12, margin_bottom=12, margin_start=12,
+                      margin_end=12)
+        box.append(self.wave)
+        box.append(line)
+        self.set_child(box)
+
+    def show_sound(self, levels: bytes, sound, problems) -> None:
+        """Its wave, drawn again without stopping what plays."""
+        now = self.wave.position
+        self._length = sound.duration
+        self.wave.show_sound(levels, sound, problems)
+        self._at(now or 0.0)
+
+    def _at(self, seconds: float) -> None:
+        self.wave.set_position(seconds)
+        self.clock.set_label(f'{duration_text(seconds)} / '
+                             f'{duration_text(self._length)}')
+
+    def _changed(self) -> None:
+        playing = self._player is not None and self._player.playing
+        self.button.set_icon_name(
+            'media-playback-pause-symbolic' if playing
+            else 'media-playback-start-symbolic')
+
+    def play(self, seconds: float) -> None:
+        if self._player is None:
+            self._player = Player(self.path, self._at, self._changed)
+        self._at(seconds)
+        self._player.play(seconds)
+
+    def toggle(self) -> None:
+        player = self._player
+        if player is None or player.stream.get_ended():
+            self.play(0.0)
+        elif player.playing:
+            player.pause()
+        else:
+            player.play()
+
+    def pause(self) -> None:
+        if self._player is not None:
+            self._player.pause()
+
+
 class SoundsWindow(Adw.Window):
     """The sounds of a project with a problem, one at a time."""
 
@@ -180,7 +247,7 @@ class SoundsWindow(Adw.Window):
         key = Gtk.EventControllerKey()
         key.connect('key-pressed', self._on_key)
         self.add_controller(key)
-        self.reload()
+        self.reload(again=bool(uuid))
 
     # -- the list ---------------------------------------------------------
 

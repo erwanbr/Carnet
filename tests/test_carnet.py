@@ -5859,6 +5859,33 @@ if Gtk.init_check():
     _scgiven = []; _scdlg = _ScAgenda(7, 'event', date.fromisoformat(_scitem.day), _scgiven.append, lambda _i: None, _scitem); _scdlg.save()
     ok(_scdlg.get_title() == 'New event' and [(i.id, i.title, i.location, i.details) for i in _scgiven] == [(None, 'Record again: Ana Ruiz', 'Agadez', 'Nothing from 4:10 to 5:24 (Z13.WAV)')], f'sounds: recorded again, a new event already filled ({_scgiven})')
     ok(_scui.summary(_sc.problems(_scs(400.0, lost=[(250, 324, 1)]))) == 'Mic lost · 1 min 14 s' and _scui.level_text(-23.4) == '−23 dB', 'sounds: what is said of a problem')
+# a sound played from its wave, in the panel of Media
+from carnet import sounds_window as _lnw
+class _LnPlayer:
+    made = []
+    def __init__(self, path, told, changed):
+        self.told, self.changed, self.did, self.playing = told, changed, [], False
+        self.stream = types.SimpleNamespace(get_ended=lambda: False); _LnPlayer.made.append(self)
+    def play(self, seconds=None): self.playing = True; self.did.append(seconds); self.changed()
+    def pause(self): self.playing = False; self.did.append('pause'); self.changed()
+if Gtk.init_check():
+    from gi.repository import Adw as _LnAdw
+    _lnreal, _lnw.Player = _lnw.Player, _LnPlayer
+    try:
+        _lnl = _lnw.Listener('u', Path('/a.wav')); _lnsound = types.SimpleNamespace(duration=90.0)
+        _lnl.show_sound(b'', _lnsound, []); _lnfirst = len(_LnPlayer.made)
+        _lnl.play(30.0); _lnp = _LnPlayer.made[0]; _lnp.told(31.0); _lnl.show_sound(b'', _lnsound, [])
+        ok(_lnfirst == 0 and _lnp.did == [30.0] and _lnl.wave.position == 31.0 and 'pause' in _lnl.button.get_icon_name(), 'listener: played from the click, not stopped when drawn again')
+        _lnl.toggle(); _lnl.toggle(); _lnl.pause()
+        ok(_lnp.did == [30.0, 'pause', None, 'pause'] and len(_LnPlayer.made) == 1 and 'start' in _lnl.button.get_icon_name(), 'listener: paused, then gone on with')
+        from carnet.media_page import MediaPanel as _LnPanel
+        _lnitem = types.SimpleNamespace(path=Path('/b.mov'), available=True, media=types.SimpleNamespace(uuid='v', veiled=True))
+        _lnself = types.SimpleNamespace(_shown_veiled=None, _listener=None); _lnself.pause = lambda: _LnPanel.pause(_lnself)
+        _lnone = _LnPanel._listen_here(_lnself, _lnitem); _lngroup = _LnAdw.PreferencesGroup(); _lngroup.add(_lnone)
+        _lnsame = _LnPanel._listen_here(_lnself, _lnitem); _lnself._shown_veiled = _lnitem; _lnother = _LnPanel._listen_here(_lnself, _lnitem)
+        ok(_lnone.path is None and not _lnone.button.get_sensitive() and _lnsame is _lnone and _lnone.get_parent() is None and _lnother.path == Path('/b.mov') and _lnother.button.get_sensitive(), 'listener: a veiled video is heard once shown; the same one otherwise')
+    finally:
+        _lnw.Player = _lnreal
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
