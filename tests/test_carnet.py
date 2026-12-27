@@ -5383,7 +5383,7 @@ if Gtk.init_check():
     # Link media… is greyed while every file is found
     _lkact, _lkbtn = Gio.SimpleAction(name='link'), Gtk.Button()
     _lkgrey = types.SimpleNamespace(_link_action=_lkact, link_button=_lkbtn, missing_banner=Adw.Banner(), _absence=None)
-    _lkgrey._allow_link = lambda allowed: _RnPage._allow_link(_lkgrey, allowed)
+    _lkgrey._allow_link = lambda allowed: _RnPage._allow_link(_lkgrey, allowed); _lkgrey._offer_sound_checks = lambda: None
     _lkstates = []
     for _lkmiss in ([], [types.SimpleNamespace(absence=_lkdisks0.Absence(), linked=True)], []):
         _RnPage._tell_missing(_lkgrey, _lkmiss)
@@ -5891,6 +5891,26 @@ if Gtk.init_check():
         _lnone = _LnPanel._listen_here(_lnself, _lnitem); _lngroup = _LnAdw.PreferencesGroup(); _lngroup.add(_lnone)
         _lnsame = _LnPanel._listen_here(_lnself, _lnitem); _lnself._shown_veiled = _lnitem; _lnother = _LnPanel._listen_here(_lnself, _lnitem)
         ok(_lnone.path is None and not _lnone.button.get_sensitive() and _lnsame is _lnone and _lnone.get_parent() is None and _lnother.path == Path('/b.mov') and _lnother.button.get_sensitive(), 'listener: a veiled video is heard once shown; the same one otherwise')
+        # « Sound checks »: only when there is something to do there
+        from carnet.media_page import MediaPage as _LnPage
+        _lnit = types.SimpleNamespace(path=Path('/b.wav'), available=True, media=types.SimpleNamespace(uuid='v', kind='audio'))
+        _lnwait, _lnhad = [], {}
+        _lnv = types.SimpleNamespace(media={'v': 1}, sounds=_lnhad, sound=_lnhad.get, waiting=lambda: _lnwait)
+        _lnpg = types.SimpleNamespace(_items=[_lnit], _sound_view=_lnv, sound_button=Gtk.Button(), sounds=types.SimpleNamespace(ready=lambda: True, failed=set()))
+        _lnpg._unheard = lambda: _LnPage._unheard(_lnpg)
+        def _lnon(): _LnPage._offer_sound_checks(_lnpg); return _lnpg.sound_button.get_visible()
+        _lnsaid = [_lnon()]; _lnit.available = False; _lnsaid.append(_lnon()); _lnit.available = True; _lnhad['v'] = 1; _lnsaid.append(_lnon()); _lnwait.append('v'); _lnsaid.append(_lnon())
+        ok(_lnsaid == [True, False, False, True], f'sound checks: not shown without a sound to check nor to listen to ({_lnsaid})')
+        # « Paper edit »: once something was transcribed, or already chosen
+        from carnet.db import Clip as _PbClip, Sequence as _PbSeq, Transcript as _PbTr
+        _pbdb = Database(Path(tempfile.mkdtemp()) / 'pb.db'); _pbp = _pbdb.save_project(Project(None, 'Paper'))
+        _pbpg = types.SimpleNamespace(db=_pbdb, project=_pbp, paper_button=Gtk.Button())
+        def _pbon(): _LnPage._offer_paper_edit(_pbpg); return _pbpg.paper_button.get_visible()
+        _pbseq = _pbdb.save_sequence(_PbSeq(None, _pbp.id, 'Empty')); _pbsaid = [_pbon()]
+        _pbseq.set_parts([_PbClip('m', 0, 1000, 'Yes', '')]); _pbdb.save_sequence(_pbseq); _pbsaid.append(_pbon())
+        _pbdb.delete_sequence(_pbseq.id); _pbsaid.append(_pbon())
+        _pbt = _PbTr(None, _pbp.id, 'm', 'en'); _pbt.set_parts([(0, 1000, 'Yes')]); _pbdb.save_transcript(_pbt); _pbsaid.append(_pbon())
+        ok(_pbsaid == [False, True, False, True], f'paper edit: shown with a transcript or sentences already chosen ({_pbsaid})')
     finally:
         _lnw.Player = _lnreal
 # packaging: every module of src/ is installed by meson

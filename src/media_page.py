@@ -358,21 +358,25 @@ class MediaPage(Gtk.Stack):
         wall.connect('clicked', lambda _btn: self.open_wall())
         sidebar.append(wall)
         # The sentences of the interviews, in the order of the story.
-        paper = Gtk.Button(
+        self.paper_button = Gtk.Button(
             child=Adw.ButtonContent(icon_name='carnet-quote-symbolic',
                                     label=_('Paper edit')),
             tooltip_text=_('Sentences of the interviews in the order of '
                            'the story, for DaVinci Resolve or Premiere'),
-            css_classes=['pill'], margin_top=6, margin_start=12,
+            visible=False, css_classes=['pill'], margin_top=6, margin_start=12,
             margin_end=12)
-        paper.connect('clicked', lambda _btn: self.open_paper_edit())
-        sidebar.append(paper)
+        self.paper_button.connect('clicked',
+                                  lambda _btn: self.open_paper_edit())
+        sidebar.append(self.paper_button)
         # The sounds with a problem, those never heard being listened to.
         self.sound_button = Gtk.Button(
             child=Adw.ButtonContent(icon_name='audio-volume-high-symbolic',
                                     label=_('Sound checks')),
-            css_classes=['pill'], margin_top=6, margin_start=12,
-            margin_end=12)
+            tooltip_text=_('Clipped, too low or silent sounds and lost '
+                           'microphones; those never checked are listened '
+                           'to'),
+            visible=False, css_classes=['pill'], margin_top=6,
+            margin_start=12, margin_end=12)
         self.sound_button.connect('clicked',
                                   lambda _btn: self.open_sound_checks())
         sidebar.append(self.sound_button)
@@ -516,6 +520,8 @@ class MediaPage(Gtk.Stack):
             for signal in ('finished', 'progress'):
                 follow(window, transcriber, signal, lambda _s, uuid, *_a:
                        self.panel.refresh_media(uuid))
+            follow(window, transcriber, 'finished',
+                   lambda *_a: self._offer_paper_edit())
         self.details = Adw.OverlaySplitView(
             content=grid_box, sidebar=self.panel, show_sidebar=False,
             sidebar_position=Gtk.PackType.END, min_sidebar_width=300,
@@ -610,6 +616,7 @@ class MediaPage(Gtk.Stack):
         self._show_copies()
         self._show_notes()
         self._show_sounds()
+        self._offer_paper_edit()
         self._listen()
         self._faces_soon()
         self._follow_wall()
@@ -698,11 +705,7 @@ class MediaPage(Gtk.Stack):
                 '%d have no other good recording', alone) % alone
         self.sound_banner.set_title(title)
         self.sound_banner.set_revealed(bool(waiting))
-        self.sound_button.set_sensitive(bool(view.media))
-        self.sound_button.set_tooltip_text(
-            _('Clipped, too low or silent sounds and lost microphones; '
-              'those never checked are listened to') if view.media
-            else _('No video or sound in this reportage'))
+        self._offer_sound_checks()
         self.sound_filter.set_visible(
             self.sound_filter.get_selected() > 0
             or any(view.problems(uuid) for uuid in view.sounds))
@@ -710,15 +713,27 @@ class MediaPage(Gtk.Stack):
             self._refilter()
         self.panel.refresh_sound()
 
+    def _unheard(self) -> list[MediaItem]:
+        """The videos and recordings here, never listened to."""
+        view, service = self._sound_view, self.sounds
+        if view is None or service is None or not service.ready():
+            return []
+        return [i for i in self._items if i.media.kind in (AUDIO, VIDEO)
+                and i.available and i.path is not None
+                and view.sound(i.media.uuid) is None
+                and i.media.uuid not in service.failed]
+
+    def _offer_sound_checks(self) -> None:
+        """Sound checks: shown with a sound to check or to listen to."""
+        view = self._sound_view
+        if view is None:
+            return
+        self.sound_button.set_visible(
+            bool(view.waiting() or self._unheard()))
+
     def open_sound_checks(self) -> None:
         """The sounds to check; those never heard are listened to."""
-        view = self.sound_view()
-        unheard = [
-            i for i in self._items if i.media.kind in (AUDIO, VIDEO)
-            and i.available and i.path is not None
-            and view.sound(i.media.uuid) is None
-            and self.sounds is not None
-            and i.media.uuid not in self.sounds.failed]
+        unheard = self._unheard()
         if unheard:
             self.check_sounds(unheard)
         self.open_sounds()
@@ -983,6 +998,7 @@ class MediaPage(Gtk.Stack):
             self.missing_banner.set_button_label(label)
         self.missing_banner.set_revealed(bool(missing))
         self._allow_link(bool(missing))
+        self._offer_sound_checks()      # those never heard may be back
 
     def _on_missing_button(self) -> None:
         if self._absence.state == disks.UNMOUNTED:
@@ -2396,7 +2412,15 @@ class MediaPage(Gtk.Stack):
             window = self._paper_window = PaperEditWindow(self)
         window.present()
 
+    def _offer_paper_edit(self) -> None:
+        """Paper edit: shown once an interview is transcribed, or with
+        sentences already chosen."""
+        self.paper_button.set_visible(
+            bool(self.db.transcribed(self.project.id))
+            or any(s.parts() for s in self.db.sequences(self.project.id)))
+
     def paper_edit_changed(self) -> None:
+        self._offer_paper_edit()
         window = getattr(self, '_paper_window', None)
         if window is not None and window.get_visible():
             window.refresh()
