@@ -5408,6 +5408,20 @@ _wl.tidy(_wto[0], _wlh); _wto = _wl.parse(_wl.dump(_wto)); _wtt = [p.x for p in 
 ok(_wto[0].tidy is False and _wtt == [180, 398] and [(p.x, p.y) for p in _wto[0].ordered()] == [(300, 40), (700, 5)] and _wl.parse(_wl.dump(_wto))[0].tidy is False, 'wall: tidy unless told otherwise; laid out by hand again as it was')
 _wl.keep_tidy(_wto[0], True); _wl.tidy(_wto[0], _wlh); _wl.drop(_wto[0], _wto[0].pieces.pop(0), 5000); _wl.tidy(_wto[0], _wlh); _wl.keep_tidy(_wto[0], False)
 ok([(p.media, p.x) for p in _wto[0].ordered()] == [('b', 180), ('a', 398)], 'wall: the order changed since is kept, never the old places')
+# what is not developed is on film, one strip when nothing comes between
+_wsp = lambda name, x, kind='photo', pair='': _wl.Piece(kind, x=x, w=200, media=name if kind == 'photo' else '', text='' if kind == 'photo' else name, pair=pair)
+_wsc = _wl.Chapter('A', [_wsp('dev', 180), _wsp('f1', 300), _wsp('f2', 400), _wsp('f3', 500), _wsp('note', 600, 'slip'), _wsp('f4', 700), _wsp('up', 800), _wsp('f5', 900), _wsp('f6', 1000, pair='z'), _wsp('f7', 1100, pair='z')])
+_wsfilm = lambda p: p.media.startswith('f')
+_wsnames = lambda: [[p.media for p in strip] for strip in _wl.strips(_wsc, _wsfilm)]
+ok(_wsnames() == [['f1', 'f2', 'f3']], f'wall: photos to develop on one strip; a print, a paper or an upright photo cuts it, a pair keeps to itself ({_wsnames()})')
+_wl.tidy(_wsc, _wlh, lambda p: 150, _wl.strips(_wsc, _wsfilm))
+ok([round(p.x) for p in _wsc.ordered()][:6] == [180, 348, 498, 648, 816, 984] and _wsnames() == [['f1', 'f2', 'f3']], f'wall: no gap between the frames of a strip ({[round(p.x) for p in _wsc.ordered()]})')
+_wsmoved = next(p for p in _wsc.pieces if p.media == 'f3'); _wsc.pieces = [p for p in _wsc.pieces if p is not _wsmoved]; _wl.drop(_wsc, _wsmoved, 400)
+ok(_wsnames() == [['f1', 'f3', 'f2']], f'wall: the photos of a strip can be put in another order ({_wsnames()})')
+_wsc.tidy = False; ok(_wsnames() == [], 'wall: laid out by hand, each photo keeps its place')
+from carnet import wall_paper as _wp
+ok(_wp.edges(True, 0.7) == _wp.edges(True, 1.5) == _wp.MARGINS and _wp.edges(False, 0.7) == _wp.edges(False, 1) == _wp.FILM and _wp.edges(False, 1.5) == _wp.FILM_UPRIGHT, 'wall: a print once developed, film until then, turned for an upright photo')
+ok(all(abs(_wp.width(e, _wp.height(e, 240, r), r) - 240) < 1e-6 for e in (_wp.MARGINS, _wp.FILM, _wp.FILM_UPRIGHT) for r in (0.5, 0.75, 1.5)), 'wall: the width of a paper and its height agree')
 # pairs, what a wall is for, and reading it
 _wmP = _wl.Piece
 def _wmch(): return [_wl.Chapter('One', [_wmP('photo', 180, 18, 200, 'a'), _wmP('photo', 400, 18, 200, 'b'), _wmP('photo', 620, 30, 100, 'c')]), _wl.Chapter('Two', [_wmP('photo', 180, 18, 200, 'd'), _wmP('quote', 400, 0, 230, 'v', 'Said', 'Ibrahim', 1000, 2000)], 'Words')]
@@ -5512,6 +5526,18 @@ if Gtk.init_check():
     _wffake._loupe_uuid = 'x'
     _wfstates += [_wfkey(k) for k in (_wfGdk.KEY_F11, _wfGdk.KEY_F11, _wfGdk.KEY_Escape, _wfGdk.KEY_Escape, _wfGdk.KEY_Escape)]
     ok(_wfstates == [True, False, True, False, True, True, False, False] and _wfsaid == ['loupe', 'close'], f'wall: full screen with F11, left by Escape ({_wfstates}, {_wfsaid})')
+    # the photos of a strip share a height, and are resized together
+    _wzshapes = {'a': (_wp.FILM, 2 / 3), 'b': (_wp.FILM, 0.75), 'c': (_wp.FILM, 2 / 3), 'd': (_wp.MARGINS, 2 / 3), 'u': (_wp.FILM_UPRIGHT, 1.5)}
+    _wzc = _wl.Chapter('A', [_wl.Piece('photo', x=180 + 10 * i, w=w, media=m) for i, (m, w) in enumerate([('a', 210), ('b', 150), ('c', 240), ('d', 400), ('u', 90)])])
+    _wzw = types.SimpleNamespace(chapters=[_wzc], _items=dict, _new_shape=lambda u, _i: _wzshapes[u], _scale=1, _top=lambda _i: 0, _where=lambda _p: 0)
+    for _wzname in ('_shape', '_on_strip', '_measure', '_alone', '_size', '_resize_strip'):
+        setattr(_wzw, _wzname, types.MethodType(getattr(_WfWall, _wzname), _wzw))
+    _wzw._measure(); _wzsizes = [tuple(round(v) for v in _wzw._size(p)) for p in _wzc.pieces]
+    ok(len({s[1] for s in _wzsizes[:3]}) == 1 and _wzsizes[0] == (210, 168) and _wzsizes[3][1] == 190 and _wzsizes[4][0] == 90, f'wall: the photos of a strip have one height, a print keeps within its chapter ({_wzsizes})')
+    ok([p.w for p in _wzc.pieces] == [210, 150, 240, 400, 90], 'wall: the size chosen for a photo is kept for when it leaves its strip')
+    _wzw._widgets = {id(p): types.SimpleNamespace(resize=lambda *_a: None) for p in _wzc.pieces}; _wzw.canvas = types.SimpleNamespace(move=lambda *_a: None)
+    _wzw._resize_strip(_wzc.pieces[:3], 132); _wzw._measure()
+    ok([round(_wzw._size(p)[1]) for p in _wzc.pieces[:3]] == [132] * 3 and [round(p.x) for p in _wzc.pieces[:3]] == [180, 336, 475], f'wall: one photo of a strip resized, all are ({[round(p.x) for p in _wzc.pieces[:3]]})')
     # the photos offered under the wall: the choice of the Export card
     from carnet.export_page import ExportCard as _TyE
     from gi.repository import GObject as _TyG

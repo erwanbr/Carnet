@@ -213,13 +213,33 @@ def _piles(chapter: Chapter, height: Callable[[Piece], float]
     return piles
 
 
-def tidy(chapter: Chapter, height: Callable[[Piece], float]) -> None:
+def strips(chapter: Chapter, on_film: Callable[[Piece], bool]
+           ) -> list[list[Piece]]:
+    """The photos that follow each other on one strip of film: at least
+    two, nothing between them. A pair keeps to itself, and what is laid
+    out by hand stays where it was put."""
+    found: list[list[Piece]] = []
+    strip: list[Piece] = []
+    for piece in chapter.ordered() if chapter.tidy else []:
+        if piece.kind == PRINT and not piece.pair and on_film(piece):
+            strip.append(piece)
+        else:
+            found.append(strip)
+            strip = []
+    return [pieces for pieces in [*found, strip] if len(pieces) > 1]
+
+
+def tidy(chapter: Chapter, height: Callable[[Piece], float],
+         width: Callable[[Piece], float] = lambda piece: piece.w,
+         on_strips: list[list[Piece]] | None = None) -> None:
     """The pieces of a chapter side by side, in the same order, halfway
-    up; short papers one under the other."""
+    up; short papers one under the other, the photos of a strip without
+    a gap."""
+    follows = {id(piece) for strip in on_strips or [] for piece in strip[1:]}
     x = LEFT
     before = None
     for pile in _piles(chapter, height):
-        if before is not None:
+        if before is not None and id(pile[0]) not in follows:
             x += PAIR_GAP if pile[0].pair and \
                 pile[0].pair == before.pair else GAP
         heights = [height(piece) for piece in pile]
@@ -227,7 +247,7 @@ def tidy(chapter: Chapter, height: Callable[[Piece], float]) -> None:
         for piece, tall in zip(pile, heights):
             piece.x, piece.y = x, y
             y += tall + PILE_GAP
-        x += max(piece.w for piece in pile)
+        x += max(width(piece) for piece in pile)
         before = pile[0]
 
 

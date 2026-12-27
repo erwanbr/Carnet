@@ -763,10 +763,19 @@ button.pitch-choice:checked {
   font-weight: 600;
 }
 
-/* The wall: chapters, prints, sentences and slips of paper. */
+/* The wall: chapters, prints, film, sentences and slips of paper, all
+   taped on a dark wall (see wall_paper.py). */
+.wall-window,
+.wall-window .lighttable {
+  background-color: #1b1b1b;
+}
+.wall-window .lighttable-header,
+.wall-window .wall-tray {
+  background-color: #161616;
+}
 .wall-band {
   border-radius: 14px;
-  background-color: rgba(255, 255, 255, 0.05);
+  background-color: rgba(255, 255, 255, 0.035);
 }
 .wall-band.current {
   background-color: rgba(255, 255, 255, 0.085);
@@ -786,18 +795,34 @@ button.pitch-choice:checked {
   color: #a8a8a8;
   font-weight: normal;
 }
-.wall .print {
-  padding: 5px;
+.wall-print,
+.wall-film,
+.wall-strip {
+  box-shadow: 0 2px 3px rgba(0, 0, 0, 0.5), 0 6px 14px rgba(0, 0, 0, 0.35);
 }
-.wall .print.chosen,
+.wall-print {
+  color: #6b675e;
+  background-image: linear-gradient(to bottom right, #f7f5ef, #eae7de);
+}
+.wall-film {
+  color: #e0a24a;
+}
+.wall-film.in-strip {
+  box-shadow: none;
+}
+.wall-strip {
+  background-color: #0d0b09;
+}
+.wall-print.chosen,
+.wall-film.chosen,
 .wall-quote.chosen,
 .wall-slip.chosen {
   box-shadow: 0 0 0 4px #e5243b, 0 8px 18px rgba(0, 0, 0, 0.45);
 }
 .wall-quote,
 .wall-slip {
-  padding: 10px 12px;
-  border-radius: 3px;
+  padding: 14px 12px 10px;
+  border-radius: 1px;
   color: #2b2620;
   background-color: #f4eedd;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5), 0 8px 18px rgba(0, 0, 0, 0.35);

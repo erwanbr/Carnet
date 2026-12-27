@@ -148,6 +148,7 @@ carnet_sources = [
   'voice_memo.py',
   'weather.py',
   'wall.py',
+  'wall_paper.py',
   'wall_reading.py',
   'wall_window.py',
   'widgets.py',

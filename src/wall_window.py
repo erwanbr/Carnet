@@ -21,10 +21,11 @@ from __future__ import annotations
 
 from gettext import gettext as _
 from gettext import ngettext
+from statistics import median_low
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango
 
-from . import wall
+from . import wall, wall_paper
 from .db import Sequence, Wall
 from .lighttable import label_name
 from .map_page import SquareThumb
@@ -33,14 +34,15 @@ from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, to_markdown, to_plain
 from .richtext import load as load_blocks
 from .wall import BAND, GAP, LEFT, PRINT, QUOTE, SLIP, Chapter, Piece
+from .wall_paper import TapedPaper, TapedPhoto
 from .wall_reading import Reading
-from .widgets import anonymity_mark, clear_box, veil, veil_mark
+from .widgets import clear_box, veil, veil_mark
 
 TOP = 16                # above the first chapter
 BETWEEN = 14            # two chapters
 HANDLE = 22             # the corner that resizes
 TALLEST = BAND - 20     # a print keeps within its chapter
-NEW_HEIGHT = 160        # of a print just pinned
+NEW_HEIGHT = 180        # of a print just pinned
 MOVED = 4               # px, before a press is a move
 EDGE = 40               # px, from the border: the wall scrolls
 UNDO = 100
@@ -65,7 +67,7 @@ class WallWindow(Adw.Window):
         super().__init__(title=_('Story wall'), default_width=1400,
                          default_height=900,
                          application=page.window.get_application(),
-                         css_classes=['lighttable-window'])
+                         css_classes=['lighttable-window', 'wall-window'])
         # Belonging to the application, it is hidden when Carnet locks.
         self.get_application().guard.watch(self)
         self.page = page
@@ -73,6 +75,9 @@ class WallWindow(Adw.Window):
         self.project = page.project
         self.chapters: list[Chapter] = []
         self._widgets: dict[int, Gtk.Widget] = {}   # id(piece) -> widget
+        self._shapes: dict[str, tuple[wall_paper.Edges, float]] = {}
+        self._sizes: dict[int, tuple[float, float]] = {}
+        self._strips: dict[int, list[Piece]] = {}   # id(piece) -> its strip
         self._selected: list[Piece] = []
         self._current = 0               # the chapter that receives
         self._zoom = ZOOMS.index(1.0)
@@ -516,12 +521,12 @@ class WallWindow(Adw.Window):
 
     def _arrange(self) -> None:
         """The chapters kept tidy, laid out again."""
-        items = self._items()
+        self._measure()
         heights: dict[int, float] = {}
 
         def height(piece: Piece) -> float:
             if piece.kind == PRINT:
-                return piece.w * self._ratio(items.get(piece.media))
+                return self._size(piece)[1]
             if id(piece) not in heights:
                 paper = self._draw(piece, None, 0)
                 self.canvas.put(paper, 0, 0)    # with the style it has there
@@ -532,7 +537,79 @@ class WallWindow(Adw.Window):
             return heights[id(piece)]
         for chapter in self.chapters:
             if chapter.tidy:
-                wall.tidy(chapter, height)
+                wall.tidy(chapter, height, lambda p: self._size(p)[0],
+                          wall.strips(chapter, self._on_strip))
+
+    # -- prints and film ---------------------------------------------------
+
+    def _shape(self, uuid: str) -> tuple[wall_paper.Edges, float]:
+        """What surrounds a photo, and its height over its width. It is on
+        film until it is developed; one that is gone stays a print."""
+        return self._shapes.get(uuid) or self._new_shape(
+            uuid, self._items().get(uuid))
+
+    def _new_shape(self, uuid: str, item) -> tuple[wall_paper.Edges, float]:
+        ratio = self._ratio(item)
+        return wall_paper.edges(
+            item is None or self._exports.retouch(uuid) is not None,
+            ratio), ratio
+
+    def _on_strip(self, piece: Piece) -> bool:
+        """An upright photo keeps its own piece of film, turned."""
+        return self._shape(piece.media)[0] == wall_paper.FILM
+
+    def _measure(self) -> None:
+        """How large each photo is shown: as it was made, within its
+        chapter; on a strip, all of the same height."""
+        self._sizes, self._strips = {}, {}
+        items = self._items()
+        self._shapes = {uuid: self._new_shape(uuid, items.get(uuid))
+                        for uuid in wall.photos(self.chapters)}
+        for chapter in self.chapters:
+            for piece in chapter.pieces:
+                if piece.kind == PRINT:
+                    self._sizes[id(piece)] = self._alone(piece)
+            for strip in wall.strips(chapter, self._on_strip):
+                tall = median_low(self._sizes[id(p)][1] for p in strip)
+                for piece in strip:
+                    self._strips[id(piece)] = strip
+                    self._sizes[id(piece)] = wall_paper.width(
+                        wall_paper.FILM, tall,
+                        self._shape(piece.media)[1]), tall
+
+    def _alone(self, piece: Piece) -> tuple[float, float]:
+        edges, ratio = self._shape(piece.media)
+        wide = min(piece.w, wall_paper.width(edges, TALLEST, ratio))
+        return wide, wall_paper.height(edges, wide, ratio)
+
+    def _size(self, piece: Piece) -> tuple[float, float]:
+        """Of a photo, as it is shown (not zoomed)."""
+        return self._sizes.get(id(piece)) or self._alone(piece)
+
+    def _put_strip(self, strip: list[Piece], top: int) -> None:
+        """What is behind the frames of a strip, for its shadow."""
+        scale, last = self._scale, strip[-1]
+        left = round(strip[0].x * scale)
+        behind = Gtk.Box(css_classes=['wall-strip'], can_target=False)
+        behind.set_size_request(
+            round((last.x + self._size(last)[0]) * scale) - left,
+            round(self._size(last)[1] * scale))
+        self.canvas.put(behind, left, round((top + strip[0].y) * scale))
+        self._frames.append(behind)
+
+    def _resize_strip(self, strip: list[Piece], tall: float) -> None:
+        """Its photos keep the same height, one against the other."""
+        scale, x = self._scale, strip[0].x
+        for piece in strip:
+            wide = wall_paper.width(wall_paper.FILM, tall,
+                                    self._shape(piece.media)[1])
+            piece.w = max(wall.NARROWEST, min(wall.WIDEST, wide))
+            piece.x = x
+            widget = self._widgets[id(piece)]
+            widget.resize(wide * scale, tall * scale)
+            self.canvas.move(widget, x * scale, (
+                self._top(self._where(piece)) + piece.y) * scale)
+            x += wide
 
     def _layout(self) -> None:
         """Everything drawn again, from the chapters."""
@@ -558,7 +635,9 @@ class WallWindow(Adw.Window):
             self.canvas.put(band, 16 * scale, top * scale)
             self._bands.append(band)
             for one, other in self._couples(chapter):
-                self._put_couple(one, other, top, items)
+                self._put_couple(one, other, top)
+            for strip in wall.strips(chapter, self._on_strip):
+                self._put_strip(strip, top)
             self.canvas.put(self._chapter_head(index, chapter),
                             28 * scale, (top + 10) * scale)
             numbers = {}
@@ -572,8 +651,9 @@ class WallWindow(Adw.Window):
                 widget = self._draw(piece, items.get(piece.media),
                                     numbers.get(id(piece), 0))
                 self._widgets[id(piece)] = widget
-                self.canvas.put(widget, piece.x * scale,
-                                (top + piece.y) * scale)
+                self.canvas.put(widget, round(piece.x * scale),
+                                round((top + piece.y) * scale))
+        self._raise(self._selected)
         if not any(chapter.pieces for chapter in self.chapters):
             self.canvas.put(Gtk.Label(
                 label=_('Drag the photos here from the strip below, or '
@@ -682,9 +762,9 @@ class WallWindow(Adw.Window):
             widget = self._draw_print(piece, item, number)
         else:
             slip = piece.kind == SLIP
-            widget = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
-                             css_classes=['wall-slip' if slip
-                                          else 'wall-quote'])
+            widget = TapedPaper(self._scale, piece.text, spacing=4,
+                                css_classes=['wall-slip' if slip
+                                             else 'wall-quote'])
             text = ' '.join(piece.text.split()) if not slip else piece.text
             words = Gtk.Label(
                 label=text if slip else f'« {text} »', xalign=0, wrap=True,
@@ -709,41 +789,36 @@ class WallWindow(Adw.Window):
         return widget
 
     def _draw_print(self, piece: Piece, item, number: int) -> Gtk.Widget:
-        width = round(piece.w * self._scale)
-        paper = Gtk.Overlay(css_classes=['print'],
-                            overflow=Gtk.Overflow.HIDDEN)
-        paper.set_size_request(width, round(width * self._ratio(item)))
+        """A photo: a print when it is developed, else on film."""
+        scale = self._scale
+        wide, tall = [side * scale for side in self._size(piece)]
         if item is None:
+            paper = Gtk.Overlay(css_classes=['wall-print'])
+            paper.set_size_request(round(wide), round(tall))
             paper.set_child(Gtk.Label(
                 label=_('No longer in the project'), wrap=True,
                 max_width_chars=1, justify=Gtk.Justification.CENTER,
                 css_classes=['wall-gone']))
             return paper
-        picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER,
-                              can_shrink=True,
-                              paintable=self._texture(item))
-        paper.set_child(picture)
-        hidden = item.media.veiled and not self._unveiled
-        veil(picture, hidden)
-        mark = veil_mark()
-        mark.set_visible(hidden)
-        paper.add_overlay(mark)
-        danger = anonymity_mark()
-        danger.set_valign(Gtk.Align.END)
-        danger.set_margin_bottom(6)
-        danger.set_visible(bool(self.page.protected_names(item.media)))
-        paper.add_overlay(danger)
-        paper.add_overlay(Gtk.Label(
-            label=f'{number:02d}', halign=Gtk.Align.START,
-            valign=Gtk.Align.START, margin_top=4, margin_start=4,
-            css_classes=['burst-badge']))
+        edges = self._shape(piece.media)[0]
+        strip = self._strips.get(id(piece), [piece])
+        if len(strip) > 1:      # no gap between two frames, once rounded
+            wide = round((piece.x + wide / scale) * scale) \
+                - round(piece.x * scale)
+        paper = TapedPhoto(self._texture(item), edges, scale, number,
+                           piece.media, len(strip) > 1,
+                           piece.x - strip[0].x, piece is strip[0],
+                           piece is strip[-1])
+        paper.resize(wide, tall)
+        paper.cover(item.media.veiled and not self._unveiled)
+        if self.page.protected_names(item.media):
+            paper.warn()
         if piece.doubt:
-            paper.add_overlay(Gtk.Label(
-                label=_('Does not fit'), halign=Gtk.Align.END,
-                valign=Gtk.Align.START, margin_top=4, margin_end=4,
-                ellipsize=Pango.EllipsizeMode.END,
-                css_classes=['wall-doubt']))
-        paper.set_tooltip_text(item.media.caption or None)
+            paper.flag(_('Does not fit'))
+        told = [item.media.caption] if item.media.caption else []
+        if edges != wall_paper.MARGINS:
+            told.append(_('Not developed yet'))
+        paper.set_tooltip_text('\n'.join(told) or None)
         self._follow(item)
         return paper
 
@@ -775,7 +850,11 @@ class WallWindow(Adw.Window):
         self._save()
 
     def _tidy(self, chapter: Chapter) -> None:
-        """Kept tidy by Carnet, or laid out by hand."""
+        """Kept tidy by Carnet, or laid out by hand (each photo of a strip
+        is then on its own, as large as it was shown)."""
+        for piece in chapter.pieces:
+            if id(piece) in self._strips:
+                piece.w = self._size(piece)[0]
         wall.keep_tidy(chapter, not chapter.tidy)
         self._save()
 
@@ -813,10 +892,10 @@ class WallWindow(Adw.Window):
         self._save()
 
     def _new_print(self, uuid: str) -> Piece:
-        ratio = self._ratio(self._items().get(uuid))
+        edges, ratio = self._shape(uuid)
+        wide = wall_paper.width(edges, NEW_HEIGHT, ratio)
         return Piece(PRINT, media=uuid,
-                     w=max(wall.NARROWEST, min(wall.WIDEST,
-                                               NEW_HEIGHT / ratio)))
+                     w=max(wall.NARROWEST, min(wall.WIDEST, wide)))
 
     @staticmethod
     def _new_quote(clip) -> Piece:
@@ -847,16 +926,15 @@ class WallWindow(Adw.Window):
         return [(one, other) for one, other in zip(pieces, pieces[1:])
                 if one.pair and one.pair == other.pair]
 
-    def _put_couple(self, one: Piece, other: Piece, top: int,
-                    items: dict) -> None:
+    def _put_couple(self, one: Piece, other: Piece, top: int) -> None:
         """The frame behind the two prints of a pair."""
         scale, edge = self._scale, 7
-        low = max(p.y + p.w * self._ratio(items.get(p.media))
-                  for p in (one, other))
+        low = max(p.y + self._size(p)[1] for p in (one, other))
         high = min(one.y, other.y)
         frame = Gtk.Box(css_classes=['wall-pair'], can_target=False)
         frame.set_size_request(
-            round((other.x + other.w - one.x + 2 * edge) * scale),
+            round((other.x + self._size(other)[0] - one.x
+                   + 2 * edge) * scale),
             round((low - high + 2 * edge) * scale))
         self.canvas.put(frame, (one.x - edge) * scale,
                         max(0, (top + high - edge) * scale))
@@ -956,7 +1034,9 @@ class WallWindow(Adw.Window):
         self._make_current(self._where(piece))
         self._drag = {
             'piece': piece, 'corner': corner and not more, 'moved': False,
-            'alone': chosen and not more, 'width': piece.w,
+            'alone': chosen and not more,
+            'width': self._size(piece)[0] if piece.kind == PRINT
+            else piece.w,
             'from': [(p, p.x, self._top(self._where(p)) + p.y)
                      for p in (self._with_partners(self._selected)
                                if not corner else [piece])]}
@@ -972,17 +1052,21 @@ class WallWindow(Adw.Window):
             drag['moved'] = True
             for frame in self._frames:
                 frame.set_visible(False)
-            for piece, _x, _y in drag['from']:      # above the others
-                self._widgets[id(piece)].insert_before(self.canvas, None)
+            self._raise([piece for piece, _x, _y in drag['from']])
         scale = self._scale
         if drag['corner']:
             piece = drag['piece']
             piece.w = self._fitting(piece, drag['width'] + dx / scale)
             widget = self._widgets[id(piece)]
-            width = round(piece.w * scale)
-            widget.set_size_request(
-                width, -1 if piece.kind != PRINT else round(
-                    width * self._ratio(self._items().get(piece.media))))
+            if id(piece) in self._strips:
+                self._resize_strip(self._strips[id(piece)],
+                                   self._alone(piece)[1])
+            elif piece.kind == PRINT:
+                wide, tall = self._sizes[id(piece)] = self._alone(piece)
+                widget.set_size_request(round(wide * scale),
+                                        round(tall * scale))
+            else:
+                widget.set_size_request(round(piece.w * scale), -1)
             return
         for piece, x, y in drag['from']:
             self.canvas.move(self._widgets[id(piece)],
@@ -993,8 +1077,8 @@ class WallWindow(Adw.Window):
         """A width that keeps the piece within its chapter."""
         width = max(wall.NARROWEST, min(wall.WIDEST, width))
         if piece.kind == PRINT:
-            width = min(width, TALLEST
-                        / self._ratio(self._items().get(piece.media)))
+            edges, ratio = self._shape(piece.media)
+            width = min(width, wall_paper.width(edges, TALLEST, ratio))
         return width
 
     def _scroll_near(self, widget: Gtk.Widget) -> None:
@@ -1047,6 +1131,14 @@ class WallWindow(Adw.Window):
                 widget.add_css_class('chosen')
             else:
                 widget.remove_css_class('chosen')
+        self._raise(pieces)
+
+    def _raise(self, pieces: list[Piece]) -> None:
+        """Above the others, whose edge would hide what surrounds it."""
+        for piece in pieces:
+            widget = self._widgets.get(id(piece))
+            if widget is not None:
+                widget.insert_before(self.canvas, None)
 
     def _make_current(self, index: int) -> None:
         self._current = index
