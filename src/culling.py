@@ -104,6 +104,12 @@ def sharpness(path: Path) -> float | None:
         strides=(stride, channels, 1))
     gray = rows[..., :3].astype(np.float32) @ np.array(
         [0.299, 0.587, 0.114], dtype=np.float32)
+    return details(gray)
+
+
+def details(gray) -> float | None:
+    """The same, for a picture in shades of grey (an array of floats)."""
+    import numpy as np
     laplacian = np.abs(gray[1:-1, :-2] + gray[1:-1, 2:] + gray[:-2, 1:-1]
                        + gray[2:, 1:-1] - 4 * gray[1:-1, 1:-1])
     gradient = (np.abs(np.diff(gray, axis=1))[1:-1, :-1]

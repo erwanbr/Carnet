@@ -18,10 +18,10 @@ from pathlib import Path
 
 from gi.repository import GLib, GObject
 
-from . import video_check
+from . import video_check, video_look
 from .db import VIDEO, Media, MediaVideo
 from .media import Cancelled, duration_text
-from .video_check import CUT, Video
+from .video_check import CUT, SEEN, UNREADABLE, Video
 
 FINE = 'fine'                   # `MediaVideo.state`
 EDIT_RATES = ('23.976', '24', '25', '29.97', '30', '50', '59.94', '60')
@@ -52,6 +52,34 @@ def problem_name(video: Video) -> str:
     return _('Cut short') if video.state == CUT else _('Unreadable')
 
 
+def look_name(kind: str) -> str:
+    """What is wrong in the pictures of a video (`video_look`)."""
+    return {video_look.BLACK: _('Black picture'),
+            video_look.BLOWN: _('Blown out'),
+            video_look.BLURRED: _('Out of focus'),
+            video_look.BROKEN: _('Damaged pictures')}[kind]
+
+
+def look_text(video: Video, kind: str) -> str:
+    """'0:30 to 1:10, 4:00 to 5:20', or that it is so all along."""
+    spans = [(start, end) for name, start, end in video.looks or ()
+             if name == kind]
+    if spans == [(0.0, round(video.duration, 1))]:
+        return _('All along')
+    text = ', '.join(_('%(start)s to %(end)s') % {
+        'start': duration_text(start), 'end': duration_text(end)}
+        for start, end in spans[:3])
+    return f'{text}…' if len(spans) > 3 else text
+
+
+def looks_wrong(video: Video) -> list[str]:
+    """The kinds of problems of its pictures, the worst first."""
+    kinds = {kind for kind, _start, _end in video.looks or ()}
+    return [kind for kind in (video_look.BROKEN, video_look.BLACK,
+                              video_look.BLOWN, video_look.BLURRED)
+            if kind in kinds]
+
+
 def explain(video: Video, kind: str = VIDEO) -> str:
     """What is wrong with a damaged video, or photo."""
     if video.state != CUT:
@@ -74,6 +102,7 @@ class VideosService(GObject.Object):
     KIND = VIDEO
     KEY = 'videos'                  # of the setting they are kept in
     AT_ONCE = 1                     # how many are told together
+    LOOKS = True                    # its pictures are looked at too
 
     def __init__(self, app):
         super().__init__()
@@ -126,8 +155,11 @@ class VideosService(GObject.Object):
         return {uuid: v for uuid, v in videos.items() if v is not None}
 
     def todo(self, project) -> list[str]:
+        """Those to check, or whose pictures are still to be looked at."""
+        looks = self.LOOKS and video_look.available()
         return [uuid for uuid, data in self._kept(project).items()
-                if data is None]
+                if data is None or (looks and data.get('looks') is None
+                                    and data.get('state') != UNREADABLE)]
 
     # -- what the reporter decides ----------------------------------------
 
@@ -153,7 +185,8 @@ class VideosService(GObject.Object):
             damaged = video is not None and video.damaged
             self.app.db.save_video(MediaVideo(
                 None, project.id, uuid, FINE if fine else '',
-                video.state if damaged else '',
+                video.state if damaged else
+                SEEN if fine and video is not None and video.looks else '',
                 video.stops if damaged else 0.0))
         if uuids:
             self.emit('changed', project.uuid)
@@ -192,11 +225,14 @@ class VideosService(GObject.Object):
         if not files:
             return
         self._running = project.uuid
+        looks = self.LOOKS and video_look.available()
+        known = self.found(project)     # only their pictures are left
         stop = threading.Event()
         task = self.app.activity.add(self.title(project), stop.set)
 
         def work() -> None:
             found: dict[str, Video | None] = {}
+            looked: list[tuple[str, Path, Video]] = []
             for done, (uuid, path) in enumerate(files, 1):
                 if stop.is_set():
                     break
@@ -205,7 +241,7 @@ class VideosService(GObject.Object):
                 if not path.is_file():
                     continue
                 try:
-                    video = self.look(path, stop)
+                    video = known.get(uuid) or self.look(path, stop)
                 except Cancelled:
                     break
                 except Exception as failure:  # noqa: BLE001 a bad file
@@ -213,13 +249,35 @@ class VideosService(GObject.Object):
                         continue        # its disk is away: another time
                     print(f'carnet: {self.KIND} {path}: {failure}')
                     video = None
+                if looks and video is not None and \
+                        video.state != UNREADABLE:
+                    looked.append((uuid, path, video))
+                if uuid in known:
+                    continue
                 found[uuid] = video
                 if len(found) >= self.AT_ONCE:
-                    GLib.idle_add(task.update, done / len(files), path.name)
+                    GLib.idle_add(task.update, done / len(files) /
+                                  (10 if looks else 1), path.name)
                     GLib.idle_add(self._take, project, found)
                     found = {}
             if found:
                 GLib.idle_add(self._take, project, found)
+            # Then only, being longer: a card may be waiting to be erased.
+            for done, (uuid, path, video) in enumerate(looked, 1):
+                if stop.is_set():
+                    break
+                try:
+                    video.looks = video_look.look(path, video, stop)
+                except Cancelled:
+                    break
+                except Exception as failure:  # noqa: BLE001 a bad file
+                    if not path.is_file():
+                        continue
+                    print(f'carnet: {self.KIND} {path}: {failure}')
+                    video.looks = []    # not tried for ever
+                GLib.idle_add(task.update, 0.1 + 0.9 * done / len(looked),
+                              path.name)
+                GLib.idle_add(self._take, project, {uuid: video})
             GLib.idle_add(finished)
 
         def finished() -> bool:

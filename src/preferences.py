@@ -1271,8 +1271,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
                 ('sound_check', _('Sound'),
                  _('Clipped, too low, silent, or mic lost')),
                 ('video_check', _('Videos'),
-                 _('Unreadable, cut short, or filmed with other '
-                   'settings'))))
+                 _('Unreadable, cut short, black, out of focus, or filmed '
+                   'with other settings'))))
         rates = ('', *EDIT_RATES)
         self.edit_rate_row = Adw.ComboRow(
             title=_('Frame rate of your edits'),

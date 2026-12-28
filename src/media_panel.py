@@ -53,7 +53,8 @@ from .transcript_window import open_transcript
 from .transcription import TranscriptionError
 from .video_check import CUT, Video, goes_with, other_rates, other_sizes
 from .video_check import rate_text
-from .video_service import edit_rate, explain as explain_video
+from .video_service import edit_rate, explain as explain_video, look_name
+from .video_service import look_text, looks_wrong
 from .video_service import problem_name as video_problem
 from .widgets import (anonymity_banner, anonymity_sign, clear_box, veil)
 
@@ -889,6 +890,9 @@ class MediaPanel(Gtk.Box):
                     video.stops - BEFORE_CUT))
                 row.add_suffix(watch)
             rows.append(row)
+        for kind in looks_wrong(video):
+            rows.append(_check_row(look_name(kind), look_text(video, kind),
+                                   'camera-video-symbolic'))
         edit = edit_rate(page.db)
         usual, odd = other_rates({uuid: video}, known, edit)
         if video.variable:

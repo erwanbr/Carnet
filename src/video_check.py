@@ -28,6 +28,7 @@ from .media import Cancelled
 from .paper_edit import closest_rate, _size
 
 OK, UNREADABLE, CUT = 'ok', 'unreadable', 'cut'
+SEEN = 'seen'                   # its pictures too were said to be fine
 DAMAGES = (UNREADABLE, CUT)
 SAME_STOP = 2.0                 # seconds: two copies cut at one place
 SIDE = 16                       # pixels: pictures are counted, not seen
@@ -52,6 +53,9 @@ class Video:
     variable: bool = False
     width: int = 0              # as it is seen
     height: int = 0
+    # (what is wrong in its pictures, from, to), None until they are
+    # looked at (`video_look`).
+    looks: list[tuple[str, float, float]] | None = None
 
     @property
     def damaged(self) -> bool:
@@ -60,9 +64,10 @@ class Video:
 
 def accepted(video: Video, damage: str, stops: float) -> bool:
     """A video said to be fine with this damage still is: its copy here
-    is not damaged further. Without a damage, only its settings were."""
+    is not damaged further. Without a damage, only its settings were,
+    and its pictures if SEEN."""
     if damage not in DAMAGES:
-        return video.state == OK
+        return video.state == OK and (damage == SEEN or not video.looks)
     if video.state == UNREADABLE:
         return damage == UNREADABLE
     return video.state == OK or damage == UNREADABLE or \
@@ -78,7 +83,10 @@ def parse(data) -> Video | None:
         return Video(str(data['state']), float(data['duration']),
                      float(data['stops']), float(data['rate']),
                      bool(data['variable']), int(data['width']),
-                     int(data['height']))
+                     int(data['height']),
+                     None if data.get('looks') is None else
+                     [(str(kind), float(start), float(end))
+                      for kind, start, end in data['looks']])
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -90,7 +98,7 @@ def available() -> bool:
 
 # -- reading --------------------------------------------------------------
 
-def _run(command: list[str]) -> subprocess.CompletedProcess:
+def run(command: list[str]) -> subprocess.CompletedProcess:
     """In the background of everything else, and never for long."""
     nice = shutil.which('nice')
     if nice:
@@ -105,7 +113,7 @@ def _run(command: list[str]) -> subprocess.CompletedProcess:
 def _pictures(path: Path, stream: int, at: float) -> int | None:
     """How many pictures can be read from a time (a few at most; None:
     ffmpeg does not know this kind of video)."""
-    said = _run(['ffmpeg', '-nostdin', '-v', 'error', '-threads', '2',
+    said = run(['ffmpeg', '-nostdin', '-v', 'error', '-threads', '2',
                  *(['-ss', f'{at:.3f}'] if at else []),
                  '-i', str(path), '-map', f'0:{stream}',
                  '-frames:v', '3', '-vf', f'scale={SIDE}:{SIDE}',
@@ -119,7 +127,7 @@ def _pictures(path: Path, stream: int, at: float) -> int | None:
 
 def _times(path: Path, stream: int, at: float) -> list[float]:
     """The times of the pictures of a few seconds, in order."""
-    said = _run(['ffprobe', '-v', 'error', '-select_streams', str(stream),
+    said = run(['ffprobe', '-v', 'error', '-select_streams', str(stream),
                  '-read_intervals', f'{at:.3f}%+{SAMPLE}', '-show_entries',
                  'packet=pts_time', '-of', 'csv=p=0', str(path)])
     found = []
@@ -181,7 +189,7 @@ def _stop(path: Path, stream: int, length: float,
 
 def check(path: Path, cancel: threading.Event | None = None) -> Video:
     """Read the start and the end of a video."""
-    said = _run(['ffprobe', '-v', 'error', '-show_streams',
+    said = run(['ffprobe', '-v', 'error', '-show_streams',
                  '-show_format', '-of', 'json', str(path)])
     if not path.is_file():
         raise CheckError('the file is no longer there')

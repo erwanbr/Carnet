@@ -22,7 +22,8 @@ from .photo_notes import parse
 from .sound_check import Problem
 from .sound_service import Overview
 from .video_check import UNREADABLE, Video, rate_text
-from .video_service import edit_rate
+from .video_look import BROKEN
+from .video_service import edit_rate, looks_wrong
 
 
 class Checks:
@@ -87,6 +88,14 @@ class Checks:
         """The same for its pictures."""
         return None if self.fine(uuid) else self.damaged(uuid)
 
+    def wrong_looks(self, uuid: str) -> list[str]:
+        """What is wrong in the pictures of a video, decided or not."""
+        return looks_wrong(self.videos[uuid]) if uuid in self.videos else []
+
+    def looks(self, uuid: str) -> list[str]:
+        """The same, not decided yet."""
+        return [] if self.fine(uuid) else self.wrong_looks(uuid)
+
     def odd(self, uuid: str) -> str:
         """How a video differs from the others, not decided yet."""
         return '' if self.fine(uuid) else self.differs.get(uuid, '')
@@ -106,25 +115,29 @@ class Checks:
         """It had a problem, and the reporter decided."""
         return bool(self.sounds.state(uuid)) or uuid in self.accepted or (
             self.fine(uuid) and (self.damaged(uuid) is not None
-                                 or uuid in self.differs))
+                                 or uuid in self.differs
+                                 or bool(self.wrong_looks(uuid))))
 
     # -- all of them ------------------------------------------------------
 
     def waiting(self) -> list[str]:
         """What is to check: the damaged files, a part of which is lost
         for good once the card is erased, then the sounds, the videos
-        filmed with other settings, and the notes."""
+        with bad pictures or filmed with other settings, and the
+        notes."""
         def rank(uuid: str) -> tuple:
             media, found = self.media[uuid], self.bad_video(uuid)
             return (uuid not in self.broken,
                     found is None or found.state != UNREADABLE,
                     media.captured_at, media.rel_path)
         damaged = sorted(self.broken | {
-            u for u in (*self.videos, *self.photos) if self.bad_video(u)},
+            u for u in (*self.videos, *self.photos)
+            if self.bad_video(u) or BROKEN in self.looks(u)},
             key=rank)
         return list(dict.fromkeys(
             [*damaged, *(u for u in self.sounds.waiting()
                          if not self.replaced(u)),
+             *sorted((u for u in self.videos if self.looks(u)), key=rank),
              *(u for u in self.differs if self.odd(u)), *self.notes]))
 
     def settled(self) -> list[str]:
@@ -137,7 +150,8 @@ class Checks:
                 or (m.note == NOTE and u in self._shown)
                 or (self.sounds.state(u) and self.sounds.problems(u))
                 or (self.fine(u) and (self.damaged(u) is not None
-                                      or u in self.differs)))),
+                                      or u in self.differs
+                                      or self.wrong_looks(u))))),
             key=lambda u: (self.media[u].captured_at,
                            self.media[u].rel_path))
 

@@ -34,7 +34,8 @@ from .sound_service import Overview
 from .sound_widgets import ICONS, SoundWave, explain, listen_from
 from .sound_widgets import problem_name as sound_problem
 from .video_check import CUT, UNREADABLE, Video
-from .video_service import explain as explain_video
+from .video_look import BROKEN
+from .video_service import explain as explain_video, look_name, look_text
 from .video_service import problem_name as video_problem
 from .widgets import clear_box, confirm, follow, remember_size, wrap_box
 
@@ -192,13 +193,14 @@ class Listener(Adw.PreferencesRow):
         self.set_child(box)
 
     def show_sound(self, levels: bytes, sound, problems,
-                   video: Video | None = None) -> None:
+                   video: Video | None = None,
+                   seen: list[tuple[float, float]] | None = None) -> None:
         """Its wave, drawn again without stopping what plays. `video`: if
-        it is a video cut short."""
+        it is a video cut short; `seen`: where its pictures are bad."""
         now = self.wave.position
         self._length = max(sound.duration,
                            video.duration if video is not None else 0.0)
-        self.wave.show_sound(levels, sound, problems, video)
+        self.wave.show_sound(levels, sound, problems, video, seen)
         self._at(now or 0.0)
 
     def _at(self, seconds: float) -> None:
@@ -475,10 +477,18 @@ class CheckRow(Gtk.ListBoxRow):
             said.append(('dialog-warning-symbolic', name, ' · '.join(
                 filter(None, (told if told != name else '',
                               _('keep the card')))), 'serious'))
+        looks = [(('dialog-warning-symbolic', look_name(kind),
+                   look_text(checks.videos[uuid], kind), 'serious')
+                  if kind == BROKEN else
+                  (KIND_ICONS[VIDEO], look_name(kind),
+                   look_text(checks.videos[uuid], kind), ''))
+                 for kind in checks.wrong_looks(uuid)]
+        said += [line for line in looks if line[3]]
         sound = checks.sounds.sound(uuid)
         for problem in checks.sounds.problems(uuid):
             said.append((ICONS[problem.kind], sound_problem(problem.kind),
                          explain(problem, sound)[0], ''))
+        said += [line for line in looks if not line[3]]
         if uuid in checks.notes:
             said.append(('document-edit-symbolic', _('Note?'),
                          ', '.join(checks.names(uuid)), 'note'))
@@ -521,15 +531,20 @@ class CheckRow(Gtk.ListBoxRow):
         problems = checks.sounds.problems(uuid)
         cut = video if video is not None and video.state == CUT and \
             video.stops else None
+        seen = [(start, end) for _kind, start, end in
+                (checks.videos[uuid].looks or ())] \
+            if uuid in checks.videos else []
         veiled = media.veiled and uuid not in self.window.unveiled
         self.listener = Listener(
             uuid, None if veiled else path, self._pictured, compact=True,
             start=max(0.0, cut.stops - BEFORE_CUT) if cut else
-            listen_from(problems[0].spans[0]) if problems else 0.0)
+            listen_from(problems[0].spans[0]) if problems else
+            listen_from(seen[0]) if seen else 0.0)
         self.listener.playing_here = self.window.only
         self.listener.show_sound(
             self.page.db.levels(uuid) or b'', sound if sound is not None
-            and sound.tracks else Sound(media.duration or 0.0), problems, cut)
+            and sound.tracks else Sound(media.duration or 0.0), problems, cut,
+            seen)
         holder = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
                              css_classes=['check-player'])
         holder.append(self.listener)
@@ -617,7 +632,7 @@ class CheckRow(Gtk.ListBoxRow):
             add(_('%s is enough') % Path(good.rel_path).stem,
                 lambda: window.decide(uuid, OTHER), 'suggested-action')
         if uuid in checks.broken or checks.bad_video(uuid) is not None or \
-                problems or checks.odd(uuid):
+                problems or checks.odd(uuid) or checks.looks(uuid):
             add(_('It is fine'), lambda: window.decide(uuid, FINE))
         if problems:
             add(_('Record again…'),
@@ -845,6 +860,7 @@ class ChecksWindow(Adw.Window):
                 checks.usual if uuid in checks.differs else '',
                 media.note, media.note_read,
                 media.day, media.captured_at, media.place, media.veiled,
+                checks.videos[uuid].looks if uuid in checks.videos else None,
                 uuid in self.unveiled, self.path_of(uuid),
                 who(self.page, media))
 
@@ -856,6 +872,7 @@ class ChecksWindow(Adw.Window):
             if uuid in checks.differs and uuid != self._asked and \
                     uuid not in checks.broken and \
                     checks.damaged(uuid) is None and \
+                    not checks.wrong_looks(uuid) and \
                     not checks.sounds.problems(uuid):
                 found.setdefault((checks.media[uuid].day,
                                   checks.differs[uuid]), []).append(uuid)
@@ -1023,7 +1040,8 @@ class ChecksWindow(Adw.Window):
         checks, project = self.checks, self.page.project
         kind = checks.media[uuid].kind
         pictures = (checks.damaged(uuid) is not None or
-                    uuid in checks.differs) and \
+                    uuid in checks.differs or
+                    bool(checks.wrong_looks(uuid))) and \
             state in ('', FINE)
         broken = state == FINE and uuid in checks.broken
 

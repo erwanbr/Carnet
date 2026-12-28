@@ -6215,12 +6215,50 @@ if _vc.available():
     _vcsv._take(_vcp, {'good.mov': None}); _vcsv.ask_unknown(_vcp, [*_vcm, _vcold]); _vcasked.append(_vcsv.todo(_vcp))
     ok(_vcasked == [['gone.mov', 'good.mov'], ['gone.mov']], f'video check: those imported before too, once, not one that failed ({_vcasked})')
     ok(_vcs.explain(_vcsv.found(_vcp)['half.mov']).startswith('Stops at 0:0') and _vcs.problem_name(_vcf['junk']) == 'Unreadable', 'video check: what is said of it')
+# the pictures of a video: a few are looked at, more around a bad one only
+from carnet import video_look as _vl
+ok(_vl.times(12) == [3.0, 9.0] and len(_vl.times(600)) == 20 and len(_vl.times(4 * 3600)) == _vl.MOST, 'video look: a picture here and there, no more for hours than for twenty minutes')
+def _vlread(bad, length):
+    seen = []
+    def judged(at):
+        seen.append(at); return next((k for k, s, e in bad if s <= at < e), '')
+    return [(k, round(s), round(e)) for k, s, e in _vl.passages(length, judged)], len(seen)
+_vlall = _vlread([('black', 200, 330)], 600)
+ok(len(_vlall[0]) == 1 and _vlall[0][0][0] == 'black' and 200 <= _vlall[0][0][1] <= 204 and 326 <= _vlall[0][0][2] <= 330 and _vlall[1] <= 30, f'video look: from when to when, to a few seconds ({_vlall})')
+ok(_vlread([], 600) == ([], 20) and _vlread([('blurred', 14, 16)], 600)[0] == [] and _vlread([('black', 0, 60)], 60)[0] == [('black', 0, 60)], 'video look: nothing, a passing blur is not told, all along')
+ok([k for k, _s, _e in _vlread([('black', 0, 100), ('blurred', 100, 400)], 600)[0]] == ['black', 'blurred'], 'video look: one problem after another')
+if _vl.available():
+    import numpy as _vlnp
+    _vlrng = _vlnp.random.default_rng(3); _vlsharp = _vlnp.kron(_vlrng.integers(40, 220, (45, 80)), _vlnp.ones((16, 16))).astype(_vlnp.uint8)
+    _vlkern = _vlnp.exp(-_vlnp.arange(-18, 19) ** 2 / 72.0); _vlkern /= _vlkern.sum()
+    _vlsoft = _vlnp.apply_along_axis(lambda r: _vlnp.convolve(r, _vlkern, 'same'), 0, _vlnp.apply_along_axis(lambda r: _vlnp.convolve(r, _vlkern, 'same'), 1, _vlsharp.astype(float)))[20:-20, 20:-20]
+    _vlsoft = _vlnp.pad(_vlsoft, 20, mode='edge').astype(_vlnp.uint8); _vlhalf = _vlsoft.copy(); _vlhalf[200:500, 300:800] = _vlsharp[200:500, 300:800]
+    _vlnight = _vlnp.full((720, 1280), 12, _vlnp.uint8); _vlnight[300:360, 200:900] = 180
+    _vlgot = {n: _vl.judge(g.tobytes(), 1280, 720) for n, g in (('sharp', _vlsharp), ('soft', _vlsoft), ('half', _vlhalf), ('night', _vlnight), ('black', _vlnp.full((720, 1280), 9, _vlnp.uint8)), ('cap', _vlnp.full((720, 1280), 70, _vlnp.uint8)), ('white', _vlnp.full((720, 1280), 255, _vlnp.uint8)), ('fog', _vlnp.full((720, 1280), 190, _vlnp.uint8)))}
+    ok(_vlgot == {'sharp': '', 'soft': 'blurred', 'half': '', 'night': '', 'black': 'black', 'cap': 'black', 'white': 'blown', 'fog': ''}, f'video look: only what is plain, not one thing in focus, a night or the fog ({_vlgot})')
+if _vl.available() and _vc.available():
+    _tvff('-f', 'lavfi', '-i', "testsrc=s=320x180:r=5:d=40,drawbox=color=black:t=fill:enable='between(t,16,40)'", '-c:v', 'mjpeg', _vcd / 'dark.mov')
+    _vlraw = (_vcd / 'dark.mov').read_bytes(); _vlv = _vc.check(_vcd / 'dark.mov'); _vlfound = _vl.look(_vcd / 'dark.mov', _vlv)
+    ok([k for k, _s, _e in _vlfound] == ['black'] and 16 <= _vlfound[0][1] <= 20 and _vlfound[0][2] == 40, f'video look: a black end ({_vlfound})')
+    try:
+        _vlstop = threading.Event(); _vlstop.set(); _vl.look(_vcd / 'dark.mov', _vlv, _vlstop); ok(False, 'video look: stopped')
+    except _vl.Cancelled:
+        ok(True, 'video look: stopped at once')
+    _vldb = Database(_vcd / 'l.db'); _vlp = _vldb.save_project(Project(None, 'Looks')); _vlm = Media(None, _vlp.id, 'video', 'dark.mov', 'dark.mov', 1, 'd', uuid='dark'); _vldb.save_media([_vlm])
+    _vls = _vcs.VideosService(types.SimpleNamespace(db=_vldb, activity=_vcs_app.activity)); _vls._keep(_vlp, {'dark': _vc.dump(_vc.Video(duration=40.0, rate=5.0, width=320, height=180))})
+    _vls.decide(_vlp, 'dark', True); _vltodo = _vls.todo(_vlp), _vls.fine(_vlp); _vls.scan(_vlp, [(_vlm, _vcd / 'dark.mov')])
+    _vcend = _vctime.monotonic() + 30
+    while _vls.busy(_vlp) and _vctime.monotonic() < _vcend: GLib.MainContext.default().iteration(False); _vctime.sleep(0.01)
+    _vlone = _vls.found(_vlp)['dark']; _vlwas = _vls.fine(_vlp); _vls.decide(_vlp, 'dark', True)
+    ok(_vltodo == (['dark'], {'dark'}) and _vls.todo(_vlp) == [] and _vcs.looks_wrong(_vlone) == ['black'] and _vlwas == set() and _vls.fine(_vlp) == {'dark'}, f'video look: one checked before is looked at once; its settings were fine, not its pictures ({_vltodo}, {_vlone})')
+    ok(_vc.parse(json.loads(json.dumps(_vc.dump(_vlone)))) == _vlone and _vcs.look_text(_vlone, 'black').endswith('to 0:40'), 'video look: kept, and told')
 # one window for the videos and the sounds to check, and the import told in a few lines
 from carnet import backup as _ckbk, checks as _ck, sound_check as _cksc, sync as _cksync
 _ckdir = Path(tempfile.mkdtemp()); _ckdb = Database(_ckdir / 'c.db'); _ckp = _ckdb.save_project(Project(None, 'Checks'))
 _ckm = {n: Media(None, _ckp.id, k, n, n, 1, n, uuid=n, duration=60.0, captured_at=f'2026-12-27T0{i}:00:00') for i, (k, n) in enumerate((('video', 'good.mov'), ('video', 'cut.mov'), ('video', 'both.mov'), ('video', 'slow.mov'), ('audio', 'loud.wav'), ('audio', 'fine.wav'), ('photo', 'p.jpg')))}
 _ckdb.save_media(list(_ckm.values()))
 _ckv = {'good.mov': _vc.Video(rate=25.0, width=1920, height=1080), 'both.mov': _vc.Video('unreadable'), 'cut.mov': _vc.Video('cut', 60.0, 20.0, 25.0, False, 1920, 1080), 'slow.mov': _vc.Video(rate=30.0, width=1920, height=1080)}
+for _ckl in _ckv.values(): _ckl.looks = []
 _ckbus = []
 _ckvs = _vcs.VideosService(types.SimpleNamespace(db=_ckdb)); _ckvs.connect('changed', lambda _s, u: _ckbus.append(u))
 _ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()})
@@ -6245,6 +6283,9 @@ _ckm['slow.mov'].captured_at, _ckm['good.mov'].captured_at = '', '2026-12-29T08:
 _ckm['slow.mov'].captured_at = '2026-12-28T20:00:00'; _ckorder.append(list(_ck.Checks(_ckpage, _CkView()).settings()[1]))
 ok(_ckorder == [['good.mov', 'slow.mov'], ['slow.mov', 'good.mov']], f'checks: other settings by day, those without a date last ({_ckorder})')
 _ckm['slow.mov'].captured_at, _ckm['good.mov'].captured_at = _ckwas; _ckdb.set_setting('edit_rate', ''); _ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()})
+_ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in {**_ckv, 'good.mov': _vc.Video(duration=60.0, rate=25.0, width=1920, height=1080, looks=[('blurred', 0.0, 60.0)]), 'slow.mov': _vc.Video(duration=60.0, rate=25.0, width=1920, height=1080, looks=[('broken', 5.0, 9.0)])}.items()}); _ckbad = _ck.Checks(_ckpage, _CkView())
+ok(_ckbad.waiting() == ['both.mov', 'cut.mov', 'slow.mov', 'loud.wav', 'good.mov'] and _vcs.look_text(_ckbad.videos['good.mov'], 'blurred') == 'All along', f'checks: damaged pictures with what is damaged, those out of focus after the sounds ({_ckbad.waiting()})')
+_ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()})
 _ckvs.decide(_ckp, 'cut.mov', True); _CkView.states['both.mov'] = 'fine'; _cktwo = _ck.Checks(_ckpage, _CkView())
 ok(_cktwo.waiting() == ['both.mov', 'loud.wav', 'slow.mov'] and _cktwo.decided('cut.mov') and _cktwo.damaged('cut.mov') is not None and _ckbus == [_ckp.uuid], 'checks: a video said to be fine is no longer to check, the other problem of a media is')
 _ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()}); ok(_ckvs.fine(_ckp) == {'cut.mov'}, 'checks: decided once, checked again or not')

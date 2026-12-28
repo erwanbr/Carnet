@@ -29,6 +29,7 @@ class PhotosService(VideosService):
     KIND = PHOTO
     KEY = 'photos'
     AT_ONCE = 200
+    LOOKS = False
 
     @staticmethod
     def ready() -> bool:

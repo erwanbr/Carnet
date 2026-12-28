@@ -60,7 +60,7 @@ from .sound_service import Overview, enabled as sounds_enabled
 from .sound_widgets import ICONS as SOUND_ICONS, problem_name
 from .video_check import Video
 from .video_service import enabled as videos_enabled
-from .video_service import problem_name as video_problem
+from .video_service import look_name, problem_name as video_problem
 from .lighttable import LightTable, label_name, table_items
 from .media_panel import MediaPanel, is_upright
 from .panel_widgets import WidthHandle
@@ -1968,11 +1968,15 @@ class MediaPage(Gtk.Stack):
             badge.get_first_child().set_from_icon_name(
                 SOUND_ICONS[wrong[0].kind])
             badge.get_last_child().set_label(problem_name(wrong[0].kind))
-        elif self._checks is not None and self._checks.odd(media.uuid):
-            badge.get_first_child().set_from_icon_name(
-                'camera-video-symbolic')
-            badge.get_last_child().set_label(self._checks.odd(media.uuid))
-            badge.set_visible(True)
+        elif self._checks is not None:
+            looks = self._checks.looks(media.uuid)
+            told = look_name(looks[0]) if looks else \
+                self._checks.odd(media.uuid)
+            if told:
+                badge.get_first_child().set_from_icon_name(
+                    'camera-video-symbolic')
+                badge.get_last_child().set_label(told)
+                badge.set_visible(True)
 
     @staticmethod
     def _unbind_cell(_factory, list_item: Gtk.ListItem) -> None:

@@ -130,6 +130,7 @@ class SoundWave(Gtk.DrawingArea):
         self._bars: list[float] = []
         self.position: float | None = None
         self.stops = 0.0        # where a video cut short stops
+        self._seen: list[tuple[float, float]] = []
         self.set_draw_func(self._draw)
         if seek is not None:
             click = Gtk.GestureClick()
@@ -140,9 +141,12 @@ class SoundWave(Gtk.DrawingArea):
             self.set_cursor_from_name('pointer')
 
     def show_sound(self, levels: bytes, sound: Sound,
-                   problems: list[Problem], video=None) -> None:
+                   problems: list[Problem], video=None,
+                   seen: list[tuple[float, float]] | None = None) -> None:
         """`video`: a video cut short (`video_check.Video`), drawn as long
-        as it should be, what it lost hatched."""
+        as it should be, what it lost hatched. `seen`: the passages whose
+        pictures are bad."""
+        self._seen = seen or []
         self._levels, self._problems = levels, problems
         self._recorded = sound.duration
         self._duration = max(sound.duration,
@@ -168,7 +172,7 @@ class SoundWave(Gtk.DrawingArea):
             self._bars = wave(self._levels, count)
         zones = [(s, e) for p in self._problems for s, e in p.spans]
         whole = any(p.kind in (LOW, SILENT) for p in self._problems)
-        for start, end in zones:
+        for start, end in [*zones, *self._seen]:
             cr.set_source_rgba(0.9, 0.65, 0.04, 0.12 if whole else 0.28)
             cr.rectangle(start / length * width, 0,
                          max(3, (end - start) / length * width), tall)
