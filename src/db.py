@@ -61,7 +61,7 @@ KINDS = {'agenda': 'agenda', 'transactions': 'transaction', 'notes': 'note',
          'documents': 'document', 'sequences': 'sequence',
          'fact_checks': 'fact_check',
          'media_faces': 'faces', 'walls': 'wall',
-         'media_sounds': 'sound'}
+         'media_sounds': 'sound', 'media_videos': 'video'}
 
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
@@ -599,6 +599,23 @@ MIGRATIONS = [
         levels BLOB NOT NULL
     );
     """,
+    # The damaged videos the reporter said to be fine, and how damaged they
+    # were then (see `video_check`). Synchronised; what is found of a video
+    # is not, it is about the copy of each computer.
+    """
+    CREATE TABLE media_videos (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        media_uuid TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT '',
+        damage TEXT NOT NULL DEFAULT '',
+        stops REAL NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX media_videos_media ON media_videos(media_uuid);
+    """,
 ]
 
 
@@ -1101,6 +1118,22 @@ class MediaSound:
     updated_at: str = ''
 
 
+@dataclass
+class MediaVideo:
+    """What the reporter decided about a damaged video (`state`: '' or
+    'fine'), its `damage` then (see `video_check`) and where its pictures
+    stopped. Its uuid comes from the media's."""
+
+    id: int | None
+    project_id: int
+    media_uuid: str
+    state: str = ''
+    damage: str = ''
+    stops: float = 0.0
+    uuid: str = ''
+    updated_at: str = ''
+
+
 def _project_folder_ok(project_uuid: str) -> bool:
     """Whether a project's files can be kept in `files/<project_uuid>`
     (never `files/personal`, nor a path)."""
@@ -1116,6 +1149,13 @@ def faces_uuid(media_uuid: str) -> str:
 def sound_uuid(media_uuid: str) -> str:
     """The uuid of what was heard in a media (the same everywhere)."""
     return hashlib.blake2b(f'sound:{media_uuid}'.encode(),
+                           digest_size=16).hexdigest()
+
+
+def video_uuid(media_uuid: str) -> str:
+    """The uuid of what was decided about a video (the same
+    everywhere)."""
+    return hashlib.blake2b(f'video:{media_uuid}'.encode(),
                            digest_size=16).hexdigest()
 
 
@@ -2383,7 +2423,8 @@ class Database:
             self._forget_levels(project_id)
             tables = ['agenda', 'transactions', 'notes', 'files', 'folders',
                       'pins', 'transcripts', 'documents', 'sequences',
-                      'fact_checks', 'media_faces', 'walls', 'media_sounds']
+                      'fact_checks', 'media_faces', 'walls', 'media_sounds',
+                      'media_videos']
             if with_media:
                 tables.append('media')
             for table in tables:
@@ -2605,7 +2646,10 @@ class Database:
                     (row['uuid'],))
                 self._bury('sound', sound_uuid(row['uuid']),
                            row['project_uuid'], deleted_at)
-                for table in ('media_sounds', 'media_levels'):
+                self._bury('video', video_uuid(row['uuid']),
+                           row['project_uuid'], deleted_at)
+                for table in ('media_sounds', 'media_levels',
+                              'media_videos'):
                     self.conn.execute(
                         f'DELETE FROM {table} WHERE media_uuid = ?',
                         (row['uuid'],))
@@ -3038,6 +3082,28 @@ class Database:
             'DELETE FROM media_levels WHERE media_uuid IN '
             '(SELECT media_uuid FROM media_sounds WHERE project_id = ?)',
             (project_id,))
+
+    # -- damaged videos ---------------------------------------------------
+
+    def save_video(self, record: MediaVideo,
+                   touch: bool = True) -> MediaVideo:
+        record.uuid = record.uuid or video_uuid(record.media_uuid)
+        if record.id is None:
+            found = self.record_by_uuid(MediaVideo, 'media_videos',
+                                        record.uuid)
+            if found is not None:
+                record.id = found.id
+        with self.conn:
+            self._save_record('media_videos', record, touch)
+        return record
+
+    def delete_video(self, record_id: int,
+                     deleted_at: str | None = None) -> None:
+        self._delete_record('media_videos', record_id, deleted_at)
+
+    def videos(self, project_id: int) -> list[MediaVideo]:
+        """What was decided about the videos of a project."""
+        return self._records(MediaVideo, 'media_videos', project_id, 'id')
 
     # -- transcripts ------------------------------------------------------
 

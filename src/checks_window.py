@@ -282,7 +282,7 @@ class ChecksWindow(Adw.Window):
         self.unknown_said = Gtk.Label(xalign=0, wrap=True,
                                       css_classes=['caption', 'dim-label'])
         self.ask_more = Gtk.Button()
-        self.ask_more.connect('clicked', lambda _b: page.check_unknown())
+        self.ask_more.connect('clicked', self._on_ask)
         self.unknown.append(self.unknown_said)
         self.unknown.append(self.ask_more)
         left.append(self.unknown)
@@ -301,7 +301,7 @@ class ChecksWindow(Adw.Window):
 
         self.ask = Gtk.Button(halign=Gtk.Align.CENTER, visible=False,
                               css_classes=['pill', 'suggested-action'])
-        self.ask.connect('clicked', lambda _b: page.check_unknown())
+        self.ask.connect('clicked', self._on_ask)
         self.nothing.set_child(self.ask)
         for service in (self.service, page.videos):
             if service is not None:
@@ -313,6 +313,10 @@ class ChecksWindow(Adw.Window):
         self.reload(again=bool(uuid))
 
     # -- the list ---------------------------------------------------------
+
+    def _on_ask(self, _button) -> None:
+        self.page.check_unknown()
+        self.reload()           # said at once, the first may be long
 
     def _on_changed(self, _service, project_uuid: str) -> None:
         if project_uuid in ('', self.page.project.uuid):

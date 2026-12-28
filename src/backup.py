@@ -34,12 +34,12 @@ from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
                  POSITION_SOURCES,
                  MEDIA_KINDS, TASK, AgendaItem, Database, Document,
                  FactCheck, Folder,
-                 Media, MediaFaces, MediaSound, NOTE_STATES, Note,
+                 Media, MediaFaces, MediaSound, MediaVideo, NOTE_STATES, Note,
                  PersonalDocument,
                  Pin, Project, Sequence,
                  StoredFile,
                  Transaction,
-                 Transcript, Wall, faces_uuid, now_iso, sound_uuid,
+                 Transcript, Wall, faces_uuid, now_iso, sound_uuid, video_uuid,
                  transcript_uuid,
                  valid_stamp)
 from .contacts import contact_entry, read_contact
@@ -60,7 +60,7 @@ COVERS_DIR = 'covers'
 FILES_DIR = 'files'
 CONTENT_KEYS = ('agenda', 'transactions', 'notes', 'folders', 'files',
                 'media', 'pins', 'transcripts', 'documents', 'sequences',
-                'fact_checks', 'faces', 'walls', 'sounds')
+                'fact_checks', 'faces', 'walls', 'sounds', 'videos')
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp')
 MAX_COVER_BYTES = 20 * 1024 * 1024
 
@@ -223,6 +223,10 @@ def _project_content(db: Database, project: Project,
                     'content': json.loads(x.content or '{}'),
                     'state': x.state, 'updated_at': x.updated_at}
                    for x in db.sounds(project.id)],
+        'videos': [{'media_uuid': x.media_uuid, 'state': x.state,
+                    'damage': x.damage, 'stops': x.stops,
+                    'updated_at': x.updated_at}
+                   for x in db.videos(project.id)],
         'transcripts': [{
             'media_uuid': said.media_uuid, 'language': said.language,
             'model': said.model, 'segments': said.parts(),
@@ -726,6 +730,19 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
                 json.dumps(item.get('content')))),
             state if state in sound_check.STATES else '',
             sound_uuid(media_uuid), when(item)), touch=False)
+
+    from . import video_check
+    for item in _entries(entry, 'videos'):
+        media_uuid = _text(item.get('media_uuid'))
+        if not media_uuid:
+            continue
+        damage = _text(item.get('damage'))
+        db.save_video(MediaVideo(
+            None, pid, media_uuid,
+            'fine' if item.get('state') == 'fine' else '',
+            damage if damage in video_check.DAMAGES else '',
+            max(0.0, _number(item.get('stops'), float, 0.0)),
+            video_uuid(media_uuid), when(item)), touch=False)
 
     for item in _entries(entry, 'transcripts'):
         media_uuid = _text(item.get('media_uuid'))

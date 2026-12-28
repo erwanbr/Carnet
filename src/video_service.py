@@ -5,7 +5,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """The videos of a project, each checked once in the background
-(`video_check`). What was found is kept on this computer: it is about the files here."""
+(`video_check`). What was found is kept on this computer: it is about the
+files here. What the reporter decides of it goes to the others."""
 
 from __future__ import annotations
 
@@ -18,10 +19,11 @@ from pathlib import Path
 from gi.repository import GLib, GObject
 
 from . import video_check
-from .db import VIDEO, Media
+from .db import VIDEO, Media, MediaVideo
 from .media import Cancelled, duration_text
 from .video_check import CUT, Video
 
+FINE = 'fine'                   # `MediaVideo.state`
 EDIT_RATES = ('23.976', '24', '25', '29.97', '30', '50', '59.94', '60')
 
 
@@ -113,28 +115,25 @@ class VideosService(GObject.Object):
 
     # -- what the reporter decides ----------------------------------------
 
-    @staticmethod
-    def _fine_key(project) -> str:
-        return f'videos_fine:{project.uuid}'
-
     def fine(self, project) -> set[str]:
-        """The damaged videos said to be fine as they are (kept apart: a
-        video checked again stays decided)."""
-        try:
-            found = json.loads(self.app.db.get_setting(
-                self._fine_key(project)) or '[]')
-        except ValueError:
-            return set()
-        return {u for u in found if isinstance(u, str)} \
-            if isinstance(found, list) else set()
+        """The damaged videos said to be fine as they are, here or on
+        another computer. One whose copy here is damaged further is to be
+        checked."""
+        found = self.found(project)
+        return {r.media_uuid for r in self.app.db.videos(project.id)
+                if r.state == FINE and (
+                    r.media_uuid not in found or video_check.accepted(
+                        found[r.media_uuid], r.damage, r.stops))}
 
     def decide(self, project, uuid: str, fine: bool) -> None:
-        kept = self.fine(project)
-        if fine == (uuid in kept):
+        """For every computer."""
+        if fine == (uuid in self.fine(project)):
             return
-        kept = kept | {uuid} if fine else kept - {uuid}
-        self.app.db.set_setting(self._fine_key(project),
-                                json.dumps(sorted(kept)))
+        video = self.found(project).get(uuid)
+        self.app.db.save_video(MediaVideo(
+            None, project.id, uuid, FINE if fine else '',
+            video.state if video is not None else '',
+            video.stops if video is not None else 0.0))
         self.emit('changed', project.uuid)
 
     # -- checking ---------------------------------------------------------

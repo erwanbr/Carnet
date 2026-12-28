@@ -625,8 +625,7 @@ class ProgressDialog(Adw.Dialog):
         self._on_finished()
         if self._page is not None and self._media:
             from .import_report import ImportReport
-            self._report = ImportReport(self._page, self._media,
-                                        self.close)
+            self._report = ImportReport(self._page, self._media)
             box = self.button.get_parent()
             box.set_size_request(480, -1)
             box.insert_child_after(self._report, self.errors)

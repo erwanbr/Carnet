@@ -734,6 +734,13 @@ class MediaPage(Gtk.Stack):
         self._show_checks()
         self.panel.refresh_sound()
 
+    def checks_synced(self) -> None:
+        """Something was heard or decided on another computer: said by the
+        services, which the Checks window follows too."""
+        for service in (self.sounds, self.videos):
+            if service is not None:
+                service.emit('changed', self.project.uuid)
+
     def _show_checks(self) -> None:
         """How many videos and sounds are to check: on the button of the
         window, and in the filter."""
@@ -2506,9 +2513,8 @@ class MediaPage(Gtk.Stack):
         if window is not None and window.get_visible():
             window.refresh()
 
-    def open_light_table(self, soft: bool = False) -> None:
-        """The light table, with the RAW photos shown (see table_items);
-        on the soft ones only (`soft`)."""
+    def open_light_table(self) -> None:
+        """The light table, with the RAW photos shown (see table_items)."""
         # The whole reportage, opened on the day shown here.
         if not table_items(self._items):
             self.window.toast(_('No photos to edit here'))
@@ -2516,8 +2522,6 @@ class MediaPage(Gtk.Stack):
         self._table = LightTable(self, self._items, self._day)
         self._table.fullscreen()    # the whole screen for the prints
         self._table.present()
-        if soft and self._table.soft_button.get_visible():
-            self._table.soft_button.set_active(True)
 
     # -- metadata in the files --------------------------------------------
 

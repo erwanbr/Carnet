@@ -252,6 +252,8 @@ class CarnetWindow(Adw.ApplicationWindow):
             self.files.refresh()
         if 'media' in kinds or 'project' in kinds or people:
             self.media.refresh()
+        if kinds & {'sound', 'video'}:
+            self.media.checks_synced()
         if kinds & {'media', 'pin', 'file'}:
             self.map.refresh()
         if people or 'project' in kinds or 'media' in kinds:

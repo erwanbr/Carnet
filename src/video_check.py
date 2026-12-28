@@ -28,6 +28,8 @@ from .media import Cancelled
 from .paper_edit import closest_rate, _size
 
 OK, UNREADABLE, CUT = 'ok', 'unreadable', 'cut'
+DAMAGES = (UNREADABLE, CUT)
+SAME_STOP = 2.0                 # seconds: two copies cut at one place
 SIDE = 16                       # pixels: pictures are counted, not seen
 TIMEOUT = 120
 SAMPLE = 10                     # seconds looked at for a variable rate
@@ -54,6 +56,15 @@ class Video:
     @property
     def damaged(self) -> bool:
         return self.state != OK
+
+
+def accepted(video: Video, damage: str, stops: float) -> bool:
+    """A video said to be fine with this damage still is: its copy here
+    is not damaged further."""
+    if video.state == UNREADABLE:
+        return damage == UNREADABLE
+    return video.state == OK or damage == UNREADABLE or \
+        video.stops >= stops - SAME_STOP
 
 
 def dump(video: Video) -> dict:

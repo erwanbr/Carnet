@@ -6190,7 +6190,7 @@ if _vc.available():
     ok(_vcasked == [['gone.mov', 'good.mov'], ['gone.mov']], f'video check: those imported before too, once, not one that failed ({_vcasked})')
     ok(_vcs.explain(_vcsv.found(_vcp)['half.mov']).startswith('This video stops at 0:0') and _vcs.problem_name(_vcf['junk']) == 'Unreadable', 'video check: what is said of it')
 # one window for the videos and the sounds to check, and the import told in a few lines
-from carnet import checks as _ck, sound_check as _cksc
+from carnet import backup as _ckbk, checks as _ck, sound_check as _cksc, sync as _cksync
 _ckdir = Path(tempfile.mkdtemp()); _ckdb = Database(_ckdir / 'c.db'); _ckp = _ckdb.save_project(Project(None, 'Checks'))
 _ckm = {n: Media(None, _ckp.id, k, n, n, 1, n, uuid=n, duration=60.0, captured_at=f'2026-12-27T0{i}:00:00') for i, (k, n) in enumerate((('video', 'good.mov'), ('video', 'cut.mov'), ('video', 'both.mov'), ('video', 'slow.mov'), ('audio', 'loud.wav'), ('audio', 'fine.wav'), ('photo', 'p.jpg')))}
 _ckdb.save_media(list(_ckm.values()))
@@ -6217,6 +6217,18 @@ _ckvs.decide(_ckp, 'cut.mov', True); _CkView.states['both.mov'] = 'fine'; _cktwo
 ok(_cktwo.waiting() == ['both.mov', 'loud.wav'] and _cktwo.decided('cut.mov') and _cktwo.damaged('cut.mov') is not None and _ckbus == [_ckp.uuid], 'checks: a video said to be fine is no longer to check, the other problem of a media is')
 _ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()}); ok(_ckvs.fine(_ckp) == {'cut.mov'}, 'checks: decided once, checked again or not')
 _ckvs.decide(_ckp, 'cut.mov', False); _CkView.states.clear(); ok(_ck.Checks(_ckpage, _CkView()).waiting() == ['both.mov', 'cut.mov', 'loud.wav'], 'checks: taken back')
+# decided on one computer, known on the other, unless its own copy is worse
+_ckid = 'c' * 32; _ckpA = _ckdb.save_project(Project(None, 'Both')); _ckdb.save_media(Media(None, _ckpA.id, 'video', 'cut.mov', 'cut.mov', 1, 'c', uuid=_ckid)); _ckvs._keep(_ckpA, {_ckid: _vc.dump(_ckv['cut.mov'])})
+_ckshare = Path(tempfile.mkdtemp()); _ckfar = Database(_ckdir / 'far' / 'c.db')
+_ckvs.decide(_ckpA, _ckid, True); _cksync.synchronize(_ckdb, _ckshare); _cksync.synchronize(_ckfar, _ckshare)
+_ckp2 = _ckfar.find_project_by_uuid(_ckpA.uuid); _ckvs2 = _vcs.VideosService(types.SimpleNamespace(db=_ckfar)); _cknew = _ckvs2.fine(_ckp2)
+def _ckcopy(video): _ckvs2._keep(_ckp2, {_ckid: _vc.dump(video)}); return _ckvs2.fine(_ckp2)
+ok(_cknew == {_ckid} and _ckcopy(_vc.Video('cut', 60.0, 19.0)) == {_ckid} and _ckcopy(_vc.Video('cut', 60.0, 9.0)) == set() == _ckcopy(_vc.Video('unreadable')), 'checks: a video said to be fine is on the other computer, but for a copy damaged further')
+_ckvs2.decide(_ckp2, _ckid, True); _ckworse = _ckvs2.fine(_ckp2); _ckvs2.decide(_ckp2, _ckid, False); _cksync.synchronize(_ckfar, _ckshare); _cksync.synchronize(_ckdb, _ckshare)
+ok(_ckworse == {_ckid} and _ckvs.fine(_ckpA) == set(), 'checks: taken back on the other computer, taken back here')
+_ckvs.decide(_ckpA, _ckid, True); _ckzip = _ckshare / 'b.zip'; _ckbk.export_backup(_ckdb, _ckzip); _ckback = Database(_ckdir / 'back' / 'c.db'); _ckbk.import_backup(_ckback, _ckzip)
+ok([(x.media_uuid, x.state, x.damage, x.stops) for x in _ckback.videos(_ckback.find_project_by_uuid(_ckpA.uuid).id)] == [(_ckid, 'fine', 'cut', 20.0)], 'checks: what was decided of a video is in the backup')
+_ckfar.forget_media([m.id for m in _ckfar.media(_ckp2.id) if m.uuid == _ckid]); ok(_ckfar.videos(_ckp2.id) == [], 'checks: forgotten with its video')
 if Gtk.init_check():
     from gi.repository import GObject
     from carnet import import_report as _ckr
@@ -6232,22 +6244,19 @@ if Gtk.init_check():
         def todo(self, _p): return self.left
         def busy(self, _p): return self.going
     _cksv = _CkSounds(); _ckpage.sounds = _cksv; _ckpage.window = types.SimpleNamespace(thumbnails_dir=_ckdir, get_application=lambda: None); _ckpage.items = lambda: []
-    _ckopened = []; _ckpage.open_checks = lambda: _ckopened.append('checks'); _ckpage.open_light_table = lambda soft: _ckopened.append(('table', soft))
     _ckreal, _ckr.Checks = _ckr.Checks, lambda page: _ck.Checks(page, _CkView())
     _ckcull, _ckr.culling.available = _ckr.culling.available, lambda: False
     try:
         _cksv.left, _cksv.going = ['fine.wav', 'loud.wav'], True
-        _ckrep = _ckr.ImportReport(_ckpage, list(_ckm.values()), lambda: _ckopened.append('left'))
-        def _cksays(): return _ckrep.checks.get_title(), _ckrep.checks.get_subtitle()
-        _ckthen = _cksays(); _cksv.left, _cksv.going = [], False; _cksv.emit('changed', _ckp.uuid)
-        ok(_ckthen[0] == 'Checking… 4 of 6' and _cksays() == ('3 to check', '1 unreadable · 1 cut short · 2 clipped · 1 filmed with other settings'), f'import: one line for all the checks ({_ckthen}, {_cksays()})')
-        ok(_ckrep.careful.get_visible() and _ckrep._why.get_subtitle() == 'Cannot be shown: p.jpg\nCannot be read: both.mov\nStops before its end: cut.mov', f'import: why the card must be kept, always said ({_ckrep._why.get_subtitle()!r})')
-        _ckrep.checks.emit('activated'); _ckrep.photos.emit('activated')
-        ok(_ckopened == ['left', 'checks', 'left', ('table', False)], 'import: each line opens what it is about')
-        _ckrep.let_go()
-        _ckfine = _ckr.ImportReport(_ckpage, [_ckm['good.mov'], _ckm['fine.wav']], lambda: None); _ckgood = (_ckfine.checks.get_title(), _ckfine.careful.get_visible()); _ckfine.let_go()
-        _cksv.left = ['fine.wav']; _ckstop = _ckr.ImportReport(_ckpage, [_ckm['good.mov'], _ckm['fine.wav']], lambda: None); _ckhalf = (_ckstop.checks.get_title(), _ckstop.checks.get_subtitle()); _ckstop.let_go(); _cksv.left = []
-        ok(_ckgood == ('Nothing to check', False) and _ckhalf == ('Not all checked', '1 not checked'), f'import: never said to be well before all was checked ({_ckgood}, {_ckhalf})')
+        _ckrep = _ckr.ImportReport(_ckpage, list(_ckm.values()))
+        def _cksays(rep): return rep._progress.get_label() if rep.going.get_visible() else '', rep.said.get_label() if rep.said.get_visible() else ''
+        _ckthen = _cksays(_ckrep); _cksv.left, _cksv.going = [], False; _cksv.emit('changed', _ckp.uuid)
+        ok(_ckrep.what.get_label() == '1 photo · 4 videos · 2 sounds' and _ckthen == ('Checking… 4 of 6', '3 videos or sounds to check, in Checks') and _cksays(_ckrep) == ('', _ckthen[1]), f'import: what came, and what is to check, in a few words ({_ckthen}, {_cksays(_ckrep)})')
+        ok(_ckrep.careful.get_visible() and _ckrep.why.get_label() == 'Cannot be shown: p.jpg\nCannot be read: both.mov\nStops before its end: cut.mov', f'import: why the card must be kept, always said ({_ckrep.why.get_label()!r})')
+        _ckrep._soft = 2; _ckrep._show(); ok(_cksays(_ckrep)[1].startswith('2 soft photos, marked on the light table\n'), 'import: the soft photos are told'); _ckrep.let_go()
+        _ckfine = _ckr.ImportReport(_ckpage, [_ckm['good.mov'], _ckm['fine.wav']]); _ckgood = (_cksays(_ckfine), _ckfine.careful.get_visible()); _ckfine.let_go()
+        _cksv.left = ['fine.wav']; _ckstop = _ckr.ImportReport(_ckpage, [_ckm['good.mov'], _ckm['fine.wav']]); _ckhalf = _cksays(_ckstop); _ckstop.let_go(); _cksv.left = []
+        ok(_ckgood == (('', 'Nothing to check'), False) and _ckhalf == ('', '1 video or sound not checked'), f'import: never said to be well before all was checked ({_ckgood}, {_ckhalf})')
     finally:
         _ckr.Checks, _ckr.culling.available = _ckreal, _ckcull
 # the panel of Media: how a photo was taken, a caption as it is delivered
