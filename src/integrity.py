@@ -30,9 +30,10 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
 
-from .media import Cancelled, checksum
+from .media import Cancelled, checksum, copy_verified
 
 OK, DAMAGED, REWRITTEN = 'ok', 'damaged', 'rewritten'
 AGAIN = timedelta(days=30)
@@ -106,3 +107,33 @@ def verify(items: list[tuple[object, Path]],
         found.append(Check(media.uuid, path, stat.st_size, stat.st_mtime_ns,
                            state, total))
     return found
+
+
+class NotTheSame(ValueError):
+    """The copy offered is not the file that was imported."""
+
+
+def replace(path: Path, copy: Path, expected: str, size: int = 0,
+            progress: Callable[[int], None] = lambda _n: None,
+            cancelled: Callable[[], bool] = lambda: False) -> os.stat_result:
+    """Put a good copy where a damaged file is, only if it has the
+    checksum of the import. The copy is only read; the damaged file stays
+    until the good one is whole beside it. Returns the new file's stat.
+
+    `progress` hears of each byte twice (copy, check)."""
+    copy, path = copy.resolve(), path.resolve()
+    if size and copy.stat().st_size != size:
+        raise NotTheSame(copy.name)         # known without reading it
+    before = path.stat()
+    beside = path.with_name(f'.{path.name}.good')
+    beside.unlink(missing_ok=True)
+    try:
+        if copy_verified(copy, beside, progress, cancelled) != expected:
+            raise NotTheSame(copy.name)
+        # Its date stays: later, it would pass for a file rewritten by a
+        # program, and another damage would not be told.
+        os.utime(beside, ns=(before.st_atime_ns, before.st_mtime_ns))
+        os.replace(beside, path)
+    finally:
+        beside.unlink(missing_ok=True)
+    return path.stat()

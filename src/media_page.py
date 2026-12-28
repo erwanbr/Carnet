@@ -329,6 +329,7 @@ class MediaPage(Gtk.Stack):
         self._verified_once = False
         # Damaged on the disk since they were imported (see `integrity`).
         self.broken: set[str] = set()
+        self._replacing: set[str] = set()
 
         # Sidebar: calendar and days.
         self.calendar = MonthCalendar(margin_top=12, margin_bottom=12,
@@ -1251,6 +1252,74 @@ class MediaPage(Gtk.Stack):
 
         threading.Thread(target=work, daemon=True).start()
         return lambda: done(*before, 0, integrity.DAMAGED)
+
+    def replace_file(self, uuid: str, copy: Path,
+                     say: Callable[[str], None]) -> None:
+        """A good copy takes the place of a damaged file, if it is the
+        file that was imported; `say` tells how it went."""
+        item = next((i for i in self._items if i.media.uuid == uuid), None)
+        if item is None or item.path is None or uuid in self._replacing:
+            return
+        self._replacing.add(uuid)
+        path, media, folder = item.path, item.media, self.loader.folder
+        expected, size, kind = media.checksum, media.size, media.kind
+        stop, read = threading.Event(), [0]
+        task = self.window.get_application().activity.add(
+            _('Replacing %s') % path.name, stop.set)
+
+        def progress(count: int) -> None:
+            read[0] += count
+            if read[0] % (64 * 1024 * 1024) < count:
+                GLib.idle_add(task.update,
+                              min(1.0, read[0] / (2 * size or 1)), '')
+
+        def work() -> None:
+            stat, texture, told = None, None, ''
+            try:
+                stat = integrity.replace(path, copy, expected, size,
+                                         progress, stop.is_set)
+            except Cancelled:
+                pass
+            except integrity.NotTheSame:
+                told = _('Not the imported file: nothing changed')
+            except OSError as error:
+                told = _('Not replaced: %s') % (error.strerror or error)
+            if stat is not None:
+                # The thumbnail may show the damaged one.
+                thumb = make_thumbnail(path, kind, folder, uuid)
+                try:
+                    texture = Gdk.Texture.new_from_filename(str(thumb)) \
+                        if thumb is not None else None
+                except GLib.Error:
+                    pass
+            GLib.idle_add(done, stat, texture, told)
+
+        def done(stat, texture, told: str) -> bool:
+            task.finish()
+            self._replacing.discard(uuid)
+            if stat is not None:
+                self.db.set_media_checks([(uuid, stat.st_size,
+                                           stat.st_mtime_ns, now_iso(),
+                                           integrity.OK)])
+            if self.window.get_application() is None:
+                return GLib.SOURCE_REMOVE
+            if told:
+                say(told)
+            here = next((i for i in self._items
+                         if i.media.uuid == uuid), None)
+            if stat is None or here is None:
+                return GLib.SOURCE_REMOVE
+            if texture is not None:
+                here.texture = texture
+            # What was found of it may be of the damaged one.
+            if self.photos is not None:
+                self.photos.ask(self.project, [here.media])
+            self._listen([here.media])
+            self._show_integrity(self.db.media_checks())
+            say(_('Replaced by the good copy'))
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _in_mirror(self, root: str) -> bool:
         """Whether the media folder is a mirror's, filled by Carnet from

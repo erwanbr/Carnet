@@ -597,8 +597,8 @@ class CheckRow(Gtk.ListBoxRow):
             add(_('Record again…'),
                 lambda: record_again(self.page, self.media, window))
         if uuid in checks.broken:
-            add(_('Show in folder'),
-                lambda: self.page.show_in_folder(self.item))
+            if self.window.path_of(uuid) is not None:
+                add(_('Replace…'), lambda: window.replace(self.item))
         if uuid in checks.notes:
             add(_('Check the names…'),
                 lambda: open_notes(self.page, [self.item], window),
@@ -629,6 +629,7 @@ class ChecksWindow(Adw.Window):
         self._rows: dict[str, tuple[tuple, CheckRow]] = {}
         self._shown: dict | None = None
         self._together: dict[str, list[str]] = {}
+        self._said: Adw.Toast | None = None
         self._last: Listener | None = None  # what the space bar plays
         self._days: dict[str, Gtk.Widget] = {}
         self.narrow = False
@@ -901,6 +902,28 @@ class ChecksWindow(Adw.Window):
     def unveil(self, uuid: str) -> None:
         self.unveiled.add(uuid)
         self.reload()
+
+    def replace(self, item) -> None:
+        """Ask for a good copy of a damaged file, wherever it is."""
+        dialog = Gtk.FileDialog(
+            title=_('A good copy of %s') % (
+                item.media.original_name or Path(item.media.rel_path).name))
+        dialog.open(self, None, lambda source, result:
+                    self._on_copy(source, result, item))
+
+    def _on_copy(self, dialog, result, item) -> None:
+        try:
+            chosen = dialog.open_finish(result).get_path()
+        except GLib.Error:
+            return
+        if chosen:
+            self.page.replace_file(item.media.uuid, Path(chosen), self.say)
+
+    def say(self, text: str) -> None:
+        if self._said is not None:
+            self._said.dismiss()        # not true any more
+        self._said = Adw.Toast(title=text)
+        self.toasts.add_toast(self._said)
 
     def refuse_note(self, item) -> None:
         read = parse(item.media.note_read)

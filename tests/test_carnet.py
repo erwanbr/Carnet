@@ -3159,6 +3159,15 @@ ok([m.uuid for m, _p in _ig.due(items_ig, chk_)] == ['b', 'e'], 'integrity: a fi
 ok([m.uuid for m, _p in _ig.due(items_ig, chk_, now_ + _td(days=31))] == ['g', 'b', 'e'], 'integrity: read again a month later')
 os.utime(good_, (before_ts + 10, before_ts + 10))
 ok([m.uuid for m, _p in _ig.due(items_ig, chk_)][0] == 'g', 'integrity: a file whose date changed is read again')
+# a damaged file replaced by a good copy of it
+card_ = igd_ / 'DSC_1.NEF'; card_.write_bytes(b'b' * 5000); wrong_ = igd_ / 'wrong.NEF'; wrong_.write_bytes(b'x' * 5000)
+def _igtry(copy, **more):
+    try: _ig.replace(bad_, copy, mb_.checksum, 5000, **more); return 'replaced'
+    except (_ig.NotTheSame, _ig.Cancelled, OSError) as error: return type(error).__name__
+_igold, _igstat, _igcard = bad_.read_bytes(), bad_.stat().st_mtime_ns, card_.stat().st_mtime_ns
+_igno = [_igtry(wrong_), _igtry(bad_), _igtry(card_, cancelled=lambda: True), _igtry(igd_ / 'none.NEF')]
+ok(_igno == ['NotTheSame', 'NotTheSame', 'Cancelled', 'FileNotFoundError'] and bad_.read_bytes() == _igold and not list(igd_.glob('.*')), f'integrity: another file, itself or a copy stopped replaces nothing ({_igno})')
+ok(_igtry(card_) == 'replaced' and bad_.read_bytes() == b'b' * 5000 and bad_.stat().st_mtime_ns == _igstat and card_.stat().st_mtime_ns == _igcard and not list(igd_.glob('.*')) and _ig.verify([(mb_, bad_)])[0].state == 'ok', 'integrity: a good copy, whatever its name, takes the place of the damaged file, at its date')
 # places from the GPS: GeoNames, offline
 from carnet import geonames as _gn
 from carnet.places import place_text as _pt
