@@ -78,6 +78,7 @@ carnet_sources = [
   'files_store.py',
   'folder_watch.py',
   'found_files.py',
+  'gear.py',
   'gemma.py',
   'geo.py',
   'geonames.py',

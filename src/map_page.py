@@ -33,6 +33,7 @@ from gi.repository import (Adw, Gdk, GLib, Graphene, Gtk,  # noqa: E402
                            Pango, Shumate)
 
 from . import exif, geo, roles  # noqa: E402
+from .gear import gear_name  # noqa: E402
 from .dates import format_date, format_day, upper_first  # noqa: E402
 from .db import PHOTO, TRACK, Pin  # noqa: E402
 from .files_store import add_file  # noqa: E402
@@ -1013,7 +1014,7 @@ class LocateDialog(RecordDialog):
                   'track': _utc(zone.place_offset),
                   'country': country_names().get(zone.country, '')}
         row = Adw.ComboRow(
-            use_markup=False, title=zone.camera or _('Camera'),
+            use_markup=False, title=gear_name(zone.camera) or _('Camera'),
             subtitle=(_('Camera set to %(camera)s, track in %(country)s '
                         '(%(track)s)') if values['country'] else
                       _('Camera set to %(camera)s, track in %(track)s'))

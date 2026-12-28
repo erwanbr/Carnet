@@ -163,7 +163,24 @@ class SyncService(GObject.Object):
 
     def set_automatic(self, value: bool) -> None:
         self.db.set_setting('sync_auto', '1' if value else '0')
+        self.db.set_setting('sync_paused', '')
         self.start()
+
+    def pause(self) -> None:
+        """Switched off by Carnet itself, for a project put away (see
+        `border`), and not by the person: it comes back with `resume`."""
+        if self.automatic:
+            self.set_automatic(False)
+            self.db.set_setting('sync_paused', '1')
+
+    def resume(self) -> bool:
+        """End a `pause`, once no project is put away any more. Whether
+        the synchronisation started again."""
+        if self.db.get_setting('sync_paused') != '1' \
+                or self.db.hidden_projects():
+            return False
+        self.set_automatic(True)
+        return self.automatic
 
     def start(self) -> None:
         """(Re)start the timer: first run soon, then every minute. The

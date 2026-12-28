@@ -707,11 +707,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.gemma_row.add_suffix(self.gemma_bar)
         self.gemma_row.add_suffix(self.gemma_button)
         group.add(self.gemma_row)
-        self.former_row = Adw.ActionRow(title='Gemma 3')
-        remove = Gtk.Button(label=_('Remove'), valign=Gtk.Align.CENTER)
-        remove.connect('clicked', lambda _b: self._remove_former())
-        self.former_row.add_suffix(remove)
-        group.add(self.former_row)
         self._show_translation_model()
         return group
 
@@ -737,14 +732,14 @@ class PreferencesDialog(Adw.PreferencesDialog):
         return group
 
     def _show_translation_model(self) -> None:
-        if hasattr(self, 'former_row'):
+        if hasattr(self, 'gemma_row'):
             self._show_gemma()
         if hasattr(self, 'meaning_row'):
             self._show_download(meaning.MODEL, self.meaning_row,
                                 self.meaning_bar, self.meaning_button)
 
     def _show_gemma(self) -> None:
-        """The model, in two files; and what is left of the former one."""
+        """The model, in two files."""
         service = self.app.transcriber
         folder = service.models_folder
         lacking = gemma.missing(folder)
@@ -767,16 +762,6 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self.gemma_row.set_subtitle(
                 str(folder / gemma.MODEL.name))
             self.gemma_button.set_label(_('Remove'))
-
-        former = gemma.former(folder)
-        self.former_row.set_visible(bool(former))
-        self.former_row.set_subtitle(_('No longer used: %s') % (
-            GLib.format_size(sum(p.stat().st_size for p in former))))
-
-    def _remove_former(self) -> None:
-        for path in gemma.former(self.app.transcriber.models_folder):
-            path.unlink(missing_ok=True)
-        self._show_models()
 
     def _on_gemma(self) -> None:
         service = self.app.transcriber

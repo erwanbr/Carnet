@@ -300,10 +300,27 @@ gridview.media-grid > child {
   color: white;
 }
 
-/* Upright media: the whole picture between black bars. */
+/* The edge of the panel, dragged to widen it. */
+.width-handle {
+  transition: background-color 150ms;
+}
+
+.width-handle:hover {
+  background-color: alpha(currentColor, 0.12);
+}
+
+/* Upright media: the whole picture between bars, black in the dark style
+   and white in the light one. */
 .media-thumb.letterbox,
 picture.media-preview.letterbox {
   background-color: black;
+}
+
+@media (prefers-color-scheme: light) {
+  .media-thumb.letterbox,
+  picture.media-preview.letterbox {
+    background-color: white;
+  }
 }
 
 /* Colour labels on the media grid: a band at the bottom of the frame. */

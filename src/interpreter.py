@@ -69,8 +69,7 @@ def prompt(text: str, source: str, target: str) -> str:
 
 def clean(answer: str) -> str:
     """The translation alone, from the model's answer."""
-    text = answer.replace('<end_of_turn>', '').replace('<eos>', '')
-    lines = [line.strip() for line in text.strip().splitlines()
+    lines = [line.strip() for line in answer.strip().splitlines()
              if line.strip()]
     if not lines:
         return ''

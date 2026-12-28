@@ -67,11 +67,10 @@ def prompt(lines: list[str], source: str, target: str) -> str:
 
 def parse_answer(text: str, count: int) -> list[str | None]:
     """The translated lines by number (None where one is missing)."""
-    text = text.rpartition('<start_of_turn>model')[2]
     text = text.replace('[end of text]', '')     # llama.cpp's own mark
     found: list[str | None] = [None] * count
     for line in text.splitlines():
-        match = _NUMBERED.match(line.replace('<end_of_turn>', ''))
+        match = _NUMBERED.match(line)
         if match:
             number = int(match.group(1))
             if 1 <= number <= count and found[number - 1] is None and \

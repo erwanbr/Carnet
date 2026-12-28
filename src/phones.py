@@ -27,6 +27,7 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib
 
+from .gear import gear_name
 from .media import Cancelled, SourceFile, is_plain_file, kind_of
 
 PHONE_SCHEMES = frozenset({'mtp', 'afc'})
@@ -58,13 +59,8 @@ def scheme_of(source: Gio.Mount | Gio.Volume | None) -> str:
 
 
 def name_of(source: Gio.Mount | Gio.Volume) -> str:
-    """The name of a device, as it gives it, but for the capital some
-    makers leave out: “samsung SM-S911B”. “iPhone” stays."""
-    name = source.get_name()
-    first = name.split(' ', 1)[0]
-    if first == first.lower():
-        name = name[:1].upper() + name[1:]
-    return name
+    """The name of a device, as people write it (“samsung SM-S911B”)."""
+    return gear_name(source.get_name())
 
 
 def unopened() -> list[Gio.Volume]:

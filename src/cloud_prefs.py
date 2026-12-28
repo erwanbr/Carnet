@@ -563,8 +563,13 @@ class CloudPrefs:
         self.sync_row.set_active(current is not None
                                  and service.automatic)
         self.sync_row.set_sensitive(bool(destinations))
-        self.sync_row.set_subtitle('' if destinations else
-                                   _('Add a server first'))
+        # Never why it is off: a border vault must not be told here.
+        self.sync_row.set_subtitle(
+            _('Add a server first') if not destinations
+            else '' if self.sync_row.get_active()
+            else _('Off: notes, agenda, budget… stay on this computer. '
+                   'Media are still sent, as each project’s Cloud tab '
+                   'says.'))
         self._ids = [d.id for d in destinations]
         self.through_row.set_model(Gtk.StringList.new(
             [d.name for d in destinations]))

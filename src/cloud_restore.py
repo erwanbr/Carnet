@@ -25,6 +25,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import cloud
 from .backup import BackupError
+from .border import resume_sync
 from .cloud import CloudError, Manifest
 from .cloud_service import lookup_passphrase, store_passphrase
 from .db import safe_filename
@@ -279,8 +280,10 @@ class RestoreDialog(Adw.Dialog):
                  work_dir: Path, version: str = '') -> bool:
         task.finish()
         db = self.app.db
+        away = False
         try:
             if not error:
+                away = manifest.project in db.hidden_projects()
                 db.set_hidden(manifest.project, False)
                 # An older version, or a project deleted since, comes
                 # back as it was kept, here and on the other computers.
@@ -310,6 +313,8 @@ class RestoreDialog(Adw.Dialog):
                     '%d files could not be brought back',
                     len(failed)) % len(failed))
             self.on_done(manifest.project)
+            if away:
+                resume_sync(self.manager)
         return GLib.SOURCE_REMOVE
 
 

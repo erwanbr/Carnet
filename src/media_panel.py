@@ -32,12 +32,15 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 from . import caption_suggest, exif, faces, images, photo_notes
 from .dates import format_date, format_day, upper_first
 from .db import AUDIO, FOUND, NOTE, PHOTO, VIDEO, Media
-from .delivery import around_caption, caption_language
+from .delivery import (added_by_template, around_caption,
+                       caption_language)
 from .media import (Cancelled, caption_codes, categories_for,
                     category_label, duration_text)
 from .notes_dialog import open_notes
 from .map_page import SmallMap
-from .panel_widgets import CaptionEditor, NamesField, SortingRow, Tabs
+from .gear import gear_name
+from .panel_widgets import (CaptionEditor, NamesField, Preview, SortingRow,
+                            Tabs)
 from .places import world_places
 from .sound_check import FINE, OTHER, Sound
 from .sound_widgets import (ICONS as SOUND_ICONS, explain, level_text,
@@ -281,10 +284,8 @@ class MediaPanel(Gtk.Box):
         if media.kind == AUDIO:
             self._show_preview = lambda: None
             return
-        picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN,
-                              height_request=200, paintable=item.texture,
-                              tooltip_text=_('Open'),
-                              css_classes=['media-preview'])
+        picture = Preview(content_fit=Gtk.ContentFit.CONTAIN,
+                          paintable=item.texture, tooltip_text=_('Open'))
         picture.set_cursor_from_name('pointer')
         click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
         click.connect('released', lambda _g, presses, _x, _y:
@@ -297,10 +298,6 @@ class MediaPanel(Gtk.Box):
                 self._listener is not None else None
             shown = shown or item.texture
             picture.set_paintable(shown)
-            if is_upright(shown):
-                picture.add_css_class('letterbox')
-            else:
-                picture.remove_css_class('letterbox')
         self._show_preview = show_preview
         self._watch = (item, item.connect('notify::texture', show_preview))
         frame = Gtk.Overlay(child=picture, overflow=Gtk.Overflow.HIDDEN)
@@ -688,7 +685,8 @@ class MediaPanel(Gtk.Box):
                           if p in names], project.title, list(media.tags),
             category_label(media.category) if media.category else '',
             nearby, said.text[:600] if said is not None else '',
-            media.caption)
+            media.caption, added_by_template(db, media)
+            if media.kind == PHOTO else frozenset())
 
     def _suggest_caption(self, item: MediaItem, editor: CaptionEditor,
                          button: Gtk.Button) -> None:
@@ -1157,7 +1155,15 @@ class MediaPanel(Gtk.Box):
         line = Gtk.Box(spacing=10, margin_top=10, margin_bottom=10,
                        margin_start=10, margin_end=10,
                        orientation=Gtk.Orientation.VERTICAL)
-        line.append(self._small_picture(item, 236, 150))
+        if item.media.kind == AUDIO:
+            line.append(self._small_picture(item, 236, 150))
+        else:
+            picture = Preview(content_fit=Gtk.ContentFit.CONTAIN)
+            item.bind_property('texture', picture, 'paintable',
+                               GObject.BindingFlags.SYNC_CREATE)
+            veil(picture, item.media.veiled)
+            line.append(Gtk.Overlay(child=picture,
+                                    overflow=Gtk.Overflow.HIDDEN))
         line.append(editor)
         return Adw.PreferencesRow(child=line, activatable=False,
                                   title=Path(item.media.rel_path).name)
@@ -1809,7 +1815,7 @@ def _details(media: Media, item: MediaItem,
         when = datetime.fromisoformat(media.captured_at)
         rows.append((_('Taken'),
                      f'{format_date(when.date())}, {when:%H:%M:%S}'))
-    camera = ' · '.join(p for p in (media.camera, media.lens) if p)
+    camera = ' · '.join(gear_name(p) for p in (media.camera, media.lens) if p)
     if camera:
         rows.append((_('Camera'), camera))
     size = []

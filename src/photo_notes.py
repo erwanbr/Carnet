@@ -381,7 +381,7 @@ def names_of(answer: str) -> list[Name]:
     """The people in the model's answer."""
     found: list[Name] = []
     for line in answer.splitlines():
-        for mark in ('<end_of_turn>', '[end of text]', '<eos>', '**', '`'):
+        for mark in ('**', '`'):
             line = line.replace(mark, '')
         parts = [p.strip(' \t-–—•*"“”«»') for p in line.strip().strip('|')
                  .split('|')]

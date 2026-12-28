@@ -1588,12 +1588,11 @@ ok(cx.reminder_setting(cal_db) is None, 'calendar: no reminder by default')
 from carnet import translation as tl
 pr = tl.prompt(['Привіт.', 'Дякую!'], 'uk', 'fr')
 ok('from Ukrainian into French' in pr and '1. Привіт.\n2. Дякую!' in pr and 'turn>' not in pr, 'translation: numbered request')
-ok(tl.parse_answer('<start_of_turn>model\n1. Bonjour.\n\n3) Merci !<end_of_turn>\n2. Hors limite\n9. trop', 3) == ['Bonjour.', 'Hors limite', 'Merci !'], 'translation: answers read by number')
+ok(tl.parse_answer('1. Bonjour.\n\n3) Merci !\n2. Hors limite\n9. trop', 3) == ['Bonjour.', 'Hors limite', 'Merci !'], 'translation: answers read by number')
 ok(tl.parse_answer('1. Bonjour.', 2) == ['Bonjour.', None], 'translation: a missing line is None')
 from carnet import gemma as _gm
 gg = wdir / 'data' / 'models'; (gg / _gm.MODEL.name).write_bytes(b'GGUF' + b'\0' * 8); ggno = _gm.find(gg); (gg / _gm.EYES.name).write_bytes(b'GGUF')
 ok(ggno is None and _gm.find(gg) == gg / _gm.MODEL.name and _gm.find(wdir) is None, 'gemma: there once its two files are')
-[(gg / n).write_bytes(b'GGUF') for n in _gm.FORMER]; ok([p.name for p in _gm.former(gg)] == list(_gm.FORMER) and _gm.former(wdir) == [], 'gemma: the files of the former model are told'); [(gg / n).unlink() for n in _gm.FORMER]
 import re as _tre
 def _tlfake(model, request, image, cancel, **options):
     assert image is None and options['max_tokens'] > 64
@@ -3702,7 +3701,17 @@ from carnet import caption_suggest as _cap
 f_cap = _cap.Facts('photo', '2 December 2026', 'Kalsaka, Burkina Faso', [('Amadou Issa', 'orpailleur')], 'Sahel', ['or', 'mine'], 'Portrait', ['Mine de Tchibarakaten'], '', '')
 p_cap = _cap.prompt(f_cap, 'fr', True)
 ok('in French' in p_cap and 'Person seen in the picture: Amadou Issa (orpailleur)' in p_cap and 'never invent' in p_cap and 'Look at the picture' in p_cap and 'cannot see' in _cap.prompt(f_cap, 'en', False), 'captions: the facts and the rules given to the model')
-ok(_cap.clean('<start_of_turn>model\nCaption: « Un orpailleur remonte du puits à Kalsaka. » [end of text]') == 'Un orpailleur remonte du puits à Kalsaka.' and _cap.clean('llama_model_loader: x\n> prompt\nAmadou Issa travaille.\n') == 'Amadou Issa travaille.', 'captions: the caption alone, from the answer')
+import dataclasses as _capdc
+p_capless = _cap.prompt(_capdc.replace(f_cap, added=frozenset({'place', 'date'})), 'fr', True); p_capday = _cap.prompt(_capdc.replace(f_cap, added=frozenset({'date'})), 'fr', True)
+ok(not any(w in p_capless for w in ('Kalsaka', '2026', 'Tchibarakaten', 'where', 'when')) and 'Never write the place, the town, the country or the date' in p_capless and 'who, what, where. Never write the date' in p_capday and 'Kalsaka' in p_capday, 'captions: the place and the date the template adds are not asked for')
+ok('who, what, where, when. Use only' in p_cap and 'Never write' not in p_cap, 'captions: said by the caption itself when nothing adds them')
+from carnet.delivery import added_by_template as _capadd
+_capdb = Database(Path(tempfile.mkdtemp()) / 'carnet.db')
+def _capwith(template, place='Agadez, Niger', at='2026-12-03T10:00:00'):
+    if template is not None: _capdb.set_setting('caption_template', template)
+    return sorted(_capadd(_capdb, Media(None, 1, 'photo', 'a', 'a', 5, 'a', captured_at=at, place=place)))
+ok([_capwith(None), _capwith('{CITY} — {date}: {caption}', place=''), _capwith('{PLACE}: {caption}'), _capwith('{caption}'), _capwith('{caption} {country} {date}', at='')] == [['date', 'place'], ['date'], ['place'], [], []], 'captions: what the template adds, when it is known')
+ok(_cap.clean('Caption: « Un orpailleur remonte du puits à Kalsaka. »') == 'Un orpailleur remonte du puits à Kalsaka.' and _cap.clean('llama_model_loader: x\n> prompt\nAmadou Issa travaille.\n') == 'Amadou Issa travaille.', 'captions: the caption alone, from the answer')
 # Gemma: a server that sees, kept for the next photo
 from carnet import gemma as _cw
 fk_cw = tmp / 'fake-eyes'; cw_dir = tmp / 'eyes'; cw_dir.mkdir(); [(cw_dir / m.name).write_bytes(b'GGUF') for m in _cw.PARTS]; (cw_dir / 'p.jpg').write_bytes(b'JPEG')
@@ -3829,7 +3838,7 @@ t1_ = _ip.Turn(_ip.ME, 'Combien coûte le mil ?', 'fr', 'How much is millet?', '
 t2_ = _ip.Turn(_ip.THEM, 'A third more than last year.', 'en', 'Un tiers de plus que l’an dernier.', 'fr', _ipdt(2026, 12, 4, 10, 6))
 pr_ = _ip.prompt('And   the rice?', 'en', 'fr')
 ok('English sentence below into French' in pr_ and 'English sentence: And the rice?' in pr_ and 'number, quantity, fraction' in pr_ and 'turn>' not in pr_, 'interpreter: the sentence and the languages asked, nothing else')
-ok(_ip.clean('Translation: « Et le riz ? »<end_of_turn>') == 'Et le riz ?' and _ip.clean('\n Et le riz ?\n') == 'Et le riz ?' and _ip.clean('') == '', 'interpreter: the translation alone')
+ok(_ip.clean('Translation: « Et le riz ? »') == 'Et le riz ?' and _ip.clean('\n Et le riz ?\n') == 'Et le riz ?' and _ip.clean('') == '', 'interpreter: the translation alone')
 ok(_ip.first_name(' Mohamed  Ag Alhassane') == 'Mohamed' and _ip.first_name('') == '', 'interpreter: a person called by their first name')
 en_ = _ip.entry([t1_, t2_], {_ip.ME: 'Awa', _ip.THEM: 'Amadou'})
 ok(en_.startswith('**10:05** · conversation through the interpreter (French – English)') and '**Awa:** Combien coûte le mil ?\n> How much is millet?' in en_ and '**Amadou:** A third more' in en_ and _ip.entry([]) == '', "interpreter: the conversation for the day's note")
@@ -5555,6 +5564,46 @@ if _ccgui:
     ok(_bdd.go.get_sensitive() and _bdd._decoy().title == 'Harmless', 'border mode: ready with its decoy')
     _bdd.decoy_row.set_selected(0)
     ok(_bdstate() == [(True, False)] * 2 and _bdd._decoy() is None, 'border mode: no project, no decoy')
+    # the synchronisation paused by a vault starts again with the project
+    from carnet.cloud import Destination as _BdD, save_destinations as _bdsave
+    from carnet.sync_service import SyncService as _BdSync
+    _bdone = _BdD('d', 'Home', Path(tempfile.mkdtemp()).as_uri(), False)
+    class _BdStill(_BdSync):
+        __gtype_name__ = 'CarnetTestStillSync'
+        def start(self): pass
+    def _bdvault(switched_on, away, back):
+        db = Database(Path(tempfile.mkdtemp()) / 'carnet.db')
+        _bdsave(db, [_bdone]); db.set_setting('sync_destination', 'd'); db.set_setting('sync_auto', '1' if switched_on else '0')
+        service = _BdStill(types.SimpleNamespace(db=db)); told = []
+        for name in away:
+            db.set_hidden(name, True); service.pause()
+        paused = service.automatic
+        for name in back:
+            db.set_hidden(name, False)
+            _bd.resume_sync(types.SimpleNamespace(get_application=lambda: types.SimpleNamespace(sync=service), toast=told.append))
+        return paused, service.automatic, len(told)
+    ok(_bdvault(True, ['a'], ['a']) == (False, True, 1), 'border mode: the project back, the computers synchronise again')
+    ok(_bdvault(False, ['a'], ['a']) == (False, False, 0), 'border mode: a synchronisation switched off by hand stays off')
+    ok(_bdvault(True, ['a', 'b'], ['a']) == (False, False, 0) and _bdvault(True, ['a', 'b'], ['a', 'b']) == (False, True, 1), 'border mode: synchronised again only once nothing is put away any more')
+    from carnet.cloud_prefs import CloudPrefs as _BdCP
+    _bdsync = types.SimpleNamespace(destination=_bdone, automatic=False, running=False, last_error='', run=lambda: None)
+    _bdapp = types.SimpleNamespace(sync=_bdsync, cloud=types.SimpleNamespace(destinations=lambda: [_bdone]), db=_bddb)
+    _bdcp = _BdCP(types.SimpleNamespace(app=_bdapp, db=_bddb)); _bdcp._sync_group(); _bdcp._show_sync()
+    _bdoff = _bdcp.sync_row.get_subtitle(); _bdsync.automatic = True; _bdcp._show_sync()
+    ok('still sent' in _bdoff and 'vault' not in _bdoff and not _bdcp.sync_row.get_subtitle(), 'cloud: synchronisation off, the page says the media are still sent (never a vault)')
+    from carnet.panel_widgets import Preview as _PwPreview, WidthHandle as _PwHandle
+    _pwshape = lambda w, h: _PwPreview(paintable=Gdk.Paintable.new_empty(w, h))
+    _pwhigh = lambda w, h: _pwshape(w, h).measure(Gtk.Orientation.VERTICAL, 300)[1]
+    ok((_pwhigh(6000, 4000), _pwhigh(1920, 1080), _pwhigh(4000, 6000), _pwhigh(1080, 1920), _pwhigh(4000, 3000)) == (200, 169, 225, 225, 225), 'panel: an upright picture is no higher than a level one')
+    ok([_pwshape(*s).has_bars() for s in ((4000, 6000), (4000, 3000), (1920, 1080))] == [True, False, False], 'panel: bars only beside an upright picture')
+    _pwsplit = Adw.OverlaySplitView(); _bddb.set_setting('media_panel_width', '520')
+    _pwh = _PwHandle(_bddb, _pwsplit, Gtk.Label())
+    _pwwide = _pwsplit.get_max_sidebar_width(); _pwh.reset()
+    ok((_pwwide, _pwsplit.get_max_sidebar_width(), _bddb.get_setting('media_panel_width')) == (520, 380, ''), 'panel: the width chosen is found again, a double click gives the usual one')
+# cameras and lenses named as people write them
+from carnet.gear import gear_name as _gn
+_gngot = {n: _gn(n) for n in ('samsung Galaxy S24', 'NIKON Z fc', 'NIKON Z 6_3', 'NIKON Z 8', 'NIKON D750', 'Nikon Corporation NIKON D750', 'NIKKOR Z DX 24mm f/1.7', 'Viltrox AF 56/1.7 Z', 'Canon EOS R6m2', 'Sony ILCE-7RM5', 'Sony ILCE-7C', 'Sony ILCE-6700', 'Sony ILCE-7RM4A', 'Olympus Imaging Corp. E-M1', 'Apple iPhone 15 Pro', 'iPhone', 'DJI Air 3', 'H5', 'acme cam', 'NIKONIAN X', '')}
+ok(list(_gngot.values()) == ['Samsung Galaxy S24', 'Nikon Z fc', 'Nikon Z6III', 'Nikon Z8', 'Nikon D750', 'Nikon D750', 'Nikkor Z DX 24mm f/1.7', 'Viltrox AF 56/1.7 Z', 'Canon EOS R6 Mark II', 'Sony α7R V', 'Sony α7C', 'Sony α6700', 'Sony ILCE-7RM4A', 'Olympus E-M1', 'Apple iPhone 15 Pro', 'iPhone', 'DJI Air 3', 'H5', 'Acme cam', 'NIKONIAN X', ''], f'gear: names of cameras and lenses ({_gngot})')
 # veiled photos, walls and photographed notes: data
 from carnet import wall as _wl, photo_notes as _pn, delivery as _wldel, day_report as _wldr, end_of_day as _wleod, sync as _wlsync, backup as _wlbk
 from carnet.db import PHOTO, Wall as _Wall, FOUND as _FOUND, NOTE as _NOTE, NOT_NOTE as _NOT_NOTE

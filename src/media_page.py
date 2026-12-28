@@ -40,6 +40,7 @@ from .cloud_service import disk_moved
 from .import_dialog import ImportDialog, ProgressDialog
 from .found_files import FoundFiles, leave_out, left_out, take_back
 from .folder_watch import Changes, look, others_files, places
+from .gear import gear_name
 from .importer import (cable_of, library_folders, make_media,
                        removable_sources)
 from .media import (CATEGORIES, Cancelled, category_label, checksum,
@@ -63,6 +64,7 @@ from .video_service import enabled as videos_enabled
 from .video_service import problem_name as video_problem
 from .lighttable import LightTable, label_name, table_items
 from .media_panel import MediaPanel, is_upright
+from .panel_widgets import WidthHandle
 from .metadata_writer import NEW
 from .xmp import written_for
 from .xmp import sidecar_paths as xmp_sidecars
@@ -533,9 +535,10 @@ class MediaPage(Gtk.Stack):
             follow(window, transcriber, 'finished',
                    lambda *_a: self._offer_paper_edit())
         self.details = Adw.OverlaySplitView(
-            content=grid_box, sidebar=self.panel, show_sidebar=False,
-            sidebar_position=Gtk.PackType.END, min_sidebar_width=300,
-            max_sidebar_width=380)
+            content=grid_box, show_sidebar=False,
+            sidebar_position=Gtk.PackType.END)
+        self.details.set_sidebar(
+            WidthHandle(self.db, self.details, self.panel))
         split = Adw.OverlaySplitView(content=self.details, sidebar=sidebar,
                                      min_sidebar_width=260,
                                      max_sidebar_width=300)
@@ -1515,8 +1518,8 @@ class MediaPage(Gtk.Stack):
         chosen = self.camera_filter.get_selected()
         previous = self._cameras[chosen - 1] \
             if 0 < chosen <= len(getattr(self, '_cameras', [])) else None
-        cameras = unique_names(item.media.camera for item in self._items
-                               if item.media.camera)
+        cameras = unique_names(gear_name(item.media.camera)
+                               for item in self._items if item.media.camera)
         self._cameras = sorted(cameras, key=fold)
         self.camera_filter.set_model(Gtk.StringList.new(
             [_('All cameras'), *self._cameras]))
@@ -1632,7 +1635,7 @@ class MediaPage(Gtk.Stack):
             return False
         camera = self.camera_filter.get_selected()
         if 0 < camera <= len(self._cameras) and \
-                fold(media.camera) != fold(self._cameras[camera - 1]):
+                fold(gear_name(media.camera)) != fold(self._cameras[camera - 1]):
             return False
         category = self.category_filter.get_selected()
         if 0 < category <= len(self._categories) and \
@@ -1665,6 +1668,7 @@ class MediaPage(Gtk.Stack):
                 media.original_name, Path(media.rel_path).name,
                 *[Path(c.media.rel_path).name for c in item.copies],
                 media.caption, media.place, media.camera, media.lens,
+                gear_name(media.camera), gear_name(media.lens),
                 category_label(media.category), *media.tags,
                 *[self._people.get(p, '') for p in media.people]]))
             return all(word in haystack for word in needle.split())
@@ -1791,7 +1795,7 @@ class MediaPage(Gtk.Stack):
             (picture, icon, badge, badge_icon, badge_text, missing, name,
              overlay) = cell.parts
             picture.set_paintable(item.texture)
-            # Upright media are shown whole, between black bars; the others
+            # Upright media are shown whole, between bars; the others
             # fill their thumbnail.
             upright = is_upright(item.texture)
             picture.set_content_fit(Gtk.ContentFit.CONTAIN if upright

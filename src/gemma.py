@@ -7,9 +7,8 @@
 """Gemma 4 E2B, the model that translates, suggests captions and reads
 the names of photographed notes, on this computer.
 
-It looks at a picture in about 280 pieces, where Gemma 3 always took
-4,096: most of a caption's time went there. llama.cpp's server keeps it
-loaded for a while after an answer, as another request often follows,
+It looks at a picture in about 280 pieces: most of a caption's time goes
+there. llama.cpp's server keeps it loaded for a while after an answer, as another request often follows,
 and gives the words as they are written. It listens on a socket only
 this user reads (see `meaning`). This module does not import GTK.
 """
@@ -43,8 +42,6 @@ EYES = Model('mmproj-gemma-4-E2B-it-Q8_0.gguf', 'Gemma 4 E2B vision',
              557_368_096, _FROM + 'mmproj-gemma-4-E2B-it-Q8_0.gguf',
              GGUF_MAGIC)
 PARTS = (MODEL, EYES)
-# What did the same before, and is of no use any more.
-FORMER = ('gemma-3-4b-it-Q4_K_M.gguf', 'gemma-3-4b-it-mmproj-f16.gguf')
 LOOKS = 280             # pieces of a picture: 140 is faster, but sees less
 KEPT = 120.0            # seconds the model stays loaded, unused
 START_TIMEOUT = 120     # loading it takes a while
@@ -59,12 +56,6 @@ def missing(folder: Path) -> list[Model]:
 def find(folder: Path) -> Path | None:
     """The model in the models' folder, if all of it is there."""
     return None if missing(folder) else Path(folder) / MODEL.name
-
-
-def former(folder: Path) -> list[Path]:
-    """The files of the former model still in the folder."""
-    return [path for name in FORMER
-            if (path := Path(folder) / name).is_file()]
 
 
 class Server:

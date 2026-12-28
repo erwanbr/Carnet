@@ -169,8 +169,8 @@ class BorderDialog(Adw.Dialog):
             warnings.insert(0, _(
                 'This computer keeps a copy of what the other computers '
                 'synchronise, this project included: Carnet empties it and '
-                'pauses automatic synchronisation. Switch it on again once '
-                'past the border (Preferences › Cloud).'))
+                'pauses automatic synchronisation, until the project is '
+                'brought back.'))
         group = Adw.PreferencesGroup(title=_('Good to know'))
         for text in warnings:
             group.add(Gtk.Label(label=text, wrap=True, xalign=0,
@@ -298,8 +298,8 @@ class BorderDialog(Adw.Dialog):
         manager.toast(_('Project put away in %s. Keep the file and its '
                         'passphrase safe.') % target.name)
         if sync_destination(app.db) is not None:
-            manager.toast(_('Automatic synchronisation is paused until you '
-                            'switch it on again'))
+            manager.toast(_('Automatic synchronisation is paused until the '
+                            'project is brought back'))
         return GLib.SOURCE_REMOVE
 
 
@@ -317,7 +317,7 @@ def put_away(app, project, files: list[tuple[Path, str]]) -> None:
     db.delete_project(project.id, remember=False)
     db.remove_cover(project.cover_path)
     if sync_destination(db) is not None:
-        app.sync.set_automatic(False)
+        app.sync.pause()
         forget_cache(db)
     if app.calendar is not None:
         app.calendar.changed()      # its agenda leaves GNOME's calendar
@@ -444,6 +444,8 @@ class OpenVaultDialog(Adw.Dialog):
             self._imported.set()
         working.finish()
         self._on_done(uuid)
+        if hidden:
+            resume_sync(self.manager)
         return GLib.SOURCE_REMOVE
 
     def _failed(self, working: Working, error: str) -> bool:
@@ -451,6 +453,14 @@ class OpenVaultDialog(Adw.Dialog):
         print(f'carnet: vault: {error}', file=sys.stderr)
         self.manager.toast(_('The vault could not be opened: %s') % error)
         return GLib.SOURCE_REMOVE
+
+
+def resume_sync(manager) -> None:
+    """A project put away is back: the synchronisation paused with it
+    starts again. Never called for a decoy, opened under pressure:
+    nothing must come from the other computers then, nor be told."""
+    if manager.get_application().sync.resume():
+        manager.toast(_('Your computers are synchronised again'))
 
 
 def choose_vault(manager, on_done: Callable[[str], None]) -> None:

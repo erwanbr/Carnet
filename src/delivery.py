@@ -369,6 +369,18 @@ def caption_values(db, media: Media, people: dict[int, str],
         'title': title}
 
 
+def added_by_template(db, media: Media) -> frozenset[str]:
+    """What the template says beside the caption of this photo: 'place'
+    (its town at least) and 'date', when they are known."""
+    fields = {name.lower() for name in _FIELD.findall(caption_template(db))}
+    added = set()
+    if media.place.strip() and fields & {'place', 'city'}:
+        added.add('place')
+    if media.day and 'date' in fields:
+        added.add('date')
+    return frozenset(added)
+
+
 def around_caption(db, media: Media, people: dict[int, str],
                    title: str) -> tuple[str, str]:
     """What is written before and after the caption once delivered."""

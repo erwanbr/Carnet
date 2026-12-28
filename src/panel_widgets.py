@@ -21,6 +21,111 @@ from .textutils import fold
 from .tokenentry import TokenEntryRow
 
 
+class Preview(Gtk.Picture):
+    """A photo or a video over the whole width, never higher than one
+    taken in 4:3, the camera held level: an upright one is between bars
+    rather than twice as high."""
+
+    __gtype_name__ = 'CarnetPreview'
+    HIGHEST = 3 / 4             # of the width
+
+    def __init__(self, **properties):
+        super().__init__(css_classes=['media-preview'], **properties)
+        self.connect('notify::paintable', lambda *_a: self._show_bars())
+        self._show_bars()
+
+    def _show_bars(self) -> None:
+        if self.has_bars():
+            self.add_css_class('letterbox')
+        else:
+            self.remove_css_class('letterbox')
+
+    def _ratio(self) -> float:
+        """Its height for its width (that of a photo when not known)."""
+        shown = self.get_paintable()
+        width = shown.get_intrinsic_width() if shown is not None else 0
+        height = shown.get_intrinsic_height() if shown is not None else 0
+        return height / width if width > 0 and height > 0 else 2 / 3
+
+    def has_bars(self) -> bool:
+        return self._ratio() > self.HIGHEST + 0.01
+
+    def do_get_request_mode(self) -> Gtk.SizeRequestMode:
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def do_measure(self, orientation: Gtk.Orientation,
+                   for_size: int) -> tuple[int, int, int, int]:
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            return 0, 280, -1, -1
+        width = for_size if for_size > 0 else 280
+        height = round(width * min(self._ratio(), self.HIGHEST))
+        return height, height, -1, -1
+
+
+class WidthHandle(Gtk.Overlay):
+    """The panel of a split view, whose edge is dragged to widen it. A
+    double click gives its usual width back. Kept on this computer."""
+
+    __gtype_name__ = 'CarnetWidthHandle'
+    LEAST, USUAL, MOST = 300, 380, 700
+    SETTING = 'media_panel_width'
+
+    def __init__(self, db, split: Adw.OverlaySplitView, panel: Gtk.Widget):
+        super().__init__(child=panel)
+        self.db = db
+        self.split = split
+        self._width = 0             # while it is dragged
+        self.edge = Gtk.Box(halign=Gtk.Align.START, width_request=8,
+                            css_classes=['width-handle'],
+                            tooltip_text=_('Drag to change the width'))
+        self.edge.set_cursor_from_name('col-resize')
+        self.add_overlay(self.edge)
+        drag = Gtk.GestureDrag()
+        drag.connect('drag-begin', self._on_begin)
+        drag.connect('drag-update', self._on_update)
+        drag.connect('drag-end', self._on_end)
+        self.edge.add_controller(drag)
+        click = Gtk.GestureClick()
+        click.connect('pressed', lambda _g, presses, _x, _y:
+                      self.reset() if presses == 2 else None)
+        self.edge.add_controller(click)
+        try:
+            self.set_width(int(db.get_setting(self.SETTING) or 0))
+        except ValueError:
+            self.set_width(0)
+
+    def set_width(self, width: int) -> None:
+        """`width` pixels, less in a narrow window (0: the usual one)."""
+        split = self.split
+        split.set_sidebar_width_unit(Adw.LengthUnit.PX if width
+                                     else Adw.LengthUnit.SP)
+        split.set_min_sidebar_width(self.LEAST)
+        split.set_max_sidebar_width(
+            min(max(width, self.LEAST), self.MOST) if width else self.USUAL)
+        split.set_sidebar_width_fraction(0.6 if width else 0.25)
+
+    def reset(self) -> None:
+        self._width = 0
+        self.set_width(0)
+        self.db.set_setting(self.SETTING, '')
+
+    def _on_begin(self, _drag, _x: float, _y: float) -> None:
+        self._width = 0
+
+    def _on_update(self, drag: Gtk.GestureDrag, moved: float,
+                   _y: float) -> None:
+        # Both seen from the edge, which follows the pointer.
+        if not self._width and abs(moved) < 3:
+            return
+        self._width = min(max(round(self.get_width() - moved), self.LEAST),
+                          self.MOST)
+        self.set_width(self._width)
+
+    def _on_end(self, _drag, _x: float, _y: float) -> None:
+        if self._width:
+            self.db.set_setting(self.SETTING, str(self._width))
+
+
 class CaptionEditor(Gtk.Box):
     """A caption being written, on as many lines as it takes, with what
     is delivered around it in grey. `next`: Ctrl+Enter was pressed.

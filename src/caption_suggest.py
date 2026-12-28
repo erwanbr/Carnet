@@ -42,14 +42,19 @@ class Facts:
     nearby: list[str] = field(default_factory=list)  # pins around
     said: str = ''                  # the beginning of its transcript
     caption: str = ''               # one already written, to improve
+    # What the template of the captions adds around it: 'place', 'date'.
+    added: frozenset[str] = frozenset()
 
 
 def prompt(facts: Facts, language: str, sees: bool) -> str:
     """The request: the facts, then how to write the caption."""
     lines = []
-    if facts.place:
+    # What is added around the caption is not even told: it would be said
+    # twice. Nor the pins around, then taken for the place.
+    place, date = 'place' not in facts.added, 'date' not in facts.added
+    if facts.place and place:
         lines.append(f'Place: {facts.place}')
-    if facts.day:
+    if facts.day and date:
         lines.append(f'Date: {facts.day}')
     for name, description in facts.people:
         lines.append(f'Person seen in the picture: {name}'
@@ -61,8 +66,9 @@ def prompt(facts: Facts, language: str, sees: bool) -> str:
         lines.append(f'Kind of picture: {facts.category}')
     if facts.tags:
         lines.append('Keywords: ' + ', '.join(facts.tags))
-    if facts.nearby:
-        lines.append('Places marked nearby: ' + ', '.join(facts.nearby))
+    if facts.nearby and place:
+        lines.append('Places marked nearby (not where it was taken): '
+                     + ', '.join(facts.nearby))
     if facts.said:
         lines.append(f'What is said in it: "{facts.said}"')
     if facts.caption:
@@ -75,10 +81,17 @@ def prompt(facts: Facts, language: str, sees: bool) -> str:
         look = ('Say who speaks and sum up what they say in your own words, '
                 'without quoting them. The title of the reportage is that '
                 'of the reporter, not of the person who speaks. ')
+    asked = ', '.join(['who', 'what', *['where'] * place,
+                       *['when'] * date])
+    never = ' or '.join([*['the place, the town, the country'] * (not place),
+                         *['the date'] * (not date)])
+    if never:
+        never = (f' Never write {never}: this is added next to the '
+                 'caption.')
     return (
         f'Write the caption of {what} for a press agency, in '
         f'{language_label(language)}. {look}One or two factual sentences, '
-        'present tense: who, what, where, when. Use only the names, '
+        f'present tense: {asked}.{never} Use only the names, '
         'places and facts given; never invent a name, a number or an '
         'event; if something is uncertain, say it plainly without '
         'guessing. The people named are in the picture, not behind the '
@@ -88,9 +101,6 @@ def prompt(facts: Facts, language: str, sees: bool) -> str:
 
 def clean(text: str) -> str:
     """The caption in the model's answer."""
-    text = text.rpartition('<start_of_turn>model')[2]
-    for mark in ('<end_of_turn>', '[end of text]', '<eos>'):
-        text = text.replace(mark, '')
     text = re.sub(r'^\s*(caption|légende|legende)\s*:\s*', '', text.strip(),
                   flags=re.IGNORECASE)
     lines = [line.strip() for line in text.splitlines() if line.strip()
