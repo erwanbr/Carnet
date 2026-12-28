@@ -806,8 +806,8 @@ class MediaPanel(Gtk.Box):
                             sound if sound is not None and sound.tracks
                             else Sound(media.duration),
                             view.problems(media.uuid),
-                            video.stops if video is not None and
-                            video.state == CUT else 0.0)
+                            video if video is not None and
+                            video.state == CUT else None)
         group = Adw.PreferencesGroup()
         group.add(listener)
         self._player_box.append(group)

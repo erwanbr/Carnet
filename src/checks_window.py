@@ -30,7 +30,7 @@ from .sound_check import AGAIN, FINE, OTHER, Problem, Sound
 from .sound_service import Overview
 from .sound_widgets import (ICONS, SoundWave, explain, listen_from,
                             play_button, summary)
-from .video_check import CUT, UNREADABLE
+from .video_check import CUT, UNREADABLE, Video
 from .video_service import explain as explain_video
 from .video_service import problem_name as video_problem
 from .widgets import clear_box, follow, remember_size, veil
@@ -175,13 +175,13 @@ class Listener(Adw.PreferencesRow):
         self.set_child(box)
 
     def show_sound(self, levels: bytes, sound, problems,
-                   stops: float = 0.0) -> None:
-        """Its wave, drawn again without stopping what plays. `stops`:
-        where the pictures of a video cut short stop."""
+                   video: Video | None = None) -> None:
+        """Its wave, drawn again without stopping what plays. `video`: if
+        it is a video cut short."""
         now = self.wave.position
-        self._length = sound.duration
-        self.wave.show_sound(levels, sound, problems)
-        self.wave.stops = stops
+        self._length = max(sound.duration,
+                           video.duration if video is not None else 0.0)
+        self.wave.show_sound(levels, sound, problems, video)
         self._at(now or 0.0)
 
     def _at(self, seconds: float) -> None:
@@ -271,10 +271,23 @@ class ChecksWindow(Adw.Window):
             child=self.detail, vexpand=True,
             hscrollbar_policy=Gtk.PolicyType.NEVER))
         right.append(self.actions)
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        left.append(Gtk.ScrolledWindow(
+            child=self.list, vexpand=True,
+            hscrollbar_policy=Gtk.PolicyType.NEVER))
+        # Under the list, the ones never checked: they could be bad too.
+        self.unknown = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                               spacing=8, margin_top=12, margin_bottom=18,
+                               margin_start=12, margin_end=12)
+        self.unknown_said = Gtk.Label(xalign=0, wrap=True,
+                                      css_classes=['caption', 'dim-label'])
+        self.ask_more = Gtk.Button()
+        self.ask_more.connect('clicked', lambda _b: page.check_unknown())
+        self.unknown.append(self.unknown_said)
+        self.unknown.append(self.ask_more)
+        left.append(self.unknown)
         split = Adw.OverlaySplitView(
-            content=right, sidebar=Gtk.ScrolledWindow(
-                child=self.list, vexpand=True,
-                hscrollbar_policy=Gtk.PolicyType.NEVER),
+            content=right, sidebar=left,
             min_sidebar_width=240, max_sidebar_width=320)
         self.stack = Gtk.Stack()
         self.stack.add_named(split, 'checks')
@@ -327,11 +340,15 @@ class ChecksWindow(Adw.Window):
             waiting.insert(0, self._uuid)
         settings = checks.settings()
         busy = self._busy()
+        left = checks.unchecked(self.page)
         self.heading.set_subtitle(' · '.join(filter(None, (
             ngettext('%d to check', '%d to check', count) % count
-            if count else '' if busy else _('Nothing left to check'),
-            _('checking the others…') if busy else ''))))
-        self._say_nothing(busy)
+            if count else '' if busy or left
+            else _('Nothing left to check'),
+            _('checking the others…') if busy else ngettext(
+                '%d not checked yet', '%d not checked yet', left) % left
+            if left else ''))))
+        self._say_nothing(busy, left)
         rows = [(u, self._said(u), self._view.covered(u)) for u in waiting]
         if settings:
             rows.append((SETTINGS, ' · '.join(
@@ -369,12 +386,23 @@ class ChecksWindow(Adw.Window):
             video_problem(video) if video is not None else '',
             summary(problems) if problems else '')))
 
-    def _say_nothing(self, busy: bool) -> None:
-        """What the window shows without anything to check."""
+    def _say_nothing(self, busy: bool, left: int) -> None:
+        """What the window shows without anything to check, and under the
+        list the ones (`left`) never checked."""
         say = self.nothing
-        self.ask.set_visible(False)
+        here = min(left, len(self.page.unchecked_here()))
+        away = ngettext(
+            '%d could not be checked: its file is away or cannot be read.',
+            '%d could not be checked: their files are away or cannot be '
+            'read.', left - here) % (left - here) if left > here else ''
+        for button in (self.ask, self.ask_more):
+            button.set_visible(here > 0 and not busy)
+            button.set_label(ngettext('Check %d file', 'Check %d files',
+                                      here) % here)
+        self.unknown.set_visible(left > 0 and not busy)
+        self.unknown_said.set_label(away or _(
+            'Never checked: they could have a problem too.'))
         total = len(self._checks.media)
-        left = self._checks.unchecked(self.page)
         if busy:
             say.set_icon_name('view-refresh-symbolic')
             say.set_title(_('Checking the videos and sounds…'))
@@ -403,18 +431,7 @@ class ChecksWindow(Adw.Window):
         said = [ngettext('%d video or sound checked.',
                          '%d videos and sounds checked.', done) % done] \
             if done else []
-        away = left - len(self.page.unchecked_here())
-        if away > 0:
-            said.append(ngettext(
-                '%d could not be checked: its file is away or cannot be '
-                'read.', '%d could not be checked: their files are away or '
-                'cannot be read.', away) % away)
-        say.set_description(' '.join(said))
-        here = left - away
-        if here > 0:
-            self.ask.set_label(ngettext('Check %d file', 'Check %d files',
-                                        here) % here)
-            self.ask.set_visible(True)
+        say.set_description(' '.join([*said, away] if away else said))
 
     def _as_now(self, uuid: str) -> tuple:
         if uuid == SETTINGS:
@@ -491,8 +508,12 @@ class ChecksWindow(Adw.Window):
         problems = self._view.problems(uuid)
         video = self._checks.damaged(uuid)
         path = self._path(uuid)
-        self._length = sound.duration if sound is not None and \
-            sound.duration else media.duration or 0.0
+        heard = sound.duration if sound is not None and sound.duration \
+            else media.duration or 0.0
+        cut = video if video is not None and video.state == CUT and \
+            video.stops else None
+        # As long as it should be, once cut short.
+        self._length = max(heard, cut.duration if cut is not None else 0.0)
         title, name = who(self.page, media), Path(media.rel_path).name
         self.detail.append(Gtk.Label(label=title, xalign=0, wrap=True,
                                      css_classes=['title-2']))
@@ -515,10 +536,7 @@ class ChecksWindow(Adw.Window):
         self.wave = SoundWave(seek=self._play if playable else None)
         self.wave.show_sound(
             self.page.db.levels(uuid) or b'', sound if sound is not None
-            and sound.tracks else Sound(self._length), problems)
-        cut = video is not None and video.state == CUT and video.stops
-        if cut:
-            self.wave.stops = video.stops
+            and sound.tracks else Sound(heard), problems, cut)
         if self._length and (video is None or video.state != UNREADABLE):
             self.detail.append(self.wave)
         if playable:

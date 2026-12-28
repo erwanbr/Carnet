@@ -129,7 +129,8 @@ class SoundWave(Gtk.DrawingArea):
         super().__init__(content_height=height, hexpand=True)
         self._levels = b''
         self._problems: list[Problem] = []
-        self._duration = 0.0
+        self._duration = 0.0    # of the wave as drawn
+        self._recorded = 0.0    # of the sound itself
         self._bars: list[float] = []
         self.position: float | None = None
         self.stops = 0.0        # where a video cut short stops
@@ -143,9 +144,14 @@ class SoundWave(Gtk.DrawingArea):
             self.set_cursor_from_name('pointer')
 
     def show_sound(self, levels: bytes, sound: Sound,
-                   problems: list[Problem]) -> None:
+                   problems: list[Problem], video=None) -> None:
+        """`video`: a video cut short (`video_check.Video`), drawn as long
+        as it should be, what it lost hatched."""
         self._levels, self._problems = levels, problems
-        self._duration = sound.duration
+        self._recorded = sound.duration
+        self._duration = max(sound.duration,
+                             video.duration if video is not None else 0.0)
+        self.stops = video.stops if video is not None else 0.0
         self._bars = []
         self.position = None
         self.queue_draw()
@@ -160,7 +166,8 @@ class SoundWave(Gtk.DrawingArea):
         if length <= 0 or width <= 0:
             return
         tall = height - AXIS
-        count = max(1, width // 4)
+        heard = self._recorded / length * width     # where the sound ends
+        count = max(1, int(heard) // 4)
         if len(self._bars) != count:
             self._bars = wave(self._levels, count)
         zones = [(s, e) for p in self._problems for s, e in p.spans]
@@ -177,15 +184,15 @@ class SoundWave(Gtk.DrawingArea):
             cr.rectangle(0, tall / 2 - 1, width, 2)
             cr.fill()
         for index, level in enumerate(self._bars):
-            since = index / bars * length
-            until = (index + 1) / bars * length
+            since = index / bars * self._recorded
+            until = (index + 1) / bars * self._recorded
             if any(s < until and e > since for s, e in zones):
                 cr.set_source_rgb(0.78, 0.27, 0.0)
             else:
                 cr.set_source_rgb(0.38, 0.63, 0.92)
             half = max(1.0, level * (tall / 2 - 4))
-            cr.rectangle(index / bars * width, tall / 2 - half,
-                         max(1.0, width / bars - 1.5), 2 * half)
+            cr.rectangle(index / bars * heard, tall / 2 - half,
+                         max(1.0, heard / bars - 1.5), 2 * half)
             cr.fill()
         if 0 < self.stops < length:
             self._missing(cr, self.stops / length * width, width, tall)

@@ -6220,6 +6220,10 @@ _ckvs.decide(_ckp, 'cut.mov', False); _CkView.states.clear(); ok(_ck.Checks(_ckp
 if Gtk.init_check():
     from gi.repository import GObject
     from carnet import import_report as _ckr
+    from carnet import sound_widgets as _cksw
+    _ckwave = _cksw.SoundWave(); _ckwave.show_sound(b'', _cksc.Sound(24.0), [], _ckv['cut.mov'])
+    _ckwas = (_ckwave._duration, _ckwave.stops); _ckwave.show_sound(b'', _cksc.Sound(24.0), [])
+    ok(_ckwas == (60.0, 20.0) and (_ckwave._duration, _ckwave.stops) == (24.0, 0.0), 'checks: the wave of a video cut short is as long as it should be, what is lost shown')
     class _CkSounds(GObject.Object):
         __gtype_name__ = 'CarnetTestCheckSounds'
         __gsignals__ = {'changed': (GObject.SignalFlags.RUN_FIRST, None, (str,))}
