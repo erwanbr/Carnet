@@ -308,7 +308,8 @@ class MediaPanel(Gtk.Box):
             self._shown_veiled = None
 
     def _fill_warnings(self, item: MediaItem) -> None:
-        """What must be known before writing: anonymity, a file away."""
+        """What must be known before writing: anonymity, a file away or
+        damaged."""
         clear_box(self._warnings)
         protected = self.page.protected_names(item.media)
         if protected:
@@ -322,6 +323,17 @@ class MediaPanel(Gtk.Box):
             self._warnings.append(Gtk.Label(
                 label=self.page.absence_text(item),
                 xalign=0, wrap=True, css_classes=['warning', 'caption']))
+        page, media, said = self.page, item.media, []
+        if media.uuid in page.broken:
+            said.append(_('Damaged since the import'))
+        photo = page.checks().bad_video(media.uuid) \
+            if media.kind == PHOTO else None
+        if photo is not None:
+            said.append(_('%s: keep the card') % explain_video(photo, PHOTO))
+        for text in said:
+            self._warnings.append(Gtk.Label(
+                label=text, xalign=0, wrap=True,
+                css_classes=['warning', 'caption']))
         self._warnings.set_visible(
             self._warnings.get_first_child() is not None)
 
@@ -780,6 +792,8 @@ class MediaPanel(Gtk.Box):
 
     def refresh_sound(self) -> None:
         """Something was heard, checked or decided: shown again."""
+        if len(self._items) == 1:
+            self._fill_warnings(self._items[0])
         if len(self._items) != 1 or \
                 self._items[0].media.kind not in (AUDIO, VIDEO):
             return

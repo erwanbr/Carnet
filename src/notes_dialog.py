@@ -538,10 +538,10 @@ class NotesDialog(Adw.Dialog):
         self._next()
 
 
-def open_notes(page, items: list) -> None:
-    """Check the notes, or name one by hand."""
+def open_notes(page, items: list, window: Gtk.Window | None = None) -> None:
+    """Check the notes, or name one by hand; over `window`."""
     if items:
-        NotesDialog(page, items).present(page.window)
+        NotesDialog(page, items).present(window or page.window)
 
 
 def state_of(media) -> str:

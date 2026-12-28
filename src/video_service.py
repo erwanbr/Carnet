@@ -52,10 +52,12 @@ def problem_name(video: Video) -> str:
     return _('Cut short') if video.state == CUT else _('Unreadable')
 
 
-def explain(video: Video) -> str:
-    """What is wrong with a damaged video."""
+def explain(video: Video, kind: str = VIDEO) -> str:
+    """What is wrong with a damaged video, or photo."""
     if video.state != CUT:
         return _('Cannot be read')
+    if kind != VIDEO:
+        return _('Cut short')
     if not video.stops:
         return _('Stops before its end')
     return _('Stops at %(stop)s of %(length)s') % {
@@ -69,6 +71,10 @@ class VideosService(GObject.Object):
     __gsignals__ = {'changed': (GObject.SignalFlags.RUN_FIRST, None,
                                 (str,))}
 
+    KIND = VIDEO
+    KEY = 'videos'                  # of the setting they are kept in
+    AT_ONCE = 1                     # how many are told together
+
     def __init__(self, app):
         super().__init__()
         self.app = app
@@ -81,14 +87,24 @@ class VideosService(GObject.Object):
     def ready() -> bool:
         return video_check.available()
 
+    def wanted(self) -> bool:
+        return enabled(self.app.db)
+
+    @staticmethod
+    def title(project) -> str:
+        return _('Checking the videos of %s') % project.title
+
+    @staticmethod
+    def look(path: Path, stop: threading.Event) -> Video:
+        return video_check.check(path, stop)
+
     def busy(self, project) -> bool:
         return project.uuid == self._running or project.uuid in self._again
 
     # -- what is known ----------------------------------------------------
 
-    @staticmethod
-    def _key(project) -> str:
-        return f'videos:{project.uuid}'
+    def _key(self, project) -> str:
+        return f'{self.KEY}:{project.uuid}'
 
     def _kept(self, project) -> dict:
         """uuid -> what was found, None if it is still to be checked."""
@@ -140,7 +156,7 @@ class VideosService(GObject.Object):
 
     def ask(self, project, media: Iterable[Media]) -> None:
         """Remember to check these media (`scan` does it)."""
-        wanted = {m.uuid: None for m in media if m.kind == VIDEO}
+        wanted = {m.uuid: None for m in media if m.kind == self.KIND}
         if wanted:
             self._stopped.discard(project.uuid)
             self._keep(project, {**self._kept(project), **wanted})
@@ -149,7 +165,7 @@ class VideosService(GObject.Object):
         """Remember to check those never checked: imported by an earlier
         Carnet, or on another computer."""
         kept = self._kept(project)
-        wanted = {m.uuid: None for m in media if m.kind == VIDEO
+        wanted = {m.uuid: None for m in media if m.kind == self.KIND
                   and m.uuid not in kept and m.uuid not in self.failed}
         if wanted and project.uuid not in self._stopped:
             self._keep(project, {**kept, **wanted})
@@ -157,7 +173,7 @@ class VideosService(GObject.Object):
     def scan(self, project, items: Iterable[tuple[Media, Path]]) -> None:
         """Check what is left to check among `items` (media, path)."""
         if project.uuid in self._stopped or not self.ready() or \
-                not enabled(self.app.db):
+                not self.wanted():
             return
         wanted = set(self.todo(project))
         if not wanted:
@@ -171,10 +187,10 @@ class VideosService(GObject.Object):
             return
         self._running = project.uuid
         stop = threading.Event()
-        task = self.app.activity.add(
-            _('Checking the videos of %s') % project.title, stop.set)
+        task = self.app.activity.add(self.title(project), stop.set)
 
         def work() -> None:
+            found: dict[str, Video | None] = {}
             for done, (uuid, path) in enumerate(files, 1):
                 if stop.is_set():
                     break
@@ -183,16 +199,21 @@ class VideosService(GObject.Object):
                 if not path.is_file():
                     continue
                 try:
-                    video = video_check.check(path, stop)
+                    video = self.look(path, stop)
                 except Cancelled:
                     break
                 except Exception as failure:  # noqa: BLE001 a bad file
                     if not path.is_file():
                         continue        # its disk is away: another time
-                    print(f'carnet: video {path}: {failure}')
+                    print(f'carnet: {self.KIND} {path}: {failure}')
                     video = None
-                GLib.idle_add(task.update, done / len(files), path.name)
-                GLib.idle_add(self._checked, project, uuid, video)
+                found[uuid] = video
+                if len(found) >= self.AT_ONCE:
+                    GLib.idle_add(task.update, done / len(files), path.name)
+                    GLib.idle_add(self._take, project, found)
+                    found = {}
+            if found:
+                GLib.idle_add(self._take, project, found)
             GLib.idle_add(finished)
 
         def finished() -> bool:
@@ -211,15 +232,16 @@ class VideosService(GObject.Object):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _checked(self, project, uuid: str, video: Video | None) -> bool:
+    def _take(self, project, found: dict[str, Video | None]) -> bool:
         """Kept; one that could not be checked is not tried for ever."""
         known = {m.uuid for m in self.app.db.media(project.id)}
         kept = {u: d for u, d in self._kept(project).items()
-                if u in known and u != uuid}
-        if video is not None and uuid in known:
-            kept[uuid] = video_check.dump(video)
-        elif video is None:
-            self.failed.add(uuid)
+                if u in known and u not in found}
+        for uuid, video in found.items():
+            if video is None:
+                self.failed.add(uuid)
+            elif uuid in known:
+                kept[uuid] = video_check.dump(video)
         self._keep(project, kept)
         self.emit('changed', project.uuid)
         return GLib.SOURCE_REMOVE

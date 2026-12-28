@@ -23,9 +23,12 @@ from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango
 
 from .dates import day_label, format_date
 from .checks import Checks
-from .db import EVENT, VIDEO, AgendaItem, Media
+from .db import (AUDIO, EVENT, FOUND, NOT_NOTE, PHOTO, VIDEO, AgendaItem,
+                 Media)
 from .media import duration_text
+from .notes_dialog import open_notes
 from .panel_widgets import Preview, small_picture
+from .photo_notes import Read, parse
 from .sound_check import AGAIN, FINE, OTHER, Problem, Sound
 from .sound_service import Overview
 from .sound_widgets import (ICONS, SoundWave, explain, listen_from,
@@ -38,6 +41,8 @@ from .widgets import clear_box, follow, remember_size, veil
 MOST_PASSAGES = 6
 BEFORE_CUT = 5.0            # seconds seen again before a video stops
 SETTINGS = 'settings'       # the row of the videos filmed otherwise
+NOTES = 'notes'             # that of the photos that are notes
+PICTURES = {VIDEO: 'camera-video-symbolic', PHOTO: 'camera-photo-symbolic'}
 
 
 def who(page, media: Media) -> str:
@@ -233,7 +238,7 @@ class Listener(Adw.PreferencesRow):
 
 
 class ChecksWindow(Adw.Window):
-    """The videos and sounds of a project to check, one at a time."""
+    """The media of a project to check, one at a time."""
 
     __gtype_name__ = 'CarnetChecksWindow'
 
@@ -304,7 +309,7 @@ class ChecksWindow(Adw.Window):
                               css_classes=['pill', 'suggested-action'])
         self.ask.connect('clicked', self._on_ask)
         self.nothing.set_child(self.ask)
-        for service in (self.service, page.videos):
+        for service in (self.service, page.videos, page.photos):
             if service is not None:
                 follow(self, service, 'changed', self._on_changed)
         self.connect('close-request', self._on_close)
@@ -329,9 +334,9 @@ class ChecksWindow(Adw.Window):
         self.reload(again=True)
 
     def _busy(self) -> bool:
-        videos, project = self.page.videos, self.page.project
-        return self.service.busy(project) or (
-            videos is not None and videos.busy(project))
+        page = self.page
+        return any(service is not None and service.busy(page.project)
+                   for service in (self.service, page.videos, page.photos))
 
     def reload(self, again: bool = False) -> None:
         """What is to check, as it is now; the media shown stays."""
@@ -339,6 +344,9 @@ class ChecksWindow(Adw.Window):
         self._view = checks.sounds
         waiting = checks.waiting()
         count = len(waiting)
+        waiting = [u for u in waiting if u not in checks.notes]
+        if self._uuid in checks.notes:
+            self._uuid = NOTES
         # One already decided, or fine, can still be looked at.
         if self._uuid and self._uuid not in waiting and again and \
                 checks.known(self._uuid):
@@ -355,6 +363,14 @@ class ChecksWindow(Adw.Window):
             if left else ''))))
         self._say_nothing(busy, left)
         rows = [(u, self._said(u), self._view.covered(u)) for u in waiting]
+        if checks.notes:
+            rows.append((NOTES, ngettext(
+                '%d to check', '%d to check',
+                len(checks.notes)) % len(checks.notes), False))
+        elif checks.noted:
+            rows.append((NOTES, ngettext(
+                '%d photo', '%d photos',
+                len(checks.noted)) % len(checks.noted), False))
         if settings:
             rows.append((SETTINGS, ngettext(
                 '%d video', '%d videos', len(settings)) % len(settings),
@@ -366,8 +382,10 @@ class ChecksWindow(Adw.Window):
         self._filling = True
         self.list.remove_all()
         for uuid, said, covered in rows:
-            self.list.append(self._settings_row(said) if uuid == SETTINGS
-                             else self._row(uuid, said, covered))
+            self.list.append(
+                self._group_row(uuid, said, bool(checks.notes))
+                if uuid in (NOTES, SETTINGS)
+                else self._row(uuid, said, covered))
         self._filling = False
         if not rows:
             self._uuid = ''
@@ -389,6 +407,7 @@ class ChecksWindow(Adw.Window):
             video = checks.damaged(uuid)
             problems = self._view.problems(uuid)
         return ' · '.join(filter(None, (
+            _('Damaged') if uuid in checks.broken else '',
             video_problem(video) if video is not None else '',
             summary(problems) if problems else '')))
 
@@ -407,7 +426,7 @@ class ChecksWindow(Adw.Window):
         self.unknown.set_visible(left > 0 and not busy)
         self.unknown_said.set_label(away)
         self.unknown_said.set_visible(bool(away))
-        total = len(self._checks.media)
+        total = len(self._view.media) + len(self._checks.photos)
         if busy:
             say.set_icon_name('view-refresh-symbolic')
             say.set_title(_('Checking…'))
@@ -416,9 +435,9 @@ class ChecksWindow(Adw.Window):
         if not total:
             say.set_icon_name('object-select-symbolic')
             say.set_title(_('Nothing to check'))
-            say.set_description(_('No video or sound yet'))
+            say.set_description(_('No media yet'))
             return
-        if not self.service.ready():
+        if self._view.media and not self.service.ready():
             say.set_icon_name('dialog-information-symbolic')
             say.set_title(_('Cannot check'))
             say.set_description(
@@ -437,39 +456,50 @@ class ChecksWindow(Adw.Window):
     def _as_now(self, uuid: str) -> tuple:
         if uuid == SETTINGS:
             return (uuid, self._checks.settings())
+        if uuid == NOTES:
+            return (uuid, self._checks.noted, [
+                (u, self._checks.media[u].note_read)
+                for u in self._checks.notes])
         return (uuid, self._view.problems(uuid), self._view.others(uuid),
-                self._view.state(uuid), self._checks.videos.get(uuid),
-                self._checks.fine(uuid))
+                self._view.state(uuid), self._checks.damaged(uuid),
+                self._checks.fine(uuid), uuid in self._checks.broken)
 
     @staticmethod
     def _set_apart(row: Gtk.ListBoxRow, before: Gtk.ListBoxRow | None
                    ) -> None:
-        """A line between what is to check and what is worth knowing."""
+        """A line between what is to check and the rest."""
         row.set_header(Gtk.Separator(margin_top=12, margin_bottom=12)
-                       if row.uuid == SETTINGS and before is not None
-                       else None)
+                       if row.apart and before is not None
+                       and not before.apart else None)
 
     @staticmethod
-    def _settings_row(said: str) -> Gtk.ListBoxRow:
-        """The last row: nothing is wrong with these."""
+    def _group_row(uuid: str, said: str, waiting: bool) -> Gtk.ListBoxRow:
+        """The last rows: the notes, and what is worth knowing (nothing
+        is wrong with those)."""
+        notes = uuid == NOTES
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        words.append(Gtk.Label(label=_('Worth knowing'), xalign=0,
-                               css_classes=['heading']))
+        words.append(Gtk.Label(
+            label=_('Notes') if notes else _('Worth knowing'), xalign=0,
+            css_classes=['heading']))
         words.append(Gtk.Label(label=said, xalign=0, wrap=True,
                                css_classes=['caption', 'dim-label']))
         box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8)
-        box.append(Gtk.Image(icon_name='dialog-information-symbolic',
-                             css_classes=['dim-label']))
+        box.append(Gtk.Image(
+            icon_name='document-edit-symbolic' if notes
+            else 'dialog-information-symbolic',
+            css_classes=['sound-icon' if notes and waiting
+                         else 'dim-label']))
         box.append(words)
         row = Gtk.ListBoxRow(child=box)
-        row.uuid = SETTINGS
+        row.uuid, row.apart = uuid, not (notes and waiting)
         return row
 
     def _row(self, uuid: str, said: str, covered: bool) -> Gtk.ListBoxRow:
-        media = self._view.media[uuid]
         checks = self._checks
+        media = checks.media[uuid]
         problems = checks.open_problems(uuid)
-        icon = 'camera-video-symbolic' if checks.bad_video(uuid) else \
+        icon = 'dialog-warning-symbolic' if uuid in checks.broken else \
+            PICTURES.get(media.kind, '') if checks.bad_video(uuid) else \
             ICONS[problems[0].kind] if problems else ''
         box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8)
         box.append(Gtk.Image(icon_name=icon or 'object-select-symbolic',
@@ -489,7 +519,7 @@ class ChecksWindow(Adw.Window):
                              css_classes=['caption', 'dim-label',
                                           'numeric']))
         row = Gtk.ListBoxRow(child=box)
-        row.uuid = uuid
+        row.uuid, row.apart = uuid, False
         return row
 
     def _on_row(self, _list, row: Gtk.ListBoxRow | None) -> None:
@@ -512,7 +542,10 @@ class ChecksWindow(Adw.Window):
         if uuid == SETTINGS:
             self._show_settings()
             return
-        media = self._view.media[uuid]
+        if uuid == NOTES:
+            self._show_notes()
+            return
+        media = self._checks.media[uuid]
         sound = self._view.sound(uuid)
         problems = self._view.problems(uuid)
         video = self._checks.damaged(uuid)
@@ -535,11 +568,11 @@ class ChecksWindow(Adw.Window):
             self.detail.append(Gtk.Label(
                 label=_('Not on this computer'),
                 xalign=0, wrap=True, css_classes=['warning']))
-        playable = path is not None and (
+        playable = path is not None and media.kind != PHOTO and (
             video is None or video.state != UNREADABLE)
         if playable:
             self._player = Player(path, self._heard, self._playing)
-        if media.kind == VIDEO:
+        if media.kind in (VIDEO, PHOTO):
             self._add_picture(media)
         self.wave = SoundWave(seek=self._play if playable else None)
         self.wave.show_sound(
@@ -564,11 +597,24 @@ class ChecksWindow(Adw.Window):
             self._heard(start)
 
         group = Adw.PreferencesGroup()
+        if uuid in self._checks.broken:
+            row = Adw.ActionRow(
+                title=_('Damaged since the import'), use_markup=False,
+                subtitle=_('Replace it with a good copy'))
+            row.add_prefix(Gtk.Image(icon_name='dialog-warning-symbolic',
+                                     css_classes=['sound-icon']))
+            folder = Gtk.Button(icon_name='folder-open-symbolic',
+                                valign=Gtk.Align.CENTER,
+                                css_classes=['flat'],
+                                tooltip_text=_('Show in folder'))
+            folder.connect('clicked', lambda _b: self._show_in_folder(uuid))
+            row.add_suffix(folder)
+            group.add(row)
         if video is not None:
             row = Adw.ActionRow(
-                title=explain_video(video), use_markup=False,
+                title=explain_video(video, media.kind), use_markup=False,
                 subtitle=_('Keep the card: the rest may be recovered'))
-            row.add_prefix(Gtk.Image(icon_name='camera-video-symbolic',
+            row.add_prefix(Gtk.Image(icon_name=PICTURES[media.kind],
                                      css_classes=['sound-icon']))
             if cut and playable:
                 row.add_suffix(play_button(
@@ -582,8 +628,8 @@ class ChecksWindow(Adw.Window):
         self._add_actions(media, others, problems)
 
     def _add_picture(self, media: Media) -> None:
-        """The video, played in place of its thumbnail; blurred until
-        asked for when it is veiled."""
+        """The photo, or the video, played in place of its thumbnail;
+        blurred until asked for when it is veiled."""
         item = next((i for i in self.page.items()
                      if i.media.uuid == media.uuid), None)
         picture = Preview(content_fit=Gtk.ContentFit.CONTAIN)
@@ -648,6 +694,67 @@ class ChecksWindow(Adw.Window):
             row.connect('activated',
                         lambda _r, u=uuid: self._show_in_media(u))
             group.add(row)
+
+    def _show_notes(self) -> None:
+        """The photos that are notes: first those that look like one, the
+        names read in them being to check."""
+        checks = self._checks
+        items = {i.media.uuid: i for i in self.page.items()}
+        self.detail.append(Gtk.Label(label=_('Notes'), xalign=0,
+                                     css_classes=['title-2']))
+        for title, uuids in ((_('To check'), checks.notes),
+                             (_('Checked'), checks.noted)):
+            if not uuids:
+                continue
+            group = Adw.PreferencesGroup(title=title)
+            for uuid in uuids:
+                group.add(self._note_row(items[uuid]))
+            self.detail.append(group)
+        waiting = [items[u] for u in checks.notes]
+        if len(waiting) > 1:
+            button = Gtk.Button(label=_('Check the names…'),
+                                css_classes=['pill', 'suggested-action'])
+            button.connect('clicked', lambda _b: open_notes(
+                self.page, waiting, self))
+            self.actions.append(button)
+
+    def _note_row(self, item) -> Adw.ActionRow:
+        media = item.media
+        read = parse(media.note_read)
+        row = Adw.ActionRow(
+            title=', '.join(n.name for n in read.names)
+            or Path(media.rel_path).name, use_markup=False,
+            subtitle=' · '.join(filter(None, (moment(media), media.place))),
+            title_lines=2, activatable=True)
+        self.page.loader.request(item)
+        picture = small_picture(item, 96, 64)
+        picture.set_margin_top(8)
+        picture.set_margin_bottom(8)
+        row.add_prefix(picture)
+        if media.note == FOUND:
+            refuse = Gtk.Button(label=_('Not a note'),
+                                valign=Gtk.Align.CENTER,
+                                css_classes=['flat'])
+            refuse.connect('clicked', lambda _b: self._refuse_note(item))
+            row.add_suffix(refuse)
+        row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
+        row.connect('activated', lambda _r: open_notes(
+            self.page, [item], self))
+        return row
+
+    def _refuse_note(self, item) -> None:
+        read = parse(item.media.note_read)
+        self.page.set_note(item, NOT_NOTE, Read())
+        toast = Adw.Toast(title=_('Not a note'), button_label=_('Undo'))
+        toast.connect('button-clicked', lambda _t: self.page.set_note(
+            item, FOUND, read))
+        self.toasts.add_toast(toast)
+
+    def _show_in_folder(self, uuid: str) -> None:
+        item = next((i for i in self.page.items()
+                     if i.media.uuid == uuid), None)
+        if item is not None:
+            self.page.show_in_folder(item)
 
     def _show_in_media(self, uuid: str) -> None:
         self.page.window.stack.set_visible_child_name('media')
@@ -723,8 +830,8 @@ class ChecksWindow(Adw.Window):
         add(_('Show in Media'), lambda: self._show_in_media(media.uuid),
             'flat')
         checks, uuid = self._checks, media.uuid
-        if checks.bad_video(uuid) is None and not \
-                checks.open_problems(uuid):
+        if uuid not in checks.broken and checks.bad_video(uuid) is None \
+                and not checks.open_problems(uuid):
             if not checks.decided(uuid):
                 return
             add(_('Check it again'), lambda: self._decide(''))
@@ -746,19 +853,25 @@ class ChecksWindow(Adw.Window):
         """For its sound and its pictures alike ('': both are to check
         again)."""
         uuid, checks, project = self._uuid, self._checks, self.page.project
+        kind = checks.media[uuid].kind
         pictures = checks.damaged(uuid) is not None and \
             state in ('', FINE)
+        broken = state == FINE and uuid in checks.broken
 
         def decide(sound: str, fine: bool) -> None:
             if pictures:
-                self.page.videos.decide(project, uuid, fine)
-            self.service.decide(project, uuid, sound)
+                (self.page.photos if kind == PHOTO else
+                 self.page.videos).decide(project, uuid, fine)
+            if kind in (AUDIO, VIDEO):
+                self.service.decide(project, uuid, sound)
 
         if state:
             before = self._view.state(uuid), checks.fine(uuid)
+            restore = self.page.accept_file(uuid) if broken else None
             toast = Adw.Toast(title=_('No longer to check'),
                               button_label=_('Undo'))
             toast.connect('button-clicked', lambda _t: (
+                restore() if restore is not None else None,
                 decide(*before), self.show_media(uuid)))
             self.toasts.add_toast(toast)
         decide(state if not state or checks.open_problems(uuid)

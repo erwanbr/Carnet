@@ -51,6 +51,8 @@ class ImportReport(Gtk.Box):
         self._blind: list[Media] = []   # photos that cannot be shown
         photos = one_each(m for m in media if m.kind == PHOTO)
         self._media = {m.uuid: m for m in media if m.kind in (VIDEO, AUDIO)}
+        self._photos = {m.uuid: m for m in media if m.kind == PHOTO} \
+            if page.photos is not None else {}
 
         self.what = self._label('heading')
         self.what.set_label(self._counts(
@@ -82,8 +84,8 @@ class ImportReport(Gtk.Box):
                            if thumbnail_file(thumbs, m.uuid) is None]
             if culling.available():
                 self._measure(photos)
-        if self._media:
-            for service in (page.sounds, page.videos):
+        if self._media or self._photos:
+            for service in (page.sounds, page.videos, page.photos):
                 if service is not None:
                     self._handlers.append((service, service.connect(
                         'changed', lambda _s, _uuid: self._show())))
@@ -142,10 +144,12 @@ class ImportReport(Gtk.Box):
         left: set[str] = set()
         never: set[str] = set()
         busy = False
+        all_of = self._media | self._photos
         for service, on, kinds in (
                 (page.sounds, enabled(page.db), (VIDEO, AUDIO)),
-                (page.videos, videos_enabled(page.db), (VIDEO,))):
-            mine = {u for u, m in self._media.items() if m.kind in kinds}
+                (page.videos, videos_enabled(page.db), (VIDEO,)),
+                (page.photos, True, (PHOTO,))):
+            mine = {u for u, m in all_of.items() if m.kind in kinds}
             if service is None or not on or not service.ready():
                 never |= mine
                 continue
@@ -159,17 +163,18 @@ class ImportReport(Gtk.Box):
         checks = Checks(self.page)
         left, never, busy = self._left()
         busy = busy and bool(left)
+        total = len(self._media) + len(self._photos)
         self.going.set_visible(busy or self._measuring)
         self._progress.set_label(
             _('Checking… %(done)d of %(total)d') % {
-                'done': len(self._media) - len(left),
-                'total': len(self._media)}
+                'done': total - len(left), 'total': total}
             if busy else _('Looking for soft photos…'))
         said = []
         if self._soft:
             said.append(ngettext('%d soft photo', '%d soft photos',
                                  self._soft) % self._soft)
-        count = sum(u in self._media for u in checks.waiting())
+        count = sum(u in self._media or u in self._photos
+                    for u in checks.waiting())
         if count:
             said.append(ngettext('%d to check', '%d to check',
                                  count) % count)
@@ -178,7 +183,7 @@ class ImportReport(Gtk.Box):
             said.append(ngettext('%d not checked', '%d not checked',
                                  missed) % missed)
         if not said and not self.going.get_visible() and \
-                (self._media or self._soft is not None):
+                (self._media or self._photos or self._soft is not None):
             said.append(_('Nothing to check'))
         self.said.set_label('\n'.join(said))
         self.said.set_visible(bool(said))
@@ -186,8 +191,10 @@ class ImportReport(Gtk.Box):
 
     def _tell_careful(self, checks: Checks) -> None:
         """What cannot be read here may still be on the card."""
-        lost = [(m, video) for u, m in self._media.items()
-                if (video := checks.bad_video(u)) is not None]
+        blind = {m.uuid for m in self._blind}
+        lost = [(m, video) for u, m in (self._media | self._photos).items()
+                if u not in blind and (
+                    video := checks.bad_video(u)) is not None]
         why = []
         for media, text in (
                 (self._blind, _('Cannot be shown: %s')),

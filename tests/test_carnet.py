@@ -6186,7 +6186,7 @@ if _vc.available():
     _vcdb.set_setting('video_check', '0'); _vcsv.scan(_vcp, [(_vcm[1], _vcd / 'good.mov')]); _vcoff = _vcsv.busy(_vcp); _vcdb.set_setting('video_check', '1')
     ok(not _vcoff and _vcsv.todo(_vcp) == ['gone.mov'], 'video check: nothing once turned off in the Preferences')
     _vcold = Media(None, _vcp.id, 'video', 'good.mov', 'good.mov', 1, 'g', uuid='good.mov'); _vcsv.ask_unknown(_vcp, [*_vcm, _vcold]); _vcasked = [_vcsv.todo(_vcp)]
-    _vcsv._checked(_vcp, 'good.mov', None); _vcsv.ask_unknown(_vcp, [*_vcm, _vcold]); _vcasked.append(_vcsv.todo(_vcp))
+    _vcsv._take(_vcp, {'good.mov': None}); _vcsv.ask_unknown(_vcp, [*_vcm, _vcold]); _vcasked.append(_vcsv.todo(_vcp))
     ok(_vcasked == [['gone.mov', 'good.mov'], ['gone.mov']], f'video check: those imported before too, once, not one that failed ({_vcasked})')
     ok(_vcs.explain(_vcsv.found(_vcp)['half.mov']).startswith('Stops at 0:0') and _vcs.problem_name(_vcf['junk']) == 'Unreadable', 'video check: what is said of it')
 # one window for the videos and the sounds to check, and the import told in a few lines
@@ -6209,7 +6209,7 @@ class _CkView:
     def covered(self, uuid): return False
     def others(self, uuid): return []
     def by_clock(self, uuid): return []
-_ckpage = types.SimpleNamespace(db=_ckdb, project=_ckp, videos=_ckvs)
+_ckpage = types.SimpleNamespace(db=_ckdb, project=_ckp, videos=_ckvs, photos=None, broken=set(), items=lambda: [])
 _ckone = _ck.Checks(_ckpage, _CkView())
 ok(_ckone.waiting() == ['both.mov', 'cut.mov', 'loud.wav'], f'checks: damaged videos first, one with both problems once ({_ckone.waiting()})')
 ok(_ckone.settings() == ('25 fps', {'slow.mov': '30 fps'}), f'checks: other settings are worth knowing, not to check ({_ckone.settings()})')
@@ -6265,6 +6265,47 @@ if Gtk.init_check():
         ok(_ckgood == (('', 'Nothing to check'), False) and _ckhalf == ('', '1 not checked'), f'import: never said to be well before all was checked ({_ckgood}, {_ckhalf})')
     finally:
         _ckr.Checks, _ckr.culling.available = _ckreal, _ckcull
+# photos whose file stops before its end, RAW files included
+import struct as _pcst
+from carnet import photo_check as _pc, photo_service as _pcs
+_pcd = Path(tempfile.mkdtemp()); _pcfill = bytes(range(1, 255)) * 1200
+def _pcfile(name, data): (_pcd / name).write_bytes(data); return _pc.check(_pcd / name)
+def _pctiff(order='<', tiles=False, sub=True):
+    """A RAW file as most are: a small preview, then the picture in a
+    sub-directory, in two strips or tiles."""
+    head = {'<': b'II*\0', '>': b'MM\0*'}[order]; pack = lambda f, *v: _pcst.pack(order + f, *v)
+    half = len(_pcfill) // 2; data = 400; at, size = (324, 325) if tiles else (273, 279)
+    first = pack('H', 3) + pack('HHII', 330, 4, 1, 100) + pack('HHII', 513, 4, 1, 300) + pack('HHII', 514, 4, 1, 50) + pack('I', 0)
+    second = pack('H', 2) + pack('HHII', at, 4, 2, 200) + pack('HHII', size, 4, 2, 208) + pack('I', 0)
+    out = bytearray(data); out[:8] = head + pack('I', 8); out[8:8 + len(first)] = first; out[100:100 + len(second)] = second
+    out[200:216] = pack('4I', data, data + half, half, half); out[300:350] = b'\1' * 50
+    return bytes(out) + _pcfill
+def _pcbox(kind, body): return _pcst.pack('>I4s', 8 + len(body), kind) + body
+_pcjpeg = b'\xff\xd8' + b'\xff\xe1' + _pcst.pack('>H', 32) + b'Exif\0\0' + b'\xff\xd9' * 12 + b'\xff\xda' + _pcst.pack('>H', 8) + b'\0' * 6 + _pcfill + b'\xff\xd9'
+_pcraf = b'FUJIFILMCCD-RAW '.ljust(84, b'\0') + _pcst.pack('>6I', 200, 40, 300, 40, 400, len(_pcfill)); _pcraf = _pcraf.ljust(400, b'\1') + _pcfill
+_pcall = {'a.jpg': _pcjpeg, 'a.nef': _pctiff(), 'b.nef': _pctiff('>'), 'a.dng': _pctiff(tiles=True), 'a.cr3': _pcbox(b'ftyp', b'crx \0\0\0\1') + _pcbox(b'moov', b'\1' * 90) + _pcbox(b'mdat', _pcfill), 'a.raf': _pcraf}
+_pcnow = {n: (_pcfile(n, d), _pcfile(n, d[:-150_000]), _pcfile(n, d[:-150_000] + b'\0' * 150_000), _pcfile(n, d[:60])) for n, d in _pcall.items()}
+ok(all(v[:3] == ('ok', 'cut', 'cut') and v[3] == 'cut' for v in _pcnow.values()), f'photo check: whole, cut short or ended with zeros, in JPEG and RAW ({_pcnow})')
+_pcodd = [_pcfile('m.jpg', _pcjpeg + b'\1' * 900_000), _pcfile('e.jpg', b''), _pcfile('z.nef', b'\0' * 200_000), _pcfile('t.jpg', b'hello' * 50), _pcfile('u.x3f', b'FOVb' + _pcfill), _pcfile('p.png', b'\x89PNG\r\n\x1a\n' + _pcst.pack('>I4s', 0, b'IEND') + b'1234'), _pcfile('q.png', b'\x89PNG\r\n\x1a\n' + _pcst.pack('>I4s', 900, b'IDAT') + b'\1' * 300)]
+ok(_pcodd == ['ok', 'unreadable', 'unreadable', 'unreadable', 'ok', 'ok', 'cut'], f'photo check: what a phone writes after the picture, an empty file, a format not known ({_pcodd})')
+_pcdb = Database(_pcd / 'c.db'); _pcp = _pcdb.save_project(Project(None, 'Photos')); (_pcd / 'cut.nef').write_bytes(_pcall['a.nef'][:-9000]); (_pcd / 'fine.jpg').write_bytes(_pcjpeg)
+_pcm = [Media(None, _pcp.id, 'photo', n, n, 1, n, uuid=n, captured_at=f'2026-12-28T0{i}:00:00', note=note, note_read=read) for i, (n, note, read) in enumerate((('fine.jpg', '', ''), ('cut.nef', '', ''), ('card.jpg', 'found', '{"names": [{"name": "Awa"}]}'), ('page.jpg', 'note', ''), ('disk.jpg', '', '')))]; _pcdb.save_media(_pcm)
+class _PcTask:
+    def update(self, *_a): pass
+    def finish(self): pass
+_pcv = _pcs.PhotosService(types.SimpleNamespace(db=_pcdb, activity=types.SimpleNamespace(add=lambda *_a: _PcTask()))); _pctold = []; _pcv.connect('changed', lambda _s, u: _pctold.append(u))
+_pcv.ask_unknown(_pcp, _pcm[:2]); _pcv.scan(_pcp, [(m, _pcd / m.rel_path) for m in _pcm[:2]])
+import time as _pctime
+_pcend = _pctime.monotonic() + 20
+while _pcv.busy(_pcp) and _pctime.monotonic() < _pcend: GLib.MainContext.default().iteration(False); _pctime.sleep(0.005)
+_pcpage = types.SimpleNamespace(db=_pcdb, project=_pcp, videos=None, photos=_pcv, broken={'disk.jpg'}, items=lambda: [types.SimpleNamespace(media=m, raw=None) for m in _pcm])
+class _PcView(_CkView):
+    def __init__(self): self.media = {}
+    def waiting(self): return []
+_pcone = _ck.Checks(_pcpage, _PcView())
+ok(_pcone.waiting() == ['disk.jpg', 'cut.nef', 'card.jpg'] and _pcone.noted == ['page.jpg'] and _pcone.settings() == ('', {}) and len(_pctold) == 2, f'checks: a file damaged since, a photo cut short, then the notes to check ({_pcone.waiting()}, {_pctold})')
+_pcv.decide(_pcp, 'cut.nef', True); _pctwo = _ck.Checks(_pcpage, _PcView())
+ok(_pctwo.waiting() == ['disk.jpg', 'card.jpg'] and _pctwo.decided('cut.nef') and [(r.media_uuid, r.damage) for r in _pcdb.videos(_pcp.id)] == [('cut.nef', 'cut')], 'checks: a photo said to be fine, for every computer')
 # the panel of Media: how a photo was taken, a caption as it is delivered
 from carnet import exif as _pnex, delivery as _pndl, media_panel as _pnm
 import struct as _pnst

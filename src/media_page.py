@@ -16,7 +16,7 @@ and is greyed while every file is found.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 import queue
 import sys
 import threading
@@ -311,10 +311,6 @@ class MediaPage(Gtk.Stack):
         self.missing_banner.connect('button-clicked',
                                     lambda _b: self._on_missing_button())
         self._absence = disks.Absence()     # why, for the first of them
-        # Files that are no longer what was imported (see `integrity`).
-        self.integrity_banner = Adw.Banner(button_label=_('Details…'))
-        self.integrity_banner.connect('button-clicked',
-                                      lambda _b: self._integrity_details())
         # Files copied into the folders of the reportage by hand: `_found`
         # is where each is -> the folder of its kind.
         self._found: dict[Path, Path] = {}
@@ -327,14 +323,12 @@ class MediaPage(Gtk.Stack):
         empty_page.insert_child_after(self.found_banners[1],
                                       self.storage_banners[1])
         # Photos that are notes: the names read in them are to be checked.
-        self.notes_banner = Adw.Banner(button_label=_('Check the names…'))
-        self.notes_banner.connect('button-clicked',
-                                  lambda _b: self._check_notes())
         self._sound_view: Overview | None = None
         self._checks: Checks | None = None
         self._to_check: list[str] = []
         self._verified_once = False
-        self._problems: list = []
+        # Damaged on the disk since they were imported (see `integrity`).
+        self.broken: set[str] = set()
 
         # Sidebar: calendar and days.
         self.calendar = MonthCalendar(margin_top=12, margin_bottom=12,
@@ -415,7 +409,7 @@ class MediaPage(Gtk.Stack):
                                      lambda *_a: self._refilter())
         # Shown when a video or a sound of the reportage has a problem.
         self.check_filter = Gtk.DropDown.new_from_strings(
-            [_('Any check'), _('To check'), _('Damaged video'),
+            [_('Any check'), _('To check'), _('Damaged file'),
              *[problem_name(kind) for kind in PROBLEMS]])
         self.check_filter.set_visible(False)
         self.check_filter.connect('notify::selected',
@@ -522,6 +516,8 @@ class MediaPage(Gtk.Stack):
         self._videos: dict[str, Video] | None = None    # as checked
         if self.videos is not None:
             follow(window, self.videos, 'changed', self._videos_changed)
+        if self.photos is not None:
+            follow(window, self.photos, 'changed', self._photos_changed)
         transcriber = getattr(window.get_application(), 'transcriber', None)
         if transcriber is not None:   # "Transcribing…", then the text
             for signal in ('finished', 'progress'):
@@ -542,8 +538,6 @@ class MediaPage(Gtk.Stack):
         page.append(self.storage_banners[0])
         page.append(self.missing_banner)
         page.append(self.found_banners[0])
-        page.append(self.integrity_banner)
-        page.append(self.notes_banner)
         page.append(split)
         self.add_named(page, 'media')
 
@@ -621,7 +615,6 @@ class MediaPage(Gtk.Stack):
         self._refilter()
         self._check_available()
         self._show_copies()
-        self._show_notes()
         self._show_sounds()
         self._offer_paper_edit()
         self._listen()
@@ -671,6 +664,11 @@ class MediaPage(Gtk.Stack):
             self.videos.ask(self.project, new)
             self.videos.ask_unknown(self.project, [m for m, _p in here])
             self.videos.scan(self.project, here)
+        if self.photos is not None:
+            here = [(item.media, item.path) for item in self._items
+                    if item.media.kind == PHOTO and item.path is not None]
+            self.photos.ask_unknown(self.project, [m for m, _p in here])
+            self.photos.scan(self.project, here)
         if self.sounds is None:
             return
         if new and sounds_enabled(self.db):
@@ -683,6 +681,11 @@ class MediaPage(Gtk.Stack):
     def videos(self):
         """Checks the videos (a VideosService)."""
         return getattr(self.window.get_application(), 'videos', None)
+
+    @property
+    def photos(self):
+        """Checks the files of the photos (a PhotosService)."""
+        return getattr(self.window.get_application(), 'photos', None)
 
     def video_of(self, uuid: str) -> Video | None:
         """What was found of a video, once checked."""
@@ -703,6 +706,18 @@ class MediaPage(Gtk.Stack):
         self._show_checks()             # before the badges, drawn from it
         for item in self._items:
             if item.media.kind == VIDEO:
+                item.version += 1
+        self.panel.refresh_sound()
+
+    def _photos_changed(self, _service, project_uuid: str) -> None:
+        if project_uuid not in ('', self.project.uuid):
+            return
+        before = self._checks
+        self._show_checks()
+        for item in self._items:
+            uuid = item.media.uuid
+            if self._checks.damaged(uuid) or (
+                    before is not None and before.damaged(uuid)):
                 item.version += 1
         self.panel.refresh_sound()
 
@@ -743,12 +758,18 @@ class MediaPage(Gtk.Stack):
     def checks_synced(self) -> None:
         """Something was heard or decided on another computer: said by the
         services, which the Checks window follows too."""
-        for service in (self.sounds, self.videos):
+        for service in (self.sounds, self.videos, self.photos):
             if service is not None:
                 service.emit('changed', self.project.uuid)
 
+    def checks(self) -> Checks:
+        """What is to check, as it was last counted."""
+        if self._checks is None:
+            self._show_checks()
+        return self._checks
+
     def _show_checks(self) -> None:
-        """How many videos and sounds are to check: on the button of the
+        """How many media are to check: on the button of the
         window, and in the filter."""
         checks = self._checks = Checks(self, self.sound_view())
         self._to_check = checks.waiting()
@@ -756,7 +777,7 @@ class MediaPage(Gtk.Stack):
         if tell is not None:
             tell(len(self._to_check))
         chosen = self.check_filter.get_selected() > 0
-        self.check_filter.set_visible(chosen or any(
+        self.check_filter.set_visible(chosen or bool(self._to_check) or any(
             checks.damaged(u) or checks.sounds.problems(u)
             for u in checks.media))
         if chosen:
@@ -794,8 +815,15 @@ class MediaPage(Gtk.Stack):
                 i.media for i in items if i.media.uuid not in known])
         self._listen()
 
+    def _checks_moved(self) -> None:
+        """What no service tells (a note, a damaged file) changed."""
+        self._show_checks()
+        window = getattr(self, '_checks_window', None)
+        if window is not None and window.get_visible():
+            window.reload()
+
     def open_checks(self, uuid: str = '') -> None:
-        """The videos and sounds to check, on this one."""
+        """What is to check, on this media."""
         self.panel.pause()
         window = getattr(self, '_checks_window', None)
         if window is None or not window.get_visible():
@@ -813,23 +841,7 @@ class MediaPage(Gtk.Stack):
             for item in self._items:
                 if item.media.note == FOUND:
                     item.version += 1
-            self._show_notes()
-
-    def _found_notes(self) -> list[MediaItem]:
-        return [i for i in self._items
-                if i.media.note == FOUND and i.raw is None]
-
-    def _show_notes(self) -> None:
-        count = len(self._found_notes())
-        self.notes_banner.set_title(ngettext(
-            '%d photo looks like a note: names were read in it',
-            '%d photos look like notes: names were read in them',
-            count) % count)
-        self.notes_banner.set_revealed(count > 0)
-
-    def _check_notes(self) -> None:
-        self.panel.flush()
-        open_notes(self, self._found_notes())
+            self._checks_moved()
 
     def set_note(self, item: MediaItem, state: str,
                  read: photo_notes.Read) -> None:
@@ -839,7 +851,7 @@ class MediaPage(Gtk.Stack):
         item.media.note_read = photo_notes.dump(read) \
             if read.names else ''
         self.save([item])
-        self._show_notes()
+        self._checks_moved()
         dashboard = getattr(self.window, 'dashboard', None)
         if dashboard is not None:
             dashboard.media_sorted()
@@ -1188,56 +1200,30 @@ class MediaPage(Gtk.Stack):
 
     def _show_integrity(self, checks: dict) -> None:
         here = {item.media.uuid: item for item in self._items}
-        self._problems = [(here[uuid], row['state'])
-                          for uuid, row in checks.items()
-                          if uuid in here
-                          and row['state'] == integrity.DAMAGED]
-        damaged = len(self._problems)
+        before, self.broken = self.broken, {
+            uuid for uuid, row in checks.items()
+            if uuid in here and row['state'] == integrity.DAMAGED}
+        if before != self.broken:
+            self._checks_moved()
+            for uuid in before ^ self.broken:
+                if uuid in here:
+                    here[uuid].version += 1
+            self.panel.refresh_sound()
+        damaged = len(self.broken)
         text = ngettext('%d file is damaged', '%d files are damaged',
                         damaged) % damaged if damaged else ''
-        self.integrity_banner.set_title(text)
-        self.integrity_banner.set_revealed(bool(damaged))
         self.window.dashboard.show_integrity(
-            _('%s since the import (Media)') % text if damaged else '',
+            _('%s since the import (Checks)') % text if damaged else '',
             serious=True)
 
-    def _integrity_details(self) -> None:
-        dialog = Adw.Dialog(title=_('Damaged files'),
-                            content_width=520, content_height=480)
-        group = Adw.PreferencesGroup(description=_(
-            'Their content changed though nothing wrote into them since '
-            'the import: a disk, a card or a copy failed. Replace them '
-            'with a good copy (a backup, the card, the other computer), '
-            'or accept them as they are.'))
-        for item, _state in self._problems:
-            row = Adw.ActionRow(
-                title=Path(item.media.rel_path).name, use_markup=False,
-                subtitle=_('Damaged'))
-            folder = Gtk.Button(icon_name='folder-open-symbolic',
-                                valign=Gtk.Align.CENTER,
-                                css_classes=['flat'],
-                                tooltip_text=_('Show in folder'))
-            folder.connect('clicked', lambda _b, i=item:
-                           self.show_in_folder(i))
-            accept = Gtk.Button(label=_('Accept as it is'),
-                                valign=Gtk.Align.CENTER)
-            accept.connect('clicked', lambda b, i=item, r=row:
-                           self._accept(i, b, r))
-            row.add_suffix(folder)
-            row.add_suffix(accept)
-            group.add(row)
-        page = Adw.PreferencesPage()
-        page.add(group)
-        view = Adw.ToolbarView(content=page)
-        view.add_top_bar(Adw.HeaderBar())
-        dialog.set_child(view)
-        dialog.present(self.window)
-
-    def _accept(self, item: MediaItem, button: Gtk.Button,
-                row: Adw.ActionRow) -> None:
-        """The file as it is now becomes the reference."""
-        button.set_sensitive(False)
-        path = item.path
+    def accept_file(self, uuid: str) -> Callable[[], None] | None:
+        """The damaged file as it is now becomes the reference; returns
+        what takes it back."""
+        item = next((i for i in self._items if i.media.uuid == uuid), None)
+        if item is None or item.path is None:
+            return None
+        path, media = item.path, item.media
+        before = media.checksum, media.size
 
         def work() -> None:
             try:
@@ -1245,19 +1231,25 @@ class MediaPage(Gtk.Stack):
                 total = checksum(path)
             except OSError:
                 return
-            GLib.idle_add(done, total, stat)
+            GLib.idle_add(done, total, stat.st_size, stat.st_mtime_ns,
+                          integrity.OK)
 
-        def done(total: str, stat) -> bool:
-            self.renew([item])      # only its checksum changes
-            item.media.checksum, item.media.size = total, stat.st_size
-            self.db.save_media([item.media], touch=False)
-            self.db.set_media_checks([(item.media.uuid, stat.st_size,
-                                       stat.st_mtime_ns, now_iso(),
-                                       integrity.OK)])
-            row.set_subtitle(_('Accepted'))
+        def done(total: str, size: int, mtime_ns: int, state: str) -> bool:
+            here = next((i for i in self._items
+                         if i.media.uuid == uuid), None)
+            if here is None:
+                return GLib.SOURCE_REMOVE
+            self.renew([here])          # only its checksum changes
+            here.media.checksum = total
+            here.media.size = size
+            self.db.save_media([here.media], touch=False)
+            self.db.set_media_checks([(uuid, size, mtime_ns, now_iso(),
+                                       state)])
             self._show_integrity(self.db.media_checks())
             return GLib.SOURCE_REMOVE
+
         threading.Thread(target=work, daemon=True).start()
+        return lambda: done(*before, 0, integrity.DAMAGED)
 
     def _in_mirror(self, root: str) -> bool:
         """Whether the media folder is a mirror's, filled by Carnet from
@@ -1656,7 +1648,8 @@ class MediaPage(Gtk.Stack):
         check = self.check_filter.get_selected()
         if check and not (
                 media.uuid in self._to_check if check == 1
-                else self._checks.damaged(media.uuid) is not None
+                else media.uuid in self.broken or
+                self._checks.damaged(media.uuid) is not None
                 if check == 2 else PROBLEMS[check - 3] in [
                     p.kind for p in
                     self._checks.sounds.problems(media.uuid)]):
@@ -1860,12 +1853,14 @@ class MediaPage(Gtk.Stack):
         self.loader.request(item)
 
     def _show_sound_badge(self, badge: Gtk.Box, media: Media) -> None:
-        video = self.video_of(media.uuid) if media.kind == VIDEO else None
-        if video is not None and video.damaged and not \
-                self._checks.fine(media.uuid):
+        video = self._checks.bad_video(media.uuid) \
+            if self._checks is not None else None
+        if video is not None or media.uuid in self.broken:
             badge.get_first_child().set_from_icon_name(
                 'dialog-warning-symbolic')
-            badge.get_last_child().set_label(video_problem(video))
+            badge.get_last_child().set_label(
+                video_problem(video) if video is not None
+                else _('Damaged'))
             badge.set_visible(True)
             return
         view = self._sound_view

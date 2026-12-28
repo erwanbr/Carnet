@@ -4,10 +4,12 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""What is to check among the videos and sounds of a reportage: the
-videos that cannot be read to their end, and the sounds with a problem
-(see `video_check` and `sound_check`). A media with both is one thing to
-check. This module does not import GTK."""
+"""What is to check among the media of a reportage: the files damaged
+since their import (`integrity`), the videos and photos that are not
+whole (`video_check`, `photo_check`), the sounds with a problem
+(`sound_check`), and the photos that look like notes (`photo_notes`). A
+media with several is one thing to check. This module does not import
+GTK."""
 
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ from gettext import gettext as _
 
 from . import video_check
 from .dates import upper_first
-from .db import VIDEO, Media
+from .db import FOUND, PHOTO, VIDEO, Media
 from .sound_check import Problem
 from .sound_service import Overview
 from .video_check import UNREADABLE, Video, rate_text
@@ -23,29 +25,45 @@ from .video_service import edit_rate
 
 
 class Checks:
-    """The videos and sounds of a project, as known now."""
+    """The media of a project, as known now."""
 
     def __init__(self, page, view: Overview | None = None):
         db, project = page.db, page.project
         self.sounds = view if view is not None else Overview(db, project.id)
-        self.media: dict[str, Media] = self.sounds.media
+        shown = [i.media for i in page.items() if i.raw is None]
+        self.media: dict[str, Media] = {
+            **self.sounds.media, **{i.media.uuid: i.media
+                                    for i in page.items()}}
         service = page.videos
         self.videos: dict[str, Video] = {} if service is None else {
             u: v for u, v in service.found(project).items()
             if u in self.media}
         self._fine = set() if service is None else service.fine(project)
+        photos = page.photos
+        self.photos: dict[str, Video] = {} if photos is None else {
+            u: v for u, v in photos.found(project).items()
+            if u in self.media}
+        self._photos_fine = set() if photos is None else \
+            photos.fine(project)
+        # Damaged on the disk since they were imported.
+        self.broken: set[str] = page.broken & self.media.keys()
+        in_order = sorted((m for m in shown if m.kind == PHOTO),
+                          key=lambda m: (m.captured_at, m.rel_path))
+        self.notes = [m.uuid for m in in_order if m.note == FOUND]
+        self.noted = [m.uuid for m in in_order if m.is_note]
         self.edit = edit_rate(db)
 
     # -- one media --------------------------------------------------------
 
     def damaged(self, uuid: str) -> Video | None:
-        """The video, if it cannot be read to its end."""
-        video = self.videos.get(uuid)
+        """The video or photo, if it cannot be read to its end."""
+        video = self.videos.get(uuid) or self.photos.get(uuid)
         return video if video is not None and video.damaged else None
 
     def fine(self, uuid: str) -> bool:
-        """The reporter said that a damaged video is fine as it is."""
-        return uuid in self._fine
+        """The reporter said that it is fine as it is."""
+        return uuid in (self._photos_fine if uuid in self.photos
+                        else self._fine)
 
     def open_problems(self, uuid: str) -> list[Problem]:
         """What is wrong with its sound, not decided yet."""
@@ -57,7 +75,8 @@ class Checks:
 
     def known(self, uuid: str) -> bool:
         return uuid in self.media and (
-            self.sounds.sound(uuid) is not None or uuid in self.videos)
+            self.sounds.sound(uuid) is not None or uuid in self.videos
+            or uuid in self.photos or uuid in self.broken)
 
     def decided(self, uuid: str) -> bool:
         """It had a problem, and the reporter decided."""
@@ -67,16 +86,19 @@ class Checks:
     # -- all of them ------------------------------------------------------
 
     def waiting(self) -> list[str]:
-        """What is to check: the damaged videos, a part of which is lost
-        for good once the card is erased, then the sounds."""
+        """What is to check: the damaged files, a part of which is lost
+        for good once the card is erased, then the sounds, then the
+        notes."""
         def rank(uuid: str) -> tuple:
-            media = self.media[uuid]
-            return (self.videos[uuid].state != UNREADABLE,
+            media, found = self.media[uuid], self.bad_video(uuid)
+            return (uuid not in self.broken,
+                    found is None or found.state != UNREADABLE,
                     media.captured_at, media.rel_path)
-        damaged = sorted((u for u in self.videos if self.bad_video(u)),
-                         key=rank)
-        return damaged + [u for u in self.sounds.waiting()
-                          if u not in damaged]
+        damaged = sorted(self.broken | {
+            u for u in (*self.videos, *self.photos) if self.bad_video(u)},
+            key=rank)
+        return list(dict.fromkeys(
+            [*damaged, *self.sounds.waiting(), *self.notes]))
 
     def settings(self) -> tuple[str, dict[str, str]]:
         """The videos filmed with other settings than the rest: (the usual
@@ -109,9 +131,9 @@ class Checks:
                                       self.media[u].rel_path))}
 
     def unchecked(self, page) -> int:
-        """How many were never checked, their file being away or the
-        checks turned off."""
+        """How many videos and sounds were never checked, their file
+        being away or the checks turned off."""
         return sum(self.sounds.sound(u) is None or (
             m.kind == VIDEO and page.videos is not None
-            and u not in self.videos) for u, m in self.media.items())
+            and u not in self.videos) for u, m in self.sounds.media.items())
 

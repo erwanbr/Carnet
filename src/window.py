@@ -109,14 +109,13 @@ class CarnetWindow(Adw.ApplicationWindow):
         self.connect('map', lambda _win: GLib.idle_add(self._unfocus))
 
     def show_checks(self, count: int) -> None:
-        """On the button of the checks, always there: how many videos and
-        sounds are to check."""
+        """On the button of the checks, always there: how many media are
+        to check."""
         self.checks_count.set_label(str(count))
         self.checks_count.set_visible(count > 0)
         self.checks_button.set_tooltip_text(
-            ngettext('%d video or sound to check',
-                     '%d videos and sounds to check', count) % count
-            if count else _('Checks of the videos and sounds'))
+            ngettext('%d to check', '%d to check', count) % count
+            if count else _('Checks'))
 
     def open_interpreter(self, person=None) -> None:
         from .interpreter_window import open_interpreter
