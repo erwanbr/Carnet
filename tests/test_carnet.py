@@ -6062,6 +6062,8 @@ from carnet.media_panel import _details as _vcdet
 _vcone = Media(None, 1, 'video', 'v.mov', 'v.mov', 1, 'k')
 ok([dict(_vcdet(_vcone, types.SimpleNamespace(texture=None, path=None, copies=[]), _vcnew[u], e)).get('Frame rate') for u, e in (('a', 25.0), ('b', 25.0), ('b', 0.0), ('d', 25.0))] == ['25 fps', '30 fps · you edit at 25 fps', '30 fps', '29.8 fps, variable'], 'video check: the rate in the details')
 ok([_vcs.edit_rate(types.SimpleNamespace(get_setting=lambda _k: v)) for v in ('', '25', 'x')] == [0.0, 25.0, 0.0], 'video check: the rate of the edit, or that of most videos')
+ok(all(_vcs.edit_rate(types.SimpleNamespace(get_setting=lambda _k: r)) == float(r) and _vcs.edit_rate_name(r).startswith(f'{r} fps · ') for r in _vcs.EDIT_RATES), 'video check: every rate offered has a name, and is used')
+ok([[_vc.goes_with(v, e) for v in (24.0, 25.0, 29.97, 50.0, 60.0)] for e in (23.976, 25.0, 50.0, 59.94)] == [[True, False, False, False, False], [False, True, False, True, False], [False, True, False, True, False], [False, False, True, False, True]], 'video check: what goes with the rates of cinema, PAL and NTSC')
 ok(_vc.parse(_vc.dump(_vcnew['d'])) == _vcnew['d'] and _vc.parse({'state': 'ok'}) is None and _vc.parse(None) is None, 'video check: kept and read again')
 if _vc.available():
     _vcd = Path(tempfile.mkdtemp())

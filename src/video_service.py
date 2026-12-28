@@ -22,7 +22,7 @@ from .db import VIDEO, Media
 from .media import Cancelled, duration_text
 from .video_check import CUT, Video
 
-EDIT_RATES = ('24', '25', '30')
+EDIT_RATES = ('23.976', '24', '25', '29.97', '30', '50', '59.94', '60')
 
 
 def enabled(db) -> bool:
@@ -35,6 +35,15 @@ def edit_rate(db) -> float:
     most videos of the project)."""
     found = db.get_setting('edit_rate')
     return float(found) if found in EDIT_RATES else 0.0
+
+
+def edit_rate_name(rate: str) -> str:
+    """One of `EDIT_RATES`, and what it is used for."""
+    return _('%(rate)s fps · %(use)s') % {'rate': rate, 'use': {
+        '23.976': _('NTSC film'), '24': _('Cinema'),
+        '25': _('PAL, Europe'), '29.97': _('NTSC, US'),
+        '30': _('Web, phones'), '50': _('PAL, sport'),
+        '59.94': _('NTSC, sport'), '60': _('Web, sport')}[rate]}
 
 
 def problem_name(video: Video) -> str:

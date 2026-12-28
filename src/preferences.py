@@ -42,7 +42,7 @@ from .opening import (ASK, KINDS, applications, default_application,
                       other_applications)
 from .xmp import ADOBE, BOTH, DARKTABLE, split_place
 from .opening import kind_title as open_kind_title
-from .video_service import EDIT_RATES
+from .video_service import EDIT_RATES, edit_rate_name
 from .widgets import (FolderRow, kind_folder_title, mark_invalid,
                       section_separators, sectioned_model, template_preview)
 
@@ -1261,8 +1261,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
             title=_('Frame rate of your edits'),
             subtitle=_('The videos that do not go with it are told'),
             model=Gtk.StringList.new([
-                _('That of most videos'), _('24 fps'), _('25 fps (or 50)'),
-                _('30 fps (or 60)')]))
+                _('That of most videos'), *map(edit_rate_name, EDIT_RATES)]))
         current = self.db.get_setting('edit_rate')
         self.edit_rate_row.set_selected(
             rates.index(current) if current in rates else 0)
