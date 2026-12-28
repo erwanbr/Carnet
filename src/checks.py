@@ -49,8 +49,10 @@ class Checks:
             photos.fine(project)
         # Damaged on the disk since they were imported.
         self.broken: set[str] = page.broken & self.media.keys()
-        self.accepted = set(integrity.accepted(db, project.uuid)) & \
-            self.media.keys() - self.broken
+        self.accepted = {
+            u: before for u, before in
+            integrity.accepted(db, project.uuid).items()
+            if u in self.media and u not in self.broken}
         in_order = sorted((m for m in shown if m.kind == PHOTO),
                           key=lambda m: (m.captured_at, m.rel_path))
         self.notes = [m.uuid for m in in_order if m.note == FOUND]
@@ -68,12 +70,18 @@ class Checks:
 
     def fine(self, uuid: str) -> bool:
         """The reporter said that it is fine as it is."""
-        return uuid in (self._photos_fine if uuid in self.photos
-                        else self._fine)
+        return self.replaced(uuid) or uuid in (
+            self._photos_fine if uuid in self.photos else self._fine)
+
+    def replaced(self, uuid: str) -> bool:
+        """The reporter put another file there, having been told: nothing
+        of it is to check."""
+        return uuid in self.accepted and self.accepted[uuid].replaced
 
     def open_problems(self, uuid: str) -> list[Problem]:
         """What is wrong with its sound, not decided yet."""
-        return [] if self.sounds.state(uuid) else self.sounds.problems(uuid)
+        return [] if self.sounds.state(uuid) or self.replaced(uuid) \
+            else self.sounds.problems(uuid)
 
     def bad_video(self, uuid: str) -> Video | None:
         """The same for its pictures."""
@@ -115,7 +123,8 @@ class Checks:
             u for u in (*self.videos, *self.photos) if self.bad_video(u)},
             key=rank)
         return list(dict.fromkeys(
-            [*damaged, *self.sounds.waiting(),
+            [*damaged, *(u for u in self.sounds.waiting()
+                         if not self.replaced(u)),
              *(u for u in self.differs if self.odd(u)), *self.notes]))
 
     def settled(self) -> list[str]:

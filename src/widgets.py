@@ -366,13 +366,14 @@ def follow(window: Gtk.Window, source: GObject.Object, signal: str,
 
 
 def remember_size(window: Gtk.Window, db, name: str,
-                  maximized_first: bool = False) -> None:
+                  maximized_first: bool = False,
+                  first_width: int = 0) -> None:
     """Open a window as it was left on this computer.
 
     The first time, it takes about 80 % of the screen (or is maximized,
-    with `maximized_first`). Its size and whether it is maximized are then
-    kept in this machine's settings: never synchronised, so a laptop and
-    a desktop each keep their own.
+    with `maximized_first`; `first_width` wide, if given). Its size and
+    whether it is maximized are then kept in this machine's settings:
+    never synchronised, so a laptop and a desktop each keep their own.
     """
     try:
         width = int(db.get_setting(f'{name}_width', '0'))
@@ -383,9 +384,10 @@ def remember_size(window: Gtk.Window, db, name: str,
                                '1' if maximized_first else '0') == '1'
     if width <= 0 or height <= 0:
         width, height = _screen_share(window)
+        width = first_width or width
         if not maximized:
             # The first time, fit the screen it really opens on.
-            window.connect('realize', _fit_screen_when_shown)
+            window.connect('realize', _fit_screen_when_shown, first_width)
     window.set_default_size(width, height)
     if maximized:
         window.maximize()
@@ -420,13 +422,14 @@ def _screen_share(window: Gtk.Window) -> tuple[int, int]:
     return _share_of(monitors.get_item(0))
 
 
-def _fit_screen_when_shown(window: Gtk.Window) -> None:
+def _fit_screen_when_shown(window: Gtk.Window, width: int) -> None:
     surface = window.get_surface()
 
     def entered(_surface, monitor) -> None:
         surface.disconnect(handler)
         if not window.is_maximized():
-            window.set_default_size(*_share_of(monitor))
+            share, height = _share_of(monitor)
+            window.set_default_size(width or share, height)
 
     handler = surface.connect('enter-monitor', entered)
 

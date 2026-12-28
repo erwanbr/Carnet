@@ -36,12 +36,13 @@ from .sound_widgets import problem_name as sound_problem
 from .video_check import CUT, UNREADABLE, Video
 from .video_service import explain as explain_video
 from .video_service import problem_name as video_problem
-from .widgets import clear_box, follow, remember_size, wrap_box
+from .widgets import clear_box, confirm, follow, remember_size, wrap_box
 
 BEFORE_CUT = 5.0            # seconds seen again before a video stops
 SMALL = (150, 100)                          # the picture
 LARGE, LARGE_NARROW = (384, 256), (240, 160)        # once played
 UPRIGHT = (150, 200)                        # the same, held upright
+WIDTH = 900                 # as it opens first
 NARROW, LEAST = 820, 690    # the buttons under the words, then no less
 ALIKE = 4                   # so many videos alike in a day: one row
 KINDS = (PHOTO, VIDEO, AUDIO)
@@ -492,6 +493,8 @@ class CheckRow(Gtk.ListBoxRow):
             told = {OTHER: _('Another recording is enough'),
                     AGAIN: _('To record again')}.get(
                         checks.sounds.state(uuid), _('It is fine'))
+            if uuid in checks.accepted and checks.accepted[uuid].replaced:
+                told = _('Replaced by another file')
             said = [(DONE, name, told if not place else '', 'settled')
                     for place, (_i, name, _t, _s) in enumerate(said)]
         self.set_css_classes(
@@ -637,13 +640,12 @@ class ChecksWindow(Adw.Window):
     def __init__(self, page, uuid: str = ''):
         super().__init__(transient_for=page.window, modal=False,
                          application=page.window.get_application(),
-                         default_width=1000, default_height=760,
                          title=_('Checks'))
         self.page = page
         self.app = page.window.get_application()
         self.service = page.sounds
         self.app.guard.watch(self)
-        remember_size(self, page.db, 'checks')
+        remember_size(self, page.db, 'checks_window', first_width=WIDTH)
         self.checks = Checks(page)
         self.items: dict = {}               # uuid -> as Media shows it
         self.waiting: set[str] = set()
@@ -676,12 +678,12 @@ class ChecksWindow(Adw.Window):
         self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                             spacing=24)
         inside = self.inside = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=18,
-            margin_bottom=24, margin_start=18, margin_end=18)
+            orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=12,
+            margin_bottom=12, margin_start=12, margin_end=12)
         for part in (self.unknown, self.body):
             inside.append(part)
         self.scroll = Gtk.ScrolledWindow(
-            child=self._clamp(inside), vexpand=True,
+            child=inside, vexpand=True,
             hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.stack = Gtk.Stack()
         self.stack.add_named(self.scroll, 'checks')
@@ -774,12 +776,6 @@ class ChecksWindow(Adw.Window):
 
     # -- the bar ----------------------------------------------------------
 
-    @staticmethod
-    def _clamp(child: Gtk.Widget) -> Adw.Clamp:
-        """The bar and the days, of the same width."""
-        return Adw.Clamp(child=child, maximum_size=900,
-                         tightening_threshold=900)
-
     def _bar(self) -> Gtk.Widget:
         """What is to check or already checked, and of which kind."""
         self.states = Adw.ToggleGroup()
@@ -796,10 +792,10 @@ class ChecksWindow(Adw.Window):
             button.connect('toggled', self._on_kind, kind)
             kinds.append(button)
         bar = self.bar = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6,
-                                 margin_start=18, margin_end=18)
+                                 margin_start=12, margin_end=12)
         bar.append(self.states)
         bar.append(kinds)
-        return self._clamp(bar)
+        return bar
 
     def _fill_bar(self, waiting: int, settled: int,
                   shown: list[str]) -> None:
@@ -851,7 +847,7 @@ class ChecksWindow(Adw.Window):
         view = checks.sounds
         return (uuid, view.problems(uuid), view.others(uuid),
                 view.state(uuid), checks.damaged(uuid), checks.fine(uuid),
-                uuid in checks.broken, uuid in checks.accepted,
+                uuid in checks.broken, checks.accepted.get(uuid),
                 checks.differs.get(uuid),
                 checks.usual if uuid in checks.differs else '',
                 media.note, media.note_read,
@@ -1005,8 +1001,14 @@ class ChecksWindow(Adw.Window):
             chosen = dialog.open_finish(result).get_path()
         except GLib.Error:
             return
-        if chosen:
-            self.page.replace_file(item.media.uuid, Path(chosen), self.say)
+        if not chosen:
+            return
+        uuid, copy = item.media.uuid, Path(chosen)
+        self.page.replace_file(uuid, copy, self.say, lambda: confirm(
+            self, _('Not the imported file'),
+            _('Use it anyway? The damaged file goes to the trash.'),
+            _('Replace anyway'), lambda: self.page.replace_file(
+                uuid, copy, self.say, forced=True)))
 
     def say(self, text: str) -> None:
         if self._said is not None:

@@ -1209,7 +1209,7 @@ class MediaPage(Gtk.Stack):
         if item is None or item.path is None:
             return None
         path, media = item.path, item.media
-        before = media.checksum, media.size
+        before = integrity.Accepted(media.checksum, media.size)
         # Accepted twice, the import is still the first one.
         first = integrity.accepted(self.db, self.project.uuid).get(uuid)
 
@@ -1223,18 +1223,19 @@ class MediaPage(Gtk.Stack):
                           stat.st_mtime_ns, integrity.OK, first or before)
 
         threading.Thread(target=work, daemon=True).start()
-        return lambda: self._set_reference(uuid, *before, 0,
+        return lambda: self._set_reference(uuid, *before[:2], 0,
                                            integrity.DAMAGED, first)
 
     def refuse_file(self, uuid: str) -> None:
         """A damaged file accepted before is to check again."""
         before = integrity.accepted(self.db, self.project.uuid).get(uuid)
         if before is not None:
-            self._set_reference(uuid, *before, 0, integrity.DAMAGED, None)
+            self._set_reference(uuid, *before[:2], 0, integrity.DAMAGED,
+                                None)
 
     def _set_reference(self, uuid: str, total: str, size: int,
                        mtime_ns: int, state: str,
-                       imported: tuple[str, int] | None) -> bool:
+                       imported: integrity.Accepted | None) -> bool:
         """What the file of a media is compared to; `imported`: what it
         was, once a damaged one is accepted."""
         here = next((i for i in self._items if i.media.uuid == uuid), None)
@@ -1250,15 +1251,23 @@ class MediaPage(Gtk.Stack):
         return GLib.SOURCE_REMOVE
 
     def replace_file(self, uuid: str, copy: Path,
-                     say: Callable[[str], None]) -> None:
+                     say: Callable[[str], None],
+                     refused: Callable[[], None] | None = None,
+                     forced: bool = False) -> None:
         """A good copy takes the place of a damaged file, if it is the
-        file that was imported; `say` tells how it went."""
+        file that was imported, else `refused` is called; `forced`: the
+        reporter wants it all the same. `say` tells how it went."""
         item = next((i for i in self._items if i.media.uuid == uuid), None)
         if item is None or item.path is None or uuid in self._replacing:
+            return
+        if forced and not _same_kind(copy, item.path):
+            say(_('Not the same kind of file'))
             return
         self._replacing.add(uuid)
         path, media, folder = item.path, item.media, self.loader.folder
         expected, size, kind = media.checksum, media.size, media.kind
+        first = integrity.accepted(self.db, self.project.uuid).get(uuid)
+        before = first or integrity.Accepted(expected, size)
         stop, read = threading.Event(), [0]
         task = self.window.get_application().activity.add(
             _('Replacing %s') % path.name, stop.set)
@@ -1270,17 +1279,23 @@ class MediaPage(Gtk.Stack):
                               min(1.0, read[0] / (2 * size or 1)), '')
 
         def work() -> None:
-            stat, texture, told = None, None, ''
+            stat, total, texture, told, info = None, '', None, '', {}
             try:
-                stat = integrity.replace(path, copy, expected, size,
-                                         progress, stop.is_set)
+                stat, total = integrity.replace(
+                    path, copy, expected, size, progress, stop.is_set,
+                    _discard if forced else None)
             except Cancelled:
                 pass
             except integrity.NotTheSame:
-                told = _('Not the imported file: nothing changed')
+                if refused is not None:
+                    GLib.idle_add(lambda: refused() and False)
+                else:
+                    told = _('Not the imported file: nothing changed')
             except OSError as error:
                 told = _('Not replaced: %s') % (error.strerror or error)
             if stat is not None:
+                if total != expected:
+                    info = source_file(path, media_info).meta
                 # The thumbnail may show the damaged one.
                 thumb = make_thumbnail(path, kind, folder, uuid)
                 try:
@@ -1288,17 +1303,24 @@ class MediaPage(Gtk.Stack):
                         if thumb is not None else None
                 except GLib.Error:
                     pass
-            GLib.idle_add(done, stat, texture, told)
+            GLib.idle_add(done, stat, total, info, texture, told)
 
-        def done(stat, texture, told: str) -> bool:
+        def done(stat, total: str, info: dict, texture,
+                 told: str) -> bool:
             task.finish()
             self._replacing.discard(uuid)
             if stat is not None:
                 self.db.set_media_checks([(uuid, stat.st_size,
                                            stat.st_mtime_ns, now_iso(),
                                            integrity.OK)])
-                integrity.note_accepted(self.db, self.project.uuid, uuid,
-                                        None)
+                if total == expected:
+                    integrity.note_accepted(self.db, self.project.uuid, uuid,
+                                            None)
+                else:
+                    self._take_other(uuid, info)
+                    self._set_reference(
+                        uuid, total, stat.st_size, stat.st_mtime_ns,
+                        integrity.OK, before._replace(replaced=True))
             if self.window.get_application() is None:
                 return GLib.SOURCE_REMOVE
             if told:
@@ -1314,10 +1336,21 @@ class MediaPage(Gtk.Stack):
                 self.photos.ask(self.project, [here.media])
             self._listen([here.media])
             self._show_integrity(self.db.media_checks())
-            say(_('Replaced by the good copy'))
+            say(_('Replaced by the good copy') if total == expected
+                else _('Replaced by another file'))
             return GLib.SOURCE_REMOVE
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _take_other(self, uuid: str, info: dict) -> None:
+        """The size and length of another file, put in place of its own."""
+        here = next((i for i in self._items if i.media.uuid == uuid), None)
+        if here is not None:
+            self.renew([here])
+            for name in ('width', 'height', 'duration'):
+                if info.get(name):
+                    setattr(here.media, name, info[name])
+            self.db.save_media([here.media], touch=False)
 
     def _in_mirror(self, root: str) -> bool:
         """Whether the media folder is a mirror's, filled by Carnet from
@@ -2622,6 +2655,20 @@ class MediaPage(Gtk.Stack):
                 else _('Media removed from the project'))
         dialog.connect('response', answered)
         dialog.present(self.window)
+
+
+def _discard(path: Path) -> None:
+    """One file to the trash, its XMP staying; OSError if it cannot."""
+    try:
+        Gio.File.new_for_path(str(path)).trash(None)
+    except GLib.Error as error:
+        raise OSError(error.message) from error
+
+
+def _same_kind(one: Path, other: Path) -> bool:
+    """A JPEG is never put under the name of a RAW."""
+    return len({suffix.replace('jpeg', 'jpg') for suffix in (
+        one.suffix.lower(), other.suffix.lower())}) == 1
 
 
 def _to_trash(paths: list[Path]) -> int:

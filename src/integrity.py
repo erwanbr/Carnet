@@ -33,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+from typing import NamedTuple
 
 from .media import Cancelled, checksum, copy_verified
 
@@ -110,21 +111,29 @@ def verify(items: list[tuple[object, Path]],
     return found
 
 
-def accepted(db, project_uuid: str) -> dict[str, tuple[str, int]]:
-    """The damaged files said to be fine as they are: uuid -> (checksum,
-    size) of the import, to be able to go back. Of this computer only, as
-    the damage is."""
+class Accepted(NamedTuple):
+    """A damaged file said to be fine as it is, or replaced by another
+    one than that imported: what the import was, to be able to go back."""
+
+    checksum: str
+    size: int
+    replaced: bool = False
+
+
+def accepted(db, project_uuid: str) -> dict[str, Accepted]:
+    """Those of a project, by uuid. Of this computer only, as the damage
+    is."""
     try:
         found = json.loads(db.get_setting(f'accepted:{project_uuid}')
                            or '{}')
-        return {uuid: (str(total), int(size))
-                for uuid, (total, size) in found.items()}
+        return {uuid: Accepted(str(total), int(size), bool(more and more[0]))
+                for uuid, (total, size, *more) in found.items()}
     except (AttributeError, TypeError, ValueError):
         return {}
 
 
 def note_accepted(db, project_uuid: str, uuid: str,
-                  before: tuple[str, int] | None) -> None:
+                  before: Accepted | None) -> None:
     """Remember one, or forget it (None)."""
     found = accepted(db, project_uuid)
     found.pop(uuid, None)
@@ -139,25 +148,35 @@ class NotTheSame(ValueError):
 
 def replace(path: Path, copy: Path, expected: str, size: int = 0,
             progress: Callable[[int], None] = lambda _n: None,
-            cancelled: Callable[[], bool] = lambda: False) -> os.stat_result:
+            cancelled: Callable[[], bool] = lambda: False,
+            discard: Callable[[Path], None] | None = None
+            ) -> tuple[os.stat_result, str]:
     """Put a good copy where a damaged file is, only if it has the
     checksum of the import. The copy is only read; the damaged file stays
-    until the good one is whole beside it. Returns the new file's stat.
+    until the good one is whole beside it. Returns the new file's stat
+    and checksum.
+
+    With `discard`, any other file is taken too: `discard` puts the
+    damaged one aside first (the only one there may be), or raises
+    OSError, and nothing changes.
 
     `progress` hears of each byte twice (copy, check)."""
     copy, path = copy.resolve(), path.resolve()
-    if size and copy.stat().st_size != size:
+    if discard is None and size and copy.stat().st_size != size:
         raise NotTheSame(copy.name)         # known without reading it
     before = path.stat()
     beside = path.with_name(f'.{path.name}.good')
     beside.unlink(missing_ok=True)
     try:
-        if copy_verified(copy, beside, progress, cancelled) != expected:
+        total = copy_verified(copy, beside, progress, cancelled)
+        if total != expected and discard is None:
             raise NotTheSame(copy.name)
         # Its date stays: later, it would pass for a file rewritten by a
         # program, and another damage would not be told.
         os.utime(beside, ns=(before.st_atime_ns, before.st_mtime_ns))
+        if total != expected:
+            discard(path)
         os.replace(beside, path)
     finally:
         beside.unlink(missing_ok=True)
-    return path.stat()
+    return path.stat(), total

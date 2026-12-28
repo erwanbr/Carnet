@@ -3173,8 +3173,12 @@ _wbold = [p.name for p in sorted((Path(__file__).resolve().parent.parent / 'src'
 _wbused = {n for p in (Path(__file__).resolve().parent.parent / 'src').glob('*.py') for n in _wbre.findall(r'(?<!def )\bwrap_box\(\s*\d+,\s*(\d+)', p.read_text())}
 _wbknown = set(_wbre.findall(r'\.lines-(\d+) >', (Path(__file__).resolve().parent.parent / 'src' / 'style.css').read_text()))
 ok(not _wbold and _wbused and _wbused <= _wbknown, f'widgets: no Adw.WrapBox with a line spacing (it can stop Carnet), every space known by the style ({_wbold}, {_wbused - _wbknown})')
-_ig.note_accepted(idb_, 'pr', 'b', ('blake2b:first', 5000)); _ig.note_accepted(idb_, 'pr', 'g', ('x', 1)); _ig.note_accepted(idb_, 'pr', 'g', None); idb_.set_setting('accepted:odd', '[3]')
-ok(_ig.accepted(idb_, 'pr') == {'b': ('blake2b:first', 5000)} and _ig.accepted(idb_, 'none') == {} == _ig.accepted(idb_, 'odd'), 'integrity: a damaged file accepted keeps what it was at the import')
+_igaside, _igbad = [], bad_.read_bytes()
+def _ignotrash(_p): raise OSError('no trash')
+_igforced = [_igtry(wrong_, discard=_ignotrash), bad_.read_bytes() == _igbad, _igtry(wrong_, discard=lambda p: _igaside.append(p.read_bytes()))]
+ok(_igforced == ['OSError', True, 'replaced'] and _igaside == [_igbad] and bad_.read_bytes() == b'x' * 5000 and bad_.stat().st_mtime_ns == _igstat and not list(igd_.glob('.*')), f'integrity: another file, wanted all the same, only once the damaged one is put aside ({_igforced})')
+_ig.note_accepted(idb_, 'pr', 'b', _ig.Accepted('blake2b:first', 5000, True)); _ig.note_accepted(idb_, 'pr', 'g', ('x', 1)); _ig.note_accepted(idb_, 'pr', 'g', None); idb_.set_setting('accepted:odd', '[3]'); idb_.set_setting('accepted:before', '{"b": ["x", 7]}')
+ok(_ig.accepted(idb_, 'pr') == {'b': ('blake2b:first', 5000, True)} and _ig.accepted(idb_, 'before') == {'b': ('x', 7, False)} and _ig.accepted(idb_, 'none') == {} == _ig.accepted(idb_, 'odd'), 'integrity: a damaged file accepted keeps what it was at the import')
 # places from the GPS: GeoNames, offline
 from carnet import geonames as _gn
 from carnet.places import place_text as _pt
@@ -6333,8 +6337,11 @@ _pcone = _ck.Checks(_pcpage, _PcView())
 ok(_pcone.waiting() == ['disk.jpg', 'cut.nef', 'card.jpg'] and _pcone.settings() == ('', {}) and len(_pctold) == 2, f'checks: a file damaged since, a photo cut short, then the notes to check ({_pcone.waiting()}, {_pctold})')
 _pcv.decide(_pcp, 'cut.nef', True); _pctwo = _ck.Checks(_pcpage, _PcView())
 from carnet import integrity as _pcig
-_pcig.note_accepted(_pcdb, _pcp.uuid, 'disk.jpg', ('blake2b:first', 1)); _pcpage.broken = set(); _pcthree = _ck.Checks(_pcpage, _PcView()); _pcpage.broken = {'disk.jpg'}; _pcfour = _ck.Checks(_pcpage, _PcView())
+_pcig.note_accepted(_pcdb, _pcp.uuid, 'disk.jpg', _pcig.Accepted('blake2b:first', 1)); _pcpage.broken = set(); _pcthree = _ck.Checks(_pcpage, _PcView()); _pcpage.broken = {'disk.jpg'}; _pcfour = _ck.Checks(_pcpage, _PcView())
 ok('disk.jpg' in _pcthree.settled() and _pcthree.decided('disk.jpg') and 'disk.jpg' not in _pcthree.waiting() and 'disk.jpg' not in _pcfour.settled() and _pcfour.waiting()[0] == 'disk.jpg', 'checks: a damaged file accepted is already checked, until it is damaged again')
+_pcv.decide(_pcp, 'cut.nef', False); _pcig.note_accepted(_pcdb, _pcp.uuid, 'cut.nef', _pcig.Accepted('x', 1, True)); _pcfive = _ck.Checks(_pcpage, _PcView())
+ok('cut.nef' in _pcfive.settled() and 'cut.nef' not in _pcfive.waiting(), 'checks: a file replaced by another one, knowingly, is already checked whatever is found in it')
+_pcig.note_accepted(_pcdb, _pcp.uuid, 'cut.nef', None); _pcv.decide(_pcp, 'cut.nef', True)
 _pcig.note_accepted(_pcdb, _pcp.uuid, 'disk.jpg', None)
 ok(_pctwo.settled() == ['cut.nef', 'page.jpg'] and _pcone.settled() == ['page.jpg'], f'checks: already checked, with the notes read ({_pctwo.settled()}, {_pcone.settled()})')
 ok(_pctwo.waiting() == ['disk.jpg', 'card.jpg'] and _pctwo.decided('cut.nef') and [(r.media_uuid, r.damage) for r in _pcdb.videos(_pcp.id)] == [('cut.nef', 'cut')], 'checks: a photo said to be fine, for every computer')
