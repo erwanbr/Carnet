@@ -989,11 +989,6 @@ button.pitch-choice:checked {
   background: none;
 }
 
-.check-kind {
-  padding: 4px 14px;
-  border-radius: 999px;
-}
-
 /* Already checked. */
 .check-pill.settled {
   background-color: alpha(@success_color, 0.16);

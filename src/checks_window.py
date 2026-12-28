@@ -45,7 +45,7 @@ UPRIGHT = (150, 200)                        # the same, held upright
 WIDTH = 900                 # as it opens first
 NARROW, LEAST = 820, 690    # the buttons under the words, then no less
 ALIKE = 4                   # so many videos alike in a day: one row
-KINDS = (PHOTO, VIDEO, AUDIO)
+KINDS, ALL = (PHOTO, VIDEO, AUDIO), 'all'
 DONE = 'object-select-symbolic'
 WAITING, SETTLED = 'waiting', 'settled'     # what the window shows
 KIND_ICONS = {VIDEO: 'camera-video-symbolic', PHOTO: 'camera-photo-symbolic',
@@ -714,7 +714,6 @@ class ChecksWindow(Adw.Window):
         self.narrow = narrow
         for _state, row in self._rows.values():
             row.set_narrow(narrow)
-        self.reload()               # shorter words in the bar
 
     def _on_ask(self, _button) -> None:
         self.page.check_unknown()
@@ -783,18 +782,16 @@ class ChecksWindow(Adw.Window):
             self.states.add(Adw.Toggle(name=name))
         self.states.connect('notify::active-name', lambda group, _p:
                             self._show(group.get_active_name()))
-        self.kinds: dict[str, Gtk.ToggleButton] = {}
-        kinds = Gtk.Box(spacing=6, hexpand=True, halign=Gtk.Align.END)
-        for kind in KINDS:
-            button = self.kinds[kind] = Gtk.ToggleButton(
-                child=Adw.ButtonContent(icon_name=KIND_ICONS[kind]),
-                css_classes=['check-kind'])
-            button.connect('toggled', self._on_kind, kind)
-            kinds.append(button)
+        self.kinds = Adw.ToggleGroup(hexpand=True, halign=Gtk.Align.END)
+        for kind, label in ((ALL, _('All')), (PHOTO, _('Photos')),
+                            (VIDEO, _('Videos')), (AUDIO, _('Sounds'))):
+            self.kinds.add(Adw.Toggle(name=kind, label=label))
+        self.kinds.connect('notify::active-name', lambda group, _p:
+                           self._on_kind(group.get_active_name()))
         bar = self.bar = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6,
                                  margin_start=12, margin_end=12)
         bar.append(self.states)
-        bar.append(kinds)
+        bar.append(self.kinds)
         return bar
 
     def _fill_bar(self, waiting: int, settled: int,
@@ -808,18 +805,13 @@ class ChecksWindow(Adw.Window):
             self.states.get_toggle_by_name(name).set_label(text)
         self.states.get_toggle_by_name(SETTLED).set_enabled(settled > 0)
         self.states.set_active_name(self._state)
-        names = {PHOTO: _('Photos %d'), VIDEO: _('Videos %d'),
-                 AUDIO: _('Sounds %d')}
         if self._kind not in shown:
             self._kind = ''
-        for kind, button in self.kinds.items():
-            count = shown.count(kind)
-            button.get_child().set_label(
-                str(count) if self.narrow else names[kind] % count)
-            button.set_tooltip_text(names[kind] % count)
-            # Nothing to choose from a single kind.
-            button.set_visible(kind in shown and len(set(shown)) > 1)
-            button.set_active(kind == self._kind)
+        for kind in KINDS:
+            self.kinds.get_toggle_by_name(kind).set_enabled(kind in shown)
+        # Nothing to choose from a single kind.
+        self.kinds.set_visible(len(set(shown)) > 1)
+        self.kinds.set_active_name(self._kind or ALL)
         self._filling = False
 
     def _show(self, state: str) -> None:
@@ -829,11 +821,12 @@ class ChecksWindow(Adw.Window):
         self.reload()
         self._to_top()
 
-    def _on_kind(self, button: Gtk.ToggleButton, kind: str) -> None:
-        """Only this kind; all of them again with a second click."""
-        if self._filling:
+    def _on_kind(self, kind: str) -> None:
+        """Only this kind, or all of them."""
+        kind = '' if kind == ALL else kind
+        if self._filling or kind == self._kind:
             return
-        self._kind = kind if button.get_active() else ''
+        self._kind = kind
         self.reload()
         self._to_top()
 

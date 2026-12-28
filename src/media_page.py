@@ -1260,7 +1260,7 @@ class MediaPage(Gtk.Stack):
         item = next((i for i in self._items if i.media.uuid == uuid), None)
         if item is None or item.path is None or uuid in self._replacing:
             return
-        if forced and not _same_kind(copy, item.path):
+        if not _same_kind(copy, item.path):
             say(_('Not the same kind of file'))
             return
         self._replacing.add(uuid)
@@ -1294,8 +1294,9 @@ class MediaPage(Gtk.Stack):
             except OSError as error:
                 told = _('Not replaced: %s') % (error.strerror or error)
             if stat is not None:
-                if total != expected:
-                    info = source_file(path, media_info).meta
+                # Another file may have been there before the good one.
+                source = source_file(path, media_info)
+                info = source.meta if source is not None else {}
                 # The thumbnail may show the damaged one.
                 thumb = make_thumbnail(path, kind, folder, uuid)
                 try:
@@ -1313,11 +1314,11 @@ class MediaPage(Gtk.Stack):
                 self.db.set_media_checks([(uuid, stat.st_size,
                                            stat.st_mtime_ns, now_iso(),
                                            integrity.OK)])
+                self._take_other(uuid, info)
                 if total == expected:
                     integrity.note_accepted(self.db, self.project.uuid, uuid,
                                             None)
                 else:
-                    self._take_other(uuid, info)
                     self._set_reference(
                         uuid, total, stat.st_size, stat.st_mtime_ns,
                         integrity.OK, before._replace(replaced=True))
@@ -1343,7 +1344,7 @@ class MediaPage(Gtk.Stack):
         threading.Thread(target=work, daemon=True).start()
 
     def _take_other(self, uuid: str, info: dict) -> None:
-        """The size and length of another file, put in place of its own."""
+        """The size and length of the file put in place of its own."""
         here = next((i for i in self._items if i.media.uuid == uuid), None)
         if here is not None:
             self.renew([here])
@@ -2662,7 +2663,7 @@ def _discard(path: Path) -> None:
     try:
         Gio.File.new_for_path(str(path)).trash(None)
     except GLib.Error as error:
-        raise OSError(error.message) from error
+        raise OSError(_('no trash on this disk')) from error
 
 
 def _same_kind(one: Path, other: Path) -> bool:
