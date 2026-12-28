@@ -463,7 +463,8 @@ class CheckRow(Gtk.ListBoxRow):
         """What is wrong, one after the other, the worst first."""
         checks, uuid = self.checks, self.uuid
         said: list[tuple[str, str, str, str]] = []
-        if uuid in checks.broken:
+        if uuid in checks.broken or (uuid in checks.accepted and
+                                     uuid not in self.window.waiting):
             said.append(('dialog-warning-symbolic', _('Damaged'),
                          _('Replace it with a good copy'), 'serious'))
         video = checks.damaged(uuid)
@@ -850,7 +851,8 @@ class ChecksWindow(Adw.Window):
         view = checks.sounds
         return (uuid, view.problems(uuid), view.others(uuid),
                 view.state(uuid), checks.damaged(uuid), checks.fine(uuid),
-                uuid in checks.broken, checks.differs.get(uuid),
+                uuid in checks.broken, uuid in checks.accepted,
+                checks.differs.get(uuid),
                 checks.usual if uuid in checks.differs else '',
                 media.note, media.note_read,
                 media.day, media.captured_at, media.place, media.veiled,
@@ -1048,6 +1050,8 @@ class ChecksWindow(Adw.Window):
                 restore() if restore is not None else None,
                 settle(*before), self.show_media(uuid)))
             self.toasts.add_toast(toast)
+        if not state and uuid in checks.accepted:
+            self.page.refuse_file(uuid)
         settle(state if not state or checks.open_problems(uuid)
                else checks.sounds.state(uuid), bool(state))
         self.reload()

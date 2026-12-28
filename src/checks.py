@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from gettext import gettext as _
 
-from . import video_check
+from . import integrity, video_check
 from .dates import upper_first
 from .db import FOUND, NOTE, PHOTO, VIDEO, Media
 from .photo_notes import parse
@@ -49,6 +49,8 @@ class Checks:
             photos.fine(project)
         # Damaged on the disk since they were imported.
         self.broken: set[str] = page.broken & self.media.keys()
+        self.accepted = set(integrity.accepted(db, project.uuid)) & \
+            self.media.keys() - self.broken
         in_order = sorted((m for m in shown if m.kind == PHOTO),
                           key=lambda m: (m.captured_at, m.rel_path))
         self.notes = [m.uuid for m in in_order if m.note == FOUND]
@@ -94,7 +96,7 @@ class Checks:
 
     def decided(self, uuid: str) -> bool:
         """It had a problem, and the reporter decided."""
-        return bool(self.sounds.state(uuid)) or (
+        return bool(self.sounds.state(uuid)) or uuid in self.accepted or (
             self.fine(uuid) and (self.damaged(uuid) is not None
                                  or uuid in self.differs))
 
@@ -122,7 +124,8 @@ class Checks:
         waiting = set(self.waiting())
         return sorted(
             (u for u, m in self.media.items() if u not in waiting and (
-                (m.note == NOTE and u in self._shown)
+                u in self.accepted
+                or (m.note == NOTE and u in self._shown)
                 or (self.sounds.state(u) and self.sounds.problems(u))
                 or (self.fine(u) and (self.damaged(u) is not None
                                       or u in self.differs)))),

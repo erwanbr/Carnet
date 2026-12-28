@@ -30,6 +30,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import json
 import os
 from pathlib import Path
 
@@ -107,6 +108,29 @@ def verify(items: list[tuple[object, Path]],
         found.append(Check(media.uuid, path, stat.st_size, stat.st_mtime_ns,
                            state, total))
     return found
+
+
+def accepted(db, project_uuid: str) -> dict[str, tuple[str, int]]:
+    """The damaged files said to be fine as they are: uuid -> (checksum,
+    size) of the import, to be able to go back. Of this computer only, as
+    the damage is."""
+    try:
+        found = json.loads(db.get_setting(f'accepted:{project_uuid}')
+                           or '{}')
+        return {uuid: (str(total), int(size))
+                for uuid, (total, size) in found.items()}
+    except (AttributeError, TypeError, ValueError):
+        return {}
+
+
+def note_accepted(db, project_uuid: str, uuid: str,
+                  before: tuple[str, int] | None) -> None:
+    """Remember one, or forget it (None)."""
+    found = accepted(db, project_uuid)
+    found.pop(uuid, None)
+    if before is not None:
+        found[uuid] = before
+    db.set_setting(f'accepted:{project_uuid}', json.dumps(found))
 
 
 class NotTheSame(ValueError):

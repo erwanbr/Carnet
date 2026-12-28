@@ -1203,13 +1203,15 @@ class MediaPage(Gtk.Stack):
             serious=True)
 
     def accept_file(self, uuid: str) -> Callable[[], None] | None:
-        """The damaged file as it is now becomes the reference; returns
-        what takes it back."""
+        """The damaged file as it is now becomes the reference, that of
+        the import being kept; returns what takes it back."""
         item = next((i for i in self._items if i.media.uuid == uuid), None)
         if item is None or item.path is None:
             return None
         path, media = item.path, item.media
         before = media.checksum, media.size
+        # Accepted twice, the import is still the first one.
+        first = integrity.accepted(self.db, self.project.uuid).get(uuid)
 
         def work() -> None:
             try:
@@ -1217,25 +1219,35 @@ class MediaPage(Gtk.Stack):
                 total = checksum(path)
             except OSError:
                 return
-            GLib.idle_add(done, total, stat.st_size, stat.st_mtime_ns,
-                          integrity.OK)
-
-        def done(total: str, size: int, mtime_ns: int, state: str) -> bool:
-            here = next((i for i in self._items
-                         if i.media.uuid == uuid), None)
-            if here is None:
-                return GLib.SOURCE_REMOVE
-            self.renew([here])          # only its checksum changes
-            here.media.checksum = total
-            here.media.size = size
-            self.db.save_media([here.media], touch=False)
-            self.db.set_media_checks([(uuid, size, mtime_ns, now_iso(),
-                                       state)])
-            self._show_integrity(self.db.media_checks())
-            return GLib.SOURCE_REMOVE
+            GLib.idle_add(self._set_reference, uuid, total, stat.st_size,
+                          stat.st_mtime_ns, integrity.OK, first or before)
 
         threading.Thread(target=work, daemon=True).start()
-        return lambda: done(*before, 0, integrity.DAMAGED)
+        return lambda: self._set_reference(uuid, *before, 0,
+                                           integrity.DAMAGED, first)
+
+    def refuse_file(self, uuid: str) -> None:
+        """A damaged file accepted before is to check again."""
+        before = integrity.accepted(self.db, self.project.uuid).get(uuid)
+        if before is not None:
+            self._set_reference(uuid, *before, 0, integrity.DAMAGED, None)
+
+    def _set_reference(self, uuid: str, total: str, size: int,
+                       mtime_ns: int, state: str,
+                       imported: tuple[str, int] | None) -> bool:
+        """What the file of a media is compared to; `imported`: what it
+        was, once a damaged one is accepted."""
+        here = next((i for i in self._items if i.media.uuid == uuid), None)
+        if here is None:
+            return GLib.SOURCE_REMOVE
+        self.renew([here])              # only its checksum changes
+        here.media.checksum = total
+        here.media.size = size
+        self.db.save_media([here.media], touch=False)
+        self.db.set_media_checks([(uuid, size, mtime_ns, now_iso(), state)])
+        integrity.note_accepted(self.db, self.project.uuid, uuid, imported)
+        self._show_integrity(self.db.media_checks())
+        return GLib.SOURCE_REMOVE
 
     def replace_file(self, uuid: str, copy: Path,
                      say: Callable[[str], None]) -> None:
@@ -1285,6 +1297,8 @@ class MediaPage(Gtk.Stack):
                 self.db.set_media_checks([(uuid, stat.st_size,
                                            stat.st_mtime_ns, now_iso(),
                                            integrity.OK)])
+                integrity.note_accepted(self.db, self.project.uuid, uuid,
+                                        None)
             if self.window.get_application() is None:
                 return GLib.SOURCE_REMOVE
             if told:
