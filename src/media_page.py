@@ -330,6 +330,7 @@ class MediaPage(Gtk.Stack):
         # Damaged on the disk since they were imported (see `integrity`).
         self.broken: set[str] = set()
         self._replacing: set[str] = set()
+        self._panel_waits = False
 
         # Sidebar: calendar and days.
         self.calendar = MonthCalendar(margin_top=12, margin_bottom=12,
@@ -2134,7 +2135,25 @@ class MediaPage(Gtk.Stack):
     def _on_selection(self) -> None:
         items = self.selected_items()
         self.panel.show(items)
-        self.details.set_show_sidebar(bool(items))
+        self._show_panel()
+
+    def _show_panel(self) -> None:
+        """Shown while something is selected. Not before this page has its
+        size: opened in the very moment the page is first shown (a media
+        looked for from elsewhere), Adwaita slides the panel over a width
+        it does not know, and gives the grid a negative one."""
+        if self.details.get_width() > 0 or not self.selected_items():
+            self.details.set_show_sidebar(bool(self.selected_items()))
+        elif not self._panel_waits:
+            self._panel_waits = True
+            self.details.add_tick_callback(self._on_sized)
+
+    def _on_sized(self, _details, _clock) -> bool:
+        if self.details.get_width() <= 0:
+            return GLib.SOURCE_CONTINUE
+        self._panel_waits = False
+        self._show_panel()
+        return GLib.SOURCE_REMOVE
 
     def _on_activate(self, _grid, position: int) -> None:
         item = self.selection.get_model().get_item(position)
