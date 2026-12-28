@@ -23,7 +23,10 @@ from .tokenentry import TokenEntryRow
 
 class CaptionEditor(Gtk.Box):
     """A caption being written, on as many lines as it takes, with what
-    is delivered around it in grey. `next`: Ctrl+Enter was pressed."""
+    is delivered around it in grey. `next`: Ctrl+Enter was pressed.
+
+    `plain`: a mere field, for what is not a photo.
+    """
 
     __gtype_name__ = 'CarnetCaptionEditor'
     __gsignals__ = {'changed': (GObject.SignalFlags.RUN_FIRST, None, ()),
@@ -31,11 +34,14 @@ class CaptionEditor(Gtk.Box):
                     'next': (GObject.SignalFlags.RUN_FIRST, None, ())}
 
     def __init__(self, codes: dict[str, str], placeholder: str,
-                 small: bool = False):
+                 small: bool = False, plain: bool = False):
         super().__init__(orientation=Gtk.Orientation.VERTICAL,
                          css_classes=['caption-editor'])
         if small:
             self.add_css_class('small')
+        if plain:
+            self.add_css_class('plain')
+        self._plain = plain
         self._codes = codes         # =pm= becomes "Prime Minister"
         self._filling = False
         self._tidying = 0           # to be done once typing is over
@@ -53,7 +59,9 @@ class CaptionEditor(Gtk.Box):
         overlay = Gtk.Overlay(child=self.view)
         overlay.add_overlay(self.placeholder)
         overlay.set_measure_overlay(self.placeholder, True)
-        for widget in (self.before, overlay, self.after):
+        self.line = Gtk.Box(spacing=6)
+        self.line.append(overlay)
+        for widget in (self.before, self.line, self.after):
             self.append(widget)
         self.bar = Gtk.Box(spacing=6, css_classes=['caption-bar'],
                            visible=False)
@@ -86,7 +94,15 @@ class CaptionEditor(Gtk.Box):
 
     def add_action(self, label: str, icon: str,
                    action: Callable[[Gtk.Button], None]) -> Gtk.Button:
-        """A button under the caption."""
+        """A button under the caption (at the end of a plain field, if
+        it has an icon)."""
+        if self._plain and icon:
+            button = Gtk.Button(icon_name=icon, valign=Gtk.Align.CENTER,
+                                tooltip_text=label,
+                                css_classes=['flat', 'circular'])
+            button.connect('clicked', action)
+            self.line.append(button)
+            return button
         content = Adw.ButtonContent(label=label, icon_name=icon) \
             if icon else Gtk.Label(label=label,
                                    ellipsize=Pango.EllipsizeMode.END)

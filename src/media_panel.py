@@ -36,6 +36,7 @@ from .delivery import around_caption, caption_language
 from .media import (Cancelled, caption_codes, categories_for,
                     category_label, duration_text, is_raw)
 from .notes_dialog import open_notes
+from .map_page import SmallMap
 from .panel_widgets import CaptionEditor, NamesField, SortingRow, Tabs
 from .places import world_places
 from .sound_check import FINE, OTHER, Sound
@@ -120,7 +121,7 @@ class MediaPanel(Gtk.Box):
         self._shown_transcript: tuple | None = None
         self._shown_veiled: MediaItem | None = None     # its veil lifted
         self._listener: Listener | None = None  # plays the sound shown
-        self._tab = 'place'                     # stays from one to another
+        self._tab = 'file'                      # stays from one to another
         self._one_by_one = True                 # captions of several
         self._writing: MediaItem | None = None  # then, the one written
         self._facts: dict[tuple, dict] = {}     # read from the files
@@ -251,6 +252,10 @@ class MediaPanel(Gtk.Box):
         self.box.append(self.caption)
 
         self.tabs = Tabs(self._on_tab)
+        self._file_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                                 spacing=12)
+        self.tabs.add('file', _('File'), 'help-about-symbolic',
+                      self._file_box)
         self.tabs.add('place', _('Place'), 'mark-location-symbolic',
                       self._place_tab(item))
         self.tabs.add('people', _('People'), 'system-users-symbolic',
@@ -268,10 +273,6 @@ class MediaPanel(Gtk.Box):
                           self._sound_box)
             self._fill_speech(item)
             self._fill_checks(item)
-        self._file_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                                 spacing=12)
-        self.tabs.add('file', _('File'), 'help-about-symbolic',
-                      self._file_box)
         self.box.append(self.tabs)
         self.tabs.select(self._tab)
         self._loading = False
@@ -337,7 +338,9 @@ class MediaPanel(Gtk.Box):
                 ) -> CaptionEditor:
         """Where the caption of a media is written."""
         editor = CaptionEditor(caption_codes(self.page.db),
-                               _('What is seen here?'), small)
+                               _('What is seen here?')
+                               if item.media.kind == PHOTO else _('Caption'),
+                               small, plain=item.media.kind != PHOTO)
         editor.connect('done', lambda _e: self.flush())
         editor.connect('next', lambda _e: self._go_next())
         editor.add_action(
@@ -347,8 +350,10 @@ class MediaPanel(Gtk.Box):
         return editor
 
     def _show_delivered(self) -> None:
-        """In grey, what goes with the caption when it is delivered."""
-        if len(self._items) != 1 or self.caption is None:
+        """In grey, what goes with the caption of a photo when it is
+        delivered."""
+        if len(self._items) != 1 or self.caption is None or \
+                self._items[0].media.kind != PHOTO:
             return
         page = self.page
         shown = replace(self._items[0].media, place=self._place_text(),
@@ -408,7 +413,19 @@ class MediaPanel(Gtk.Box):
                          lambda _b: self.page._show_on_map(item))
             row.add_suffix(show)
             group.add(row)
-        return self._page_box(group)
+        return self._page_box(group, *self._small_map([item]))
+
+    def _small_map(self, items: list[MediaItem]) -> list[Gtk.Widget]:
+        """The map of the media that have a position; none without, nor
+        when the maps are not loaded (Preferences › Privacy)."""
+        located = [i for i in items if i.media.latitude is not None
+                   and i.media.longitude is not None]
+        if not located or \
+                self.page.db.get_setting('map_tiles', '1') != '1':
+            return []
+        return [SmallMap([(i.media.latitude, i.media.longitude)
+                          for i in located],
+                         lambda: self.page._show_on_map(located[0]))]
 
     def _names(self) -> list[str]:
         return sorted(self.page.people_names().values(), key=fold)
@@ -1158,13 +1175,15 @@ class MediaPanel(Gtk.Box):
     def _fill_common(self) -> None:
         """One caption, for those without or for all."""
         page = self.page
+        photos = all(i.media.kind == PHOTO for i in self._items)
         self.caption = editor = CaptionEditor(
-            caption_codes(page.db), _('What is seen in all of them?'))
+            caption_codes(page.db), _('What is seen in all of them?')
+            if photos else _('Caption'), plain=not photos)
         editor.set_text(self._common)
         around = {around_caption(page.db, i.media, page.people_names(),
                                  page.project.title)
                   for i in self._items[:MOST_LISTED]} \
-            if len(self._items) <= MOST_LISTED else set()
+            if photos and len(self._items) <= MOST_LISTED else set()
         if len(around) == 1:
             editor.show_around(*around.pop())
         self._captions.append(editor)
@@ -1202,7 +1221,7 @@ class MediaPanel(Gtk.Box):
             self.place.set_text(places.pop())
         self.place.connect('apply', lambda _r: self._place_all())
         group.add(self.place)
-        return self._page_box(group)
+        return self._page_box(group, *self._small_map(self._items))
 
     def _counted_tab(self, title: str, suggestions: list[str],
                      counts: Counter, changed: Callable[[str, bool], None],

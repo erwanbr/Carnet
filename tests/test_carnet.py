@@ -6134,6 +6134,13 @@ if Gtk.init_check():
     while GLib.MainContext.default().iteration(False): pass
     _pnone = _pne._typed(); _pne.insert('Ana Ruiz'); _pne.set_text(''); _pnempty = _pne.placeholder.get_visible(); _pne.insert('Ana')
     ok(_pnone == 'One paragraph' and _pnempty and not _pne.placeholder.get_visible() and _pne.get_text() == 'Ana', 'caption: a single paragraph, a name put in it')
+    _pnkinds = {}
+    for _pnkind in ('photo', 'video', 'audio'):
+        _pned = _pnm.MediaPanel._editor(types.SimpleNamespace(page=types.SimpleNamespace(db=types.SimpleNamespace(get_setting=lambda _k, d='': d))), types.SimpleNamespace(media=types.SimpleNamespace(kind=_pnkind)))
+        _pnkinds[_pnkind] = (_pned.has_css_class('plain'), _pned.bar.get_visible())
+    ok(_pnkinds == {'photo': (False, True), 'video': (True, False), 'audio': (True, False)}, f'panel: the large caption for a photo only ({_pnkinds})')
+    _pnmap = lambda tiles, *spots: _pnm.MediaPanel._small_map(types.SimpleNamespace(page=types.SimpleNamespace(db=types.SimpleNamespace(get_setting=lambda _k, _d='': tiles))), [types.SimpleNamespace(media=types.SimpleNamespace(latitude=a, longitude=o)) for a, o in spots])
+    ok(_pnmap('1', (None, None)) == [] and _pnmap('0', (1.0, 2.0)) == [] and _pnmap('1', (1.0, 2.0), (1.00001, 2.0), (3.0, 4.0), (None, None))[0].places == [(1.0, 2.0), (3.0, 4.0)], 'panel: a small map of the located media, none without tiles')
     _pnsaid = []; _pnf = _pnw.NamesField('Tags', [], lambda n, a: _pnsaid.append((n, a))); _pnf.set_names(['one'])
     _pnf.entry.set_text('tw'); _pnhalf = list(_pnf.names); _pnf.entry.set_text('two, thr'); _pnmid = (list(_pnf.names), _pnf.entry.get_text()); _pnf.finish(); _pnf.add('ONE'); _pnf.drop('one')
     ok(_pnhalf == ['one'] and _pnmid == (['one', 'two'], 'thr') and _pnf.names == ['two', 'thr'] and _pnsaid == [('two', True), ('thr', True), ('one', False)], f'names: added once finished, never twice ({_pnf.names}, {_pnsaid})')

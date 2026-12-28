@@ -79,6 +79,68 @@ class SquareThumb(Gtk.Widget):
         snapshot.restore()
 
 
+class SmallMap(Gtk.Overlay):
+    """Where media were taken, at a glance (the panel of Media). It
+    stays still, so that the panel scrolls over it: a click is for
+    `opened`. Nothing is asked of the network before it is seen."""
+
+    __gtype_name__ = 'CarnetSmallMap'
+    _source = None      # the same for all: its tiles are kept
+
+    def __init__(self, places: Iterable[tuple[float, float]],
+                 opened: Callable[[], None]):
+        super().__init__(overflow=Gtk.Overflow.HIDDEN, height_request=150,
+                         tooltip_text=_('Show on the map'),
+                         css_classes=['small-map'])
+        # Media taken at the same spot (10 m): one mark.
+        self.places = list(dict.fromkeys(
+            (round(lat, 4), round(lon, 4)) for lat, lon in places))
+        self.map: Shumate.SimpleMap | None = None
+        self.set_cursor_from_name('pointer')
+        click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
+        click.connect('released', lambda *_a: opened())
+        self.add_controller(click)
+        self.connect('map', lambda _w: self._fill())
+
+    def _fill(self) -> None:
+        if self.map is not None:
+            return
+        if SmallMap._source is None:
+            Shumate.set_user_agent(USER_AGENT)
+            SmallMap._source = Shumate.MapSourceRegistry \
+                .new_with_defaults().get_by_id(Shumate.MAP_SOURCE_OSM_MAPNIK)
+        self.map = Shumate.SimpleMap(show_zoom_buttons=False,
+                                     can_target=False, can_focus=False)
+        self.map.get_scale().set_visible(False)
+        self.map.get_compass().set_visible(False)
+        self.map.get_license().set_visible(False)   # too long for here
+        self.map.set_map_source(SmallMap._source)
+        viewport = self.map.get_viewport()
+        layer = Shumate.MarkerLayer.new(viewport)
+        for lat, lon in self.places:
+            marker = Shumate.Marker(child=Gtk.Box(
+                css_classes=['small-map-mark']))
+            marker.set_location(lat, lon)
+            layer.add_marker(marker)
+        self.map.add_overlay_layer(layer)
+        self.set_child(self.map)
+        self.add_overlay(Gtk.Label(
+            label='© OpenStreetMap', can_target=False, halign=Gtk.Align.END,
+            valign=Gtk.Align.END, css_classes=['small-map-source']))
+        GLib.idle_add(self._centre)
+
+    def _centre(self) -> bool:
+        box = geo.bounds(self.places)
+        if box is not None:
+            self.map.get_viewport().set_zoom_level(
+                13 if len(self.places) == 1 else geo.zoom_for(
+                    box, max(200, self.get_width()),
+                    max(120, self.get_height())))
+            self.map.get_map().center_on((box[0] + box[2]) / 2,
+                                         (box[1] + box[3]) / 2)
+        return GLib.SOURCE_REMOVE
+
+
 class MapPage(Gtk.Box):
     """The map, and beside it the pins and tracks of the project.
 
