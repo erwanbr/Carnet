@@ -4,11 +4,12 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Checks: the videos that stop before their end and the sounds with a
-problem, in one list. Each is seen and heard where it goes wrong, compared
-with another recording of the same moment, and decided: it is fine, the
-other one is enough, or it is to be recorded again (an event of the
-agenda, already filled). The videos filmed with other settings come
+"""Checks: all that is to check, on one page, by day of the reportage.
+Each media says what it is and what is wrong, is seen and heard where it
+goes wrong, compared with another recording of the same moment, and
+decided on the spot: it is fine, the other one is enough, it is to be
+recorded again (an event of the agenda, already filled), it is no note.
+The notes already checked and the videos filmed with other settings come
 last."""
 
 from __future__ import annotations
@@ -19,30 +20,32 @@ from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
-from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango
+from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
-from .dates import day_label, format_date
+from .dates import day_label, format_date, upper_first
 from .checks import Checks
 from .db import (AUDIO, EVENT, FOUND, NOT_NOTE, PHOTO, VIDEO, AgendaItem,
                  Media)
 from .media import duration_text
 from .notes_dialog import open_notes
-from .panel_widgets import Preview, small_picture
+from .panel_widgets import small_picture
 from .photo_notes import Read, parse
 from .sound_check import AGAIN, FINE, OTHER, Problem, Sound
 from .sound_service import Overview
-from .sound_widgets import (ICONS, SoundWave, explain, listen_from,
-                            play_button, summary)
+from .sound_widgets import ICONS, SoundWave, explain, listen_from
+from .sound_widgets import problem_name as sound_problem
 from .video_check import CUT, UNREADABLE, Video
 from .video_service import explain as explain_video
 from .video_service import problem_name as video_problem
-from .widgets import clear_box, follow, remember_size, veil
+from .widgets import clear_box, follow, remember_size
 
-MOST_PASSAGES = 6
 BEFORE_CUT = 5.0            # seconds seen again before a video stops
-SETTINGS = 'settings'       # the row of the videos filmed otherwise
-NOTES = 'notes'             # that of the photos that are notes
-PICTURES = {VIDEO: 'camera-video-symbolic', PHOTO: 'camera-photo-symbolic'}
+SMALL = (150, 100)                          # the picture
+LARGE, LARGE_NARROW = (384, 256), (240, 160)        # once played
+NARROW, LEAST = 820, 620    # the buttons under the words, then no less
+KINDS = (VIDEO, PHOTO, AUDIO)
+KIND_ICONS = {VIDEO: 'camera-video-symbolic', PHOTO: 'camera-photo-symbolic',
+              AUDIO: 'audio-x-generic-symbolic'}
 
 
 def who(page, media: Media) -> str:
@@ -142,14 +145,19 @@ class Listener(Adw.PreferencesRow):
     """The wave of one sound or video, played where it is clicked (the
     panel of Media). `path`: None when the file cannot be played here;
     `pictured`: called when the picture of a video can be shown;
-    `compact`: on a single line, under that picture."""
+    `compact`: on a single line, under that picture. `start`: where it
+    plays from the first time."""
 
     __gtype_name__ = 'CarnetListener'
 
     def __init__(self, uuid: str, path: Path | None,
                  pictured: Callable[[], None] | None = None,
-                 compact: bool = False):
+                 compact: bool = False, start: float = 0.0):
         super().__init__(activatable=False)
+        self.playing_here: Callable[[Listener], None] | None = None
+        self._start = start
+        self._other: Player | None = None       # another recording
+        self._offset = 0.0                      # when it starts in this one
         self.uuid, self.path = uuid, path
         self._compact = compact
         self._pictured = pictured
@@ -196,12 +204,36 @@ class Listener(Adw.PreferencesRow):
                              f'{now} / {duration_text(self._length)}')
 
     def _changed(self) -> None:
-        playing = self._player is not None and self._player.playing
+        player = self._other or self._player
+        playing = player is not None and player.playing
         self.button.set_icon_name(
             'media-playback-pause-symbolic' if playing
             else 'media-playback-start-symbolic')
+        if playing and self.playing_here is not None:
+            self.playing_here(self)
+
+    def compare(self, path: Path | None, offset: float = 0.0) -> None:
+        """Hear the same moment in another recording, or this one again
+        (None)."""
+        now = self.wave.position or 0.0
+        self.pause()
+        self._drop_other()
+        if path is not None:
+            self._offset = offset
+            self._other = Player(path, lambda s: self._at(s + offset),
+                                 self._changed)
+        self.play(now)
+
+    def _drop_other(self) -> None:
+        other, self._other = self._other, None
+        if other is not None:
+            other.close()
 
     def play(self, seconds: float) -> None:
+        if self._other is not None:
+            self._at(seconds)
+            self._other.play(seconds - self._offset)
+            return
         if self._player is None:
             self._player = Player(self.path, self._at, self._changed)
             if self._pictured is not None:
@@ -211,8 +243,10 @@ class Listener(Adw.PreferencesRow):
         self._player.play(seconds)
 
     def toggle(self) -> None:
-        player = self._player
-        if player is None or player.stream.get_ended():
+        player = self._other or self._player
+        if player is None:
+            self.play(self._start)
+        elif player.stream.get_ended():
             self.play(0.0)
         elif player.playing:
             player.pause()
@@ -220,10 +254,12 @@ class Listener(Adw.PreferencesRow):
             player.play()
 
     def pause(self) -> None:
-        if self._player is not None:
-            self._player.pause()
+        for player in (self._player, self._other):
+            if player is not None:
+                player.pause()
 
     def close(self) -> None:
+        self._drop_other()
         if self._player is not None:
             self._player.close()
             self._player = None
@@ -237,71 +273,322 @@ class Listener(Adw.PreferencesRow):
         return self._player.stream
 
 
+def _counts(media: list[Media]) -> Gtk.Box:
+    """How many of each kind: an icon and a number."""
+    box = Gtk.Box(spacing=10)
+    for kind in KINDS:
+        count = sum(m.kind == kind for m in media)
+        if count:
+            one = Gtk.Box(spacing=4)
+            one.append(Gtk.Image(icon_name=KIND_ICONS[kind]))
+            one.append(Gtk.Label(label=str(count), css_classes=['numeric']))
+            box.append(one)
+    return box
+
+
+class CheckRow(Gtk.ListBoxRow):
+    """One media to check: its picture, what is wrong, where it is heard,
+    and what can be done, all in sight."""
+
+    __gtype_name__ = 'CarnetCheckRow'
+
+    def __init__(self, window: ChecksWindow, uuid: str):
+        super().__init__(activatable=False, selectable=False)
+        self.window, self.page, self.uuid = window, window.page, uuid
+        checks = self.checks = window.checks
+        self.media = checks.media[uuid]
+        self.item = window.items[uuid]
+        self.listener: Listener | None = None
+        self._large = False                 # the video was played
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                           hexpand=True, valign=Gtk.Align.CENTER)
+        self.actions = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                        hexpand=True)
+        self.top = Gtk.Box(spacing=12)
+        self.top.append(words)
+        self.top.append(self.actions)
+        self.set_narrow(window.narrow)
+        line = Gtk.Box(spacing=14, margin_top=12, margin_bottom=12,
+                       margin_start=12, margin_end=12)
+        line.append(self._picture())
+        line.append(self.box)
+        self.set_child(line)
+        words.append(self._title())
+        words.append(self._wrong())
+        self.box.append(self.top)
+        if self.media.kind != PHOTO:
+            self._add_player()
+            self._add_others()
+        self._add_actions()
+
+    def set_narrow(self, narrow: bool) -> None:
+        self.top.set_orientation(Gtk.Orientation.VERTICAL if narrow
+                                 else Gtk.Orientation.HORIZONTAL)
+        if self._large:
+            self.frame.set_size_request(
+                *(LARGE_NARROW if narrow else LARGE))
+
+    # -- what it is -------------------------------------------------------
+
+    def _picture(self) -> Gtk.Widget:
+        self.page.loader.request(self.item)
+        width, height = SMALL
+        frame = self.frame = small_picture(
+            self.item, width, height if self.media.kind != AUDIO
+            else height * 3 // 5)
+        frame.set_valign(Gtk.Align.START)
+        if self.media.kind != AUDIO:
+            frame.add_overlay(Gtk.Image(
+                icon_name=KIND_ICONS[self.media.kind],
+                halign=Gtk.Align.END, valign=Gtk.Align.END, margin_end=6,
+                margin_bottom=6, css_classes=['media-kind']))
+        return frame
+
+    def _pictured(self) -> None:
+        """The video plays where its thumbnail was, larger."""
+        stream = self.listener.picture if self.listener else None
+        if stream is None or self._large:
+            return
+        self._large = True
+        self.set_narrow(self.window.narrow)
+        self.frame.add_overlay(Gtk.Picture(
+            paintable=stream, content_fit=Gtk.ContentFit.CONTAIN,
+            can_target=False, css_classes=['media-preview', 'letterbox']))
+
+    def _title(self) -> Gtk.Widget:
+        media = self.media
+        name = Path(media.rel_path).name
+        title = who(self.page, media)
+        names = self.checks.names(self.uuid)
+        if names:
+            title = ', '.join(names)
+        about = ' · '.join(filter(None, (
+            {VIDEO: _('Video'), PHOTO: _('Photo'),
+             AUDIO: _('Sound')}[media.kind],
+            media.captured_at[11:16], media.place,
+            name if name != title else '')))
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                        hexpand=True)
+        words.append(Gtk.Label(label=title, xalign=0, css_classes=['heading'],
+                               ellipsize=Pango.EllipsizeMode.END))
+        words.append(Gtk.Label(label=about, xalign=0,
+                               ellipsize=Pango.EllipsizeMode.END,
+                               css_classes=['caption', 'dim-label']))
+        return words
+
+    def _wrong(self) -> Gtk.Widget:
+        """What is wrong, one after the other, the worst first."""
+        checks, uuid = self.checks, self.uuid
+        said: list[tuple[str, str, str, str]] = []
+        if uuid in checks.broken:
+            said.append(('dialog-warning-symbolic', _('Damaged'),
+                         _('Replace it with a good copy'), 'serious'))
+        video = checks.damaged(uuid)
+        if video is not None:
+            told = explain_video(video, self.media.kind)
+            name = video_problem(video)
+            said.append(('dialog-warning-symbolic', name, ' · '.join(
+                filter(None, (told if told != name else '',
+                              _('keep the card')))), 'serious'))
+        sound = checks.sounds.sound(uuid)
+        for problem in checks.sounds.problems(uuid):
+            said.append((ICONS[problem.kind], sound_problem(problem.kind),
+                         explain(problem, sound)[0], ''))
+        if uuid in checks.notes:
+            said.append(('document-edit-symbolic', _('Note?'),
+                         _('Names read in it'), 'note'))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        for icon, name, told, style in said:
+            pill = Gtk.Box(spacing=5, css_classes=['check-pill', style]
+                           if style else ['check-pill'],
+                           valign=Gtk.Align.CENTER)
+            pill.append(Gtk.Image(icon_name=icon, pixel_size=14))
+            pill.append(Gtk.Label(label=name))
+            line = Gtk.Box(spacing=8)
+            line.append(pill)
+            line.append(Gtk.Label(label=upper_first(told), xalign=0,
+                                  hexpand=True,
+                                  wrap=True, css_classes=['caption']))
+            box.append(line)
+        return box
+
+    # -- heard and seen ---------------------------------------------------
+
+    def _add_player(self) -> None:
+        checks, uuid, media = self.checks, self.uuid, self.media
+        video, sound = checks.damaged(uuid), checks.sounds.sound(uuid)
+        path = self.window.path_of(uuid)
+        if path is None:
+            self.box.append(Gtk.Label(
+                label=_('Not on this computer'), xalign=0,
+                css_classes=['warning', 'caption']))
+        if video is not None and video.state == UNREADABLE:
+            return
+        problems = checks.sounds.problems(uuid)
+        cut = video if video is not None and video.state == CUT and \
+            video.stops else None
+        veiled = media.veiled and uuid not in self.window.unveiled
+        self.listener = Listener(
+            uuid, None if veiled else path, self._pictured, compact=True,
+            start=max(0.0, cut.stops - BEFORE_CUT) if cut else
+            listen_from(problems[0].spans[0]) if problems else 0.0)
+        self.listener.playing_here = self.window.only
+        self.listener.show_sound(
+            self.page.db.levels(uuid) or b'', sound if sound is not None
+            and sound.tracks else Sound(media.duration or 0.0), problems, cut)
+        self.box.append(self.listener)
+
+    def _add_others(self) -> None:
+        """The other recordings of this moment, to be heard instead."""
+        view = self.checks.sounds
+        problems = view.problems(self.uuid)
+        others = view.others(self.uuid)
+        switches: list[Gtk.ToggleButton] = []
+        if not others and problems and problems[0].kind == 'silent':
+            near = view.by_clock(self.uuid)         # not comparable
+            if near:
+                self.box.append(Gtk.Label(
+                    label=_('Perhaps also in %s') % ', '.join(
+                        Path(m.rel_path).name for m in near[:3]),
+                    xalign=0, wrap=True, css_classes=['caption']))
+
+        def switched(button: Gtk.ToggleButton, path: Path,
+                     offset: float) -> None:
+            if button.get_active():
+                for other in switches:
+                    if other is not button:
+                        other.set_active(False)
+                self.listener.compare(path, offset)
+            elif not any(b.get_active() for b in switches):
+                self.listener.compare(None)
+
+        for media, offset, good in others:
+            line = Gtk.Box(spacing=8)
+            line.append(Gtk.Image(
+                icon_name='object-select-symbolic' if good
+                else 'dialog-information-symbolic',
+                css_classes=['success'] if good else ['dim-label']))
+            line.append(Gtk.Label(
+                label=(_('Good sound in %s') if good
+                       else _('Also in %s')) % Path(media.rel_path).name,
+                xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END,
+                css_classes=['caption']))
+            path = self.window.path_of(media.uuid)
+            if path is not None and self.listener is not None and \
+                    self.listener.path is not None:
+                button = Gtk.ToggleButton(
+                    label=_('Compare'), valign=Gtk.Align.CENTER,
+                    tooltip_text=_('Hear this one instead'))
+                button.connect('toggled', switched, path, offset)
+                line.append(button)
+                switches.append(button)
+            self.box.append(line)
+
+    # -- what can be done -------------------------------------------------
+
+    def _add_actions(self) -> None:
+        uuid, window = self.uuid, self.window
+
+        def add(label: str, action, *classes: str) -> None:
+            button = Gtk.Button(label=label, css_classes=list(classes))
+            button.connect('clicked', lambda _b: action())
+            self.actions.append(button)
+
+        self._decisions(add)
+        show = Gtk.Button(icon_name='go-next-symbolic', css_classes=['flat'],
+                          tooltip_text=_('Show in Media'))
+        show.connect('clicked', lambda _b: window.show_in_media(uuid))
+        self.actions.append(show)
+
+    def _decisions(self, add: Callable) -> None:
+        checks, uuid, window = self.checks, self.uuid, self.window
+        if self.media.veiled and self.media.kind == VIDEO and \
+                uuid not in window.unveiled:
+            add(_('Show it'), lambda: window.unveil(uuid))
+        if uuid not in window.waiting:
+            add(_('Check it again'), lambda: window.decide(uuid, ''))
+            return
+        problems = checks.open_problems(uuid)
+        good = next((m for m, _offset, fine in checks.sounds.others(uuid)
+                     if fine), None) if problems else None
+        if good is not None:
+            add(_('%s is enough') % Path(good.rel_path).stem,
+                lambda: window.decide(uuid, OTHER), 'suggested-action')
+        if uuid in checks.broken or checks.bad_video(uuid) is not None or \
+                problems:
+            add(_('It is fine'), lambda: window.decide(uuid, FINE))
+        if problems:
+            add(_('Record again…'),
+                lambda: record_again(self.page, self.media, window))
+        if uuid in checks.broken:
+            add(_('Show in folder'),
+                lambda: self.page.show_in_folder(self.item))
+        if uuid in checks.notes:
+            add(_('Check the names…'),
+                lambda: open_notes(self.page, [self.item], window),
+                'suggested-action')
+            add(_('Not a note'), lambda: window.refuse_note(self.item))
+
+
 class ChecksWindow(Adw.Window):
-    """The media of a project to check, one at a time."""
+    """The media of a project to check, on one page."""
 
     __gtype_name__ = 'CarnetChecksWindow'
 
     def __init__(self, page, uuid: str = ''):
         super().__init__(transient_for=page.window, modal=False,
                          application=page.window.get_application(),
-                         default_width=1000, default_height=680,
+                         default_width=1000, default_height=760,
                          title=_('Checks'))
         self.page = page
         self.app = page.window.get_application()
         self.service = page.sounds
         self.app.guard.watch(self)
         remember_size(self, page.db, 'checks')
-        self._uuid = uuid
-        self._player: Player | None = None
-        self._other: Player | None = None   # the other recording
-        self._offset = 0.0                  # when it starts in this one
-        self._checks = Checks(page)
-        self._view = self._checks.sounds
-        self._length = 0.0
+        self.checks = Checks(page)
+        self.items: dict = {}               # uuid -> as Media shows it
+        self.waiting: set[str] = set()
+        self.unveiled: set[str] = set()     # shown until it is closed
+        self._asked = uuid                  # shown, even decided
+        self._rows: dict[str, tuple[tuple, CheckRow]] = {}
         self._shown: tuple | None = None
-        self._filling = False
+        self._last: Listener | None = None  # what the space bar plays
+        self._days: dict[str, Gtk.Widget] = {}
+        self.narrow = False
+        self.set_size_request(LEAST, 360)
+        small = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(
+            f'max-width: {NARROW}sp'))
+        small.connect('apply', lambda _b: self._set_narrow(True))
+        small.connect('unapply', lambda _b: self._set_narrow(False))
+        self.add_breakpoint(small)
 
-        self.list = Gtk.ListBox(css_classes=['navigation-sidebar'])
-        self.list.connect('row-selected', self._on_row)
-        self.list.set_header_func(self._set_apart)
         self.heading = Adw.WindowTitle(title=_('Checks'))
-        self.detail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                              spacing=12, margin_top=18, margin_bottom=18,
-                              margin_start=24, margin_end=24)
-        self.actions = Gtk.Box(spacing=8, halign=Gtk.Align.END,
-                               margin_top=12, margin_bottom=18,
-                               margin_start=24, margin_end=24)
-        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        right.append(Gtk.ScrolledWindow(
-            child=self.detail, vexpand=True,
-            hscrollbar_policy=Gtk.PolicyType.NEVER))
-        right.append(self.actions)
-        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        left.append(Gtk.ScrolledWindow(
-            child=self.list, vexpand=True,
-            hscrollbar_policy=Gtk.PolicyType.NEVER))
-        # Under the list, the ones never checked: they could be bad too.
-        self.unknown = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                               spacing=8, margin_top=12, margin_bottom=18,
-                               margin_start=12, margin_end=12)
-        self.unknown_said = Gtk.Label(xalign=0, wrap=True,
-                                      css_classes=['caption', 'dim-label'])
-        self.ask_more = Gtk.Button()
+        self.days = Adw.WrapBox(child_spacing=8, line_spacing=8)
+        # Those never checked: they could be bad too.
+        self.unknown = Gtk.Box(spacing=12)
+        self.unknown_said = Gtk.Label(xalign=0, wrap=True, hexpand=True,
+                                      css_classes=['dim-label'])
+        self.ask_more = Gtk.Button(valign=Gtk.Align.CENTER)
         self.ask_more.connect('clicked', self._on_ask)
         self.unknown.append(self.unknown_said)
         self.unknown.append(self.ask_more)
-        left.append(self.unknown)
-        split = Adw.OverlaySplitView(
-            content=right, sidebar=left,
-            min_sidebar_width=240, max_sidebar_width=320)
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                            spacing=24)
+        inside = self.inside = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=18,
+            margin_bottom=24, margin_start=18, margin_end=18)
+        for part in (self.days, self.unknown, self.body):
+            inside.append(part)
+        self.scroll = Gtk.ScrolledWindow(
+            child=Adw.Clamp(child=inside, maximum_size=900), vexpand=True,
+            hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.stack = Gtk.Stack()
-        self.stack.add_named(split, 'checks')
+        self.stack.add_named(self.scroll, 'checks')
         self.nothing = Adw.StatusPage()
         self.stack.add_named(self.nothing, 'nothing')
         view = Adw.ToolbarView(content=self.stack)
-        header = Adw.HeaderBar(title_widget=self.heading)
-        view.add_top_bar(header)
+        view.add_top_bar(Adw.HeaderBar(title_widget=self.heading))
         self.toasts = Adw.ToastOverlay(child=view)
         self.set_content(self.toasts)
 
@@ -316,9 +603,14 @@ class ChecksWindow(Adw.Window):
         key = Gtk.EventControllerKey()
         key.connect('key-pressed', self._on_key)
         self.add_controller(key)
-        self.reload(again=bool(uuid))
+        self.reload()
+        if uuid:
+            self._scroll_to(uuid)
 
-    # -- the list ---------------------------------------------------------
+    def _set_narrow(self, narrow: bool) -> None:
+        self.narrow = narrow
+        for _state, row in self._rows.values():
+            row.set_narrow(narrow)
 
     def _on_ask(self, _button) -> None:
         self.page.check_unknown()
@@ -328,32 +620,37 @@ class ChecksWindow(Adw.Window):
         if project_uuid in ('', self.page.project.uuid):
             self.reload()
 
+    def path_of(self, uuid: str) -> Path | None:
+        item = self.items.get(uuid)
+        path = item.path if item is not None else None
+        return path if path is not None and path.is_file() else None
+
+    # -- the page ---------------------------------------------------------
+
     def show_media(self, uuid: str) -> None:
         """Another media is asked for, the window being open."""
-        self._uuid = uuid
-        self.reload(again=True)
+        self._asked = uuid
+        self.reload()
+        self._scroll_to(uuid)
 
     def _busy(self) -> bool:
         page = self.page
         return any(service is not None and service.busy(page.project)
                    for service in (self.service, page.videos, page.photos))
 
-    def reload(self, again: bool = False) -> None:
-        """What is to check, as it is now; the media shown stays."""
-        checks = self._checks = Checks(self.page)
-        self._view = checks.sounds
+    def reload(self) -> None:
+        """What is to check, as it is now; what plays goes on."""
+        checks = self.checks = Checks(self.page)
+        self.items = {i.media.uuid: i for i in self.page.items()}
         waiting = checks.waiting()
+        self.waiting = set(waiting)
         count = len(waiting)
-        waiting = [u for u in waiting if u not in checks.notes]
-        if self._uuid in checks.notes:
-            self._uuid = NOTES
         # One already decided, or fine, can still be looked at.
-        if self._uuid and self._uuid not in waiting and again and \
-                checks.known(self._uuid):
-            waiting.insert(0, self._uuid)
-        _usual, settings = checks.settings()
-        busy = self._busy()
-        left = checks.unchecked(self.page)
+        if self._asked and self._asked not in waiting and \
+                checks.known(self._asked):
+            waiting.insert(0, self._asked)
+        usual, settings = checks.settings()
+        busy, left = self._busy(), checks.unchecked(self.page)
         self.heading.set_subtitle(' · '.join(filter(None, (
             ngettext('%d to check', '%d to check', count) % count
             if count else '' if busy or left
@@ -362,59 +659,167 @@ class ChecksWindow(Adw.Window):
                 '%d not checked yet', '%d not checked yet', left) % left
             if left else ''))))
         self._say_nothing(busy, left)
-        rows = [(u, self._said(u), self._view.covered(u)) for u in waiting]
-        if checks.notes:
-            rows.append((NOTES, ngettext(
-                '%d to check', '%d to check',
-                len(checks.notes)) % len(checks.notes), False))
-        elif checks.noted:
-            rows.append((NOTES, ngettext(
-                '%d photo', '%d photos',
-                len(checks.noted)) % len(checks.noted), False))
-        if settings:
-            rows.append((SETTINGS, ngettext(
-                '%d video', '%d videos', len(settings)) % len(settings),
-                False))
-        self.stack.set_visible_child_name('checks' if rows else 'nothing')
-        if rows == getattr(self, '_rows', None) and not again:
+        now = {uuid: self._as_now(uuid) for uuid in waiting}
+        shown = (now, usual, settings,
+                 [self._as_now(uuid) for uuid in checks.noted])
+        self.stack.set_visible_child_name(
+            'checks' if waiting or settings or checks.noted else 'nothing')
+        if shown == self._shown:
             return
-        self._rows = rows
-        self._filling = True
-        self.list.remove_all()
-        for uuid, said, covered in rows:
-            self.list.append(
-                self._group_row(uuid, said, bool(checks.notes))
-                if uuid in (NOTES, SETTINGS)
-                else self._row(uuid, said, covered))
-        self._filling = False
-        if not rows:
-            self._uuid = ''
-            self._stop()
-            return
-        shown = [uuid for uuid, _said, _covered in rows]
-        index = shown.index(self._uuid) if self._uuid in shown else 0
-        # Others were checked meanwhile: what plays goes on.
-        self._filling = not again and self._shown == self._as_now(
-            shown[index])
-        self.list.select_row(self.list.get_row_at_index(index))
-        self._filling = False
+        self._shown = shown
+        self._fill(now, usual, settings)
 
-    def _said(self, uuid: str) -> str:
-        """What is wrong, in a few words: its pictures, then its sound."""
-        checks = self._checks
-        video, problems = checks.bad_video(uuid), checks.open_problems(uuid)
-        if video is None and not problems:      # decided: what it was
-            video = checks.damaged(uuid)
-            problems = self._view.problems(uuid)
-        return ' · '.join(filter(None, (
-            _('Damaged') if uuid in checks.broken else '',
-            video_problem(video) if video is not None else '',
-            summary(problems) if problems else '')))
+    def _as_now(self, uuid: str) -> tuple:
+        checks, media = self.checks, self.checks.media[uuid]
+        view = checks.sounds
+        return (uuid, view.problems(uuid), view.others(uuid),
+                view.state(uuid), checks.damaged(uuid), checks.fine(uuid),
+                uuid in checks.broken, media.note, media.note_read,
+                media.day, media.captured_at, media.place, media.veiled,
+                uuid in self.unveiled, self.path_of(uuid),
+                who(self.page, media))
+
+    def _fill(self, now: dict[str, tuple], usual: str,
+              settings: dict[str, str]) -> None:
+        checks = self.checks
+        place = self.scroll.get_vadjustment().get_value()
+        # The rows that did not change stay as they are, playing or not.
+        rows = {}
+        for uuid, state in now.items():
+            known = self._rows.pop(uuid, None)
+            rows[uuid] = known if known is not None and \
+                known[0] == state else (state, CheckRow(self, uuid))
+            if known is not None and known is not rows[uuid]:
+                self._let_go(known[1])
+        for _state, row in self._rows.values():
+            self._let_go(row)
+        self._rows = rows
+        for _state, row in rows.values():
+            if row.get_parent() is not None:
+                row.get_parent().remove(row)
+        clear_box(self.body)
+        clear_box(self.days)
+        self._days = {}
+        by_day: dict[str, list[str]] = {}
+        for uuid in now:
+            by_day.setdefault(checks.media[uuid].day or '', []).append(uuid)
+        for day in sorted(by_day, key=lambda d: (not d, d)):
+            self._add_day(day, by_day[day])
+        self.days.set_visible(len(by_day) > 1)
+        if checks.noted:
+            self._add_notes()
+        if settings:
+            self._add_settings(usual, settings)
+        GLib.idle_add(lambda: self.scroll.get_vadjustment().set_value(place))
+
+    def _let_go(self, row: CheckRow) -> None:
+        if row.listener is not None:
+            if self._last is row.listener:
+                self._last = None
+            row.listener.close()
+
+    def _day_name(self, day: str) -> str:
+        project = self.page.project
+        return day_label(day or None, project.start_date, project.end_date)
+
+    def _add_day(self, day: str, uuids: list[str]) -> None:
+        media = [self.checks.media[uuid] for uuid in uuids]
+        part = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        line = Gtk.Box(spacing=12)
+        line.append(Gtk.Label(label=self._day_name(day), xalign=0,
+                              hexpand=True, css_classes=['title-3']))
+        counts = _counts(media)
+        counts.add_css_class('dim-label')
+        line.append(counts)
+        part.append(line)
+        rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
+                           css_classes=['boxed-list'])
+        for uuid in uuids:
+            rows.append(self._rows[uuid][1])
+        part.append(rows)
+        self.body.append(part)
+        self._days[day] = part
+        # In one look, all the days; a click goes to one.
+        said = Gtk.Box(spacing=10)
+        said.append(Gtk.Label(label=self._day_name(day)))
+        said.append(_counts(media))
+        go = Gtk.Button(child=said, css_classes=['check-day'])
+        go.connect('clicked', lambda _b: self._scroll_to_widget(part))
+        self.days.append(go)
+
+    def _add_notes(self) -> None:
+        """The notes already checked, all together."""
+        items = self.items
+        group = Adw.PreferencesGroup(title=_('Notes'))
+        for uuid in self.checks.noted:
+            item = items[uuid]
+            media = item.media
+            row = self._small_row(
+                item, ', '.join(self.checks.names(uuid))
+                or Path(media.rel_path).name, ' · '.join(filter(None, (
+                    self._day_name(media.day), media.captured_at[11:16],
+                    media.place))))
+            row.connect('activated', lambda _r, i=item: open_notes(
+                self.page, [i], self))
+            group.add(row)
+        self.body.append(group)
+
+    def _small_row(self, item, title: str, said: str) -> Adw.ActionRow:
+        row = Adw.ActionRow(title=title, use_markup=False, subtitle=said,
+                            activatable=True)
+        self.page.loader.request(item)
+        picture = small_picture(item, 72, 48)
+        picture.set_margin_top(6)
+        picture.set_margin_bottom(6)
+        row.add_prefix(picture)
+        row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
+        return row
+
+    def _add_settings(self, usual: str, videos: dict[str, str]) -> None:
+        """The videos filmed with other settings, by day of the
+        reportage: what differs in each."""
+        items = self.items
+        part = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        part.append(Gtk.Label(label=_('Worth knowing'), xalign=0,
+                              css_classes=['title-3']))
+        if usual:
+            part.append(Gtk.Label(label=_('Usual: %s') % usual, xalign=0,
+                                  wrap=True, css_classes=['dim-label']))
+        shown, group = None, None
+        for uuid, said in videos.items():
+            media = self.checks.media[uuid]
+            if uuid not in items:
+                continue
+            if group is None or media.day != shown:
+                shown = media.day
+                group = Adw.PreferencesGroup(title=GLib.markup_escape_text(
+                    self._day_name(shown)))
+                part.append(group)
+            row = self._small_row(items[uuid], Path(media.rel_path).name,
+                                  said)
+            row.set_tooltip_text(_('Show in Media'))
+            row.connect('activated',
+                        lambda _r, u=uuid: self.show_in_media(u))
+            group.add(row)
+        self.body.append(part)
+
+    def _scroll_to(self, uuid: str) -> None:
+        if uuid in self._rows:
+            self._scroll_to_widget(self._rows[uuid][1])
+
+    def _scroll_to_widget(self, widget: Gtk.Widget) -> None:
+        def go() -> bool:
+            found, area = widget.compute_bounds(self.inside)
+            if found:
+                self.scroll.get_vadjustment().set_value(
+                    area.get_y())
+            return GLib.SOURCE_REMOVE
+        GLib.timeout_add(60, go)        # once it has a place
 
     def _say_nothing(self, busy: bool, left: int) -> None:
-        """What the window shows without anything to check, and under the
-        list the ones (`left`) never checked."""
-        say = self.nothing
+        """What the window shows without anything to check, and above the
+        rest the ones (`left`) never checked."""
+        say, view = self.nothing, self.checks.sounds
         here = min(left, len(self.page.unchecked_here()))
         away = ngettext('%d file away or unreadable',
                         '%d files away or unreadable',
@@ -424,9 +829,8 @@ class ChecksWindow(Adw.Window):
             button.set_label(ngettext('Check %d file', 'Check %d files',
                                       here) % here)
         self.unknown.set_visible(left > 0 and not busy)
-        self.unknown_said.set_label(away)
-        self.unknown_said.set_visible(bool(away))
-        total = len(self._view.media) + len(self._checks.photos)
+        self.unknown_said.set_label(away or _('Not checked yet'))
+        total = len(view.media) + len(self.checks.photos)
         if busy:
             say.set_icon_name('view-refresh-symbolic')
             say.set_title(_('Checking…'))
@@ -437,7 +841,7 @@ class ChecksWindow(Adw.Window):
             say.set_title(_('Nothing to check'))
             say.set_description(_('No media yet'))
             return
-        if self._view.media and not self.service.ready():
+        if view.media and not self.service.ready():
             say.set_icon_name('dialog-information-symbolic')
             say.set_title(_('Cannot check'))
             say.set_description(
@@ -453,296 +857,18 @@ class ChecksWindow(Adw.Window):
             if done else []
         say.set_description(' · '.join([*said, away] if away else said))
 
-    def _as_now(self, uuid: str) -> tuple:
-        if uuid == SETTINGS:
-            return (uuid, self._checks.settings())
-        if uuid == NOTES:
-            return (uuid, self._checks.noted, [
-                (u, self._checks.media[u].note_read)
-                for u in self._checks.notes])
-        return (uuid, self._view.problems(uuid), self._view.others(uuid),
-                self._view.state(uuid), self._checks.damaged(uuid),
-                self._checks.fine(uuid), uuid in self._checks.broken)
+    # -- what is decided --------------------------------------------------
 
-    @staticmethod
-    def _set_apart(row: Gtk.ListBoxRow, before: Gtk.ListBoxRow | None
-                   ) -> None:
-        """A line between what is to check and the rest."""
-        row.set_header(Gtk.Separator(margin_top=12, margin_bottom=12)
-                       if row.apart and before is not None
-                       and not before.apart else None)
+    def show_in_media(self, uuid: str) -> None:
+        self.page.window.stack.set_visible_child_name('media')
+        self.page.select_uuid(uuid)
+        self.page.window.present()
 
-    @staticmethod
-    def _group_row(uuid: str, said: str, waiting: bool) -> Gtk.ListBoxRow:
-        """The last rows: the notes, and what is worth knowing (nothing
-        is wrong with those)."""
-        notes = uuid == NOTES
-        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        words.append(Gtk.Label(
-            label=_('Notes') if notes else _('Worth knowing'), xalign=0,
-            css_classes=['heading']))
-        words.append(Gtk.Label(label=said, xalign=0, wrap=True,
-                               css_classes=['caption', 'dim-label']))
-        box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8)
-        box.append(Gtk.Image(
-            icon_name='document-edit-symbolic' if notes
-            else 'dialog-information-symbolic',
-            css_classes=['sound-icon' if notes and waiting
-                         else 'dim-label']))
-        box.append(words)
-        row = Gtk.ListBoxRow(child=box)
-        row.uuid, row.apart = uuid, not (notes and waiting)
-        return row
+    def unveil(self, uuid: str) -> None:
+        self.unveiled.add(uuid)
+        self.reload()
 
-    def _row(self, uuid: str, said: str, covered: bool) -> Gtk.ListBoxRow:
-        checks = self._checks
-        media = checks.media[uuid]
-        problems = checks.open_problems(uuid)
-        icon = 'dialog-warning-symbolic' if uuid in checks.broken else \
-            PICTURES.get(media.kind, '') if checks.bad_video(uuid) else \
-            ICONS[problems[0].kind] if problems else ''
-        box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8)
-        box.append(Gtk.Image(icon_name=icon or 'object-select-symbolic',
-                             css_classes=['sound-icon'] if icon else []))
-        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
-                        hexpand=True)
-        words.append(Gtk.Label(label=who(self.page, media), xalign=0,
-                               ellipsize=Pango.EllipsizeMode.END,
-                               css_classes=['heading']))
-        if covered:
-            said = f'{said} · {_("good copy found")}'
-        words.append(Gtk.Label(label=said or _('No problem'), xalign=0,
-                               wrap=True,
-                               css_classes=['caption', 'dim-label']))
-        box.append(words)
-        box.append(Gtk.Label(label=media.captured_at[11:16],
-                             css_classes=['caption', 'dim-label',
-                                          'numeric']))
-        row = Gtk.ListBoxRow(child=box)
-        row.uuid, row.apart = uuid, False
-        return row
-
-    def _on_row(self, _list, row: Gtk.ListBoxRow | None) -> None:
-        if row is not None and not self._filling:
-            self._uuid = row.uuid
-            self._show()
-
-    # -- one sound --------------------------------------------------------
-
-    def _path(self, uuid: str) -> Path | None:
-        path = self.page.path_of(uuid)
-        return path if path is not None and path.is_file() else None
-
-    def _show(self) -> None:
-        self._stop()
-        clear_box(self.detail)
-        clear_box(self.actions)
-        uuid = self._uuid
-        self._shown = self._as_now(uuid)
-        if uuid == SETTINGS:
-            self._show_settings()
-            return
-        if uuid == NOTES:
-            self._show_notes()
-            return
-        media = self._checks.media[uuid]
-        sound = self._view.sound(uuid)
-        problems = self._view.problems(uuid)
-        video = self._checks.damaged(uuid)
-        path = self._path(uuid)
-        heard = sound.duration if sound is not None and sound.duration \
-            else media.duration or 0.0
-        cut = video if video is not None and video.state == CUT and \
-            video.stops else None
-        # As long as it should be, once cut short.
-        self._length = max(heard, cut.duration if cut is not None else 0.0)
-        title, name = who(self.page, media), Path(media.rel_path).name
-        self.detail.append(Gtk.Label(label=title, xalign=0, wrap=True,
-                                     css_classes=['title-2']))
-        self.detail.append(Gtk.Label(
-            label=' · '.join(filter(None, (
-                name if name != title else '', moment(media), media.place,
-                duration_text(self._length) if self._length else ''))),
-            xalign=0, wrap=True, css_classes=['dim-label']))
-        if path is None:
-            self.detail.append(Gtk.Label(
-                label=_('Not on this computer'),
-                xalign=0, wrap=True, css_classes=['warning']))
-        playable = path is not None and media.kind != PHOTO and (
-            video is None or video.state != UNREADABLE)
-        if playable:
-            self._player = Player(path, self._heard, self._playing)
-        if media.kind in (VIDEO, PHOTO):
-            self._add_picture(media)
-        self.wave = SoundWave(seek=self._play if playable else None)
-        self.wave.show_sound(
-            self.page.db.levels(uuid) or b'', sound if sound is not None
-            and sound.tracks else Sound(heard), problems, cut)
-        if self._length and (video is None or video.state != UNREADABLE):
-            self.detail.append(self.wave)
-        if playable:
-            self.button = Gtk.Button(
-                icon_name='media-playback-start-symbolic',
-                tooltip_text=_('Play or pause (Space)'),
-                css_classes=['circular', 'suggested-action'])
-            self.button.connect('clicked', lambda _b: self._toggle())
-            self.clock = Gtk.Label(css_classes=['numeric', 'dim-label'])
-            line = Gtk.Box(spacing=12)
-            line.append(self.button)
-            line.append(self.clock)
-            self.detail.append(line)
-            start = max(0.0, video.stops - BEFORE_CUT) if cut else \
-                listen_from(problems[0].spans[0]) if problems else 0.0
-            self._from: float | None = start    # the first time it plays
-            self._heard(start)
-
-        group = Adw.PreferencesGroup()
-        if uuid in self._checks.broken:
-            row = Adw.ActionRow(
-                title=_('Damaged since the import'), use_markup=False,
-                subtitle=_('Replace it with a good copy'))
-            row.add_prefix(Gtk.Image(icon_name='dialog-warning-symbolic',
-                                     css_classes=['sound-icon']))
-            folder = Gtk.Button(icon_name='folder-open-symbolic',
-                                valign=Gtk.Align.CENTER,
-                                css_classes=['flat'],
-                                tooltip_text=_('Show in folder'))
-            folder.connect('clicked', lambda _b: self._show_in_folder(uuid))
-            row.add_suffix(folder)
-            group.add(row)
-        if video is not None:
-            row = Adw.ActionRow(
-                title=explain_video(video, media.kind), use_markup=False,
-                subtitle=_('Keep the card: the rest may be recovered'))
-            row.add_prefix(Gtk.Image(icon_name=PICTURES[media.kind],
-                                     css_classes=['sound-icon']))
-            if cut and playable:
-                row.add_suffix(play_button(
-                    max(0.0, video.stops - BEFORE_CUT), self._play))
-            group.add(row)
-        for problem in problems:
-            self._add_problem(group, problem, sound, playable)
-        others = self._view.others(uuid)
-        self._add_others(group, others, problems)
-        self.detail.append(group)
-        self._add_actions(media, others, problems)
-
-    def _add_picture(self, media: Media) -> None:
-        """The photo, or the video, played in place of its thumbnail;
-        blurred until asked for when it is veiled."""
-        item = next((i for i in self.page.items()
-                     if i.media.uuid == media.uuid), None)
-        picture = Preview(content_fit=Gtk.ContentFit.CONTAIN)
-        if item is not None:
-            self.page.loader.request(item)
-            thumb = item.bind_property('texture', picture, 'paintable',
-                                       GObject.BindingFlags.SYNC_CREATE)
-        frame = Gtk.Overlay(child=picture, overflow=Gtk.Overflow.HIDDEN)
-        veil(picture, media.veiled)
-        if media.veiled:
-            show = Gtk.Button(
-                halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
-                css_classes=['pill', 'osd'], child=Adw.ButtonContent(
-                    icon_name='view-reveal-symbolic', label=_('Show it')))
-            show.connect('clicked', lambda _b: (
-                veil(picture, False), show.set_visible(False)))
-            frame.add_overlay(show)
-        if self._player is not None:
-            stream = self._player.stream
-
-            def seen(_stream) -> None:
-                if stream.get_intrinsic_width() > 0 and \
-                        picture.get_paintable() is not stream:
-                    if item is not None:
-                        thumb.unbind()
-                    picture.set_paintable(stream)
-            stream.connect('invalidate-size', seen)
-        self.detail.append(Adw.Clamp(child=frame, maximum_size=320))
-
-    def _show_settings(self) -> None:
-        """The videos filmed with other settings, by day of the
-        reportage: what differs in each."""
-        usual, videos = self._checks.settings()
-        self.detail.append(Gtk.Label(
-            label=_('Worth knowing'), xalign=0, wrap=True,
-            css_classes=['title-2']))
-        if usual:
-            self.detail.append(Gtk.Label(
-                label=_('Usual: %s') % usual, xalign=0, wrap=True,
-                css_classes=['dim-label']))
-        items = {i.media.uuid: i for i in self.page.items()}
-        project, shown, group = self.page.project, None, None
-        for uuid, said in videos.items():
-            media = self._view.media[uuid]
-            if group is None or media.day != shown:
-                shown = media.day
-                group = Adw.PreferencesGroup(
-                    title=GLib.markup_escape_text(day_label(
-                        shown, project.start_date, project.end_date)))
-                self.detail.append(group)
-            row = Adw.ActionRow(
-                title=Path(media.rel_path).name,
-                use_markup=False, subtitle=said, activatable=True,
-                tooltip_text=_('Show in Media'))
-            if uuid in items:
-                self.page.loader.request(items[uuid])
-                picture = small_picture(items[uuid], 96, 54)
-                picture.set_margin_top(8)
-                picture.set_margin_bottom(8)
-                row.add_prefix(picture)
-            row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
-            row.connect('activated',
-                        lambda _r, u=uuid: self._show_in_media(u))
-            group.add(row)
-
-    def _show_notes(self) -> None:
-        """The photos that are notes: first those that look like one, the
-        names read in them being to check."""
-        checks = self._checks
-        items = {i.media.uuid: i for i in self.page.items()}
-        self.detail.append(Gtk.Label(label=_('Notes'), xalign=0,
-                                     css_classes=['title-2']))
-        for title, uuids in ((_('To check'), checks.notes),
-                             (_('Checked'), checks.noted)):
-            if not uuids:
-                continue
-            group = Adw.PreferencesGroup(title=title)
-            for uuid in uuids:
-                group.add(self._note_row(items[uuid]))
-            self.detail.append(group)
-        waiting = [items[u] for u in checks.notes]
-        if len(waiting) > 1:
-            button = Gtk.Button(label=_('Check the names…'),
-                                css_classes=['pill', 'suggested-action'])
-            button.connect('clicked', lambda _b: open_notes(
-                self.page, waiting, self))
-            self.actions.append(button)
-
-    def _note_row(self, item) -> Adw.ActionRow:
-        media = item.media
-        read = parse(media.note_read)
-        row = Adw.ActionRow(
-            title=', '.join(n.name for n in read.names)
-            or Path(media.rel_path).name, use_markup=False,
-            subtitle=' · '.join(filter(None, (moment(media), media.place))),
-            title_lines=2, activatable=True)
-        self.page.loader.request(item)
-        picture = small_picture(item, 96, 64)
-        picture.set_margin_top(8)
-        picture.set_margin_bottom(8)
-        row.add_prefix(picture)
-        if media.note == FOUND:
-            refuse = Gtk.Button(label=_('Not a note'),
-                                valign=Gtk.Align.CENTER,
-                                css_classes=['flat'])
-            refuse.connect('clicked', lambda _b: self._refuse_note(item))
-            row.add_suffix(refuse)
-        row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
-        row.connect('activated', lambda _r: open_notes(
-            self.page, [item], self))
-        return row
-
-    def _refuse_note(self, item) -> None:
+    def refuse_note(self, item) -> None:
         read = parse(item.media.note_read)
         self.page.set_note(item, NOT_NOTE, Read())
         toast = Adw.Toast(title=_('Not a note'), button_label=_('Undo'))
@@ -750,115 +876,16 @@ class ChecksWindow(Adw.Window):
             item, FOUND, read))
         self.toasts.add_toast(toast)
 
-    def _show_in_folder(self, uuid: str) -> None:
-        item = next((i for i in self.page.items()
-                     if i.media.uuid == uuid), None)
-        if item is not None:
-            self.page.show_in_folder(item)
-
-    def _show_in_media(self, uuid: str) -> None:
-        self.page.window.stack.set_visible_child_name('media')
-        self.page.select_uuid(uuid)
-        self.page.window.present()
-
-    def _add_problem(self, group, problem: Problem, sound,
-                     playable: bool) -> None:
-        title, meaning = explain(problem, sound)
-        row = Adw.ActionRow(title=title, subtitle=meaning,
-                            use_markup=False)
-        row.add_prefix(Gtk.Image(icon_name=ICONS[problem.kind],
-                                 css_classes=['sound-icon']))
-        group.add(row)
-        if not playable or problem.kind not in ('clipped', 'lost'):
-            return
-        if len(problem.spans) == 1:
-            row.add_suffix(play_button(listen_from(problem.spans[0]),
-                                       self._play))
-            return
-        # Several passages: a button for each of the longest ones.
-        buttons = Adw.WrapBox(child_spacing=4, line_spacing=4,
-                              margin_top=4, margin_bottom=4,
-                              margin_start=8, margin_end=8)
-        longest = sorted(problem.spans, key=lambda s: s[0] - s[1])
-        for span in sorted(longest[:MOST_PASSAGES]):
-            buttons.append(play_button(listen_from(span), self._play))
-        group.add(Adw.PreferencesRow(child=buttons, activatable=False))
-
-    def _add_others(self, group, others, problems) -> None:
-        """The other recordings of this moment, to be heard instead."""
-        self._switches: list[Gtk.ToggleButton] = []
-        for media, offset, good in others:
-            name = Path(media.rel_path).name
-            row = Adw.ActionRow(
-                use_markup=False,
-                title=_('Also in %s') % name,
-                subtitle=(_('Good sound')
-                          if good else
-                          _('Does not replace it fully')
-                          if problems else _('The two waves match')))
-            row.add_prefix(Gtk.Image(
-                icon_name='object-select-symbolic' if good
-                else 'dialog-information-symbolic',
-                css_classes=['success'] if good else ['dim-label']))
-            path = self._path(media.uuid)
-            if path is not None and self._player is not None:
-                button = Gtk.ToggleButton(
-                    label=_('Compare'), valign=Gtk.Align.CENTER,
-                    tooltip_text=_('Hear this one instead'))
-                button.connect('toggled', self._on_compare, path, offset)
-                row.add_suffix(button)
-                self._switches.append(button)
-            group.add(row)
-        if others or not problems:
-            return
-        near = self._view.by_clock(self._uuid) \
-            if problems[0].kind == 'silent' else []     # not comparable
-        row = Adw.ActionRow(
-            use_markup=False, title=_('Perhaps another recording') if near
-            else _('No other recording'),
-            subtitle=', '.join(Path(m.rel_path).name for m in near[:3]))
-        row.add_prefix(Gtk.Image(icon_name='dialog-information-symbolic',
-                                 css_classes=['dim-label']))
-        group.add(row)
-
-    def _add_actions(self, media: Media, others, problems) -> None:
-        def add(label: str, action, *classes: str) -> None:
-            button = Gtk.Button(label=label, css_classes=['pill', *classes])
-            button.connect('clicked', lambda _b: action())
-            self.actions.append(button)
-
-        add(_('Show in Media'), lambda: self._show_in_media(media.uuid),
-            'flat')
-        checks, uuid = self._checks, media.uuid
-        if uuid not in checks.broken and checks.bad_video(uuid) is None \
-                and not checks.open_problems(uuid):
-            if not checks.decided(uuid):
-                return
-            add(_('Check it again'), lambda: self._decide(''))
-            return
-        problems = checks.open_problems(uuid)
-        if not problems:
-            add(_('It is fine'), lambda: self._decide(FINE))
-            return
-        good = next((m for m, _offset, fine in others if fine), None)
-        add(_('It is fine'), lambda: self._decide(FINE))
-        add(_('Record again…'), lambda: record_again(
-            self.page, media, self), *([] if good else
-                                       ['suggested-action']))
-        if good is not None:
-            add(_('%s is enough') % Path(good.rel_path).stem,
-                lambda: self._decide(OTHER), 'suggested-action')
-
-    def _decide(self, state: str) -> None:
+    def decide(self, uuid: str, state: str) -> None:
         """For its sound and its pictures alike ('': both are to check
         again)."""
-        uuid, checks, project = self._uuid, self._checks, self.page.project
+        checks, project = self.checks, self.page.project
         kind = checks.media[uuid].kind
         pictures = checks.damaged(uuid) is not None and \
             state in ('', FINE)
         broken = state == FINE and uuid in checks.broken
 
-        def decide(sound: str, fine: bool) -> None:
+        def settle(sound: str, fine: bool) -> None:
             if pictures:
                 (self.page.photos if kind == PHOTO else
                  self.page.videos).decide(project, uuid, fine)
@@ -866,100 +893,40 @@ class ChecksWindow(Adw.Window):
                 self.service.decide(project, uuid, sound)
 
         if state:
-            before = self._view.state(uuid), checks.fine(uuid)
+            if self._asked == uuid:
+                self._asked = ''
+            before = checks.sounds.state(uuid), checks.fine(uuid)
             restore = self.page.accept_file(uuid) if broken else None
             toast = Adw.Toast(title=_('No longer to check'),
                               button_label=_('Undo'))
             toast.connect('button-clicked', lambda _t: (
                 restore() if restore is not None else None,
-                decide(*before), self.show_media(uuid)))
+                settle(*before), self.show_media(uuid)))
             self.toasts.add_toast(toast)
-        decide(state if not state or checks.open_problems(uuid)
-               else self._view.state(uuid), bool(state))
+        settle(state if not state or checks.open_problems(uuid)
+               else checks.sounds.state(uuid), bool(state))
+        self.reload()
 
     # -- playing ----------------------------------------------------------
 
-    def _heard(self, seconds: float) -> None:
-        """The file shown is at this time (or the other one, there)."""
-        if self._other is not None:
-            return
-        self._at(seconds)
-
-    def _other_heard(self, seconds: float) -> None:
-        if self._other is not None:
-            self._at(seconds + self._offset)
-
-    def _at(self, seconds: float) -> None:
-        self._now = seconds
-        self.wave.set_position(seconds)
-        self.clock.set_label(f'{duration_text(seconds)} / '
-                             f'{duration_text(self._length)}')
-
-    def _current(self) -> Player | None:
-        return self._other or self._player
-
-    def _playing(self) -> None:
-        current = self._current()
-        if current is not None:
-            self.button.set_icon_name(
-                'media-playback-pause-symbolic' if current.playing
-                else 'media-playback-start-symbolic')
-
-    def _play(self, seconds: float) -> None:
-        self._from = None
-        self._at(seconds)
-        if self._other is not None:
-            self._other.play(seconds - self._offset)
-        elif self._player is not None:
-            self._player.play(seconds)
-
-    def _toggle(self) -> None:
-        current = self._current()
-        if current is None:
-            return
-        if current.playing:
-            current.pause()
-        elif self._from is not None:
-            self._play(self._from)
-        else:
-            current.play()
-
-    def _on_compare(self, button: Gtk.ToggleButton, path: Path,
-                    offset: float) -> None:
-        """The same moment, in the other recording (or back)."""
-        now = self._now
-        if button.get_active():
-            for other in self._switches:
-                if other is not button:
-                    other.set_active(False)
-            self._player.pause()
-            self._offset = offset
-            self._other = Player(path, self._other_heard, self._playing)
-        else:
-            self._drop_other()
-        self._play(now)
-
-    def _drop_other(self) -> None:
-        other, self._other = self._other, None
-        if other is not None:
-            other.pause()
-
-    def _stop(self) -> None:
-        self._drop_other()
-        player, self._player = self._player, None
-        if player is not None:
-            player.pause()
+    def only(self, listener: Listener) -> None:
+        """One plays: the others stop."""
+        self._last = listener
+        for _state, row in self._rows.values():
+            if row.listener is not None and row.listener is not listener:
+                row.listener.pause()
 
     def _on_key(self, _controller, keyval, _code, _state) -> bool:
         if keyval == Gdk.KEY_Escape:
             self.close()
             return Gdk.EVENT_STOP
-        if keyval == Gdk.KEY_space and not isinstance(
-                self.get_focus(), Gtk.Button):
-            self._toggle()
+        if keyval == Gdk.KEY_space and self._last is not None and \
+                not isinstance(self.get_focus(), Gtk.Button):
+            self._last.toggle()
             return Gdk.EVENT_STOP
         return Gdk.EVENT_PROPAGATE
 
     def _on_close(self, _window) -> bool:
-        self._stop()
+        for _state, row in self._rows.values():
+            self._let_go(row)
         return GLib.SOURCE_REMOVE

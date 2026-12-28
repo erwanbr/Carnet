@@ -18,6 +18,7 @@ from gettext import gettext as _
 from . import video_check
 from .dates import upper_first
 from .db import FOUND, PHOTO, VIDEO, Media
+from .photo_notes import parse
 from .sound_check import Problem
 from .sound_service import Overview
 from .video_check import UNREADABLE, Video, rate_text
@@ -77,6 +78,12 @@ class Checks:
         return uuid in self.media and (
             self.sounds.sound(uuid) is not None or uuid in self.videos
             or uuid in self.photos or uuid in self.broken)
+
+    def names(self, uuid: str) -> list[str]:
+        """The names read in a photo that is, or may be, a note."""
+        media = self.media[uuid]
+        return [name.name for name in parse(media.note_read).names] \
+            if uuid in self.notes or uuid in self.noted else []
 
     def decided(self, uuid: str) -> bool:
         """It had a problem, and the reporter decided."""

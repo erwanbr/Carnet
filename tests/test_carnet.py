@@ -6069,6 +6069,7 @@ class _LnPlayer:
         self.stream = types.SimpleNamespace(get_ended=lambda: False); _LnPlayer.made.append(self)
     def play(self, seconds=None): self.playing = True; self.did.append(seconds); self.changed()
     def pause(self): self.playing = False; self.did.append('pause'); self.changed()
+    def close(self): self.playing = False; self.did.append('close')
 if Gtk.init_check():
     from gi.repository import Adw as _LnAdw
     _lnreal, _lnw.Player = _lnw.Player, _LnPlayer
@@ -6079,6 +6080,9 @@ if Gtk.init_check():
         ok(_lnfirst == 0 and _lnp.did == [30.0] and _lnl.wave.position == 31.0 and 'pause' in _lnl.button.get_icon_name(), 'listener: played from the click, not stopped when drawn again')
         _lnl.toggle(); _lnl.toggle(); _lnl.pause()
         ok(_lnp.did == [30.0, 'pause', None, 'pause'] and len(_LnPlayer.made) == 1 and 'start' in _lnl.button.get_icon_name(), 'listener: paused, then gone on with')
+        _lncmp = _lnw.Listener('w', Path('/c.wav'), start=20.0); _lncmp.show_sound(b'', _lnsound, []); _lnheard = []; _lncmp.playing_here = _lnheard.append
+        _lncmp.toggle(); _lnown = _LnPlayer.made[-1]; _lnown.told(25.0); _lncmp.compare(Path('/d.wav'), 5.0); _lnother = _LnPlayer.made[-1]; _lnother.told(21.0); _lnthen = _lncmp.wave.position; _lncmp.compare(None)
+        ok(_lnown.did == [20.0, 'pause', 'pause', 26.0] and _lnother.did == [20.0, 'pause', 'close'] and _lnthen == 26.0 and set(_lnheard) == {_lncmp}, f'listener: begins where it goes wrong, the same moment heard in another recording, then back ({_lnown.did}, {_lnother.did})')
         from carnet.media_panel import MediaPanel as _LnPanel
         _lnitem = types.SimpleNamespace(path=Path('/b.mov'), available=True, media=types.SimpleNamespace(uuid='v', veiled=True, kind='video'))
         _lnself = types.SimpleNamespace(_shown_veiled=None, _listener=None); _lnself.pause = lambda: _LnPanel.pause(_lnself)
@@ -6286,8 +6290,8 @@ _pcraf = b'FUJIFILMCCD-RAW '.ljust(84, b'\0') + _pcst.pack('>6I', 200, 40, 300, 
 _pcall = {'a.jpg': _pcjpeg, 'a.nef': _pctiff(), 'b.nef': _pctiff('>'), 'a.dng': _pctiff(tiles=True), 'a.cr3': _pcbox(b'ftyp', b'crx \0\0\0\1') + _pcbox(b'moov', b'\1' * 90) + _pcbox(b'mdat', _pcfill), 'a.raf': _pcraf}
 _pcnow = {n: (_pcfile(n, d), _pcfile(n, d[:-150_000]), _pcfile(n, d[:-150_000] + b'\0' * 150_000), _pcfile(n, d[:60])) for n, d in _pcall.items()}
 ok(all(v[:3] == ('ok', 'cut', 'cut') and v[3] == 'cut' for v in _pcnow.values()), f'photo check: whole, cut short or ended with zeros, in JPEG and RAW ({_pcnow})')
-_pcodd = [_pcfile('m.jpg', _pcjpeg + b'\1' * 900_000), _pcfile('e.jpg', b''), _pcfile('z.nef', b'\0' * 200_000), _pcfile('t.jpg', b'hello' * 50), _pcfile('u.x3f', b'FOVb' + _pcfill), _pcfile('p.png', b'\x89PNG\r\n\x1a\n' + _pcst.pack('>I4s', 0, b'IEND') + b'1234'), _pcfile('q.png', b'\x89PNG\r\n\x1a\n' + _pcst.pack('>I4s', 900, b'IDAT') + b'\1' * 300), _pcfile('w.nef', b'<!DOCTYPE html>\n<html lang="en">' * 90)]
-ok(_pcodd == ['ok', 'unreadable', 'unreadable', 'unreadable', 'ok', 'ok', 'cut', 'unreadable'], f'photo check: what a phone writes after the picture, an empty file, a web page, a format not known ({_pcodd})')
+_pcodd = [_pcfile('m.jpg', _pcjpeg + b'\1' * 900_000), _pcfile('e.jpg', b''), _pcfile('z.nef', b'\0' * 200_000), _pcfile('t.jpg', b'hello' * 50), _pcfile('u.x3f', b'FOVb' + _pcfill), _pcfile('p.png', b'\x89PNG\r\n\x1a\n' + _pcst.pack('>I4s', 0, b'IEND') + b'1234'), _pcfile('q.png', b'\x89PNG\r\n\x1a\n' + _pcst.pack('>I4s', 900, b'IDAT') + b'\1' * 300), _pcfile('w.nef', b'<!DOCTYPE html>\n<html lang="en">' * 90), _pcfile('x.nef', '\ufeff<!DOCTYPE html><title>Désert'.encode() * 90)]
+ok(_pcodd == ['ok', 'unreadable', 'unreadable', 'unreadable', 'ok', 'ok', 'cut', 'unreadable', 'unreadable'], f'photo check: what a phone writes after the picture, an empty file, a web page, a format not known ({_pcodd})')
 _pcdb = Database(_pcd / 'c.db'); _pcp = _pcdb.save_project(Project(None, 'Photos')); (_pcd / 'cut.nef').write_bytes(_pcall['a.nef'][:-9000]); (_pcd / 'fine.jpg').write_bytes(_pcjpeg)
 _pcm = [Media(None, _pcp.id, 'photo', n, n, 1, n, uuid=n, captured_at=f'2026-12-28T0{i}:00:00', note=note, note_read=read) for i, (n, note, read) in enumerate((('fine.jpg', '', ''), ('cut.nef', '', ''), ('card.jpg', 'found', '{"names": [{"name": "Awa"}]}'), ('page.jpg', 'note', ''), ('disk.jpg', '', '')))]; _pcdb.save_media(_pcm)
 class _PcTask:

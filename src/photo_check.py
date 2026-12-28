@@ -50,7 +50,8 @@ def check(path: Path) -> str:
         except (struct.error, ValueError, IndexError, OverflowError):
             return OK                   # not understood
         if whole is None:               # nothing known
-            if all(byte in TEXT for byte in head):
+            if all(byte in TEXT for byte in head) or \
+                    head.lstrip(b'\xef\xbb\xbf\r\n\t ')[:1] == b'<':
                 return UNREADABLE       # a web page saved as a photo
             return OK if is_raw(path.name) or \
                 path.suffix.lower() in ('.tif', '.tiff') else UNREADABLE
