@@ -459,10 +459,17 @@ class MediaPage(Gtk.Stack):
         filters = Adw.WrapBox(child_spacing=6, line_spacing=6,
                               margin_top=12, margin_bottom=6,
                               margin_start=12, margin_end=12)
-        for widget in (self.kind_filter, self.check_filter,
-                       self.rating_filter,
-                       self.label_filter, self.category_filter,
-                       self.camera_filter, self.person_filter, more):
+        self._filters = (self.kind_filter, self.check_filter,
+                         self.rating_filter, self.label_filter,
+                         self.category_filter, self.camera_filter,
+                         self.person_filter)
+        # Shown once there is something to clear.
+        self.clear_button = Gtk.Button(
+            icon_name='edit-clear-symbolic', visible=False,
+            tooltip_text=_('Clear the filters'), css_classes=['flat'])
+        self.clear_button.connect('clicked', lambda _b: (
+            self._clear_filters(), self._refilter()))
+        for widget in (*self._filters, self.clear_button, more):
             filters.append(widget)
         self.title = Gtk.Label(xalign=0, css_classes=['title-3'],
                                hexpand=True, ellipsize=Pango.EllipsizeMode.END)
@@ -1582,6 +1589,12 @@ class MediaPage(Gtk.Stack):
             self.days.unselect_all()
         self._refilter()
 
+    def _clear_filters(self) -> None:
+        """Everything of the day shown, whatever was chosen."""
+        self._needle = ''
+        for widget in self._filters:
+            widget.set_selected(0)
+
     def _on_person_filter(self) -> None:
         index = self.person_filter.get_selected()
         self._person = (self._person_ids[index - 1]
@@ -1592,14 +1605,10 @@ class MediaPage(Gtk.Stack):
                       person: int | None = None, text: str = '') -> None:
         """Show the media of a day (from the dashboard): of a kind, of
         a person, or matching a text (a place)."""
+        self._clear_filters()
         self.kind_filter.set_selected(
             (None, PHOTO, VIDEO, AUDIO).index(kind) if kind in (
                 PHOTO, VIDEO, AUDIO) else 0)
-        self.rating_filter.set_selected(0)
-        self.label_filter.set_selected(0)
-        self.camera_filter.set_selected(0)
-        self.category_filter.set_selected(0)
-        self.check_filter.set_selected(0)
         self.person_filter.set_selected(
             1 + self._person_ids.index(person)
             if person in self._person_ids else 0)
@@ -1614,13 +1623,7 @@ class MediaPage(Gtk.Stack):
         """Show the media where a person appears (from the People tab)."""
         self._day = None
         self._select_day_row()
-        self._needle = ''
-        self.kind_filter.set_selected(0)
-        self.rating_filter.set_selected(0)
-        self.label_filter.set_selected(0)
-        self.camera_filter.set_selected(0)
-        self.category_filter.set_selected(0)
-        self.check_filter.set_selected(0)
+        self._clear_filters()
         if person_id in self._person_ids:
             self.person_filter.set_selected(
                 1 + self._person_ids.index(person_id))
@@ -1678,6 +1681,8 @@ class MediaPage(Gtk.Stack):
 
     def _refilter(self) -> None:
         self.filter.changed(Gtk.FilterChange.DIFFERENT)
+        self.clear_button.set_visible(bool(self._needle) or any(
+            widget.get_selected() > 0 for widget in self._filters))
         if self._day:
             when = date.fromisoformat(self._day)
             title = upper_first(format_day(when))
@@ -1897,14 +1902,7 @@ class MediaPage(Gtk.Stack):
             self.calendar.select(date.fromisoformat(self._day), emit=False)
         elif self.days.get_row_at_index(0) is not None:
             self.days.select_row(self.days.get_row_at_index(0))
-        self._needle = ''
-        self.kind_filter.set_selected(0)
-        self.rating_filter.set_selected(0)
-        self.label_filter.set_selected(0)
-        self.camera_filter.set_selected(0)
-        self.category_filter.set_selected(0)
-        self.check_filter.set_selected(0)
-        self.person_filter.set_selected(0)
+        self._clear_filters()
         self._refilter()
         model = self.selection.get_model()
         for position in range(model.get_n_items()):
