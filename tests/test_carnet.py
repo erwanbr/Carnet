@@ -6158,6 +6158,8 @@ _vcnew = {'a': _vc.Video(rate=25.0, width=3840, height=2160), 'b': _vc.Video(rat
 _vcall = {**_vcnew, 'x': _vc.Video(rate=25.0, width=3840, height=2160)}
 ok(_vc.other_rates(_vcnew, _vcall) == (25.0, {30.0: ['b']}) and _vc.other_sizes(_vcnew, _vcall) == ((3840, 2160), {(1920, 1080): ['c']}), 'video check: other settings than the rest, held upright or not')
 ok(_vc.other_rates(_vcnew, _vcall, 30.0) == (30.0, {25.0: ['a'], 50.0: ['c']}) and _vc.goes_with(59.94, 30) and not _vc.goes_with(24, 25), 'video check: compared to the rate of the edit, once chosen')
+_vclong = {'talk': _vc.Video(duration=1800.0, rate=25.0, width=1920, height=1080), **{f'clip{i}': _vc.Video(duration=5.0, rate=30.0, width=1280, height=720) for i in range(6)}}
+ok(_vc.other_sizes(_vclong, _vclong)[0] == (1920, 1080) and list(_vc.other_rates(_vclong, _vclong)[1]) == [30.0] and 'talk' not in sum(_vc.other_sizes(_vclong, _vclong)[1].values(), []), 'video check: the usual settings are those of most of the footage, not of most files')
 from carnet.media_panel import _details as _vcdet
 _vcone = Media(None, 1, 'video', 'v.mov', 'v.mov', 1, 'k')
 ok([dict(_vcdet(_vcone, types.SimpleNamespace(texture=None, path=None, copies=[]), _vcnew[u], e)).get('Frame rate') for u, e in (('a', 25.0), ('b', 25.0), ('b', 0.0), ('d', 25.0))] == ['25 fps', '30 fps · you edit at 25 fps', '30 fps', '29.8 fps, variable'], 'video check: the rate in the details')

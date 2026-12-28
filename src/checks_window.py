@@ -317,7 +317,7 @@ class AlikeRow(Gtk.ListBoxRow):
         words.append(Gtk.Label(
             label=ngettext('%d video', '%d videos', len(uuids)) % len(uuids),
             xalign=0, css_classes=['caption', 'dim-label']))
-        pictures = Gtk.Box(spacing=6)
+        pictures = Adw.WrapBox(child_spacing=6, line_spacing=6)
         for uuid in uuids[:self.SHOWN]:
             item = window.items[uuid]
             window.page.loader.request(item)
@@ -364,6 +364,9 @@ class CheckRow(Gtk.ListBoxRow):
         self.top = Gtk.Box(spacing=12)
         self.top.append(words)
         self.top.append(self.actions)
+        # Under the words, the buttons take as many lines as they need.
+        self.under = Adw.WrapBox(child_spacing=6, line_spacing=6)
+        self.top.append(self.under)
         self.set_narrow(window.narrow)
         line = Gtk.Box(spacing=14, margin_top=12, margin_bottom=12,
                        margin_start=12, margin_end=12)
@@ -379,9 +382,16 @@ class CheckRow(Gtk.ListBoxRow):
         self._add_actions()
 
     def set_narrow(self, narrow: bool) -> None:
-        self.top.set_orientation(Gtk.Orientation.VERTICAL
-                                 if narrow or self._large
+        under = narrow or self._large
+        self.top.set_orientation(Gtk.Orientation.VERTICAL if under
                                  else Gtk.Orientation.HORIZONTAL)
+        here, there = (self.actions, self.under) if under else \
+            (self.under, self.actions)
+        while (button := here.get_first_child()) is not None:
+            here.remove(button)
+            there.append(button)
+        self.actions.set_visible(not under)
+        self.under.set_visible(under)
         if self._large:
             self.frame.set_size_request(
                 *(LARGE_NARROW if narrow else LARGE))
@@ -564,6 +574,7 @@ class CheckRow(Gtk.ListBoxRow):
                           tooltip_text=_('Show in Media'))
         show.connect('clicked', lambda _b: window.show_in_media(uuid))
         self.actions.append(show)
+        self.set_narrow(window.narrow)
 
     def _decisions(self, add: Callable) -> None:
         checks, uuid, window = self.checks, self.uuid, self.window

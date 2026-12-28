@@ -245,9 +245,13 @@ def rate_text(rate: float) -> str:
     return f'{rate:.2f}'.rstrip('0').rstrip('.')
 
 
-def _usual(values: Iterable):
-    found = Counter(values).most_common(1)
-    return found[0][0] if found else None
+def _usual(values: Iterable[tuple]):
+    """The value of most of the footage, from (value, seconds): a few
+    short clips never outweigh an interview."""
+    found: Counter = Counter()
+    for value, seconds in values:
+        found[value] += max(1.0, seconds)
+    return found.most_common(1)[0][0] if found else None
 
 
 def goes_with(rate: float, edit: float) -> bool:
@@ -265,7 +269,8 @@ def other_rates(new: dict[str, Video], known: dict[str, Video],
         return {u: v.rate for u, v in videos.items()
                 if v.rate and not v.variable}
 
-    usual = edit or _usual(steady(known).values()) or 0.0
+    usual = edit or _usual((rate, known[u].duration) for u, rate
+                           in steady(known).items()) or 0.0
     odd: dict[float, list[str]] = {}
     for uuid, rate in steady(new).items():
         if not goes_with(rate, usual):
@@ -281,7 +286,8 @@ def other_sizes(new: dict[str, Video], known: dict[str, Video]
         return (max(video.width, video.height),
                 min(video.width, video.height))
 
-    usual = _usual(size(v) for v in known.values() if v.width) or (0, 0)
+    usual = _usual((size(v), v.duration) for v in known.values()
+                   if v.width) or (0, 0)
     odd: dict[tuple[int, int], list[str]] = {}
     for uuid, video in new.items():
         if video.width and size(video) != usual:
