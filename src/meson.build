@@ -42,6 +42,7 @@ carnet_sources = [
   'calendar_service.py',
   'calendar_view.py',
   'caption_suggest.py',
+  'caption_writer.py',
   'cli.py',
   'cloud.py',
   'cloud_page.py',

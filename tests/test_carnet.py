@@ -3709,6 +3709,46 @@ finally:
     del os.environ['CARNET_LLAMA']
 cli_out = "Loading model... |-\\|/\n\n available commands:\n  /exit or Ctrl+C     stop\n\nLoaded media from 'x.jpg'\n\n> Write the caption of a news photograph… Place: Agadez\nHere’s a caption:\n\nAmadou Issa, orpailleur, pose à Agadez.\n\n[ Prompt: 12,3 t/s | Generation: 9,9 t/s ]\n\nExiting...\n"
 ok(_cap.clean(_cap.answer_of_cli(cli_out)) == 'Amadou Issa, orpailleur, pose à Agadez.', 'captions: the answer alone, from llama-cli\'s chat')
+# the fast model: a server that sees, kept for the next photo
+from carnet import caption_writer as _cw
+fk_cw = tmp / 'fake-eyes'; cw_dir = tmp / 'eyes'; cw_dir.mkdir(); [(cw_dir / m.name).write_bytes(b'GGUF') for m in _cw.PARTS]; (cw_dir / 'p.jpg').write_bytes(b'JPEG')
+fk_cw.write_text('''#!/usr/bin/env python3
+import base64, json, os, sys, time, socketserver
+from http.server import BaseHTTPRequestHandler
+open(os.path.dirname(__file__) + '/eyes/starts', 'a').write('x')
+class H(BaseHTTPRequestHandler):
+    def address_string(self): return 'local'
+    def log_message(self, *a): pass
+    def do_GET(self): self.send_response(200); self.send_header('Content-Length', '0'); self.end_headers()
+    def do_POST(self):
+        parts = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['messages'][0]['content']
+        said = parts[-1]['text']; saw = len(parts) == 2 and base64.b64decode(parts[0]['image_url']['url'].partition(',')[2]) == b'JPEG' and '--mmproj' in sys.argv
+        if 'SLOW' in said: time.sleep(60)
+        self.send_response(200); self.end_headers()
+        for piece in ('**Caption**: ', 'Seen ' if saw else 'Unseen ', 'here.'):
+            self.wfile.write(b'data: ' + json.dumps({'choices': [{'delta': {'content': piece}, 'finish_reason': None}]}).encode() + b'\\n\\n')
+        if 'CUT' not in said: self.wfile.write(b'data: {"choices": [{"delta": {}, "finish_reason": "stop"}]}\\n\\ndata: [DONE]\\n\\n')
+class S(socketserver.UnixStreamServer):
+    def get_request(self):
+        request, _ = super().get_request(); return request, ('local', 0)
+S(sys.argv[sys.argv.index('--host') + 1], H).serve_forever()
+'''); fk_cw.chmod(0o755)
+os.environ['CARNET_LLAMA_SERVER'] = str(fk_cw); cw_real = _cw.writer; _cw.writer = _cw.Writer(1.5)
+try:
+    cw_told = []; cw_one = _cap.suggest_fast(f_cap, cw_dir, 'fr', cw_dir / 'p.jpg', None, cw_told.append); cw_two = _cap.suggest_fast(f_cap, cw_dir, 'fr')
+    ok(cw_one.endswith('Seen here.') and 'Unseen' in cw_two and cw_told[-1] == cw_one and len(cw_told) == 3, f'captions: the fast model sees the photo, its words shown as they come ({cw_one}, {cw_told})')
+    ok((cw_dir / 'starts').read_text() == 'x', 'captions: the model is loaded once for several photos')
+    try: _cw.writer.write(cw_dir, 'CUT'); ok(False, 'captions: cut')
+    except _cw.TranscriptionError: ok(True, 'captions: one cut half-way is an error')
+    cw_stop = threading.Event(); threading.Timer(0.5, cw_stop.set).start(); cw_at = time.monotonic()
+    try: _cw.writer.write(cw_dir, 'SLOW', None, cw_stop); ok(False, 'captions: stopped')
+    except _cw.Cancelled: ok(time.monotonic() - cw_at < 10, 'captions: stopped at once')
+    ok('Unseen' in _cap.suggest_fast(f_cap, cw_dir, 'fr') and (cw_dir / 'starts').read_text() == 'xx', 'captions: and started again for the next one')
+    cw_server = _cw.writer._server; time.sleep(3)
+    ok(cw_server.process.poll() is not None and _cw.writer._server is None and 'Unseen' in _cap.suggest_fast(f_cap, cw_dir, 'fr'), 'captions: the model is let go after a while, and comes back')
+    ok(_cw.ready(cw_dir) and [m.name for m in _cw.missing(tmp)] == [m.name for m in _cw.PARTS], 'captions: the fast model needs its two files')
+finally:
+    _cw.writer.stop(); _cw.writer = cw_real; del os.environ['CARNET_LLAMA_SERVER']
 ok(_cap.clean('**Agadez, Niger – 16 novembre 2026** Une vue **aérienne** de la ville.') == 'Une vue aérienne de la ville.', 'captions: no title, no markdown')
 # the end of the day: sorting, notes, sending
 from carnet import end_of_day as _eod

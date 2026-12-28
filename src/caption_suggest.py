@@ -12,8 +12,9 @@ description, the project, the tags and category, the pins nearby, the
 beginning of the transcript — and, when its image projector is there,
 the picture itself (a RAW's embedded preview, a frame of a video). It
 writes a factual caption in the reporter's language; the reporter reads
-it before it is kept. Nothing is sent anywhere. This module does not
-import GTK.
+it before it is kept. A smaller Gemma, far quicker with a picture, does
+it once downloaded (see `caption_writer`). Nothing is sent anywhere.
+This module does not import GTK.
 """
 
 from __future__ import annotations
@@ -23,9 +24,11 @@ import re
 import shutil
 import tempfile
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import caption_writer
 from .transcription import Model, TranscriptionError, _run
 from .translation import GGUF_MAGIC, language_label, program
 
@@ -129,6 +132,20 @@ def vision_program() -> str | None:
     if override:
         return override if os.access(override, os.X_OK) else None
     return shutil.which(VISION_PROGRAM)
+
+
+def suggest_fast(facts: Facts, folder: Path, language: str,
+                 image: Path | None = None,
+                 cancel: threading.Event | None = None,
+                 progress: Callable[[str], None] = lambda _t: None) -> str:
+    """A caption by the fast model, in the models' `folder` (see
+    `caption_writer`); `progress` receives what is written so far."""
+    caption = clean(caption_writer.writer.write(
+        folder, prompt(facts, language, image is not None), image, cancel,
+        lambda text: progress(clean(text))))
+    if not caption:
+        raise TranscriptionError('the model gave no caption')
+    return caption
 
 
 def suggest(facts: Facts, model: Path, language: str,

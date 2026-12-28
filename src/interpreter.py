@@ -140,17 +140,19 @@ class Server:
         os.chmod(self.folder, 0o700)
         self.socket = os.path.join(self.folder, 'carnet.sock')
         threads = max(1, min(8, (os.cpu_count() or 2) - 1))
+        self.process = subprocess.Popen(
+            [command, '-m', str(model), '--host', self.socket,
+             '--no-webui', *self.options(threads), '--log-disable'],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, preexec_fn=_die_with_parent)
+
+    def options(self, threads: int) -> list[str]:
         # One slot for each person, which keeps the instructions of their
         # direction read (--swa-full: without it, Gemma reads them again
         # at each sentence). Writing is faster, and steadier, on few
         # threads: memory is what it waits for.
-        self.process = subprocess.Popen(
-            [command, '-m', str(model), '--host', self.socket,
-             '--no-webui', '-c', '8192', '-np', '2', '--swa-full',
-             '-t', str(min(4, threads)), '-tb', str(threads),
-             '--log-disable'],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, preexec_fn=_die_with_parent)
+        return ['-c', '8192', '-np', '2', '--swa-full',
+                '-t', str(min(4, threads)), '-tb', str(threads)]
 
     def wait(self) -> None:
         """Until the model is loaded (in a thread: the server itself is

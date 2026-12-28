@@ -29,12 +29,13 @@ from typing import TYPE_CHECKING
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import caption_suggest, exif, faces, images, photo_notes, transcription
+from . import (caption_suggest, caption_writer, exif, faces, images,
+               photo_notes, transcription)
 from .dates import format_date, format_day, upper_first
 from .db import AUDIO, FOUND, NOTE, PHOTO, VIDEO, Media
 from .delivery import around_caption, caption_language
 from .media import (Cancelled, caption_codes, categories_for,
-                    category_label, duration_text, is_raw)
+                    category_label, duration_text)
 from .notes_dialog import open_notes
 from .map_page import SmallMap
 from .panel_widgets import CaptionEditor, NamesField, SortingRow, Tabs
@@ -85,16 +86,10 @@ def _picture_of(path: Path | None, kind: str, folder: Path) -> Path | None:
             return target
         if kind != PHOTO:
             return None
-        if is_raw(path.name):
-            preview = exif.raw_preview(path)
-            if preview is None:
-                return None
-            target = folder / 'preview.jpg'
-            target.write_bytes(preview)
-            return target
-        if path.suffix.lower() in ('.jpg', '.jpeg', '.png'):
-            return path
-        picture = images.load_scaled(str(path), 1600)
+        # Upright, and no larger than it is looked at.
+        picture = images.load_photo(path, 1600)
+        if picture is None:
+            return None
         target = folder / 'picture.jpg'
         picture.savev(str(target), 'jpeg', ['quality'], ['90'])
         return target
@@ -702,13 +697,18 @@ class MediaPanel(Gtk.Box):
         page = self.page
         app = page.window.get_application()
         service = app.transcriber
-        missing = service.translation_ready()
+        model = service.translation_model()
+        # The fast model for what has a picture; else, if it is there,
+        # that of the translations.
+        folder = service.models_folder
+        fast = caption_writer.ready(folder) and (
+            item.media.kind != AUDIO or model is None)
+        missing = '' if fast else service.translation_ready()
         if missing:
             page.window.toast(missing)
             return
-        model = service.translation_model()
         projector = transcription.model_path(
-            service.models_folder, caption_suggest.MMPROJ.name,
+            folder, caption_suggest.MMPROJ.name,
             caption_suggest.MMPROJ.magic)
         facts = self._caption_facts(item)
         language = caption_language(page.db)
@@ -720,17 +720,28 @@ class MediaPanel(Gtk.Box):
         task = app.activity.add(_('Suggesting a caption for %s')
                                 % Path(item.media.rel_path).name, stop.set)
         task.update(-1, '')
+        waiting = editor.placeholder.get_label()
+        editor.placeholder.set_label(_('Looking at it…'))
+
+        def written(text: str) -> bool:
+            # Where the caption will be, but not yet a caption to keep.
+            if text and not button.get_sensitive():
+                editor.placeholder.set_label(text)
+            return GLib.SOURCE_REMOVE
 
         def work() -> None:
             caption, error = '', ''
             with tempfile.TemporaryDirectory(dir=work_dir,
-                                             prefix='.picture-') as folder:
-                image = _picture_of(path, kind, Path(folder)) \
-                    if projector is not None else None
+                                             prefix='.picture-') as aside:
+                image = _picture_of(path, kind, Path(aside)) \
+                    if fast or projector is not None else None
                 try:
-                    caption = caption_suggest.suggest(
-                        facts, model, language, image, projector, stop,
-                        work_dir)
+                    caption = caption_suggest.suggest_fast(
+                        facts, folder, language, image, stop,
+                        lambda text: GLib.idle_add(written, text)) \
+                        if fast else caption_suggest.suggest(
+                            facts, model, language, image, projector, stop,
+                            work_dir)
                 except Cancelled:
                     error = _('Stopped')
                 except TranscriptionError as failure:
@@ -740,6 +751,7 @@ class MediaPanel(Gtk.Box):
         def done(caption: str, error: str) -> bool:
             task.finish()
             button.set_sensitive(True)
+            editor.placeholder.set_label(waiting)
             if error:
                 page.window.toast(_('No caption suggested: %s') % error)
                 return GLib.SOURCE_REMOVE
