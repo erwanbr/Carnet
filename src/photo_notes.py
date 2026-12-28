@@ -253,7 +253,8 @@ _PLACE = re.compile(
 _HIDDEN = re.compile(
     r'an[oó]n[yi]m|flout|blur|pseudonym|unnamed|unidentified'
     r'|off the record|identité (à |a )?(protég|cach|prot[eé]ger)'
-    r"|\b(pas|sans|no|not|never|jamais|ne|don['’]?t|won['’]?t|nunca|sin)\b"
+    r"|\b(pas|sans|no|not|never|jamais|ne|don['’]?t|won['’]?t|can['’]?t"
+    r'|cannot|nunca|sin)\b'
     r'[^.;,]{0,30}'
     r'\b(photos?|images?|visages?|faces?|noms?|prénoms?|names?|named|nommer'
     r'|nommée?s?|montrer|montrée?s?|show|shown|publi\w+|cit(er|ée?s?)'
@@ -261,7 +262,14 @@ _HIDDEN = re.compile(
     r'|photographi\w+|photographed|apparaître|apparaitre|appear|diffus\w+'
     r'|être vue?s?|be seen|fotos?|nombre[ns]?|nombrad[ao]s?|nombrar\w*'
     r'|caras?|rostros?|mostrar|aparecer|aparezca|salir|salga|grabar'
-    r'|reconozcan)\b'
+    r'|reconozcan|mention\w*|pictures?|(news)?papers?|articles?|journal'
+    r'|periódico|sepan?)\b'
+    r'|\b(chang\w+|modif\w+|alter\w*|cambi\w+)\b[^.;,]{0,15}'
+    r'\b(noms?|prénoms?|names?|nombre|voix|voice|voz)\b'
+    r'|\b(voix|voice|voz) (à |a )?(chang|modif|alter|cambi|distor)'
+    r'|\b(prénom|first name|nombre de pila) (seulement|uniquement|only|solo)'
+    r'|\bde dos (seulement|uniquement)|\bfrom behind only|représailles'
+    r'|discr[eè]t|reprisal|represalia'
     r'|\b(keep|leave)\b[^.;,]{0,20}\bout\b'
     r'|\b(refus\w*|cacher|masquer|hide|ocultar|esconder)\b[^.;,]{0,30}'
     r'\b(photo\w*|images?|visages?|faces?|noms?|prénoms?|names?|film\w*'
