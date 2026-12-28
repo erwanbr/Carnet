@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from gettext import gettext as _
 
-from gi.repository import Adw, Gdk, GObject, Gtk, Pango
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango
 
 from .db import LABELS, REJECTED
 from .lighttable import label_name
@@ -38,6 +38,7 @@ class CaptionEditor(Gtk.Box):
             self.add_css_class('small')
         self._codes = codes         # =pm= becomes "Prime Minister"
         self._filling = False
+        self._tidying = 0           # to be done once typing is over
         self.before = self._around()
         self.after = self._around()
         self.view = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR,
@@ -95,19 +96,23 @@ class CaptionEditor(Gtk.Box):
         self.bar.set_visible(True)
         return button
 
-    def get_text(self) -> str:
+    def _typed(self) -> str:
         return self.buffer.get_text(*self.buffer.get_bounds(), False)
+
+    def get_text(self) -> str:
+        """The caption as it is kept."""
+        return self._tidy(self._typed())
 
     def set_text(self, text: str) -> None:
         """Another caption, not to be undone into the former one."""
         self.buffer.begin_irreversible_action()
-        self.buffer.set_text(text)
+        self.buffer.set_text(self._tidy(text))
         self.buffer.end_irreversible_action()
 
     def insert(self, text: str) -> None:
         """Put words where the cursor is, spaced from their neighbours."""
         at = self.buffer.get_iter_at_mark(self.buffer.get_insert())
-        whole, offset = self.get_text(), at.get_offset()
+        whole, offset = self._typed(), at.get_offset()
         if offset and not whole[offset - 1].isspace():
             text = f' {text}'
         if offset < len(whole) and (whole[offset].isalnum()):
@@ -125,15 +130,25 @@ class CaptionEditor(Gtk.Box):
         self.view.grab_focus()
         return False
 
+    def _tidy(self, text: str) -> str:
+        """One paragraph (what is pasted is joined), the shortcuts
+        replaced."""
+        return expand_codes(' '.join(text.splitlines()), self._codes)
+
     def _on_changed(self, _buffer) -> None:
-        text = self.get_text()
+        text = self._typed()
         self.placeholder.set_visible(not text)
         if self._filling:
             return
-        # A caption is one paragraph: what is pasted is joined.
-        wanted = expand_codes(' '.join(text.splitlines())
-                              if len(text.splitlines()) > 1 or
-                              text.endswith('\n') else text, self._codes)
+        if self._tidy(text) != text and not self._tidying:
+            # Once GTK is done with what is being typed or pasted.
+            self._tidying = GLib.idle_add(self._tidy_up)
+        self.emit('changed')
+
+    def _tidy_up(self) -> bool:
+        self._tidying = 0
+        text = self._typed()
+        wanted = self._tidy(text)
         if wanted != text:
             left = len(text) - self.buffer.props.cursor_position
             self._filling = True
@@ -141,7 +156,7 @@ class CaptionEditor(Gtk.Box):
             self.buffer.place_cursor(self.buffer.get_iter_at_offset(
                 max(0, len(wanted) - left)))
             self._filling = False
-        self.emit('changed')
+        return GLib.SOURCE_REMOVE
 
     def _on_key(self, _keys, keyval, _code, state) -> bool:
         if keyval not in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):

@@ -6125,9 +6125,12 @@ ok(_pnaround[0].startswith('AGADEZ, Niger — ') and _pnaround[0].endswith(':'),
 if Gtk.init_check():
     from carnet import panel_widgets as _pnw
     _pntold = []; _pne = _pnw.CaptionEditor({'pm': 'Prime Minister'}, 'Say'); _pne.connect('changed', lambda e: _pntold.append(e.get_text()))
-    _pne.set_text('The =p= speaks'); _pne.buffer.place_cursor(_pne.buffer.get_iter_at_offset(6)); _pne.buffer.insert_at_cursor('m')
-    ok(_pne.get_text() == 'The Prime Minister speaks' and _pne.buffer.props.cursor_position in (18, 17) and _pntold[-1] == _pne.get_text(), f'caption: a shortcut replaced where it is typed ({_pne.get_text()}, {_pne.buffer.props.cursor_position})')
-    _pne.set_text('One\nparagraph'); _pnone = _pne.get_text(); _pne.insert('Ana Ruiz'); _pne.set_text(''); _pnempty = _pne.placeholder.get_visible(); _pne.insert('Ana')
+    _pne.set_text('The =p= speaks'); _pne.buffer.place_cursor(_pne.buffer.get_iter_at_offset(6)); _pne.buffer.insert_at_cursor('m'); _pnsoon = _pne.get_text()
+    while GLib.MainContext.default().iteration(False): pass
+    ok(_pnsoon == _pne._typed() == 'The Prime Minister speaks' and _pne.buffer.props.cursor_position in (18, 17) and _pntold[-1] == _pne.get_text(), f'caption: a shortcut replaced where it is typed ({_pne.get_text()}, {_pne.buffer.props.cursor_position})')
+    _pne.set_text(''); _pne.buffer.insert_at_cursor('One\nparagraph')
+    while GLib.MainContext.default().iteration(False): pass
+    _pnone = _pne._typed(); _pne.insert('Ana Ruiz'); _pne.set_text(''); _pnempty = _pne.placeholder.get_visible(); _pne.insert('Ana')
     ok(_pnone == 'One paragraph' and _pnempty and not _pne.placeholder.get_visible() and _pne.get_text() == 'Ana', 'caption: a single paragraph, a name put in it')
     _pnsaid = []; _pnf = _pnw.NamesField('Tags', [], lambda n, a: _pnsaid.append((n, a))); _pnf.set_names(['one'])
     _pnf.entry.set_text('tw'); _pnhalf = list(_pnf.names); _pnf.entry.set_text('two, thr'); _pnmid = (list(_pnf.names), _pnf.entry.get_text()); _pnf.finish(); _pnf.add('ONE'); _pnf.drop('one')
