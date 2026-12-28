@@ -22,8 +22,8 @@ from .budget_page import CurrencyRow
 from .cloud_prefs import CloudPrefs
 from . import gnome_calendar
 from .gnome_calendar import EVENTS, TASKS, CalendarError
-from . import (caption_suggest, caption_writer, faces, geonames, locator_map,
-               meaning, photo_notes, speakers, transcription, translation)
+from . import (faces, gemma, geonames, locator_map, meaning,
+               photo_notes, speakers, transcription, translation)
 from .transcript_window import language_name
 from .dates import caption_date
 from .db import AUDIO, PHOTO, VIDEO, Media
@@ -565,12 +565,10 @@ class PreferencesDialog(Adw.PreferencesDialog):
         """The models (transcription.Model) not in the folder yet."""
         service = self.app.transcriber
         folder = service.models_folder
-        lacking = [m for m in (self._chosen_model(),
-                               translation.MODELS[0], caption_suggest.MMPROJ,
-                               meaning.MODEL)
+        lacking = [m for m in (self._chosen_model(), meaning.MODEL)
                    if transcription.model_path(folder, m.name, m.magic)
                    is None]
-        lacking += caption_writer.missing(folder)
+        lacking += gemma.missing(folder)
         lacking += speakers.missing(folder)
         if faces.available():
             lacking += faces.missing(folder)
@@ -679,8 +677,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
         """llama.cpp's model and the language transcripts go into."""
         service = self.app.transcriber
         group = Adw.PreferencesGroup(
-            title=_('Translation'))
-        found = translation.program()
+            title=_('Translation, captions and notes'))
+        found = gemma.program()
         group.add(Adw.ActionRow(
             title='llama.cpp', css_classes=['property'],
             subtitle=found or _('Not installed: install the package '
@@ -697,55 +695,29 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self.db.set_setting('translation_target',
                                 codes[r.get_selected()])))
         group.add(target)
-        model = translation.MODELS[0]
-        self.translation_row = Adw.ActionRow(
-            title=_('Model: %s') % model.title)
-        self.translation_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
-                                               width_request=120,
-                                               visible=False)
-        self.translation_button = Gtk.Button(valign=Gtk.Align.CENTER)
-        self.translation_button.connect('clicked',
-                                        self._on_translation_download)
-        self.translation_row.add_suffix(self.translation_bar)
-        self.translation_row.add_suffix(self.translation_button)
-        group.add(self.translation_row)
+        # Also what suggests the captions and reads the notes.
+        self.gemma_row = Adw.ActionRow(
+            title=_('Model: %s') % gemma.MODEL.title, subtitle_lines=3,
+            tooltip_text=_('For the translations, the interpreter, the '
+                           'suggested captions and the photographed notes'))
+        self.gemma_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
+                                         width_request=120, visible=False)
+        self.gemma_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.gemma_button.connect('clicked', lambda _b: self._on_gemma())
+        self.gemma_row.add_suffix(self.gemma_bar)
+        self.gemma_row.add_suffix(self.gemma_button)
+        group.add(self.gemma_row)
+        self.former_row = Adw.ActionRow(title='Gemma 3')
+        remove = Gtk.Button(label=_('Remove'), valign=Gtk.Align.CENTER)
+        remove.connect('clicked', lambda _b: self._remove_former())
+        self.former_row.add_suffix(remove)
+        group.add(self.former_row)
         self._show_translation_model()
         return group
 
     def _seeing_group(self) -> Adw.PreferencesGroup:
-        """The models that see the pictures (captions) and read the
-        meaning of what was said (search)."""
-        group = Adw.PreferencesGroup(title=_('Captions and search'))
-        # What suggests a caption, quickly.
-        self.writer_row = Adw.ActionRow(
-            title=_('Model: %s') % caption_writer.MODEL.title,
-            subtitle_lines=3)
-        self.writer_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
-                                          width_request=120, visible=False)
-        self.writer_button = Gtk.Button(valign=Gtk.Align.CENTER)
-        self.writer_button.connect('clicked', lambda _b: self._on_writer())
-        self.writer_row.add_suffix(self.writer_bar)
-        self.writer_row.add_suffix(self.writer_button)
-        self.writer_row.set_tooltip_text(_('For the suggested captions: '
-                                           'much faster than Gemma 3'))
-        group.add(self.writer_row)
-        # What lets Gemma 3 see: the photographed notes, and the captions
-        # without the model above.
-        vision = caption_suggest.MMPROJ
-        self.vision_row = Adw.ActionRow(
-            title=_('Model: %s') % vision.title,
-            subtitle_lines=3)
-        self.vision_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
-                                          width_request=120, visible=False)
-        self.vision_button = Gtk.Button(valign=Gtk.Align.CENTER)
-        self.vision_button.connect('clicked',
-                                   lambda _b: self._toggle_download(vision))
-        self.vision_row.add_suffix(self.vision_bar)
-        self.vision_row.add_suffix(self.vision_button)
-        self.vision_row.set_tooltip_text(_('For the photographed notes, '
-                                           'and for the suggested captions '
-                                           'without Gemma 4'))
-        group.add(self.vision_row)
+        """The model that reads the meaning of what was said."""
+        group = Adw.PreferencesGroup(title=_('Search'))
         # So that what was said can be searched by its meaning.
         self.meaning_row = Adw.ActionRow(
             title=_('Model: %s') % meaning.MODEL.title,
@@ -765,61 +737,63 @@ class PreferencesDialog(Adw.PreferencesDialog):
         return group
 
     def _show_translation_model(self) -> None:
-        self._show_download(translation.MODELS[0], self.translation_row,
-                            self.translation_bar, self.translation_button)
-        if hasattr(self, 'writer_row'):
-            self._show_writer()
-        if hasattr(self, 'vision_row'):
-            self._show_download(caption_suggest.MMPROJ, self.vision_row,
-                                self.vision_bar, self.vision_button)
+        if hasattr(self, 'former_row'):
+            self._show_gemma()
         if hasattr(self, 'meaning_row'):
             self._show_download(meaning.MODEL, self.meaning_row,
                                 self.meaning_bar, self.meaning_button)
 
-    def _show_writer(self) -> None:
-        """The model of the captions, in two files."""
+    def _show_gemma(self) -> None:
+        """The model, in two files; and what is left of the former one."""
         service = self.app.transcriber
         folder = service.models_folder
-        lacking = caption_writer.missing(folder)
-        size = sum(m.size for m in caption_writer.PARTS)
-        going = [m for m in caption_writer.PARTS
+        lacking = gemma.missing(folder)
+        size = sum(m.size for m in gemma.PARTS)
+        going = [m for m in gemma.PARTS
                  if m.name in service.downloads]
-        self.writer_bar.set_visible(bool(going))
+        self.gemma_bar.set_visible(bool(going))
         if going:
             done = size - sum(m.size for m in lacking) + sum(
                 service.downloads[m.name][0] * m.size for m in going)
-            self.writer_bar.set_fraction(min(1.0, done / size))
-            self.writer_row.set_subtitle(_('Downloading… it goes on when '
-                                           'this window is closed'))
-            self.writer_button.set_label(_('Stop'))
+            self.gemma_bar.set_fraction(min(1.0, done / size))
+            self.gemma_row.set_subtitle(_('Downloading… it goes on when '
+                                          'this window is closed'))
+            self.gemma_button.set_label(_('Stop'))
         elif lacking:
-            self.writer_row.set_subtitle(_('Not downloaded'))
-            self.writer_button.set_label(_('Download (%s)') % GLib.format_size(
+            self.gemma_row.set_subtitle(_('Not downloaded'))
+            self.gemma_button.set_label(_('Download (%s)') % GLib.format_size(
                 sum(m.size for m in lacking)))
         else:
-            self.writer_row.set_subtitle(
-                str(folder / caption_writer.MODEL.name))
-            self.writer_button.set_label(_('Remove'))
+            self.gemma_row.set_subtitle(
+                str(folder / gemma.MODEL.name))
+            self.gemma_button.set_label(_('Remove'))
 
-    def _on_writer(self) -> None:
+        former = gemma.former(folder)
+        self.former_row.set_visible(bool(former))
+        self.former_row.set_subtitle(_('No longer used: %s') % (
+            GLib.format_size(sum(p.stat().st_size for p in former))))
+
+    def _remove_former(self) -> None:
+        for path in gemma.former(self.app.transcriber.models_folder):
+            path.unlink(missing_ok=True)
+        self._show_models()
+
+    def _on_gemma(self) -> None:
         service = self.app.transcriber
         folder = service.models_folder
-        going = [m for m in caption_writer.PARTS
+        going = [m for m in gemma.PARTS
                  if m.name in service.downloads]
-        lacking = caption_writer.missing(folder)
+        lacking = gemma.missing(folder)
         for model in going:
             service.stop_download(model.name)
         if not going and lacking:
             for model in lacking:
                 service.download(model)
         elif not going:
-            caption_writer.writer.stop()
-            for model in caption_writer.PARTS:
+            gemma.stop()
+            for model in gemma.PARTS:
                 (folder / model.name).unlink(missing_ok=True)
         self._show_models()
-
-    def _on_translation_download(self, _button) -> None:
-        self._toggle_download(translation.MODELS[0])
 
     def _chosen_model(self) -> transcription.Model:
         return self._models[self.model_row.get_selected()]
@@ -990,8 +964,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         else:
             self.notes_row.set_subtitle(
                 str(service.models_folder) if self.app.notes.can_read() else
-                _('Gemma and what lets it see the photos are missing too '
-                  '(above)'))
+                _('Gemma, which reads them, is missing too (above)'))
             self.notes_button.set_label(_('Remove'))
 
     def _on_notes(self) -> None:

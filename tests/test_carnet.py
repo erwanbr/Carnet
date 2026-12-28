@@ -1587,21 +1587,23 @@ ok(cx.reminder_setting(cal_db) is None, 'calendar: no reminder by default')
 # translation of transcripts (llama.cpp)
 from carnet import translation as tl
 pr = tl.prompt(['Привіт.', 'Дякую!'], 'uk', 'fr')
-ok('from Ukrainian into French' in pr and '1. Привіт.\n2. Дякую!' in pr and pr.endswith('<start_of_turn>model\n'), 'translation: numbered request in the model format')
+ok('from Ukrainian into French' in pr and '1. Привіт.\n2. Дякую!' in pr and 'turn>' not in pr, 'translation: numbered request')
 ok(tl.parse_answer('<start_of_turn>model\n1. Bonjour.\n\n3) Merci !<end_of_turn>\n2. Hors limite\n9. trop', 3) == ['Bonjour.', 'Hors limite', 'Merci !'], 'translation: answers read by number')
 ok(tl.parse_answer('1. Bonjour.', 2) == ['Bonjour.', None], 'translation: a missing line is None')
-fake_llama = wdir / 'fake-llama'
-fake_llama.write_text('#!/usr/bin/env python3\nimport re, sys\na = sys.argv\np = a[a.index("-p") + 1]\nassert "--no-display-prompt" in a\nlines = re.findall(r"^(\\d+)\\. (.*)$", p, re.M)\nprint("\\n".join(f"{n}. FR:{t}" for n, t in lines if n != "2"))\n')
-fake_llama.chmod(0o755)
-gg = wdir / 'data' / 'models' / 'gemma-3-4b-it-Q4_K_M.gguf'; gg.write_bytes(b'GGUF' + b'\0' * 8)
-ok(tl.find_model(wdir / 'data' / 'models') == gg and tl.find_model(wdir / 'data' / 'models', 'ggml-small.bin') is None, 'translation: model found by its GGUF signature')
-os.environ['CARNET_LLAMA'] = str(fake_llama)
+from carnet import gemma as _gm
+gg = wdir / 'data' / 'models'; (gg / _gm.MODEL.name).write_bytes(b'GGUF' + b'\0' * 8); ggno = _gm.find(gg); (gg / _gm.EYES.name).write_bytes(b'GGUF')
+ok(ggno is None and _gm.find(gg) == gg / _gm.MODEL.name and _gm.find(wdir) is None, 'gemma: there once its two files are')
+[(gg / n).write_bytes(b'GGUF') for n in _gm.FORMER]; ok([p.name for p in _gm.former(gg)] == list(_gm.FORMER) and _gm.former(wdir) == [], 'gemma: the files of the former model are told'); [(gg / n).unlink() for n in _gm.FORMER]
+import re as _tre
+def _tlfake(model, request, image, cancel, **options):
+    assert image is None and options['max_tokens'] > 64
+    return '\n'.join(f'{n}. FR:{t}' for n, t in _tre.findall(r'^(\d+)\. (.*)$', request, _tre.M) if n != '2')
+_tlreal, _gm.ask = _gm.ask, _tlfake
 texts_ = [f'line {i}' for i in range(15)]
 marks_ = []
-out_ = tl.translate(texts_, 'en', 'fr', gg, marks_.append, work_dir=wdir)
+out_ = tl.translate(texts_, 'en', 'fr', _gm.find(gg), marks_.append)
+_gm.ask = _tlreal
 ok(out_[0] == 'FR:line 0' and out_[1] == 'line 1' and out_[13] == 'line 13' and out_[14] == 'FR:line 14' and marks_ == [0.5, 1.0], 'translation: by batches, a skipped line stays original')
-ok(not list(wdir.glob('.translate-*')), 'translation: nothing left behind')
-del os.environ['CARNET_LLAMA']
 os.environ['LANGUAGE'] = 'fr:en'; ok(tl.user_language() == 'fr', 'translation: the reader language comes from the locale')
 ts_t = Database(tmp / 'ts_t' / 'carnet.db'); tpp = ts_t.save_project(Project(None, 'Lviv'))
 tmm = _Media(None, tpp.id, 'audio', 'a.wav', 'a.wav', 1, 'k', '', '2026-12-02T10:00:00'); ts_t.save_media(tmm)
@@ -3701,16 +3703,8 @@ f_cap = _cap.Facts('photo', '2 December 2026', 'Kalsaka, Burkina Faso', [('Amado
 p_cap = _cap.prompt(f_cap, 'fr', True)
 ok('in French' in p_cap and 'Person seen in the picture: Amadou Issa (orpailleur)' in p_cap and 'never invent' in p_cap and 'Look at the picture' in p_cap and 'cannot see' in _cap.prompt(f_cap, 'en', False), 'captions: the facts and the rules given to the model')
 ok(_cap.clean('<start_of_turn>model\nCaption: « Un orpailleur remonte du puits à Kalsaka. » [end of text]') == 'Un orpailleur remonte du puits à Kalsaka.' and _cap.clean('llama_model_loader: x\n> prompt\nAmadou Issa travaille.\n') == 'Amadou Issa travaille.', 'captions: the caption alone, from the answer')
-fk_cap = tmp / 'fake-llama'; fk_cap.write_text('#!/bin/sh\necho "<start_of_turn>model"\necho "Légende : Amadou Issa remonte du puits."\n'); fk_cap.chmod(0o755)
-os.environ['CARNET_LLAMA'] = str(fk_cap)
-try:
-    ok(_cap.suggest(f_cap, Path('/m.gguf'), 'fr') == 'Amadou Issa remonte du puits.', 'captions: written by llama.cpp from the facts')
-finally:
-    del os.environ['CARNET_LLAMA']
-cli_out = "Loading model... |-\\|/\n\n available commands:\n  /exit or Ctrl+C     stop\n\nLoaded media from 'x.jpg'\n\n> Write the caption of a news photograph… Place: Agadez\nHere’s a caption:\n\nAmadou Issa, orpailleur, pose à Agadez.\n\n[ Prompt: 12,3 t/s | Generation: 9,9 t/s ]\n\nExiting...\n"
-ok(_cap.clean(_cap.answer_of_cli(cli_out)) == 'Amadou Issa, orpailleur, pose à Agadez.', 'captions: the answer alone, from llama-cli\'s chat')
-# the fast model: a server that sees, kept for the next photo
-from carnet import caption_writer as _cw
+# Gemma: a server that sees, kept for the next photo
+from carnet import gemma as _cw
 fk_cw = tmp / 'fake-eyes'; cw_dir = tmp / 'eyes'; cw_dir.mkdir(); [(cw_dir / m.name).write_bytes(b'GGUF') for m in _cw.PARTS]; (cw_dir / 'p.jpg').write_bytes(b'JPEG')
 fk_cw.write_text('''#!/usr/bin/env python3
 import base64, json, os, sys, time, socketserver
@@ -3724,6 +3718,7 @@ class H(BaseHTTPRequestHandler):
         asked = json.loads(self.rfile.read(int(self.headers['Content-Length']))); parts = asked['messages'][0]['content']; assert asked['chat_template_kwargs'] == {'enable_thinking': False}
         said = parts[-1]['text']; saw = len(parts) == 2 and base64.b64decode(parts[0]['image_url']['url'].partition(',')[2]) == b'JPEG' and '--mmproj' in sys.argv
         if 'SLOW' in said: time.sleep(60)
+        if 'WAIT' in said: time.sleep(1.5)
         self.send_response(200); self.end_headers()
         for piece in ('**Caption**: ', 'Seen ' if saw else 'Unseen ', 'here.'):
             self.wfile.write(b'data: ' + json.dumps({'choices': [{'delta': {'content': piece}, 'finish_reason': None}]}).encode() + b'\\n\\n')
@@ -3733,22 +3728,28 @@ class S(socketserver.UnixStreamServer):
         request, _ = super().get_request(); return request, ('local', 0)
 S(sys.argv[sys.argv.index('--host') + 1], H).serve_forever()
 '''); fk_cw.chmod(0o755)
-os.environ['CARNET_LLAMA_SERVER'] = str(fk_cw); cw_real = _cw.writer; _cw.writer = _cw.Writer(1.5)
+os.environ['CARNET_LLAMA_SERVER'] = str(fk_cw); cw_real = _cw._asked; _cw._asked = _cw.Keeper(1.5); cw_m = cw_dir / _cw.MODEL.name
 try:
-    cw_told = []; cw_one = _cap.suggest_fast(f_cap, cw_dir, 'fr', cw_dir / 'p.jpg', None, cw_told.append); cw_two = _cap.suggest_fast(f_cap, cw_dir, 'fr')
-    ok(cw_one.endswith('Seen here.') and 'Unseen' in cw_two and cw_told[-1] == cw_one and len(cw_told) == 3, f'captions: the fast model sees the photo, its words shown as they come ({cw_one}, {cw_told})')
+    cw_told = []; cw_one = _cap.suggest(f_cap, cw_m, 'fr', cw_dir / 'p.jpg', None, cw_told.append); cw_two = _cap.suggest(f_cap, cw_m, 'fr')
+    ok(cw_one.endswith('Seen here.') and 'Unseen' in cw_two and cw_told[-1] == cw_one and len(cw_told) == 3, f'captions: Gemma sees the photo, its words shown as they come ({cw_one}, {cw_told})')
     ok((cw_dir / 'starts').read_text() == 'x', 'captions: the model is loaded once for several photos')
-    try: _cw.writer.write(cw_dir, 'CUT'); ok(False, 'captions: cut')
+    try: _cw.ask(cw_m, 'CUT'); ok(False, 'captions: cut')
     except _cw.TranscriptionError: ok(True, 'captions: one cut half-way is an error')
     cw_stop = threading.Event(); threading.Timer(0.5, cw_stop.set).start(); cw_at = time.monotonic()
-    try: _cw.writer.write(cw_dir, 'SLOW', None, cw_stop); ok(False, 'captions: stopped')
+    try: _cw.ask(cw_m, 'SLOW', None, cw_stop); ok(False, 'captions: stopped')
     except _cw.Cancelled: ok(time.monotonic() - cw_at < 10, 'captions: stopped at once')
-    ok('Unseen' in _cap.suggest_fast(f_cap, cw_dir, 'fr') and (cw_dir / 'starts').read_text() == 'xx', 'captions: and started again for the next one')
-    cw_server = _cw.writer._server; time.sleep(3)
-    ok(cw_server.process.poll() is not None and _cw.writer._server is None and 'Unseen' in _cap.suggest_fast(f_cap, cw_dir, 'fr'), 'captions: the model is let go after a while, and comes back')
-    ok(_cw.ready(cw_dir) and [m.name for m in _cw.missing(tmp)] == [m.name for m in _cw.PARTS], 'captions: the fast model needs its two files')
+    ok('Unseen' in _cap.suggest(f_cap, cw_m, 'fr') and (cw_dir / 'starts').read_text() == 'xx', 'captions: and started again for the next one')
+    cw_server = _cw._asked._server; time.sleep(3)
+    ok(cw_server.process.poll() is not None and _cw._asked._server is None and 'Unseen' in _cap.suggest(f_cap, cw_m, 'fr'), 'captions: the model is let go after a while, and comes back')
+    from carnet.transcription import in_background as cw_bg
+    cw_slow = threading.Event(); cw_out = []; cw_t = threading.Thread(target=lambda: cw_out.append(_cw.ask(cw_m, 'WAIT'))); cw_t.start(); time.sleep(0.4); threading.Timer(0.3, cw_slow.set).start()
+    try: _cw.ask(cw_m, 'x', None, cw_slow); ok(False, 'gemma: stopped before its turn')
+    except _cw.Cancelled: cw_t.join(); ok(cw_out == ['**Caption**: Unseen here.'], f'gemma: a request stopped before its turn does not stop the one being answered ({cw_out})')
+    with cw_bg(): _cw.ask(cw_m, 'x')
+    ok(os.getpriority(os.PRIO_PROCESS, _cw._quiet._server.process.pid) == 19 and '-t' in _cw._quiet._server.options(), 'gemma: what nobody waits for has its own server, of the lowest priority')
 finally:
-    _cw.writer.stop(); _cw.writer = cw_real; del os.environ['CARNET_LLAMA_SERVER']
+    _cw.stop(); _cw._asked = cw_real; del os.environ['CARNET_LLAMA_SERVER']
+ok([_cap.clean(t) for t in ('Awa raconte : « Le puits est sec. »', '“Hi,” she says.', '"A man walks."', '« Le vent se lève.')] == ['Awa raconte : « Le puits est sec. »', '“Hi,” she says.', 'A man walks.', 'Le vent se lève.'], 'captions: the marks of a quotation stay')
 ok(_cap.clean('**Agadez, Niger – 16 novembre 2026** Une vue **aérienne** de la ville.') == 'Une vue aérienne de la ville.', 'captions: no title, no markdown')
 # the end of the day: sorting, notes, sending
 from carnet import end_of_day as _eod
@@ -3827,7 +3828,7 @@ from datetime import datetime as _ipdt
 t1_ = _ip.Turn(_ip.ME, 'Combien coûte le mil ?', 'fr', 'How much is millet?', 'en', _ipdt(2026, 12, 4, 10, 5))
 t2_ = _ip.Turn(_ip.THEM, 'A third more than last year.', 'en', 'Un tiers de plus que l’an dernier.', 'fr', _ipdt(2026, 12, 4, 10, 6))
 pr_ = _ip.prompt('And   the rice?', 'en', 'fr')
-ok('English sentence below into French' in pr_ and 'English sentence: And the rice?' in pr_ and 'number, quantity, fraction' in pr_ and pr_.rstrip().endswith('<start_of_turn>model'), 'interpreter: the sentence and the languages asked, nothing else')
+ok('English sentence below into French' in pr_ and 'English sentence: And the rice?' in pr_ and 'number, quantity, fraction' in pr_ and 'turn>' not in pr_, 'interpreter: the sentence and the languages asked, nothing else')
 ok(_ip.clean('Translation: « Et le riz ? »<end_of_turn>') == 'Et le riz ?' and _ip.clean('\n Et le riz ?\n') == 'Et le riz ?' and _ip.clean('') == '', 'interpreter: the translation alone')
 ok(_ip.first_name(' Mohamed  Ag Alhassane') == 'Mohamed' and _ip.first_name('') == '', 'interpreter: a person called by their first name')
 en_ = _ip.entry([t1_, t2_], {_ip.ME: 'Awa', _ip.THEM: 'Amadou'})
@@ -3848,12 +3849,11 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self): self._send({'status': 'ok'})
     def do_POST(self):
         asked = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        assert asked['id_slot'] == 1
-        if not asked.get('stream'): return self._send({'content': ''})
+        assert asked['id_slot'] == 1; asked_ = asked['messages'][0]['content'][0]['text']
         self.send_response(200); self.end_headers()
         for piece in ('Translation: ', '« Et le', ' riz ? »'):
-            self.wfile.write(b'data: ' + json.dumps({'content': piece, 'stop': False}).encode() + b'\\n\\n')
-        if 'cut' not in asked['prompt']: self.wfile.write(b'data: {"content": "", "stop": true}\\n\\n')
+            self.wfile.write(b'data: ' + json.dumps({'choices': [{'delta': {'content': piece}}]}).encode() + b'\\n\\n')
+        if 'cut' not in asked_: self.wfile.write(b'data: {"choices": [{"delta": {}, "finish_reason": "stop"}]}\\n\\n')
 class S(socketserver.UnixStreamServer):
     def get_request(self):
         request, _ = super().get_request(); return request, ('local', 0)
@@ -5649,8 +5649,8 @@ ok([w.title for w in _wldb.walls(_wlp.id)] == ['The story'], 'wall: kept')
 # notes: what Gemma answers, and what is kept
 _pnn = _pn.names_of('Here it is:\n- PERSON | Ibrahim Moussa | 34 ans, chauffeur\n**Person | Hadiza A.** | vend du mil, pas de photo de face !!\nPERSON | ibrahim moussa | again\nPERSON | Paul | -\nPERSON | Alhassane OUMAROU - Secrétaire général | \nPRODUCT | Mil | 350 F / kg\nPLACE | Agadez\nMil | 350 F\nNONE\n')
 ok([(n.name, n.about, n.anonymous) for n in _pnn] == [('Ibrahim Moussa', '34 ans, chauffeur', False), ('Hadiza A.', 'vend du mil, pas de photo de face !!', True), ('Paul', '', False), ('Alhassane OUMAROU', 'Secrétaire général', False)] and _pn.names_of('NONE') == [] == _pn.names_of('PERSON | NONE'), f'notes: names, what is said, who asked for anonymity; goods and places are not people ({_pnn})')
+ok([(n.name, n.about, n.anonymous) for n in _pn.names_of('Samir K. | PERSON | Samir K. : ne pas donner son nom\nPERSON | Lea B.: 12 ans')] == [('Samir K.', 'ne pas donner son nom', True), ('Lea B.', '12 ans', False)] and _pn.names_of('PERSON | Nom : Dupont')[0].name == 'Nom : Dupont', 'notes: a request not to be named, written with the name, is seen')
 ok(_pn.names_of('PERSON | Rue Victor Hugo\nPERSON | École Jean Jaurès | \nPERSON | Martin Luther King Street\nPERSON | Boulevard de la République') == [] and [n.name for n in _pn.names_of('PERSON | Placide Rueda\nPERSON | Hugo Pontier\nPERSON | Victor Street-Hall')] == ['Placide Rueda', 'Hugo Pontier', 'Victor Street-Hall'], 'notes: a street named after someone is not a person')
-# llama-cli repeats the request before the answer: nothing of it is a name
 def _pnids(answer): return [(n.name, n.about) for n in _pn.names_of(answer)]
 ok(_pnids('Duvernois | PERSON | Clémence Duvernois | \nDIJON | PLACE | DIJON | Place of birth') == [('Clémence Duvernois', '')], 'notes: an identity card, the text before what it is')
 ok(_pnids('DUVERNOIS | PERSON | DUVERNOIS | Nom / Surname\nx | PERSON | Clémence | Prénoms / Given names\nx | PERSON | Odile |\nDIJON | PLACE | DIJON |') == [('Clémence Odile DUVERNOIS', '')], 'notes: the surname and the given names of a card are one person')
@@ -5659,8 +5659,6 @@ ok(_pnids('Duverno | PERSON | DUVERNOIS | Surname\nx | PERSON | Clémence, Odile
 ok(_pnids('PERSON | Marthe | nom changé\nPERSON | Paul | nommé en 2019') == [('Marthe', 'nom changé'), ('Paul', 'nommé en 2019')] and _pnids('PERSON | Marthe | nom changé\nPERSON | Paul | prénom usuel') == [('Marthe', 'nom changé'), ('Paul', 'prénom usuel')], 'notes: two people of a notebook stay two')
 _pncase = {n: _pn.usual_case(n) for n in ('Clémence DUVERNOIS', 'JEAN-MARC LE GOFF', "Aoife O'BRIEN", "Jeanne D'ARC", 'Éléonore DE LA TOUR', 'JP MARTIN', 'Hadiza A.', 'Solenn Kervadec', 'Ian McDonald', 'ÉMILE ZOLA', 'DU PONT Marie', 'Henri IV')}
 ok(list(_pncase.values()) == ['Clémence Duvernois', 'Jean-Marc Le Goff', "Aoife O'Brien", "Jeanne d'Arc", 'Éléonore de La Tour', 'JP Martin', 'Hadiza A.', 'Solenn Kervadec', 'Ian McDonald', 'Émile Zola', 'Du Pont Marie', 'Henri IV'], f'notes: names without their capitals ({_pncase})')
-def _pncli(answer): return _pn.names_of(_cap.answer_of_cli(f"build: 1\n\n> {_pn.PROMPT}\n\n{answer}\n\n[ Prompt: 1 t/s ]\n\nExiting...\n"))
-ok('\n' not in _pn.PROMPT and _pncli('NONE') == [] and [n.name for n in _pncli('PERSON | Hadiza A. | vend du mil')] == ['Hadiza A.'], 'notes: nothing of the request is read as a name')
 ok(all(_pn.asks_to_hide(t) for t in ('visage flouté', 'flouter le visage', 'ne veut pas être reconnue', 'ne pas citer', "ne pas l'identifier", 'pas de prénom', 'ne veut pas être photographiée', 'do not identify', 'off the record', 'photo refusée', "refuse d'être filmé", "don't show")), 'notes: other ways to ask not to be shown')
 ok(all(_pn.asks_to_hide(t) for t in ('ne pas nommer', 'veut rester anonyme', 'no name please', 'do not show face', 'sans visage', 'nom changé')) and not any(_pn.asks_to_hide(t) for t in ('photographe, 41 ans', 'no phone', 'pas le temps le lundi', 'sans emploi, photographe', '34 ans, chauffeur, 2 enfants', 'Paris Match', 'nommé en 2019')), 'notes: "no photo", "do not name" are seen, not more')
 ok(_pn.clean('{"names": [{"name": 4}, {"name": "A", "photos": ["x", 3]}], "lines": [[0, 0, 2, 1], [0, 0, 1, 1]]}') == '{"names":[{"name":"A","about":"","anonymous":false,"person":"","photos":["x"]}],"lines":[[0.0,0.0,1.0,1.0]]}' and _pn.clean('[') == _pn.dump(_pn.Read()) and _pn.clean('') == '', 'notes: checked when they come from elsewhere')
@@ -5676,9 +5674,20 @@ ok(_oc.identity(_oclines(('Passeport', 90), ('Nom : DURAND', 90), ('Prénom(s) :
 _octable = _oc.parse('level\tpage\n' + '\n'.join('\t'.join(('5', '1', '1', '1', str(l), str(w), '0', '0', '9', '9', str(c), t)) for l, w, c, t in ((1, 1, 91.5, 'Solenn'), (1, 2, 88, 'Kervadec'), (2, 1, 12, '|'), (3, 1, 40, 'Qmpr'))))
 ok([(l.text, l.sure) for l in _octable] == [('Solenn Kervadec', True), ('Qmpr', False)], 'ocr: the table of Tesseract, in lines')
 ok(_oc.well_read(_octable[:1], 1) and not _oc.well_read(_octable, 2) and not _oc.well_read(_octable[:1], 4), 'ocr: not trusted when words are unsure or lines passed over')
-import inspect as _ins
-from carnet import caption_suggest as _occs, translation as _octr
-ok(all('--simple-io' in _ins.getsource(f) for f in (_occs.suggest, _octr, _pn.read_names, _pn.names_in_text)), 'llama.cpp: its answer goes to Carnet, not to the terminal Carnet was started from')
+# the note is looked at; a long printed text is given as it was read
+import numpy as _pnnp
+_pnasked = []; _pnreal = _gm.ask, _pn.ocr.program, _pn.ocr.languages, _pn.ocr.read
+def _pnask(model, request, image, cancel, **options): _pnasked.append((image is not None, options['grammar'] == _pn.GRAMMAR)); return 'PERSON | Awa DIALLO | 41 ans' + ('' if image else '\\nPERSON | Nobody Here')
+_gm.ask, _pn.ocr.program, _pn.ocr.languages = _pnask, lambda: 'tesseract', lambda *_a: 'fra'
+_pncv = sys.modules.get('cv2'), _pn.writing_only, _pn._contrasted; sys.modules['cv2'] = types.SimpleNamespace(IMWRITE_JPEG_QUALITY=1, imencode=lambda *_a: (True, _pnnp.zeros(3, 'uint8'))); _pn.writing_only, _pn._contrasted = lambda i, _l: i, lambda p: p
+def _pnlines(count): return lambda *_a: _oclines(*[('Awa DIALLO 41 ans', 95)] * count)
+try:
+    _pn.ocr.read = _pnlines(4); _pnshort = _pn.read_names(_pnnp.full((300, 400, 3), 255, 'uint8'), [], Path('m')); _pn.ocr.read = _pnlines(14); _pnlong = _pn.read_names(_pnnp.full((300, 400, 3), 255, 'uint8'), [], Path('m'))
+finally:
+    _gm.ask, _pn.ocr.program, _pn.ocr.languages, _pn.ocr.read = _pnreal
+    _pncv0, _pn.writing_only, _pn._contrasted = _pncv; sys.modules.pop('cv2')
+    if _pncv0 is not None: sys.modules['cv2'] = _pncv0
+ok(_pnasked == [(True, True), (False, True)] and [n.name for n in _pnshort] == [n.name for n in _pnlong] == ['Awa Diallo'], f'notes: a card is looked at, a long printed text given as read, nobody else kept ({_pnasked})')
 _pnnear = _pn.around(_wlc, [_wla, _wlb, _wlc, _wlraw])
 ok([(a, [m.uuid for m in r]) for a, r in _pnnear] == [(-7200, [_wla.uuid]), (-3600, [_wlb.uuid]), (10800, [_wlraw.uuid])], 'notes: the photos taken around it')
 ok([(m.uuid, n.name) for m, n in _pn.named_by(_wla.uuid, [_wla, _wlc], {'u1'})] == [(_wlc.uuid, 'Hadiza A.')], 'notes: a photo knows the note that named it')

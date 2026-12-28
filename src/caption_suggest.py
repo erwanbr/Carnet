@@ -6,37 +6,26 @@
 
 """A caption suggested for a photo, a video or a sound, on this computer.
 
-Gemma (the model of the translations, run by llama.cpp) is given what
-Carnet knows — the place and the day, the people in it with their
-description, the project, the tags and category, the pins nearby, the
-beginning of the transcript — and, when its image projector is there,
-the picture itself (a RAW's embedded preview, a frame of a video). It
-writes a factual caption in the reporter's language; the reporter reads
-it before it is kept. A smaller Gemma, far quicker with a picture, does
-it once downloaded (see `caption_writer`). Nothing is sent anywhere.
-This module does not import GTK.
+Gemma (see `gemma`) is given what Carnet knows — the place and the day,
+the people in it with their description, the project, the tags and
+category, the pins nearby, the beginning of the transcript — and the
+picture itself (a RAW's embedded preview, a frame of a video). It writes
+a factual caption in the reporter's language; the reporter reads it
+before it is kept. Nothing is sent anywhere. This module does not import
+GTK.
 """
 
 from __future__ import annotations
 
-import os
 import re
-import shutil
-import tempfile
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import caption_writer
-from .transcription import Model, TranscriptionError, _run
-from .translation import GGUF_MAGIC, language_label, program
-
-MMPROJ = Model(
-    'gemma-3-4b-it-mmproj-f16.gguf', 'Gemma 3 vision', 851_251_104,
-    'https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/resolve/main/'
-    'mmproj-model-f16.gguf', GGUF_MAGIC)
-VISION_PROGRAM = 'llama-cli'
+from . import gemma
+from .transcription import TranscriptionError
+from .translation import language_label
 
 
 @dataclass
@@ -82,6 +71,10 @@ def prompt(facts: Facts, language: str, sees: bool) -> str:
         facts.kind, 'a news photograph')
     look = ('Look at the picture and describe what it shows. '
             if sees else 'You cannot see it: use only the facts. ')
+    if facts.kind == 'sound':
+        look = ('Say who speaks and sum up what they say in your own words, '
+                'without quoting them. The title of the reportage is that '
+                'of the reporter, not of the person who speaks. ')
     return (
         f'Write the caption of {what} for a press agency, in '
         f'{language_label(language)}. {look}One or two factual sentences, '
@@ -91,24 +84,6 @@ def prompt(facts: Facts, language: str, sees: bool) -> str:
         'guessing. The people named are in the picture, not behind the '
         'camera. No title, no dateline, no formatting: answer with the '
         'caption only.\n\n' + '\n'.join(lines))
-
-
-def answer_of_cli(output: str) -> str:
-    """llama-cli talks like a chat: its banner, '> ' and the request,
-    the answer, then timings and 'Exiting...'. The answer alone, without
-    a preamble such as "Here is a caption:"."""
-    lines = output.splitlines()
-    start = next((i for i, line in enumerate(lines)
-                  if line.startswith('> ')), -1)
-    answer = []
-    for line in lines[start + 1:]:
-        if line.startswith(('[ Prompt:', 'Exiting')):
-            break
-        answer.append(line)
-    while answer and (not answer[0].strip()
-                      or answer[0].rstrip().endswith(':')):
-        answer.pop(0)
-    return '\n'.join(answer)
 
 
 def clean(text: str) -> str:
@@ -123,66 +98,29 @@ def clean(text: str) -> str:
     caption = ' '.join(lines)
     caption = re.sub(r'^\*\*[^*]+\*\*\s*', '', caption.strip())  # a title
     caption = caption.replace('**', '').replace('__', '')
-    caption = caption.strip().strip('"“”«» ')
+    caption = _unquoted(caption.strip())
     return re.sub(r'\s{2,}', ' ', caption)
 
 
-def vision_program() -> str | None:
-    override = os.environ.get('CARNET_LLAMA_VISION')
-    if override:
-        return override if os.access(override, os.X_OK) else None
-    return shutil.which(VISION_PROGRAM)
-
-
-def suggest_fast(facts: Facts, folder: Path, language: str,
-                 image: Path | None = None,
-                 cancel: threading.Event | None = None,
-                 progress: Callable[[str], None] = lambda _t: None) -> str:
-    """A caption by the fast model, in the models' `folder` (see
-    `caption_writer`); `progress` receives what is written so far."""
-    caption = clean(caption_writer.writer.write(
-        folder, prompt(facts, language, image is not None), image, cancel,
-        lambda text: progress(clean(text))))
-    if not caption:
-        raise TranscriptionError('the model gave no caption')
-    return caption
+def _unquoted(text: str) -> str:
+    """A caption given between quotation marks, without them. Those of
+    someone's words in it stay."""
+    marks = '"“”«»'
+    count = sum(text.count(mark) for mark in marks)
+    around = (text[:1] in marks) + (text[-1:] in marks) if text else 0
+    return text.strip(marks + ' ') if around == count else text
 
 
 def suggest(facts: Facts, model: Path, language: str,
-            image: Path | None = None, projector: Path | None = None,
+            image: Path | None = None,
             cancel: threading.Event | None = None,
-            work_dir: Path | None = None) -> str:
-    """A caption; raises TranscriptionError (or Cancelled)."""
-    sees = image is not None and projector is not None and \
-        vision_program() is not None
-    request = prompt(facts, language, sees)
-    threads = max(1, min(8, (os.cpu_count() or 2) - 1))
-    with tempfile.TemporaryDirectory(dir=work_dir,
-                                     prefix='.caption-') as folder:
-        answer = Path(folder) / 'answer.txt'
-        if sees:
-            # One line: llama-cli echoes it after '> ', then answers.
-            # --simple-io: else, Carnet started from a terminal, it
-            # answers in that terminal and not in the file.
-            command = [vision_program(), '-m', str(model),
-                       '--mmproj', str(projector), '--image', str(image),
-                       '-p', ' '.join(request.split()), '-n', '200',
-                       '--temp', '0.3', '-t', str(threads), '-st',
-                       '--no-display-prompt', '--no-warmup',
-                       '--no-show-timings', '--log-disable', '--simple-io']
-        else:
-            llama = program()
-            if llama is None:
-                raise TranscriptionError('llama.cpp is not installed')
-            command = [llama, '-m', str(model), '-p',
-                       f'<start_of_turn>user\n{request}<end_of_turn>\n'
-                       '<start_of_turn>model\n', '-n', '200',
-                       '--temp', '0.3', '-t', str(threads),
-                       '--no-display-prompt', '--no-warmup', '-no-cnv',
-                       '--simple-io']
-        _run(command, cancel, output=answer)
-        text = answer.read_text(encoding='utf-8', errors='replace')
-        caption = clean(answer_of_cli(text) if sees else text)
+            progress: Callable[[str], None] = lambda _t: None) -> str:
+    """A caption; raises TranscriptionError (or Cancelled). `progress`
+    receives what is written of it so far."""
+    caption = clean(gemma.ask(
+        model, prompt(facts, language, image is not None), image, cancel,
+        lambda text: progress(clean(text)), max_tokens=200,
+        temperature=0.3))
     if not caption:
         raise TranscriptionError('the model gave no caption')
     return caption

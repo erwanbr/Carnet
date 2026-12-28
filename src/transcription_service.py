@@ -23,7 +23,7 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib, GObject, Gtk
 
-from . import speakers, translation
+from . import gemma, speakers, translation
 from .db import Media, Transcript
 from .transcription import (DEFAULT_MODEL, LANGUAGES, Cancelled,
                             TranscriptionError, download_model, model_path,
@@ -119,14 +119,9 @@ class TranscriptionService(GObject.Object):
 
     # -- translation ------------------------------------------------------
 
-    @property
-    def translation_model_name(self) -> str:
-        return self.app.db.get_setting('translation_model',
-                                       translation.DEFAULT_MODEL)
-
     def translation_model(self) -> Path | None:
-        return translation.find_model(self.models_folder,
-                                      self.translation_model_name)
+        """Gemma, which also suggests captions and reads the notes."""
+        return gemma.find(self.models_folder)
 
     @property
     def reader_language(self) -> str:
@@ -136,12 +131,12 @@ class TranscriptionService(GObject.Object):
 
     def translation_ready(self) -> str:
         """'' when translating is possible, else what is missing."""
-        if translation.program() is None:
+        if gemma.program() is None:
             return _('llama.cpp is not installed (package '
                      'llama.cpp-tools).')
         if self.translation_model() is None:
-            return _('Download a translation model in Preferences › '
-                     'Transcription.')
+            return _('Download %s in Preferences › AI models.') \
+                % gemma.MODEL.title
         return ''
 
     def speakers_ready(self) -> str:
@@ -167,7 +162,7 @@ class TranscriptionService(GObject.Object):
         if media.uuid in self.jobs:
             return
         job = Job(media, None, self.reader_language,
-                  self.translation_model(), self.translation_model_name,
+                  self.translation_model(), gemma.MODEL.name,
                   texts=[text for _a, _b, text in said.parts()],
                   source=said.language)
         self._queue_job(job)
@@ -229,7 +224,7 @@ class TranscriptionService(GObject.Object):
                 elif job.translating:
                     result = translation.translate(
                         job.texts, job.source, job.language, job.model,
-                        progress, job.cancel, self.data_dir)
+                        progress, job.cancel)
                 else:
                     result = transcribe(job.path, job.model, job.language,
                                         progress, job.cancel, self.data_dir)

@@ -29,8 +29,7 @@ from typing import TYPE_CHECKING
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import (caption_suggest, caption_writer, exif, faces, images,
-               photo_notes, transcription)
+from . import caption_suggest, exif, faces, images, photo_notes
 from .dates import format_date, format_day, upper_first
 from .db import AUDIO, FOUND, NOTE, PHOTO, VIDEO, Media
 from .delivery import around_caption, caption_language
@@ -697,19 +696,11 @@ class MediaPanel(Gtk.Box):
         page = self.page
         app = page.window.get_application()
         service = app.transcriber
-        model = service.translation_model()
-        # The fast model for what has a picture; else, if it is there,
-        # that of the translations.
-        folder = service.models_folder
-        fast = caption_writer.ready(folder) and (
-            item.media.kind != AUDIO or model is None)
-        missing = '' if fast else service.translation_ready()
+        missing = service.translation_ready()
         if missing:
             page.window.toast(missing)
             return
-        projector = transcription.model_path(
-            folder, caption_suggest.MMPROJ.name,
-            caption_suggest.MMPROJ.magic)
+        model = service.translation_model()
         facts = self._caption_facts(item)
         language = caption_language(page.db)
         work_dir = service.data_dir
@@ -721,7 +712,8 @@ class MediaPanel(Gtk.Box):
                                 % Path(item.media.rel_path).name, stop.set)
         task.update(-1, '')
         waiting = editor.placeholder.get_label()
-        editor.placeholder.set_label(_('Looking at it…'))
+        editor.placeholder.set_label(
+            _('Writing…') if kind == AUDIO else _('Looking at it…'))
 
         def written(text: str) -> bool:
             # Where the caption will be, but not yet a caption to keep.
@@ -733,15 +725,11 @@ class MediaPanel(Gtk.Box):
             caption, error = '', ''
             with tempfile.TemporaryDirectory(dir=work_dir,
                                              prefix='.picture-') as aside:
-                image = _picture_of(path, kind, Path(aside)) \
-                    if fast or projector is not None else None
+                image = _picture_of(path, kind, Path(aside))
                 try:
-                    caption = caption_suggest.suggest_fast(
-                        facts, folder, language, image, stop,
-                        lambda text: GLib.idle_add(written, text)) \
-                        if fast else caption_suggest.suggest(
-                            facts, model, language, image, projector, stop,
-                            work_dir)
+                    caption = caption_suggest.suggest(
+                        facts, model, language, image, stop,
+                        lambda text: GLib.idle_add(written, text))
                 except Cancelled:
                     error = _('Stopped')
                 except TranscriptionError as failure:

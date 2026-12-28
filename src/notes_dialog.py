@@ -18,7 +18,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, GLib, Gtk
 
-from . import photo_notes
+from . import gemma, photo_notes
 from .db import FOUND, NOT_NOTE, NOTE
 from .map_page import SquareThumb
 from .pictures import read as read_picture
@@ -463,8 +463,8 @@ class NotesDialog(Adw.Dialog):
         if not service.can_read():
             self.explain.set_label(_(
                 'Type the names. Carnet can read them by itself once '
-                'Gemma 3 and Gemma 3 vision are downloaded in '
-                'Preferences › AI models.'))
+                '%s is downloaded in Preferences › AI models.')
+                % gemma.MODEL.title)
             return
         self.reading.set_visible(True)
 

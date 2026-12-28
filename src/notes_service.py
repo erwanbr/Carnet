@@ -19,7 +19,7 @@ from pathlib import Path
 
 from gi.repository import GLib, GObject
 
-from . import caption_suggest, faces, photo_notes, transcription
+from . import faces, photo_notes, transcription
 from .db import FOUND, PHOTO
 from .media import Cancelled, is_raw
 from .transcription import TranscriptionError
@@ -46,16 +46,9 @@ class NotesService(GObject.Object):
     def folder(self) -> Path:
         return self.app.transcriber.models_folder
 
-    def _reader(self) -> tuple[Path | None, Path | None]:
-        """Gemma, and what lets it see."""
-        vision = caption_suggest.MMPROJ
-        return (self.app.transcriber.translation_model(),
-                transcription.model_path(self.folder, vision.name,
-                                         vision.magic))
-
     def can_read(self) -> bool:
-        return faces.available() and photo_notes.reader_ready(
-            *self._reader())
+        return faces.available() and \
+            not self.app.transcriber.translation_ready()
 
     def ready(self) -> bool:
         return enabled(self.app.db) and photo_notes.ready(self.folder) \
@@ -88,7 +81,9 @@ class NotesService(GObject.Object):
         task = self.app.activity.add(
             _('Looking for photographed notes in %s') % project.title,
             stop.set)
-        folder, reader = self.folder, self._reader()
+        folder = self.folder
+        model = self.app.transcriber.translation_model()
+
         work_dir = self.app.transcriber.data_dir
 
         def look(finder, uuid: str, path: Path) -> None:
@@ -98,7 +93,7 @@ class NotesService(GObject.Object):
             lines = finder.lines(image)
             if photo_notes.looks_like_note(lines):
                 with transcription.in_background():
-                    names = photo_notes.read_names(image, lines, *reader,
+                    names = photo_notes.read_names(image, lines, model,
                                                    stop, work_dir)
                 if names:
                     GLib.idle_add(self._found, project, uuid,
@@ -162,7 +157,8 @@ class NotesService(GObject.Object):
         """Read one photo; `done(read, error)` in the main thread. Setting
         the event returned stops it."""
         stop = threading.Event()
-        folder, reader = self.folder, self._reader()
+        folder = self.folder
+        model = self.app.transcriber.translation_model()
         can_find, can_read = photo_notes.ready(folder), self.can_read()
         work_dir = self.app.transcriber.data_dir
         task = self.app.activity.add(_('Reading %s') % path.name, stop.set)
@@ -179,7 +175,7 @@ class NotesService(GObject.Object):
                 if image is not None and can_read and \
                         (read.lines or not can_find):
                     read.names = photo_notes.read_names(
-                        image, read.lines, *reader, stop, work_dir)
+                        image, read.lines, model, stop, work_dir)
             except Cancelled:
                 error = _('Stopped')
             except Exception as failure:  # noqa: BLE001 cv2.error, OSError

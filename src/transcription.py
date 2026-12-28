@@ -141,21 +141,25 @@ _quiet = threading.local()
 
 
 @contextmanager
-def in_background():
+def in_background(on: bool = True):
     """What this thread runs meanwhile, nobody waits for: with the lowest
     priority and fewer threads (see `threads_for_model`), so that the
     computer stays free for the rest."""
-    _quiet.on = True
+    before, _quiet.on = is_in_background(), on
     try:
         yield
     finally:
-        _quiet.on = False
+        _quiet.on = before
+
+
+def is_in_background() -> bool:
+    return getattr(_quiet, 'on', False)
 
 
 def threads_for_model() -> int:
     """How many threads a model may use, called from this thread."""
     cores = os.cpu_count() or 2
-    if getattr(_quiet, 'on', False):
+    if is_in_background():
         return max(1, min(4, cores // 4))
     return max(1, min(8, cores - 1))
 
@@ -165,7 +169,7 @@ def _run(command: list[str], cancel: threading.Event | None,
          output: Path | None = None, env: dict | None = None) -> None:
     """Run a program, stopped if `cancel` is set; raise on failure.
     Its standard output goes to `output` (or nowhere)."""
-    nice = shutil.which('nice') if getattr(_quiet, 'on', False) else None
+    nice = shutil.which('nice') if is_in_background() else None
     if nice:                    # it becomes the program: the same process
         command = [nice, '-n', '19', *command]
     sink = open(output, 'wb') if output is not None else subprocess.DEVNULL

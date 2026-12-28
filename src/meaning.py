@@ -39,8 +39,8 @@ from pathlib import Path
 from .facts import key_of, sentences
 from .textutils import fold
 from .transcription import Model
-from .translation import GGUF_MAGIC
 
+GGUF_MAGIC = b'GGUF'
 MODEL = Model(
     'embeddinggemma-300M-Q8_0.gguf', 'EmbeddingGemma', 333_590_944,
     'https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/resolve/'

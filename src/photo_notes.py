@@ -10,9 +10,9 @@ photographed to remember the names of the people around it.
 All on this computer. OpenCV first says how much writing a photo holds
 (fast: every photo). The few that hold enough are read by Tesseract, if
 it is installed (see `ocr`): the names of an identity card are taken from
-it, and Gemma finds those of any other text it read well. Else, as for
-handwriting, Gemma looks at the photo itself, which takes much longer: it
-sees the writing alone, enlarged, and gives the names.
+it, and Gemma finds those of a long printed text it read well. Else Gemma
+looks at the photo itself: it sees the writing alone, enlarged, and gives
+the names.
 The reporter checks them before anything is written (see
 `notes_dialog`). This module does not import GTK.
 
@@ -31,9 +31,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import faces, ocr
-from .transcription import (Model, TranscriptionError, _run,
-                            threads_for_model)
+from . import faces, gemma, ocr
+from .transcription import Model, TranscriptionError
 
 DETECTOR = Model(
     'text_detection_en_ppocrv3_2023may.onnx', 'PP-OCRv3', 2_423_490,
@@ -44,6 +43,7 @@ SIDE = 736              # what the detector looks at (a multiple of 32)
 MIN_COVER = 0.04        # of the photo, covered by writing: worth reading
 LONG, HIGH = 1.8, 0.25  # a line is longer than high, and not a big sign
 MIN_LINES = 2
+MANY_WRITTEN = 12       # lines: too many to be looked at in one picture
 # Or many lines, even small: an identity card held in the hand.
 MANY_LINES, MANY_COVER = 5, 0.01
 READ_SIDE = 1600        # the writing, as Gemma gets it
@@ -209,10 +209,9 @@ def writing_only(image, lines: list):
 
 # -- reading it ----------------------------------------------------------
 
-# On one line: llama-cli repeats the request, and only its first line is
-# known from the answer. No example: Gemma gave its name back. What each
-# text is comes first: asked only for people, it made some out of a price
-# list, or of nothing.
+# No example: Gemma gave its name back. What each text is comes first:
+# asked only for people, it made some out of a price list, or of
+# nothing.
 _ASK = (
     'List each name written, one per line, in three parts separated by '
     'the character |: first what it is, one of PERSON, PLACE, '
@@ -225,7 +224,17 @@ _ASK = (
     'Goods and prices are not a PERSON. On a sign or a shop front there '
     'is usually no PERSON at all: when in doubt, write OTHER. '
     'Never invent, never translate, never add a name that is not written. '
-    'No other text. If there is no writing, answer only NONE.')
+    'No other text. If there is no writing, answer only NONE. '
+    'Every line must start with one of the words PERSON, PLACE, '
+    'ORGANISATION, PRODUCT or OTHER, like this: KIND | NAME | ABOUT')
+# The same, enforced: someone listed without PERSON would be passed over.
+GRAMMAR = r'''
+root ::= "NONE" | line ("\n" line)*
+line ::= kind " | " name (" | " about)?
+kind ::= "PERSON" | "PLACE" | "ORGANISATION" | "PRODUCT" | "OTHER"
+name ::= [^|\n]+
+about ::= [^|\n]*
+'''
 PROMPT = ('This photo was taken by a news reporter. Read the writing in it. '
           + _ASK)
 # The same, of the text already read.
@@ -354,7 +363,12 @@ def names_of(answer: str) -> list[Name]:
                 kind.casefold() == 'other' and _hides_someone(parts)):
             continue                # a place, goods
         # The job may come with the name: "Jane Doe - Nurse".
-        name, *more = re.split(r'\s[-–—]\s|[,;(]', parts[0], maxsplit=1)
+        # So may what is said: "Samir K. : do not name", else his name
+        # with the request in it. A label ("Nom : …") is not a name.
+        label = _SURNAME.match(parts[0]) or _GIVEN.match(parts[0]) or \
+            re.match(r'\s*name\s*:', parts[0], re.I)
+        name, *more = re.split(r'\s[-–—]\s|[,;(]' + ('' if label else '|:'),
+                               parts[0], maxsplit=1)
         name = _short(name, 80)
         if not any(c.isalpha() for c in name) or \
                 name.casefold() in ('none', 'name', 'names') or \
@@ -370,34 +384,14 @@ def names_of(answer: str) -> list[Name]:
     return _one_identity(found)[:MOST_NAMES]
 
 
-def reader_ready(model: Path | None, projector: Path | None) -> bool:
-    """Gemma and its eyes are there."""
-    from .caption_suggest import vision_program
-    return model is not None and projector is not None and \
-        vision_program() is not None
-
-
 def names_in_text(lines: list[str], model: Path,
-                  cancel: threading.Event | None = None,
-                  work_dir: Path | None = None) -> list[Name]:
+                  cancel: threading.Event | None = None) -> list[Name]:
     """The people named in a text already read, found by Gemma; only
     those whose name is really in it."""
-    from .translation import program
-    llama = program()
-    if llama is None:
-        raise TranscriptionError('llama.cpp is not installed')
     text = '\n'.join(lines)
-    threads = threads_for_model()
-    with tempfile.TemporaryDirectory(dir=work_dir,
-                                     prefix='.note-') as folder:
-        answer = Path(folder) / 'answer.txt'
-        _run([llama, '-m', str(model), '-p',
-              f'<start_of_turn>user\n{TEXT_PROMPT}\n\n{text}<end_of_turn>\n'
-              '<start_of_turn>model\n', '-n', '400', '--temp', '0',
-              '-t', str(threads), '--no-display-prompt', '--no-warmup',
-              '-no-cnv', '--simple-io'], cancel, output=answer)
-        found = names_of(answer.read_text(encoding='utf-8',
-                                          errors='replace'))
+    found = names_of(gemma.ask(model, f'{TEXT_PROMPT}\n\n{text}', None,
+                               cancel, max_tokens=800, temperature=0,
+                               grammar=GRAMMAR))
     written = set(re.findall(r'\w+', ocr.fold(text)))
     found = [n for n in found
              if set(re.findall(r'\w+', ocr.fold(n.name))) <= written]
@@ -426,10 +420,10 @@ def _contrasted(picture: Path) -> Path:
 
 
 def _read_print(picture: Path, seen: int, model: Path,
-                cancel: threading.Event | None,
-                work_dir: Path | None) -> list[Name] | None:
-    """The names, when the writing is printed and Tesseract reads it
-    well; None when the photo must be looked at by Gemma."""
+                cancel: threading.Event | None) -> list[Name] | None:
+    """The names of an identity card, or of a long printed list, when
+    Tesseract reads it well; None when the photo must be looked at by
+    Gemma, which keeps a name written on two lines of a card in one."""
     from .translation import user_language
     tesseract = ocr.program()
     langs = ocr.languages(tesseract, user_language()) if tesseract else ''
@@ -450,10 +444,9 @@ def _read_print(picture: Path, seen: int, model: Path,
     except TranscriptionError as failure:
         print(f'carnet: Tesseract: {failure}')
         return None
-    if best is None:
+    if best is None or len(best) < MANY_WRITTEN:
         return None
-    return names_in_text([line.text for line in best], model, cancel,
-                         work_dir)
+    return names_in_text([line.text for line in best], model, cancel)
 
 
 def _usual(names: list[Name]) -> list[Name]:
@@ -462,14 +455,12 @@ def _usual(names: list[Name]) -> list[Name]:
     return names
 
 
-def read_names(image, lines: list, model: Path, projector: Path,
+def read_names(image, lines: list, model: Path,
                cancel: threading.Event | None = None,
                work_dir: Path | None = None) -> list[Name]:
     """The names written in a photo (BGR), read by Tesseract when it can,
     else by Gemma; raises TranscriptionError or Cancelled."""
     import cv2
-    from .caption_suggest import answer_of_cli, vision_program
-    threads = threads_for_model()
     with tempfile.TemporaryDirectory(dir=work_dir,
                                      prefix='.note-') as folder:
         picture = Path(folder) / 'note.jpg'
@@ -478,18 +469,12 @@ def read_names(image, lines: list, model: Path, projector: Path,
         if not done:
             raise TranscriptionError('the photo could not be prepared')
         picture.write_bytes(data.tobytes())
-        printed = _read_print(picture, len(lines), model, cancel, work_dir)
+        printed = _read_print(picture, len(lines), model, cancel)
         if printed is not None:
             return _usual(printed)
-        answer = Path(folder) / 'answer.txt'
-        # The same call as for the captions (see `caption_suggest`).
-        _run([vision_program(), '-m', str(model), '--mmproj',
-              str(projector), '--image', str(picture), '-p', PROMPT,
-              '-n', '400', '--temp', '0', '-t', str(threads), '-st',
-              '--no-display-prompt', '--no-warmup', '--no-show-timings',
-              '--log-disable', '--simple-io'], cancel, output=answer)
-        return _usual(names_of(answer_of_cli(
-            answer.read_text(encoding='utf-8', errors='replace'))))
+        return _usual(names_of(gemma.ask(
+            model, PROMPT, picture, cancel, max_tokens=800, temperature=0,
+            grammar=GRAMMAR)))
 
 
 # -- the photos around ---------------------------------------------------

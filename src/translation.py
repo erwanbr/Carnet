@@ -7,12 +7,10 @@
 """Transcripts translated on this computer, with llama.cpp.
 
 An interview in Ukrainian, Arabic or English becomes readable in the
-reporter's language without leaving the computer: llama.cpp's
-`llama-completion` runs a multilingual model (Gemma 3), downloaded once
-into Carnet's data folder like whisper.cpp's. Segments are translated by
-batches of numbered lines, so that each translated sentence stays beside
-its original (and its time in the recording). This module does not
-import GTK.
+reporter's language without leaving the computer, by Gemma (see
+`gemma`). Segments are translated by batches of numbered lines, so that
+each translated sentence stays beside its original (and its time in the
+recording). This module does not import GTK.
 """
 
 from __future__ import annotations
@@ -20,23 +18,13 @@ from __future__ import annotations
 import locale
 import os
 import re
-import shutil
-import tempfile
 import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from .transcription import (Cancelled, Model, TranscriptionError, _run,
-                            model_path)
+from . import gemma
+from .transcription import Cancelled, TranscriptionError
 
-GGUF_MAGIC = b'GGUF'
-MODELS = (
-    Model('gemma-3-4b-it-Q4_K_M.gguf', 'Gemma 3 4B', 2_489_757_856,
-          'https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/resolve/main/'
-          'gemma-3-4b-it-Q4_K_M.gguf', GGUF_MAGIC),
-)
-DEFAULT_MODEL = MODELS[0].name
-PROGRAMS = ('llama-completion', 'llama-cli')
 BATCH = 12                  # segments per request
 NAMES = {'fr': 'French', 'en': 'English', 'es': 'Spanish', 'de': 'German',
          'it': 'Italian', 'pt': 'Portuguese', 'ar': 'Arabic',
@@ -46,23 +34,6 @@ NAMES = {'fr': 'French', 'en': 'English', 'es': 'Spanish', 'de': 'German',
          'ca': 'Catalan', 'el': 'Greek', 'ro': 'Romanian'}
 _NUMBERED = re.compile(r'^\s*(\d+)\s*[.)]\s*(.*?)\s*$')
 TranslationError = TranscriptionError
-
-
-def program() -> str | None:
-    """llama.cpp's program (`CARNET_LLAMA` overrides)."""
-    override = os.environ.get('CARNET_LLAMA')
-    if override:
-        return override if os.access(override, os.X_OK) else None
-    for name in PROGRAMS:
-        found = shutil.which(name)
-        if found:
-            return found
-    return None
-
-
-def find_model(folder: Path, name: str = DEFAULT_MODEL) -> Path | None:
-    """The model in the models' folder, if it is there."""
-    return model_path(folder, name, GGUF_MAGIC)
 
 
 def user_language() -> str:
@@ -82,18 +53,16 @@ def language_label(code: str) -> str:
 
 
 def prompt(lines: list[str], source: str, target: str) -> str:
-    """The request for one batch, in Gemma's chat format."""
+    """The request for one batch."""
     origin = (f'from {language_label(source)} ' if source else '')
     numbered = '\n'.join(f'{n}. {" ".join(text.split())}'
                          for n, text in enumerate(lines, 1))
-    request = (
+    return (
         f'Translate the following numbered lines {origin}into '
         f'{language_label(target)}. They are consecutive sentences of a '
         'recorded interview. Translate faithfully, keep the tone, do not '
         'add anything. Answer with exactly the same numbering, one '
         'translated line per number, and nothing else.\n\n' + numbered)
-    return (f'<start_of_turn>user\n{request}<end_of_turn>\n'
-            '<start_of_turn>model\n')
 
 
 def parse_answer(text: str, count: int) -> list[str | None]:
@@ -113,40 +82,23 @@ def parse_answer(text: str, count: int) -> list[str | None]:
 
 def translate(texts: list[str], source: str, target: str, model: Path,
               progress: Callable[[float], None] = lambda _f: None,
-              cancel: threading.Event | None = None,
-              work_dir: Path | None = None) -> list[str]:
+              cancel: threading.Event | None = None) -> list[str]:
     """Translate sentences; a sentence the model skipped stays as it was.
 
     Raises TranslationError or Cancelled.
     """
-    llama = program()
-    if llama is None:
-        raise TranslationError('llama.cpp is not installed')
-    threads = max(1, min(8, (os.cpu_count() or 2) - 1))
     result = list(texts)
     batches = range(0, len(texts), BATCH)
-    with tempfile.TemporaryDirectory(dir=work_dir,
-                                     prefix='.translate-') as folder:
-        answer = Path(folder) / 'answer.txt'
-        for done, first in enumerate(batches):
-            if cancel is not None and cancel.is_set():
-                raise Cancelled('translation stopped')
-            lines = texts[first:first + BATCH]
-            request = prompt(lines, source, target)
-            budget = 64 + 4 * sum(len(line) for line in lines)
-            command = [llama, '-m', str(model), '-p', request,
-                       '-n', str(min(4096, budget)), '-c', '8192',
-                       '--temp', '0.1', '-t', str(threads),
-                       '--no-display-prompt', '--no-warmup', '--simple-io']
-            # Gemma has a chat template: without this, both programs
-            # start a conversation and wait for the next question.
-            command.append('-no-cnv')
-            _run(command, cancel, output=answer)
-            translated = parse_answer(
-                answer.read_text(encoding='utf-8', errors='replace'),
-                len(lines))
-            for offset, line in enumerate(translated):
-                if line:
-                    result[first + offset] = line
-            progress((done + 1) / len(batches))
+    for done, first in enumerate(batches):
+        if cancel is not None and cancel.is_set():
+            raise Cancelled('translation stopped')
+        lines = texts[first:first + BATCH]
+        budget = 64 + 4 * sum(len(line) for line in lines)
+        answer = gemma.ask(model, prompt(lines, source, target), None,
+                           cancel, max_tokens=min(4096, budget),
+                           temperature=0.1)
+        for offset, line in enumerate(parse_answer(answer, len(lines))):
+            if line:
+                result[first + offset] = line
+        progress((done + 1) / len(batches))
     return result

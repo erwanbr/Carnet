@@ -5,8 +5,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """Printed writing read by Tesseract, on this computer, in a second or
-two: before Gemma, which looks at a photo for minutes on a small computer
-(see `photo_notes`). It does not read handwriting; it says how sure it is
+two: before Gemma, which takes longer to look at a photo (see
+`photo_notes`). It does not read handwriting; it says how sure it is
 of each word, and Gemma takes over when it is not. This module does not
 import GTK.
 """

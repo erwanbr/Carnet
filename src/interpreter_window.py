@@ -23,7 +23,6 @@ from . import interpreter, roles, translation, voice_memo
 from .db import Note
 from .interpreter import ME, THEM, Turn, first_name
 from .media import author_name
-from .meaning import program as server_program
 from .richtext import MARKDOWN
 from .transcript_window import language_name
 from .transcription import TranscriptionError, transcribe
@@ -246,13 +245,7 @@ class InterpreterWindow(Adw.Window):
         """Gemma loaded in the background (a few seconds, half a
         minute the first time)."""
         model = self.service.translation_model()
-        problem = ''
-        if server_program() is None:
-            problem = _('llama.cpp is not installed (package '
-                        'llama.cpp-tools).')
-        elif model is None:
-            problem = _('Download a translation model in Preferences › AI '
-                        'models.')
+        problem = self.service.translation_ready()
         if problem:
             self._problem(problem)
             self._sensitive(False)
