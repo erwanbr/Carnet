@@ -31,6 +31,7 @@ STRIPS, STRIP_SIZES, SUB_IFDS = 273, 279, 330
 TILES, TILE_SIZES = 324, 325
 JPEG_START, JPEG_LENGTH = 513, 514
 SIZES = {1: 1, 3: 2, 4: 4, 13: 4}       # TIFF types of whole numbers
+TEXT = frozenset((9, 10, 13, *range(32, 127)))
 LETTERS = {1: 'B', 2: 'H', 4: 'I'}      # the same, for struct
 NOT_SAID = 0xFFFFFFFF
 TIFFS = {b'II*\0': '<', b'MM\0*': '>', b'IIRO': '<', b'IIRS': '<',
@@ -49,6 +50,8 @@ def check(path: Path) -> str:
         except (struct.error, ValueError, IndexError, OverflowError):
             return OK                   # not understood
         if whole is None:               # nothing known
+            if all(byte in TEXT for byte in head):
+                return UNREADABLE       # a web page saved as a photo
             return OK if is_raw(path.name) or \
                 path.suffix.lower() in ('.tif', '.tiff') else UNREADABLE
         return OK if whole else CUT
