@@ -47,7 +47,7 @@ MANY_WRITTEN = 12       # lines: too many to be looked at in one picture
 # Or many lines, even small: an identity card held in the hand.
 MANY_LINES, MANY_COVER = 5, 0.01
 READ_SIDE = 1600        # the writing, as Gemma gets it
-MOST_NAMES = 12
+MOST_NAMES = 60
 NEAR_SECONDS = 3 * 3600     # photos offered around a note
 
 
@@ -243,6 +243,7 @@ TEXT_PROMPT = ('Here is the writing on something a news reporter '
 # A street or a school named after someone, which Gemma takes for them.
 _PLACE = re.compile(
     r'(rue|avenue|av\.|boulevard|bd|place|quai|route|impasse|allées?|pont'
+    r'|foyer|centre|marché|mairie|maison|association|église|mosquée|musée'
     r'|école|ecole|lycée|lycee|collège|hôpital|hopital|stade|street|road'
     r'|square|school|hospital)\s|.*\s(street|road|avenue|boulevard|square'
     r'|school|hospital)$', re.I)
@@ -250,16 +251,23 @@ _PLACE = re.compile(
 # Asked of Gemma, it said yes for the neighbour too. Wide on purpose: a
 # request missed costs more than a box to untick.
 _HIDDEN = re.compile(
-    r'anonym|flout|blur|off the record'
-    r"|\b(pas|sans|no|not|never|jamais|ne|don['’]t)\b[^.;,]{0,30}"
+    r'an[oó]n[yi]m|flout|blur|pseudonym|unnamed|unidentified'
+    r'|off the record|identité (à |a )?(protég|cach|prot[eé]ger)'
+    r"|\b(pas|sans|no|not|never|jamais|ne|don['’]?t|won['’]?t|nunca|sin)\b"
+    r'[^.;,]{0,30}'
     r'\b(photos?|images?|visages?|faces?|noms?|prénoms?|names?|named|nommer'
-    r'|nommée?|montrer|show|shown|publier|publiée?|publish|published|citer'
-    r'|quote|quoted|filmer|filmée?|film|reconn\w+|recogni\w+|identif\w+'
-    r'|photographi\w+|photographed)\b'
-    r'|\b(refus\w*|cacher|masquer|hide)\b[^.;,]{0,30}'
-    r'\b(photo\w*|images?|visages?|faces?|noms?|prénoms?|names?|film\w*)\b'
+    r'|nommée?s?|montrer|montrée?s?|show|shown|publi\w+|cit(er|ée?s?)'
+    r'|quote|quoted|filmer|filmée?s?|film|reconn\w+|recogni\w+|identi\w+'
+    r'|photographi\w+|photographed|apparaître|apparaitre|appear|diffus\w+'
+    r'|être vue?s?|be seen|fotos?|nombre[ns]?|nombrad[ao]s?|nombrar\w*'
+    r'|caras?|rostros?|mostrar|aparecer|aparezca|salir|salga|grabar'
+    r'|reconozcan)\b'
+    r'|\b(keep|leave)\b[^.;,]{0,20}\bout\b'
+    r'|\b(refus\w*|cacher|masquer|hide|ocultar|esconder)\b[^.;,]{0,30}'
+    r'\b(photo\w*|images?|visages?|faces?|noms?|prénoms?|names?|film\w*'
+    r'|fotos?|nombre|cara|rostro|identi\w+)\b'
     r'|\b(photos?|images?|noms?|names?)\b[^.;,]{0,15}\brefus'
-    r'|nom (changé|modifié|d.emprunt)|name changed', re.I)
+    r'|nom (changé|modifié|d.emprunt)|name changed|nombre cambiado', re.I)
 
 
 def asks_to_hide(text: str) -> bool:
@@ -268,6 +276,8 @@ def asks_to_hide(text: str) -> bool:
     return _HIDDEN.search(text) is not None
 
 
+# On a plaque or a tomb: someone the reporter did not meet.
+_LIVED = re.compile(r'\b1[4-9]\d\d\s*[-–—]\s*(1[4-9]|20)\d\d\b')
 _KINDS = ('person', 'place', 'organisation', 'organization', 'product',
           'other')
 # An identity document: its surname and given names, as Gemma may give
@@ -310,6 +320,23 @@ def _one_identity(found: list[Name]) -> list[Name]:
     taken = {surname, *range(given, last)}
     rest = [n for i, n in enumerate(found) if i not in taken]
     return [whole, *rest]
+
+
+def _on_two_lines(found: list[Name]) -> list[Name]:
+    """On a card, "Awa" then "DIALLO" under it are one person: a first
+    name with nothing said of it, then a name in capitals."""
+    names: list[Name] = []
+    for item in found:
+        first = names[-1] if names else None
+        if first is not None and not first.about and \
+                len(first.name.split()) == 1 and \
+                not first.name.isupper() and item.name.isupper() and \
+                len(item.name) > 2 and not item.name.endswith('.'):
+            names[-1] = Name(_short(f'{first.name} {item.name}', 80),
+                             item.about, item.anonymous)
+        else:
+            names.append(item)
+    return names
 
 
 _SMALL = ('de', 'du', 'des', 'd', 'von', 'van', 'da', 'di', 'dos', 'al')
@@ -378,10 +405,11 @@ def names_of(answer: str) -> list[Name]:
             p.strip(' ()') for p in (*more, *parts[1:])
             if p.casefold() not in ('yes', 'no', 'none')
             and any(c.isalnum() for c in p)), 300)
-        if name.casefold() in (n.name.casefold() for n in found):
+        if name.casefold() in (n.name.casefold() for n in found) or \
+                _LIVED.search(' '.join(parts)):
             continue
         found.append(Name(name, about, asks_to_hide(about)))
-    return _one_identity(found)[:MOST_NAMES]
+    return _on_two_lines(_one_identity(found))[:MOST_NAMES]
 
 
 def names_in_text(lines: list[str], model: Path,
@@ -390,7 +418,7 @@ def names_in_text(lines: list[str], model: Path,
     those whose name is really in it."""
     text = '\n'.join(lines)
     found = names_of(gemma.ask(model, f'{TEXT_PROMPT}\n\n{text}', None,
-                               cancel, max_tokens=800, temperature=0,
+                               cancel, max_tokens=2000, temperature=0,
                                grammar=GRAMMAR))
     written = set(re.findall(r'\w+', ocr.fold(text)))
     found = [n for n in found
@@ -473,7 +501,7 @@ def read_names(image, lines: list, model: Path,
         if printed is not None:
             return _usual(printed)
         return _usual(names_of(gemma.ask(
-            model, PROMPT, picture, cancel, max_tokens=800, temperature=0,
+            model, PROMPT, picture, cancel, max_tokens=2000, temperature=0,
             grammar=GRAMMAR)))
 
 
