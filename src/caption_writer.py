@@ -64,7 +64,7 @@ class _Eyes(Server):
         looks = str(LOOKS)
         return ['--mmproj', str(self.projector), '-c', '4096', '-np', '1',
                 '--image-min-tokens', looks, '--image-max-tokens', looks,
-                '--reasoning-budget', '0', '-t', str(threads)]
+                '-t', str(threads)]
 
     def write(self, request: str, image: Path | None,
               progress: Callable[[str], None]) -> str:
@@ -79,7 +79,9 @@ class _Eyes(Server):
         try:
             connection.request('POST', '/v1/chat/completions', json.dumps({
                 'messages': [{'role': 'user', 'content': content}],
-                'max_tokens': 200, 'temperature': 0.3, 'stream': True}),
+                'max_tokens': 200, 'temperature': 0.3, 'stream': True,
+                # Else Gemma 4 thinks aloud, in English, in its answer.
+                'chat_template_kwargs': {'enable_thinking': False}}),
                 {'Content-Type': 'application/json'})
             response = connection.getresponse()
             if response.status != 200:

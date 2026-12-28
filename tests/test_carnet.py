@@ -3721,7 +3721,7 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self): self.send_response(200); self.send_header('Content-Length', '0'); self.end_headers()
     def do_POST(self):
-        parts = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['messages'][0]['content']
+        asked = json.loads(self.rfile.read(int(self.headers['Content-Length']))); parts = asked['messages'][0]['content']; assert asked['chat_template_kwargs'] == {'enable_thinking': False}
         said = parts[-1]['text']; saw = len(parts) == 2 and base64.b64decode(parts[0]['image_url']['url'].partition(',')[2]) == b'JPEG' and '--mmproj' in sys.argv
         if 'SLOW' in said: time.sleep(60)
         self.send_response(200); self.end_headers()
