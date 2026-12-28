@@ -952,7 +952,6 @@ button.pitch-choice:checked {
   border-radius: 999px;
   background-color: #e5a50a;
   color: #241f31;
-  font-size: 0.85em;
   font-weight: 700;
 }
 
@@ -963,6 +962,29 @@ button.pitch-choice:checked {
 
 .check-pill.note {
   background-color: #f6d32d;
+}
+
+/* A band on its left says, from afar, how bad it is. */
+.check-row {
+  box-shadow: inset 5px 0 0 #e5a50a;
+}
+
+.check-row.serious {
+  box-shadow: inset 5px 0 0 #c01c28;
+}
+
+.check-row.note {
+  box-shadow: inset 5px 0 0 #f6d32d;
+}
+
+.check-picture {
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+.check-player {
+  background: none;
 }
 
 .check-day {

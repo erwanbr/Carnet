@@ -7,9 +7,9 @@
 """What is to check among the media of a reportage: the files damaged
 since their import (`integrity`), the videos and photos that are not
 whole (`video_check`, `photo_check`), the sounds with a problem
-(`sound_check`), and the photos that look like notes (`photo_notes`). A
-media with several is one thing to check. This module does not import
-GTK."""
+(`sound_check`), the videos filmed with other settings, and the photos
+that look like notes (`photo_notes`). A media with several is one thing
+to check. This module does not import GTK."""
 
 from __future__ import annotations
 
@@ -51,8 +51,10 @@ class Checks:
         in_order = sorted((m for m in shown if m.kind == PHOTO),
                           key=lambda m: (m.captured_at, m.rel_path))
         self.notes = [m.uuid for m in in_order if m.note == FOUND]
-        self.noted = [m.uuid for m in in_order if m.is_note]
         self.edit = edit_rate(db)
+        # The usual settings, and what differs in the videos that have
+        # others.
+        self.usual, self.differs = self.settings()
 
     # -- one media --------------------------------------------------------
 
@@ -74,28 +76,33 @@ class Checks:
         """The same for its pictures."""
         return None if self.fine(uuid) else self.damaged(uuid)
 
+    def odd(self, uuid: str) -> str:
+        """How a video differs from the others, not decided yet."""
+        return '' if self.fine(uuid) else self.differs.get(uuid, '')
+
     def known(self, uuid: str) -> bool:
         return uuid in self.media and (
             self.sounds.sound(uuid) is not None or uuid in self.videos
             or uuid in self.photos or uuid in self.broken)
 
     def names(self, uuid: str) -> list[str]:
-        """The names read in a photo that is, or may be, a note."""
+        """The names read in a photo that looks like a note."""
         media = self.media[uuid]
         return [name.name for name in parse(media.note_read).names] \
-            if uuid in self.notes or uuid in self.noted else []
+            if uuid in self.notes else []
 
     def decided(self, uuid: str) -> bool:
         """It had a problem, and the reporter decided."""
         return bool(self.sounds.state(uuid)) or (
-            self.fine(uuid) and self.damaged(uuid) is not None)
+            self.fine(uuid) and (self.damaged(uuid) is not None
+                                 or uuid in self.differs))
 
     # -- all of them ------------------------------------------------------
 
     def waiting(self) -> list[str]:
         """What is to check: the damaged files, a part of which is lost
-        for good once the card is erased, then the sounds, then the
-        notes."""
+        for good once the card is erased, then the sounds, the videos
+        filmed with other settings, and the notes."""
         def rank(uuid: str) -> tuple:
             media, found = self.media[uuid], self.bad_video(uuid)
             return (uuid not in self.broken,
@@ -105,12 +112,12 @@ class Checks:
             u for u in (*self.videos, *self.photos) if self.bad_video(u)},
             key=rank)
         return list(dict.fromkeys(
-            [*damaged, *self.sounds.waiting(), *self.notes]))
+            [*damaged, *self.sounds.waiting(),
+             *(u for u in self.differs if self.odd(u)), *self.notes]))
 
     def settings(self) -> tuple[str, dict[str, str]]:
         """The videos filmed with other settings than the rest: (the usual
-        ones, what differs in each, the first taken first). Worth knowing
-        before the edit, but nothing is wrong with them."""
+        ones, what differs in each, the first taken first)."""
         new = {u: v for u, v in self.videos.items()
                if v.state != UNREADABLE}
         found: dict[str, list[str]] = {}

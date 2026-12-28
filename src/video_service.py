@@ -132,7 +132,7 @@ class VideosService(GObject.Object):
     # -- what the reporter decides ----------------------------------------
 
     def fine(self, project) -> set[str]:
-        """The damaged videos said to be fine as they are, here or on
+        """The videos said to be fine as they are, here or on
         another computer. One whose copy here is damaged further is to be
         checked."""
         found = self.found(project)
@@ -143,14 +143,20 @@ class VideosService(GObject.Object):
 
     def decide(self, project, uuid: str, fine: bool) -> None:
         """For every computer."""
-        if fine == (uuid in self.fine(project)):
-            return
-        video = self.found(project).get(uuid)
-        self.app.db.save_video(MediaVideo(
-            None, project.id, uuid, FINE if fine else '',
-            video.state if video is not None else '',
-            video.stops if video is not None else 0.0))
-        self.emit('changed', project.uuid)
+        self.decide_all(project, [uuid], fine)
+
+    def decide_all(self, project, uuids: Iterable[str], fine: bool) -> None:
+        now, found = self.fine(project), self.found(project)
+        uuids = [uuid for uuid in uuids if fine != (uuid in now)]
+        for uuid in uuids:
+            video = found.get(uuid)
+            damaged = video is not None and video.damaged
+            self.app.db.save_video(MediaVideo(
+                None, project.id, uuid, FINE if fine else '',
+                video.state if damaged else '',
+                video.stops if damaged else 0.0))
+        if uuids:
+            self.emit('changed', project.uuid)
 
     # -- checking ---------------------------------------------------------
 

@@ -9,12 +9,11 @@ Each media says what it is and what is wrong, is seen and heard where it
 goes wrong, compared with another recording of the same moment, and
 decided on the spot: it is fine, the other one is enough, it is to be
 recorded again (an event of the agenda, already filled), it is no note.
-The notes already checked and the videos filmed with other settings come
-last."""
+A day filmed with other settings is one row."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date, timedelta
 from gettext import gettext as _
 from gettext import ngettext
@@ -42,7 +41,8 @@ from .widgets import clear_box, follow, remember_size
 BEFORE_CUT = 5.0            # seconds seen again before a video stops
 SMALL = (150, 100)                          # the picture
 LARGE, LARGE_NARROW = (384, 256), (240, 160)        # once played
-NARROW, LEAST = 820, 620    # the buttons under the words, then no less
+NARROW, LEAST = 820, 690    # the buttons under the words, then no less
+ALIKE = 4                   # so many videos alike in a day: one row
 KINDS = (VIDEO, PHOTO, AUDIO)
 KIND_ICONS = {VIDEO: 'camera-video-symbolic', PHOTO: 'camera-photo-symbolic',
               AUDIO: 'audio-x-generic-symbolic'}
@@ -286,6 +286,62 @@ def _counts(media: list[Media]) -> Gtk.Box:
     return box
 
 
+def _problem(icon: str, name: str, told: str, style: str) -> Gtk.Box:
+    """What is wrong, said first: a coloured pill, then a few words."""
+    pill = Gtk.Box(spacing=6, css_classes=['check-pill', style]
+                   if style else ['check-pill'], valign=Gtk.Align.CENTER)
+    pill.append(Gtk.Image(icon_name=icon, pixel_size=16))
+    pill.append(Gtk.Label(label=name))
+    line = Gtk.Box(spacing=10)
+    line.append(pill)
+    line.append(Gtk.Label(label=upper_first(told), xalign=0, hexpand=True,
+                          wrap=True))
+    return line
+
+
+class AlikeRow(Gtk.ListBoxRow):
+    """Several videos of a day filmed with the same other settings."""
+
+    __gtype_name__ = 'CarnetAlikeRow'
+    SHOWN = 6
+
+    def __init__(self, window: ChecksWindow, uuids: list[str]):
+        super().__init__(activatable=False, selectable=False,
+                         css_classes=['check-row'])
+        checks = window.checks
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                        hexpand=True)
+        words.append(_problem(
+            KIND_ICONS[VIDEO], checks.differs[uuids[0]],
+            _('Usual: %s') % checks.usual if checks.usual else '', ''))
+        words.append(Gtk.Label(
+            label=ngettext('%d video', '%d videos', len(uuids)) % len(uuids),
+            xalign=0, css_classes=['caption', 'dim-label']))
+        pictures = Gtk.Box(spacing=6)
+        for uuid in uuids[:self.SHOWN]:
+            item = window.items[uuid]
+            window.page.loader.request(item)
+            show = Gtk.Button(
+                child=small_picture(item, 72, 48),
+                css_classes=['flat', 'check-picture'],
+                tooltip_text=Path(item.media.rel_path).name)
+            show.connect('clicked',
+                         lambda _b, u=uuid: window.show_in_media(u))
+            pictures.append(show)
+        if len(uuids) > self.SHOWN:
+            pictures.append(Gtk.Label(
+                label=f'+{len(uuids) - self.SHOWN}',
+                css_classes=['dim-label', 'numeric']))
+        words.append(pictures)
+        fine = Gtk.Button(label=_('They are fine'), valign=Gtk.Align.CENTER)
+        fine.connect('clicked', lambda _b: window.decide_alike(uuids))
+        line = Gtk.Box(spacing=12, margin_top=12, margin_bottom=12,
+                       margin_start=12, margin_end=12)
+        line.append(words)
+        line.append(fine)
+        self.set_child(line)
+
+
 class CheckRow(Gtk.ListBoxRow):
     """One media to check: its picture, what is wrong, where it is heard,
     and what can be done, all in sight."""
@@ -314,8 +370,8 @@ class CheckRow(Gtk.ListBoxRow):
         line.append(self._picture())
         line.append(self.box)
         self.set_child(line)
-        words.append(self._title())
         words.append(self._wrong())
+        words.append(self._title())
         self.box.append(self.top)
         if self.media.kind != PHOTO:
             self._add_player()
@@ -323,7 +379,8 @@ class CheckRow(Gtk.ListBoxRow):
         self._add_actions()
 
     def set_narrow(self, narrow: bool) -> None:
-        self.top.set_orientation(Gtk.Orientation.VERTICAL if narrow
+        self.top.set_orientation(Gtk.Orientation.VERTICAL
+                                 if narrow or self._large
                                  else Gtk.Orientation.HORIZONTAL)
         if self._large:
             self.frame.set_size_request(
@@ -352,30 +409,36 @@ class CheckRow(Gtk.ListBoxRow):
             return
         self._large = True
         self.set_narrow(self.window.narrow)
-        self.frame.add_overlay(Gtk.Picture(
+        self._playing = Gtk.Picture(
             paintable=stream, content_fit=Gtk.ContentFit.CONTAIN,
-            can_target=False, css_classes=['media-preview', 'letterbox']))
+            can_target=False, css_classes=['media-preview', 'letterbox'])
+        self.frame.add_overlay(self._playing)
+
+    def played(self, plays: bool) -> None:
+        """This one plays, or another does: small again."""
+        if plays:
+            self._pictured()
+            return
+        if self.listener is not None:
+            self.listener.pause()
+        if self._large:
+            self._large = False
+            self.frame.remove_overlay(self._playing)
+            self.frame.set_size_request(*SMALL)
+            self.set_narrow(self.window.narrow)
 
     def _title(self) -> Gtk.Widget:
         media = self.media
         name = Path(media.rel_path).name
         title = who(self.page, media)
-        names = self.checks.names(self.uuid)
-        if names:
-            title = ', '.join(names)
         about = ' · '.join(filter(None, (
             {VIDEO: _('Video'), PHOTO: _('Photo'),
              AUDIO: _('Sound')}[media.kind],
             media.captured_at[11:16], media.place,
             name if name != title else '')))
-        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
-                        hexpand=True)
-        words.append(Gtk.Label(label=title, xalign=0, css_classes=['heading'],
-                               ellipsize=Pango.EllipsizeMode.END))
-        words.append(Gtk.Label(label=about, xalign=0,
-                               ellipsize=Pango.EllipsizeMode.END,
-                               css_classes=['caption', 'dim-label']))
-        return words
+        return Gtk.Label(label=f'{title} · {about}', xalign=0,
+                         ellipsize=Pango.EllipsizeMode.END,
+                         css_classes=['caption', 'dim-label'])
 
     def _wrong(self) -> Gtk.Widget:
         """What is wrong, one after the other, the worst first."""
@@ -397,20 +460,18 @@ class CheckRow(Gtk.ListBoxRow):
                          explain(problem, sound)[0], ''))
         if uuid in checks.notes:
             said.append(('document-edit-symbolic', _('Note?'),
-                         _('Names read in it'), 'note'))
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                         ', '.join(checks.names(uuid)), 'note'))
+        if uuid in checks.differs:
+            said.append((KIND_ICONS[VIDEO], checks.differs[uuid],
+                         _('Usual: %s') % checks.usual if checks.usual
+                         else '', ''))
+        self.set_css_classes(
+            ['check-row', *(style for _i, _n, _t, style in said[:1]
+                            if style)])
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         for icon, name, told, style in said:
-            pill = Gtk.Box(spacing=5, css_classes=['check-pill', style]
-                           if style else ['check-pill'],
-                           valign=Gtk.Align.CENTER)
-            pill.append(Gtk.Image(icon_name=icon, pixel_size=14))
-            pill.append(Gtk.Label(label=name))
-            line = Gtk.Box(spacing=8)
-            line.append(pill)
-            line.append(Gtk.Label(label=upper_first(told), xalign=0,
-                                  hexpand=True,
-                                  wrap=True, css_classes=['caption']))
-            box.append(line)
+            told = told.removeprefix(name + ' ')    # not said twice
+            box.append(_problem(icon, name, told, style))
         return box
 
     # -- heard and seen ---------------------------------------------------
@@ -437,7 +498,10 @@ class CheckRow(Gtk.ListBoxRow):
         self.listener.show_sound(
             self.page.db.levels(uuid) or b'', sound if sound is not None
             and sound.tracks else Sound(media.duration or 0.0), problems, cut)
-        self.box.append(self.listener)
+        holder = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
+                             css_classes=['check-player'])
+        holder.append(self.listener)
+        self.box.append(holder)
 
     def _add_others(self) -> None:
         """The other recordings of this moment, to be heard instead."""
@@ -516,7 +580,7 @@ class CheckRow(Gtk.ListBoxRow):
             add(_('%s is enough') % Path(good.rel_path).stem,
                 lambda: window.decide(uuid, OTHER), 'suggested-action')
         if uuid in checks.broken or checks.bad_video(uuid) is not None or \
-                problems:
+                problems or checks.odd(uuid):
             add(_('It is fine'), lambda: window.decide(uuid, FINE))
         if problems:
             add(_('Record again…'),
@@ -552,7 +616,8 @@ class ChecksWindow(Adw.Window):
         self.unveiled: set[str] = set()     # shown until it is closed
         self._asked = uuid                  # shown, even decided
         self._rows: dict[str, tuple[tuple, CheckRow]] = {}
-        self._shown: tuple | None = None
+        self._shown: dict | None = None
+        self._together: dict[str, list[str]] = {}
         self._last: Listener | None = None  # what the space bar plays
         self._days: dict[str, Gtk.Widget] = {}
         self.narrow = False
@@ -649,7 +714,6 @@ class ChecksWindow(Adw.Window):
         if self._asked and self._asked not in waiting and \
                 checks.known(self._asked):
             waiting.insert(0, self._asked)
-        usual, settings = checks.settings()
         busy, left = self._busy(), checks.unchecked(self.page)
         self.heading.set_subtitle(' · '.join(filter(None, (
             ngettext('%d to check', '%d to check', count) % count
@@ -660,32 +724,48 @@ class ChecksWindow(Adw.Window):
             if left else ''))))
         self._say_nothing(busy, left)
         now = {uuid: self._as_now(uuid) for uuid in waiting}
-        shown = (now, usual, settings,
-                 [self._as_now(uuid) for uuid in checks.noted])
-        self.stack.set_visible_child_name(
-            'checks' if waiting or settings or checks.noted else 'nothing')
-        if shown == self._shown:
+        self.stack.set_visible_child_name('checks' if waiting else 'nothing')
+        if now == self._shown:
             return
-        self._shown = shown
-        self._fill(now, usual, settings)
+        self._shown = now
+        self._fill(now)
 
     def _as_now(self, uuid: str) -> tuple:
         checks, media = self.checks, self.checks.media[uuid]
         view = checks.sounds
         return (uuid, view.problems(uuid), view.others(uuid),
                 view.state(uuid), checks.damaged(uuid), checks.fine(uuid),
-                uuid in checks.broken, media.note, media.note_read,
+                uuid in checks.broken, checks.differs.get(uuid),
+                checks.usual if uuid in checks.differs else '',
+                media.note, media.note_read,
                 media.day, media.captured_at, media.place, media.veiled,
                 uuid in self.unveiled, self.path_of(uuid),
                 who(self.page, media))
 
-    def _fill(self, now: dict[str, tuple], usual: str,
-              settings: dict[str, str]) -> None:
+    def _alike(self, uuids: Iterable[str]) -> dict[str, list[str]]:
+        """The videos shown in one row, by the first of them: those of a
+        day with the same other settings, and nothing else to check."""
+        checks, found = self.checks, {}
+        for uuid in uuids:
+            if checks.odd(uuid) and uuid != self._asked and \
+                    uuid not in checks.broken and \
+                    checks.bad_video(uuid) is None and \
+                    not checks.open_problems(uuid):
+                found.setdefault((checks.media[uuid].day,
+                                  checks.differs[uuid]), []).append(uuid)
+        return {alike[0]: alike for alike in found.values()
+                if len(alike) >= ALIKE}
+
+    def _fill(self, now: dict[str, tuple]) -> None:
         checks = self.checks
         place = self.scroll.get_vadjustment().get_value()
         # The rows that did not change stay as they are, playing or not.
         rows = {}
+        self._together = self._alike(now)
+        alike = {u for uuids in self._together.values() for u in uuids}
         for uuid, state in now.items():
+            if uuid in alike:
+                continue
             known = self._rows.pop(uuid, None)
             rows[uuid] = known if known is not None and \
                 known[0] == state else (state, CheckRow(self, uuid))
@@ -706,10 +786,6 @@ class ChecksWindow(Adw.Window):
         for day in sorted(by_day, key=lambda d: (not d, d)):
             self._add_day(day, by_day[day])
         self.days.set_visible(len(by_day) > 1)
-        if checks.noted:
-            self._add_notes()
-        if settings:
-            self._add_settings(usual, settings)
         GLib.idle_add(lambda: self.scroll.get_vadjustment().set_value(place))
 
     def _let_go(self, row: CheckRow) -> None:
@@ -735,7 +811,10 @@ class ChecksWindow(Adw.Window):
         rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
                            css_classes=['boxed-list'])
         for uuid in uuids:
-            rows.append(self._rows[uuid][1])
+            if uuid in self._rows:
+                rows.append(self._rows[uuid][1])
+            elif uuid in self._together:
+                rows.append(AlikeRow(self, self._together[uuid]))
         part.append(rows)
         self.body.append(part)
         self._days[day] = part
@@ -746,62 +825,6 @@ class ChecksWindow(Adw.Window):
         go = Gtk.Button(child=said, css_classes=['check-day'])
         go.connect('clicked', lambda _b: self._scroll_to_widget(part))
         self.days.append(go)
-
-    def _add_notes(self) -> None:
-        """The notes already checked, all together."""
-        items = self.items
-        group = Adw.PreferencesGroup(title=_('Notes'))
-        for uuid in self.checks.noted:
-            item = items[uuid]
-            media = item.media
-            row = self._small_row(
-                item, ', '.join(self.checks.names(uuid))
-                or Path(media.rel_path).name, ' · '.join(filter(None, (
-                    self._day_name(media.day), media.captured_at[11:16],
-                    media.place))))
-            row.connect('activated', lambda _r, i=item: open_notes(
-                self.page, [i], self))
-            group.add(row)
-        self.body.append(group)
-
-    def _small_row(self, item, title: str, said: str) -> Adw.ActionRow:
-        row = Adw.ActionRow(title=title, use_markup=False, subtitle=said,
-                            activatable=True)
-        self.page.loader.request(item)
-        picture = small_picture(item, 72, 48)
-        picture.set_margin_top(6)
-        picture.set_margin_bottom(6)
-        row.add_prefix(picture)
-        row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
-        return row
-
-    def _add_settings(self, usual: str, videos: dict[str, str]) -> None:
-        """The videos filmed with other settings, by day of the
-        reportage: what differs in each."""
-        items = self.items
-        part = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        part.append(Gtk.Label(label=_('Worth knowing'), xalign=0,
-                              css_classes=['title-3']))
-        if usual:
-            part.append(Gtk.Label(label=_('Usual: %s') % usual, xalign=0,
-                                  wrap=True, css_classes=['dim-label']))
-        shown, group = None, None
-        for uuid, said in videos.items():
-            media = self.checks.media[uuid]
-            if uuid not in items:
-                continue
-            if group is None or media.day != shown:
-                shown = media.day
-                group = Adw.PreferencesGroup(title=GLib.markup_escape_text(
-                    self._day_name(shown)))
-                part.append(group)
-            row = self._small_row(items[uuid], Path(media.rel_path).name,
-                                  said)
-            row.set_tooltip_text(_('Show in Media'))
-            row.connect('activated',
-                        lambda _r, u=uuid: self.show_in_media(u))
-            group.add(row)
-        self.body.append(part)
 
     def _scroll_to(self, uuid: str) -> None:
         if uuid in self._rows:
@@ -881,7 +904,8 @@ class ChecksWindow(Adw.Window):
         again)."""
         checks, project = self.checks, self.page.project
         kind = checks.media[uuid].kind
-        pictures = checks.damaged(uuid) is not None and \
+        pictures = (checks.damaged(uuid) is not None or
+                    uuid in checks.differs) and \
             state in ('', FINE)
         broken = state == FINE and uuid in checks.broken
 
@@ -907,14 +931,22 @@ class ChecksWindow(Adw.Window):
                else checks.sounds.state(uuid), bool(state))
         self.reload()
 
+    def decide_alike(self, uuids: list[str]) -> None:
+        videos, project = self.page.videos, self.page.project
+        toast = Adw.Toast(title=_('No longer to check'),
+                          button_label=_('Undo'))
+        toast.connect('button-clicked', lambda _t: videos.decide_all(
+            project, uuids, False))
+        self.toasts.add_toast(toast)
+        videos.decide_all(project, uuids, True)
+
     # -- playing ----------------------------------------------------------
 
     def only(self, listener: Listener) -> None:
         """One plays: the others stop."""
         self._last = listener
         for _state, row in self._rows.values():
-            if row.listener is not None and row.listener is not listener:
-                row.listener.pause()
+            row.played(row.listener is listener)
 
     def _on_key(self, _controller, keyval, _code, _state) -> bool:
         if keyval == Gdk.KEY_Escape:

@@ -6215,8 +6215,8 @@ class _CkView:
     def by_clock(self, uuid): return []
 _ckpage = types.SimpleNamespace(db=_ckdb, project=_ckp, videos=_ckvs, photos=None, broken=set(), items=lambda: [])
 _ckone = _ck.Checks(_ckpage, _CkView())
-ok(_ckone.waiting() == ['both.mov', 'cut.mov', 'loud.wav'], f'checks: damaged videos first, one with both problems once ({_ckone.waiting()})')
-ok(_ckone.settings() == ('25 fps', {'slow.mov': '30 fps'}), f'checks: other settings are worth knowing, not to check ({_ckone.settings()})')
+ok(_ckone.waiting() == ['both.mov', 'cut.mov', 'loud.wav', 'slow.mov'], f'checks: damaged videos first, one with both problems once ({_ckone.waiting()})')
+ok(_ckone.settings() == ('25 fps', {'slow.mov': '30 fps'}), f'checks: a video filmed with other settings ({_ckone.settings()})')
 _ckfour = {**_ckv, 'good.mov': _vc.Video(rate=30.0, width=1280, height=720)}; _ckwas = _ckm['slow.mov'].captured_at, _ckm['good.mov'].captured_at
 _ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckfour.items()}); _ckdb.set_setting('edit_rate', '25')
 _ckm['slow.mov'].captured_at, _ckm['good.mov'].captured_at = '', '2026-12-29T08:00:00'; _ckorder = [list(_ck.Checks(_ckpage, _CkView()).settings()[1])]
@@ -6224,9 +6224,13 @@ _ckm['slow.mov'].captured_at = '2026-12-28T20:00:00'; _ckorder.append(list(_ck.C
 ok(_ckorder == [['good.mov', 'slow.mov'], ['slow.mov', 'good.mov']], f'checks: other settings by day, those without a date last ({_ckorder})')
 _ckm['slow.mov'].captured_at, _ckm['good.mov'].captured_at = _ckwas; _ckdb.set_setting('edit_rate', ''); _ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()})
 _ckvs.decide(_ckp, 'cut.mov', True); _CkView.states['both.mov'] = 'fine'; _cktwo = _ck.Checks(_ckpage, _CkView())
-ok(_cktwo.waiting() == ['both.mov', 'loud.wav'] and _cktwo.decided('cut.mov') and _cktwo.damaged('cut.mov') is not None and _ckbus == [_ckp.uuid], 'checks: a video said to be fine is no longer to check, the other problem of a media is')
+ok(_cktwo.waiting() == ['both.mov', 'loud.wav', 'slow.mov'] and _cktwo.decided('cut.mov') and _cktwo.damaged('cut.mov') is not None and _ckbus == [_ckp.uuid], 'checks: a video said to be fine is no longer to check, the other problem of a media is')
 _ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()}); ok(_ckvs.fine(_ckp) == {'cut.mov'}, 'checks: decided once, checked again or not')
-_ckvs.decide(_ckp, 'cut.mov', False); _CkView.states.clear(); ok(_ck.Checks(_ckpage, _CkView()).waiting() == ['both.mov', 'cut.mov', 'loud.wav'], 'checks: taken back')
+_ckvs.decide(_ckp, 'cut.mov', False); _CkView.states.clear(); ok(_ck.Checks(_ckpage, _CkView()).waiting() == ['both.mov', 'cut.mov', 'loud.wav', 'slow.mov'], 'checks: taken back')
+_ckvs.decide_all(_ckp, ['slow.mov', 'good.mov'], True); _ckodd = _ck.Checks(_ckpage, _CkView()); _ckthen = (_ckodd.waiting(), _ckodd.odd('slow.mov'), _ckodd.decided('slow.mov'), len(_ckbus))
+_ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in {**_ckv, 'slow.mov': _vc.Video('cut', 60.0, 20.0, 30.0, False, 1920, 1080)}.items()}); _cklater = _ckvs.fine(_ckp)
+ok(_ckthen == (['both.mov', 'cut.mov', 'loud.wav'], '', True, 3) and _cklater == {'good.mov'}, f'checks: other settings said to be fine, told once; found cut short later, to check again ({_ckthen}, {_cklater})')
+_ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()}); _ckvs.decide_all(_ckp, ['slow.mov', 'good.mov'], False)
 # decided on one computer, known on the other, unless its own copy is worse
 _ckid = 'c' * 32; _ckpA = _ckdb.save_project(Project(None, 'Both')); _ckdb.save_media(Media(None, _ckpA.id, 'video', 'cut.mov', 'cut.mov', 1, 'c', uuid=_ckid)); _ckvs._keep(_ckpA, {_ckid: _vc.dump(_ckv['cut.mov'])})
 _ckshare = Path(tempfile.mkdtemp()); _ckfar = Database(_ckdir / 'far' / 'c.db')
@@ -6261,7 +6265,7 @@ if Gtk.init_check():
         _ckrep = _ckr.ImportReport(_ckpage, list(_ckm.values()))
         def _cksays(rep): return rep._progress.get_label() if rep.going.get_visible() else '', rep.said.get_label() if rep.said.get_visible() else ''
         _ckthen = _cksays(_ckrep); _cksv.left, _cksv.going = [], False; _cksv.emit('changed', _ckp.uuid)
-        ok(_ckrep.what.get_label() == '1 photo · 4 videos · 2 sounds' and _ckthen == ('Checking… 4 of 6', '3 to check') and _cksays(_ckrep) == ('', _ckthen[1]), f'import: what came, and what is to check, in a few words ({_ckthen}, {_cksays(_ckrep)})')
+        ok(_ckrep.what.get_label() == '1 photo · 4 videos · 2 sounds' and _ckthen == ('Checking… 4 of 6', '4 to check') and _cksays(_ckrep) == ('', _ckthen[1]), f'import: what came, and what is to check, in a few words ({_ckthen}, {_cksays(_ckrep)})')
         ok(_ckrep.careful.get_visible() and _ckrep.why.get_label() == 'Cannot be shown: p.jpg\nUnreadable: both.mov\nCut short: cut.mov', f'import: why the card must be kept, always said ({_ckrep.why.get_label()!r})')
         _ckrep._soft = 2; _ckrep._show(); ok(_cksays(_ckrep)[1].startswith('2 soft photos\n'), 'import: the soft photos are told'); _ckrep.let_go()
         _ckfine = _ckr.ImportReport(_ckpage, [_ckm['good.mov'], _ckm['fine.wav']]); _ckgood = (_cksays(_ckfine), _ckfine.careful.get_visible()); _ckfine.let_go()
@@ -6307,7 +6311,7 @@ class _PcView(_CkView):
     def __init__(self): self.media = {}
     def waiting(self): return []
 _pcone = _ck.Checks(_pcpage, _PcView())
-ok(_pcone.waiting() == ['disk.jpg', 'cut.nef', 'card.jpg'] and _pcone.noted == ['page.jpg'] and _pcone.settings() == ('', {}) and len(_pctold) == 2, f'checks: a file damaged since, a photo cut short, then the notes to check ({_pcone.waiting()}, {_pctold})')
+ok(_pcone.waiting() == ['disk.jpg', 'cut.nef', 'card.jpg'] and _pcone.settings() == ('', {}) and len(_pctold) == 2, f'checks: a file damaged since, a photo cut short, then the notes to check ({_pcone.waiting()}, {_pctold})')
 _pcv.decide(_pcp, 'cut.nef', True); _pctwo = _ck.Checks(_pcpage, _PcView())
 ok(_pctwo.waiting() == ['disk.jpg', 'card.jpg'] and _pctwo.decided('cut.nef') and [(r.media_uuid, r.damage) for r in _pcdb.videos(_pcp.id)] == [('cut.nef', 'cut')], 'checks: a photo said to be fine, for every computer')
 # the panel of Media: how a photo was taken, a caption as it is delivered

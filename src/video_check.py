@@ -60,7 +60,9 @@ class Video:
 
 def accepted(video: Video, damage: str, stops: float) -> bool:
     """A video said to be fine with this damage still is: its copy here
-    is not damaged further."""
+    is not damaged further. Without a damage, only its settings were."""
+    if damage not in DAMAGES:
+        return video.state == OK
     if video.state == UNREADABLE:
         return damage == UNREADABLE
     return video.state == OK or damage == UNREADABLE or \

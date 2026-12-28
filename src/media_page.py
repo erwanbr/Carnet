@@ -395,7 +395,8 @@ class MediaPage(Gtk.Stack):
         # Filters (the search of the window looks for words).
         self._needle = ''       # a place of the day report (dashboard)
         self.kind_filter = Gtk.DropDown.new_from_strings(
-            [_('All media'), _('Photos'), _('Videos'), _('Sounds')])
+            [_('All media'), _('Photos'), _('Videos'), _('Sounds'),
+             _('Notes')])
         self.kind_filter.connect('notify::selected',
                                  lambda *_a: self._refilter())
         self.camera_filter = Gtk.DropDown.new_from_strings(
@@ -1626,8 +1627,12 @@ class MediaPage(Gtk.Stack):
         media = item.media
         if self._day is not None and media.day != self._day:
             return False
-        kind = (None, PHOTO, VIDEO, AUDIO)[self.kind_filter.get_selected()]
-        if kind and media.kind != kind:
+        kind = (None, PHOTO, VIDEO, AUDIO, NOTE)[
+            self.kind_filter.get_selected()]
+        if kind == NOTE:
+            if media.note not in (FOUND, NOTE):
+                return False
+        elif kind and media.kind != kind:
             return False
         camera = self.camera_filter.get_selected()
         if 0 < camera <= len(self._cameras) and \
@@ -1871,6 +1876,11 @@ class MediaPage(Gtk.Stack):
             badge.get_first_child().set_from_icon_name(
                 SOUND_ICONS[wrong[0].kind])
             badge.get_last_child().set_label(problem_name(wrong[0].kind))
+        elif self._checks is not None and self._checks.odd(media.uuid):
+            badge.get_first_child().set_from_icon_name(
+                'camera-video-symbolic')
+            badge.get_last_child().set_label(self._checks.odd(media.uuid))
+            badge.set_visible(True)
 
     @staticmethod
     def _unbind_cell(_factory, list_item: Gtk.ListItem) -> None:

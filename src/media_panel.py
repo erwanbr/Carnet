@@ -889,21 +889,6 @@ class MediaPanel(Gtk.Box):
                     video.stops - BEFORE_CUT))
                 row.add_suffix(watch)
             rows.append(row)
-        fine = video.damaged and page.videos is not None and \
-            uuid in page.videos.fine(page.project)
-        if fine:
-            row = Adw.ActionRow(title=_('You said it is fine'))
-            undo = Gtk.Button(label=_('Undo'), valign=Gtk.Align.CENTER)
-            undo.connect('clicked', lambda _b: page.videos.decide(
-                page.project, uuid, False))
-            row.add_suffix(undo)
-            rows.append(row)
-        elif video.damaged:
-            row = Adw.ActionRow(title=_('See it in Checks…'),
-                                activatable=True)
-            row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
-            row.connect('activated', lambda _r: page.open_checks(uuid))
-            rows.append(row)
         edit = edit_rate(page.db)
         usual, odd = other_rates({uuid: video}, known, edit)
         if video.variable:
@@ -924,6 +909,21 @@ class MediaPanel(Gtk.Box):
                 _('Most of your videos are in %(width)d × %(height)d') % {
                     'width': size[0], 'height': size[1]},
                 'camera-video-symbolic'))
+        fine = bool(rows) and page.videos is not None and \
+            uuid in page.videos.fine(page.project)
+        if fine:
+            row = Adw.ActionRow(title=_('You said it is fine'))
+            undo = Gtk.Button(label=_('Undo'), valign=Gtk.Align.CENTER)
+            undo.connect('clicked', lambda _b: page.videos.decide(
+                page.project, uuid, False))
+            row.add_suffix(undo)
+            rows.append(row)
+        elif rows:
+            row = Adw.ActionRow(title=_('See it in Checks…'),
+                                activatable=True)
+            row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
+            row.connect('activated', lambda _r: page.open_checks(uuid))
+            rows.append(row)
         for row in rows:
             group.add(row)
         if not rows:
