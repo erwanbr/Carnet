@@ -961,10 +961,12 @@ button.pitch-choice:checked {
 }
 
 .check-pill.note {
-  background-color: #f6d32d;
+  background-color: alpha(currentColor, 0.12);
+  color: inherit;
 }
 
-/* A band on its left says, from afar, how bad it is. */
+/* A band on its left says, from afar, how bad it is: red for a file
+   that may be lost, orange for the rest, none for a note. */
 .check-row {
   box-shadow: inset 5px 0 0 #e5a50a;
 }
@@ -974,7 +976,7 @@ button.pitch-choice:checked {
 }
 
 .check-row.note {
-  box-shadow: inset 5px 0 0 #f6d32d;
+  box-shadow: none;
 }
 
 .check-picture {
