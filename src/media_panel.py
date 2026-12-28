@@ -62,7 +62,7 @@ if TYPE_CHECKING:
 
 SAVE_DELAY_MS = 500
 MOST_LISTED = 100           # captions written one by one, in the panel
-SENTENCES = 6               # of a transcript, in the panel
+SENTENCES = 40              # of a transcript, in the panel
 BEFORE_CUT = 5.0            # seconds seen again before a video stops
 
 
@@ -489,31 +489,39 @@ class MediaPanel(Gtk.Box):
                 _('What is said, sentence by sentence, made on this '
                   'computer'))
         parts = said.parts() if said is not None else []
-        for start, _end, text in parts[:SENTENCES]:
-            group.add(self._sentence(item, start / 1000, text.strip()))
         row = Adw.ButtonRow(
             title=_('Transcribe…') if said is None else
             _('Open the transcript') if len(parts) <= SENTENCES else
-            ngettext('Open the transcript (%d sentence)',
-                     'Open the transcript (%d sentences)', len(parts))
-            % len(parts), end_icon_name='go-next-symbolic')
+            _('Open the transcript (%d)') % len(parts),
+            end_icon_name='go-next-symbolic')
         row.connect('activated', lambda _r: open_transcript(self.page, item))
-        group.add(row)
+        group.add(row)          # above: the sentences may be many
+        for start, _end, text in parts[:SENTENCES]:
+            group.add(self._sentence(start / 1000, text.strip()))
         self._speech_box.append(group)
 
-    def _sentence(self, item: MediaItem, at: float, text: str
-                  ) -> Adw.ActionRow:
-        row = Adw.ActionRow(title=text, use_markup=False, title_lines=3,
-                            subtitle=duration_text(at), activatable=True,
-                            tooltip_text=_('Play from here'))
-        row.connect('activated', lambda _r: self._play(at))
+    def _sentence(self, at: float, text: str) -> Gtk.Widget:
+        """One sentence, whole, in as little room as it takes."""
+        line = Gtk.Box(spacing=8, margin_top=2, margin_bottom=2,
+                       margin_start=10, margin_end=4)
+        line.append(Gtk.Label(
+            label=duration_text(at), yalign=0, margin_top=6,
+            css_classes=['caption', 'dim-label', 'numeric']))
+        line.append(Gtk.Label(
+            label=text, xalign=0, yalign=0, wrap=True, hexpand=True,
+            margin_top=6, margin_bottom=6,
+            wrap_mode=Pango.WrapMode.WORD_CHAR, css_classes=['caption']))
         add = Gtk.Button(icon_name='carnet-quote-symbolic',
                          valign=Gtk.Align.CENTER,
                          tooltip_text=_('Quote it in the caption'),
                          css_classes=['flat', 'circular'])
         add.connect('clicked', lambda _b: self.caption.insert(
             _('“%s”') % text))
-        row.add_suffix(add)
+        line.append(add)
+        row = Adw.ActionRow(activatable=True, css_classes=['sentence'],
+                            tooltip_text=_('Play from here'))
+        row.set_child(line)
+        row.connect('activated', lambda _r: self._play(at))
         return row
 
     def _play(self, seconds: float) -> None:

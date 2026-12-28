@@ -588,6 +588,17 @@ popover listview > header > separator {
   margin: 4px 0;
 }
 
+/* The sentences of a transcript in the panel of Media: many at once. */
+row.sentence {
+  min-height: 0;
+}
+
+row.sentence button.flat.circular {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px;
+}
+
 /* Who speaks, in a transcript: a colour per speaker. */
 .speaker-chip { font-weight: bold; padding: 0 6px; min-height: 0; }
 .speaker-chip.speaker-0 { color: var(--accent-blue, #3584e4); }
