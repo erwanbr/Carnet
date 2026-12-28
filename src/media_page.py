@@ -56,7 +56,6 @@ from .thumbnails import (is_outdated, make_thumbnail, mark_thumbnails,
                          media_info, thumbnail_file)
 from .widgets import anonymity_mark, follow, veil, veil_mark, wrap_box
 from .notes_dialog import open_notes, state_of
-from .sound_check import PROBLEMS
 from .sound_service import Overview, enabled as sounds_enabled
 from .sound_widgets import ICONS as SOUND_ICONS, problem_name
 from .video_check import Video
@@ -410,13 +409,6 @@ class MediaPage(Gtk.Stack):
         self._categories: list[str] = []
         self.category_filter.connect('notify::selected',
                                      lambda *_a: self._refilter())
-        # Shown when a video or a sound of the reportage has a problem.
-        self.check_filter = Gtk.DropDown.new_from_strings(
-            [_('Any check'), _('To check'), _('Damaged file'),
-             *[problem_name(kind) for kind in PROBLEMS]])
-        self.check_filter.set_visible(False)
-        self.check_filter.connect('notify::selected',
-                                  lambda *_a: self._refilter())
         # Stars and colour labels, as on the light table.
         self._ratings = (None, 1, 2, 3, 4, 5, 0, REJECTED)
         self.rating_filter = Gtk.DropDown.new_from_strings(
@@ -454,10 +446,9 @@ class MediaPage(Gtk.Stack):
         # On two lines in a narrow window, or beside a wide panel.
         filters = wrap_box(6, 6, margin_top=12, margin_bottom=6,
                            margin_start=12, margin_end=12)
-        self._filters = (self.kind_filter, self.check_filter,
-                         self.rating_filter, self.label_filter,
-                         self.category_filter, self.camera_filter,
-                         self.person_filter)
+        self._filters = (self.kind_filter, self.rating_filter,
+                         self.label_filter, self.category_filter,
+                         self.camera_filter, self.person_filter)
         # Shown once there is something to clear.
         self.clear_button = Gtk.Button(
             icon_name='edit-clear-symbolic', visible=False,
@@ -771,19 +762,12 @@ class MediaPage(Gtk.Stack):
         return self._checks
 
     def _show_checks(self) -> None:
-        """How many media are to check: on the button of the
-        window, and in the filter."""
+        """How many media are to check, on the button of the window."""
         checks = self._checks = Checks(self, self.sound_view())
         self._to_check = checks.waiting()
         tell = getattr(self.window, 'show_checks', None)
         if tell is not None:
             tell(len(self._to_check))
-        chosen = self.check_filter.get_selected() > 0
-        self.check_filter.set_visible(chosen or bool(self._to_check) or any(
-            checks.damaged(u) or checks.sounds.problems(u)
-            for u in checks.media))
-        if chosen:
-            self._refilter()
 
     def _unheard(self) -> list[MediaItem]:
         """The videos and recordings here, never listened to."""
@@ -1718,15 +1702,6 @@ class MediaPage(Gtk.Stack):
             if media.rating != rating:
                 return False
         elif rating is not None and media.rating < rating:
-            return False
-        check = self.check_filter.get_selected()
-        if check and not (
-                media.uuid in self._to_check if check == 1
-                else media.uuid in self.broken or
-                self._checks.damaged(media.uuid) is not None
-                if check == 2 else PROBLEMS[check - 3] in [
-                    p.kind for p in
-                    self._checks.sounds.problems(media.uuid)]):
             return False
         colour = self.label_filter.get_selected()
         if 0 < colour <= len(LABELS) and media.label != LABELS[colour - 1]:

@@ -23,7 +23,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from .dates import day_label, format_date, upper_first
 from .checks import Checks
-from .db import (AUDIO, EVENT, FOUND, NOT_NOTE, PHOTO, VIDEO, AgendaItem,
+from .db import (AUDIO, EVENT, FOUND, NOTE, NOT_NOTE, PHOTO, VIDEO, AgendaItem,
                  Media)
 from .media import duration_text
 from .notes_dialog import open_notes
@@ -44,7 +44,9 @@ LARGE, LARGE_NARROW = (384, 256), (240, 160)        # once played
 UPRIGHT = (150, 200)                        # the same, held upright
 NARROW, LEAST = 820, 690    # the buttons under the words, then no less
 ALIKE = 4                   # so many videos alike in a day: one row
-KINDS = (VIDEO, PHOTO, AUDIO)
+KINDS = (PHOTO, VIDEO, AUDIO)
+DONE = 'object-select-symbolic'
+WAITING, SETTLED = 'waiting', 'settled'     # what the window shows
 KIND_ICONS = {VIDEO: 'camera-video-symbolic', PHOTO: 'camera-photo-symbolic',
               AUDIO: 'audio-x-generic-symbolic'}
 
@@ -274,19 +276,6 @@ class Listener(Adw.PreferencesRow):
         return self._player.stream
 
 
-def _counts(media: list[Media]) -> Gtk.Box:
-    """How many of each kind: an icon and a number."""
-    box = Gtk.Box(spacing=10)
-    for kind in KINDS:
-        count = sum(m.kind == kind for m in media)
-        if count:
-            one = Gtk.Box(spacing=4)
-            one.append(Gtk.Image(icon_name=KIND_ICONS[kind]))
-            one.append(Gtk.Label(label=str(count), css_classes=['numeric']))
-            box.append(one)
-    return box
-
-
 def _problem(icon: str, name: str, told: str, style: str) -> Gtk.Box:
     """What is wrong, said first: a coloured pill, then a few words."""
     pill = Gtk.Box(spacing=6, css_classes=['check-pill', style]
@@ -307,14 +296,17 @@ class AlikeRow(Gtk.ListBoxRow):
     SHOWN = 6
 
     def __init__(self, window: ChecksWindow, uuids: list[str]):
-        super().__init__(activatable=False, selectable=False,
-                         css_classes=['check-row'])
         checks = window.checks
+        settled = checks.fine(uuids[0])
+        super().__init__(activatable=False, selectable=False, css_classes=[
+            'check-row', 'settled'] if settled else ['check-row'])
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
                         hexpand=True)
         words.append(_problem(
-            KIND_ICONS[VIDEO], checks.differs[uuids[0]],
-            _('Usual: %s') % checks.usual if checks.usual else '', ''))
+            DONE if settled else KIND_ICONS[VIDEO], checks.differs[uuids[0]],
+            _('They are fine') if settled else
+            _('Usual: %s') % checks.usual if checks.usual else '',
+            'settled' if settled else ''))
         words.append(Gtk.Label(
             label=ngettext('%d video', '%d videos', len(uuids)) % len(uuids),
             xalign=0, css_classes=['caption', 'dim-label']))
@@ -334,8 +326,10 @@ class AlikeRow(Gtk.ListBoxRow):
                 label=f'+{len(uuids) - self.SHOWN}',
                 css_classes=['dim-label', 'numeric']))
         words.append(pictures)
-        fine = Gtk.Button(label=_('They are fine'), valign=Gtk.Align.CENTER)
-        fine.connect('clicked', lambda _b: window.decide_alike(uuids))
+        fine = Gtk.Button(label=_('Check them again') if settled
+                          else _('They are fine'), valign=Gtk.Align.CENTER)
+        fine.connect('clicked',
+                     lambda _b: window.decide_alike(uuids, not settled))
         line = Gtk.Box(spacing=12, margin_top=12, margin_bottom=12,
                        margin_start=12, margin_end=12)
         line.append(words)
@@ -436,6 +430,7 @@ class CheckRow(Gtk.ListBoxRow):
             paintable=stream, content_fit=Gtk.ContentFit.CONTAIN,
             can_target=False, css_classes=['media-preview', 'letterbox'])
         self.frame.add_overlay(self._playing)
+        self.frame.add_css_class('playing')
 
     def played(self, plays: bool) -> None:
         """This one plays, or another does: small again."""
@@ -447,6 +442,7 @@ class CheckRow(Gtk.ListBoxRow):
         if self._large:
             self._large = False
             self.frame.remove_overlay(self._playing)
+            self.frame.remove_css_class('playing')
             self.frame.set_size_request(*SMALL)
             self.set_narrow(self.window.narrow)
 
@@ -488,6 +484,15 @@ class CheckRow(Gtk.ListBoxRow):
             said.append((KIND_ICONS[VIDEO], checks.differs[uuid],
                          _('Usual: %s') % checks.usual if checks.usual
                          else '', ''))
+        if self.media.note == NOTE:
+            said.append((DONE, _('Note'), ', '.join(checks.names(uuid)),
+                         'settled'))
+        if uuid not in self.window.waiting and checks.decided(uuid):
+            told = {OTHER: _('Another recording is enough'),
+                    AGAIN: _('To record again')}.get(
+                        checks.sounds.state(uuid), _('It is fine'))
+            said = [(DONE, name, told if not place else '', 'settled')
+                    for place, (_i, name, _t, _s) in enumerate(said)]
         self.set_css_classes(
             ['check-row', *(style for _i, _n, _t, style in said[:1]
                             if style)])
@@ -595,7 +600,11 @@ class CheckRow(Gtk.ListBoxRow):
                 uuid not in window.unveiled:
             add(_('Show it'), lambda: window.unveil(uuid))
         if uuid not in window.waiting:
-            add(_('Check it again'), lambda: window.decide(uuid, ''))
+            if checks.decided(uuid):
+                add(_('Check it again'), lambda: window.decide(uuid, ''))
+            if self.media.note == NOTE:
+                add(_('Check the names…'), lambda: open_notes(
+                    self.page, [self.item], window))
             return
         problems = checks.open_problems(uuid)
         good = next((m for m, _offset, fine in checks.sounds.others(uuid)
@@ -638,13 +647,14 @@ class ChecksWindow(Adw.Window):
         self.items: dict = {}               # uuid -> as Media shows it
         self.waiting: set[str] = set()
         self.unveiled: set[str] = set()     # shown until it is closed
-        self._asked = uuid                  # shown, even decided
+        self._asked = uuid                  # shown, whatever it is
+        self._state, self._kind = WAITING, ''   # of the bar
         self._rows: dict[str, tuple[tuple, CheckRow]] = {}
         self._shown: dict | None = None
+        self._filling = True        # until there is something to show
         self._together: dict[str, list[str]] = {}
         self._said: Adw.Toast | None = None
         self._last: Listener | None = None  # what the space bar plays
-        self._days: dict[str, Gtk.Widget] = {}
         self.narrow = False
         self.set_size_request(LEAST, 360)
         small = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(
@@ -654,7 +664,6 @@ class ChecksWindow(Adw.Window):
         self.add_breakpoint(small)
 
         self.heading = Adw.WindowTitle(title=_('Checks'))
-        self.days = wrap_box(8, 8)
         # Those never checked: they could be bad too.
         self.unknown = Gtk.Box(spacing=12)
         self.unknown_said = Gtk.Label(xalign=0, wrap=True, hexpand=True,
@@ -668,10 +677,10 @@ class ChecksWindow(Adw.Window):
         inside = self.inside = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=18,
             margin_bottom=24, margin_start=18, margin_end=18)
-        for part in (self.days, self.unknown, self.body):
+        for part in (self.unknown, self.body):
             inside.append(part)
         self.scroll = Gtk.ScrolledWindow(
-            child=Adw.Clamp(child=inside, maximum_size=900), vexpand=True,
+            child=self._clamp(inside), vexpand=True,
             hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.stack = Gtk.Stack()
         self.stack.add_named(self.scroll, 'checks')
@@ -679,6 +688,7 @@ class ChecksWindow(Adw.Window):
         self.stack.add_named(self.nothing, 'nothing')
         view = Adw.ToolbarView(content=self.stack)
         view.add_top_bar(Adw.HeaderBar(title_widget=self.heading))
+        view.add_top_bar(self._bar())
         self.toasts = Adw.ToastOverlay(child=view)
         self.set_content(self.toasts)
 
@@ -695,12 +705,13 @@ class ChecksWindow(Adw.Window):
         self.add_controller(key)
         self.reload()
         if uuid:
-            self._scroll_to(uuid)
+            self.show_media(uuid)
 
     def _set_narrow(self, narrow: bool) -> None:
         self.narrow = narrow
         for _state, row in self._rows.values():
             row.set_narrow(narrow)
+        self.reload()               # shorter words in the bar
 
     def _on_ask(self, _button) -> None:
         self.page.check_unknown()
@@ -719,8 +730,9 @@ class ChecksWindow(Adw.Window):
 
     def show_media(self, uuid: str) -> None:
         """Another media is asked for, the window being open."""
-        self._asked = uuid
+        self._asked, self._kind = uuid, ''
         self.reload()
+        self._show(SETTLED if uuid in self.checks.settled() else WAITING)
         self._scroll_to(uuid)
 
     def _busy(self) -> bool:
@@ -732,28 +744,106 @@ class ChecksWindow(Adw.Window):
         """What is to check, as it is now; what plays goes on."""
         checks = self.checks = Checks(self.page)
         self.items = {i.media.uuid: i for i in self.page.items()}
-        waiting = checks.waiting()
+        waiting, settled = checks.waiting(), checks.settled()
         self.waiting = set(waiting)
-        count = len(waiting)
-        # One already decided, or fine, can still be looked at.
-        if self._asked and self._asked not in waiting and \
+        if not settled:
+            self._state = WAITING
+        shown = settled if self._state == SETTLED else waiting
+        self._fill_bar(len(waiting), len(settled),
+                       [checks.media[uuid].kind for uuid in shown])
+        if self._kind:
+            shown = [u for u in shown if checks.media[u].kind == self._kind]
+        # One that is fine can still be looked at.
+        if self._asked and self._state == WAITING and not self._kind and \
+                self._asked not in {*waiting, *settled} and \
                 checks.known(self._asked):
-            waiting.insert(0, self._asked)
+            shown.insert(0, self._asked)
         busy, left = self._busy(), checks.unchecked(self.page)
-        self.heading.set_subtitle(' · '.join(filter(None, (
-            ngettext('%d to check', '%d to check', count) % count
-            if count else '' if busy or left
-            else _('Nothing left to check'),
-            _('checking the others…') if busy else ngettext(
+        self.heading.set_subtitle(
+            _('Checking the others…') if busy else ngettext(
                 '%d not checked yet', '%d not checked yet', left) % left
-            if left else ''))))
+            if left else '')
         self._say_nothing(busy, left)
-        now = {uuid: self._as_now(uuid) for uuid in waiting}
-        self.stack.set_visible_child_name('checks' if waiting else 'nothing')
+        now = {uuid: self._as_now(uuid) for uuid in shown}
+        self.stack.set_visible_child_name('checks' if shown else 'nothing')
         if now == self._shown:
             return
         self._shown = now
         self._fill(now)
+
+    # -- the bar ----------------------------------------------------------
+
+    @staticmethod
+    def _clamp(child: Gtk.Widget) -> Adw.Clamp:
+        """The bar and the days, of the same width."""
+        return Adw.Clamp(child=child, maximum_size=900,
+                         tightening_threshold=900)
+
+    def _bar(self) -> Gtk.Widget:
+        """What is to check or already checked, and of which kind."""
+        self.states = Adw.ToggleGroup()
+        for name in (WAITING, SETTLED):
+            self.states.add(Adw.Toggle(name=name))
+        self.states.connect('notify::active-name', lambda group, _p:
+                            self._show(group.get_active_name()))
+        self.kinds: dict[str, Gtk.ToggleButton] = {}
+        kinds = Gtk.Box(spacing=6, hexpand=True, halign=Gtk.Align.END)
+        for kind in KINDS:
+            button = self.kinds[kind] = Gtk.ToggleButton(
+                child=Adw.ButtonContent(icon_name=KIND_ICONS[kind]),
+                css_classes=['check-kind'])
+            button.connect('toggled', self._on_kind, kind)
+            kinds.append(button)
+        bar = self.bar = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6,
+                                 margin_start=18, margin_end=18)
+        bar.append(self.states)
+        bar.append(kinds)
+        return self._clamp(bar)
+
+    def _fill_bar(self, waiting: int, settled: int,
+                  shown: list[str]) -> None:
+        """`shown`: the kind of each media there, whatever is chosen."""
+        self._filling = True
+        self.bar.set_visible(bool(waiting or settled))
+        for name, text in (
+                (WAITING, _('To check %d') % waiting),
+                (SETTLED, _('Already checked %d') % settled)):
+            self.states.get_toggle_by_name(name).set_label(text)
+        self.states.get_toggle_by_name(SETTLED).set_enabled(settled > 0)
+        self.states.set_active_name(self._state)
+        names = {PHOTO: _('Photos %d'), VIDEO: _('Videos %d'),
+                 AUDIO: _('Sounds %d')}
+        if self._kind not in shown:
+            self._kind = ''
+        for kind, button in self.kinds.items():
+            count = shown.count(kind)
+            button.get_child().set_label(
+                str(count) if self.narrow else names[kind] % count)
+            button.set_tooltip_text(names[kind] % count)
+            # Nothing to choose from a single kind.
+            button.set_visible(kind in shown and len(set(shown)) > 1)
+            button.set_active(kind == self._kind)
+        self._filling = False
+
+    def _show(self, state: str) -> None:
+        if self._filling or state == self._state:
+            return
+        self._state, self._kind = state, ''
+        self.reload()
+        self._to_top()
+
+    def _on_kind(self, button: Gtk.ToggleButton, kind: str) -> None:
+        """Only this kind; all of them again with a second click."""
+        if self._filling:
+            return
+        self._kind = kind if button.get_active() else ''
+        self.reload()
+        self._to_top()
+
+    def _to_top(self) -> None:
+        GLib.idle_add(lambda: self.scroll.get_vadjustment().set_value(0))
+
+    # -- the days ---------------------------------------------------------
 
     def _as_now(self, uuid: str) -> tuple:
         checks, media = self.checks, self.checks.media[uuid]
@@ -772,10 +862,10 @@ class ChecksWindow(Adw.Window):
         day with the same other settings, and nothing else to check."""
         checks, found = self.checks, {}
         for uuid in uuids:
-            if checks.odd(uuid) and uuid != self._asked and \
+            if uuid in checks.differs and uuid != self._asked and \
                     uuid not in checks.broken and \
-                    checks.bad_video(uuid) is None and \
-                    not checks.open_problems(uuid):
+                    checks.damaged(uuid) is None and \
+                    not checks.sounds.problems(uuid):
                 found.setdefault((checks.media[uuid].day,
                                   checks.differs[uuid]), []).append(uuid)
         return {alike[0]: alike for alike in found.values()
@@ -803,14 +893,11 @@ class ChecksWindow(Adw.Window):
             if row.get_parent() is not None:
                 row.get_parent().remove(row)
         clear_box(self.body)
-        clear_box(self.days)
-        self._days = {}
         by_day: dict[str, list[str]] = {}
         for uuid in now:
             by_day.setdefault(checks.media[uuid].day or '', []).append(uuid)
         for day in sorted(by_day, key=lambda d: (not d, d)):
             self._add_day(day, by_day[day])
-        self.days.set_visible(len(by_day) > 1)
         GLib.idle_add(lambda: self.scroll.get_vadjustment().set_value(place))
 
     def _let_go(self, row: CheckRow) -> None:
@@ -824,15 +911,9 @@ class ChecksWindow(Adw.Window):
         return day_label(day or None, project.start_date, project.end_date)
 
     def _add_day(self, day: str, uuids: list[str]) -> None:
-        media = [self.checks.media[uuid] for uuid in uuids]
         part = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        line = Gtk.Box(spacing=12)
-        line.append(Gtk.Label(label=self._day_name(day), xalign=0,
-                              hexpand=True, css_classes=['title-3']))
-        counts = _counts(media)
-        counts.add_css_class('dim-label')
-        line.append(counts)
-        part.append(line)
+        part.append(Gtk.Label(label=self._day_name(day), xalign=0,
+                              css_classes=['title-3']))
         rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
                            css_classes=['boxed-list'])
         for uuid in uuids:
@@ -842,14 +923,6 @@ class ChecksWindow(Adw.Window):
                 rows.append(AlikeRow(self, self._together[uuid]))
         part.append(rows)
         self.body.append(part)
-        self._days[day] = part
-        # In one look, all the days; a click goes to one.
-        said = Gtk.Box(spacing=10)
-        said.append(Gtk.Label(label=self._day_name(day)))
-        said.append(_counts(media))
-        go = Gtk.Button(child=said, css_classes=['check-day'])
-        go.connect('clicked', lambda _b: self._scroll_to_widget(part))
-        self.days.append(go)
 
     def _scroll_to(self, uuid: str) -> None:
         if uuid in self._rows:
@@ -876,7 +949,8 @@ class ChecksWindow(Adw.Window):
             button.set_visible(here > 0 and not busy)
             button.set_label(ngettext('Check %d file', 'Check %d files',
                                       here) % here)
-        self.unknown.set_visible(left > 0 and not busy)
+        self.unknown.set_visible(
+            left > 0 and not busy and self._state == WAITING)
         self.unknown_said.set_label(away or _('Not checked yet'))
         total = len(view.media) + len(self.checks.photos)
         if busy:
@@ -978,8 +1052,11 @@ class ChecksWindow(Adw.Window):
                else checks.sounds.state(uuid), bool(state))
         self.reload()
 
-    def decide_alike(self, uuids: list[str]) -> None:
+    def decide_alike(self, uuids: list[str], fine: bool = True) -> None:
         videos, project = self.page.videos, self.page.project
+        if not fine:
+            videos.decide_all(project, uuids, False)
+            return
         toast = Adw.Toast(title=_('No longer to check'),
                           button_label=_('Undo'))
         toast.connect('button-clicked', lambda _t: videos.decide_all(

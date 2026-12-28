@@ -989,9 +989,23 @@ button.pitch-choice:checked {
   background: none;
 }
 
-.check-day {
+.check-kind {
   padding: 4px 14px;
   border-radius: 999px;
+}
+
+/* Already checked. */
+.check-pill.settled {
+  background-color: alpha(@success_color, 0.16);
+  color: @success_color;
+}
+
+.check-row.settled {
+  box-shadow: none;
+}
+
+.check-row.settled .media-thumb:not(.playing) {
+  filter: grayscale(0.8) opacity(0.75);
 }
 
 /* On the button of the checks: how many. */

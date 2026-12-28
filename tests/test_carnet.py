@@ -6245,6 +6245,7 @@ _ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()}); ok(_ckvs.fine(_ckp
 _ckvs.decide(_ckp, 'cut.mov', False); _CkView.states.clear(); ok(_ck.Checks(_ckpage, _CkView()).waiting() == ['both.mov', 'cut.mov', 'loud.wav', 'slow.mov'], 'checks: taken back')
 _ckvs.decide_all(_ckp, ['slow.mov', 'good.mov'], True); _ckodd = _ck.Checks(_ckpage, _CkView()); _ckthen = (_ckodd.waiting(), _ckodd.odd('slow.mov'), _ckodd.decided('slow.mov'), len(_ckbus))
 _ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in {**_ckv, 'slow.mov': _vc.Video('cut', 60.0, 20.0, 30.0, False, 1920, 1080)}.items()}); _cklater = _ckvs.fine(_ckp)
+ok(_ckodd.settled() == ['slow.mov'], f'checks: already checked, only what had a problem ({_ckodd.settled()})')
 ok(_ckthen == (['both.mov', 'cut.mov', 'loud.wav'], '', True, 3) and _cklater == {'good.mov'}, f'checks: other settings said to be fine, told once; found cut short later, to check again ({_ckthen}, {_cklater})')
 _ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()}); _ckvs.decide_all(_ckp, ['slow.mov', 'good.mov'], False)
 # decided on one computer, known on the other, unless its own copy is worse
@@ -6329,6 +6330,7 @@ class _PcView(_CkView):
 _pcone = _ck.Checks(_pcpage, _PcView())
 ok(_pcone.waiting() == ['disk.jpg', 'cut.nef', 'card.jpg'] and _pcone.settings() == ('', {}) and len(_pctold) == 2, f'checks: a file damaged since, a photo cut short, then the notes to check ({_pcone.waiting()}, {_pctold})')
 _pcv.decide(_pcp, 'cut.nef', True); _pctwo = _ck.Checks(_pcpage, _PcView())
+ok(_pctwo.settled() == ['cut.nef', 'page.jpg'] and _pcone.settled() == ['page.jpg'], f'checks: already checked, with the notes read ({_pctwo.settled()}, {_pcone.settled()})')
 ok(_pctwo.waiting() == ['disk.jpg', 'card.jpg'] and _pctwo.decided('cut.nef') and [(r.media_uuid, r.damage) for r in _pcdb.videos(_pcp.id)] == [('cut.nef', 'cut')], 'checks: a photo said to be fine, for every computer')
 # the panel of Media: how a photo was taken, a caption as it is delivered
 from carnet import exif as _pnex, delivery as _pndl, media_panel as _pnm

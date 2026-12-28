@@ -17,7 +17,7 @@ from gettext import gettext as _
 
 from . import video_check
 from .dates import upper_first
-from .db import FOUND, PHOTO, VIDEO, Media
+from .db import FOUND, NOTE, PHOTO, VIDEO, Media
 from .photo_notes import parse
 from .sound_check import Problem
 from .sound_service import Overview
@@ -32,6 +32,7 @@ class Checks:
         db, project = page.db, page.project
         self.sounds = view if view is not None else Overview(db, project.id)
         shown = [i.media for i in page.items() if i.raw is None]
+        self._shown = {m.uuid for m in shown}   # not the JPEG of a RAW
         self.media: dict[str, Media] = {
             **self.sounds.media, **{i.media.uuid: i.media
                                     for i in page.items()}}
@@ -86,10 +87,10 @@ class Checks:
             or uuid in self.photos or uuid in self.broken)
 
     def names(self, uuid: str) -> list[str]:
-        """The names read in a photo that looks like a note."""
+        """The names read in a photo that is, or may be, a note."""
         media = self.media[uuid]
         return [name.name for name in parse(media.note_read).names] \
-            if uuid in self.notes else []
+            if media.note in (FOUND, NOTE) else []
 
     def decided(self, uuid: str) -> bool:
         """It had a problem, and the reporter decided."""
@@ -114,6 +115,19 @@ class Checks:
         return list(dict.fromkeys(
             [*damaged, *self.sounds.waiting(),
              *(u for u in self.differs if self.odd(u)), *self.notes]))
+
+    def settled(self) -> list[str]:
+        """What was to check and is decided, the notes read included, in
+        the order they were taken."""
+        waiting = set(self.waiting())
+        return sorted(
+            (u for u, m in self.media.items() if u not in waiting and (
+                (m.note == NOTE and u in self._shown)
+                or (self.sounds.state(u) and self.sounds.problems(u))
+                or (self.fine(u) and (self.damaged(u) is not None
+                                      or u in self.differs)))),
+            key=lambda u: (self.media[u].captured_at,
+                           self.media[u].rel_path))
 
     def settings(self) -> tuple[str, dict[str, str]]:
         """The videos filmed with other settings than the rest: (the usual
