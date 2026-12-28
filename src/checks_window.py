@@ -259,6 +259,7 @@ class ChecksWindow(Adw.Window):
 
         self.list = Gtk.ListBox(css_classes=['navigation-sidebar'])
         self.list.connect('row-selected', self._on_row)
+        self.list.set_header_func(self._set_apart)
         self.heading = Adw.WindowTitle(title=_('Checks'))
         self.detail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                               spacing=12, margin_top=18, margin_bottom=18,
@@ -441,10 +442,18 @@ class ChecksWindow(Adw.Window):
                 self._checks.fine(uuid))
 
     @staticmethod
+    def _set_apart(row: Gtk.ListBoxRow, before: Gtk.ListBoxRow | None
+                   ) -> None:
+        """A line between what is to check and what is worth knowing."""
+        row.set_header(Gtk.Separator(margin_top=12, margin_bottom=12)
+                       if row.uuid == SETTINGS and before is not None
+                       else None)
+
+    @staticmethod
     def _settings_row(said: str) -> Gtk.ListBoxRow:
         """The last row: nothing is wrong with these."""
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        words.append(Gtk.Label(label=_('Other settings'), xalign=0,
+        words.append(Gtk.Label(label=_('Worth knowing'), xalign=0,
                                css_classes=['heading']))
         words.append(Gtk.Label(label=said, xalign=0, wrap=True,
                                css_classes=['caption', 'dim-label']))
@@ -608,7 +617,7 @@ class ChecksWindow(Adw.Window):
         """The videos filmed with other settings: what differs in each."""
         usual, videos = self._checks.settings()
         self.detail.append(Gtk.Label(
-            label=_('Other settings'), xalign=0, wrap=True,
+            label=_('Worth knowing'), xalign=0, wrap=True,
             css_classes=['title-2']))
         if usual:
             self.detail.append(Gtk.Label(
