@@ -201,8 +201,8 @@ class LightTable(Adw.Window):
         self.veil_button = Gtk.ToggleButton(
             visible=False, child=Adw.ButtonContent(
                 icon_name='view-conceal-symbolic'),
-            tooltip_text=_('Show the veiled photos until this window is '
-                           'closed (H veils one)'))
+            tooltip_text=_('Show the hidden photos until this window is '
+                           'closed (H hides one)'))
         self.veil_button.connect('toggled', self._on_unveil)
         header.pack_start(self.veil_button)
         fullscreen = Gtk.Button(icon_name='view-fullscreen-symbolic',
@@ -307,7 +307,7 @@ class LightTable(Adw.Window):
         count = sum(1 for i in range(self.store.get_n_items())
                     if self.store.get_item(i).media.veiled)
         self.veil_button.get_child().set_label(
-            ngettext('%d veiled', '%d veiled', count) % count)
+            ngettext('%d hidden', '%d hidden', count) % count)
         self.veil_button.set_visible(bool(count))
 
     def _toggle_veil(self) -> None:

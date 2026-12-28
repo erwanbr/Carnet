@@ -172,8 +172,8 @@ class DayReportCard(Gtk.Box):
         self.sentence.set_markup(self._sentence(said))
         self._fill_strip(said)
         self.veiled.set_label(ngettext(
-            '%d veiled photo of this day is not shown here',
-            '%d veiled photos of this day are not shown here',
+            '%d hidden photo of this day is not shown here',
+            '%d hidden photos of this day are not shown here',
             said.veiled) % said.veiled)
         self.veiled.set_visible(said.veiled > 0)
         self._show_fold()

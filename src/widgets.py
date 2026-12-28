@@ -545,7 +545,7 @@ def veil_mark() -> Gtk.Box:
                   valign=Gtk.Align.CENTER, visible=False,
                   can_target=False, css_classes=['veil-mark'])
     box.append(Gtk.Image(icon_name='view-conceal-symbolic', pixel_size=14))
-    box.append(Gtk.Label(label=_('Veiled')))
+    box.append(Gtk.Label(label=_('Hidden')))
     return box
 
 

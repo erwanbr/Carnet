@@ -54,7 +54,6 @@ from .places import may_name, place_text
 from .textutils import fold, unique_names
 from .thumbnails import (is_outdated, make_thumbnail, mark_thumbnails,
                          media_info, thumbnail_file)
-from .transcript_window import open_transcript
 from .widgets import anonymity_mark, follow, veil, veil_mark
 from .notes_dialog import open_notes, state_of
 from .sound_check import PROBLEMS
@@ -1943,54 +1942,30 @@ class MediaPage(Gtk.Stack):
     def item_menu(self, items: list[MediaItem], parent: Gtk.Widget,
                   x: float, y: float) -> None:
         """What can be done with these media (a right click on them, the
-        menu of the panel)."""
+        menu of the panel): only what the panel does not offer."""
         single = items[0] if len(items) == 1 else None
         here = [i for i in items if i.available and i.path is not None]
         menu = Gio.Menu()
-        first = Gio.Menu()
         if single is not None and single in here:
+            first = Gio.Menu()
             first.append(_('Open'), 'item.open')
-            first.append(_('Show in folder'), 'item.folder')
-            if single.media.kind in (AUDIO, VIDEO):
-                first.append(_('Transcript…'), 'item.transcript')
-                if self._checks.damaged(single.media.uuid) or \
-                        self._checks.sounds.problems(single.media.uuid):
-                    first.append(_('See the problem…'), 'item.check')
             first.append(_('Copy the path'), 'item.path')
-        if single is not None and single.media.latitude is not None:
-            first.append(_('Show on the map'), 'item.map')
-        first.append(_('Place on the map…'), 'item.place')
-        if any(i.media.kind == PHOTO for i in items):
-            first.append(_('Light table'), 'item.table')
-        menu.append_section(None, first)
-        rating = Gio.Menu()
-        for value, label in ((5, '★★★★★'), (4, '★★★★'), (3, '★★★'),
-                             (2, '★★'), (1, '★'), (0, _('No rating')),
-                             (REJECTED, _('Rejected'))):
-            rating.append(label, f'item.rate({value})')
-        colours = Gio.Menu()
-        for label in LABELS:
-            colours.append(label_name(label), f"item.label('{label}')")
-        colours.append(_('No label'), "item.label('')")
-        sorting = Gio.Menu()
-        sorting.append_submenu(_('Rating'), rating)
-        sorting.append_submenu(_('Colour label'), colours)
+            menu.append_section(None, first)
+        marks = Gio.Menu()
         pictures = [i for i in items if i.media.kind != AUDIO]
         hide = not all(i.media.veiled for i in pictures)
         if pictures:
-            sorting.append(_('Veil (blurred on screen)') if hide
-                           else _('Unveil'), 'item.veil')
-        if single is not None and single.media.kind == PHOTO:
-            sorting.append(_('Names of this note…') if single.media.note
-                           in (FOUND, NOTE) else _('This is a note…'),
-                           'item.note')
-        menu.append_section(None, sorting)
+            marks.append(_('Hide (blurred on screen)') if hide
+                         else _('Show'), 'item.veil')
+        if single is not None and single.media.kind == PHOTO and \
+                single.media.note not in (FOUND, NOTE):
+            marks.append(_('This is a note…'), 'item.note')
+        menu.append_section(None, marks)
         files = Gio.Menu()
-        if any(written_for(i.media.kind) for i in here):
+        # Written as they are described, unless that is off.
+        if self.db.get_setting('write_metadata_auto', '1') != '1' and any(
+                written_for(i.media.kind) for i in here):
             files.append(_('Write metadata'), 'item.write')
-        problems = {i.media.uuid for i, _s in self._problems}
-        if any(i.media.uuid in problems for i in here):
-            files.append(_('Accept the file as it is'), 'item.accept')
         # Removing is drawn in red (a widget of its own: a menu's items
         # cannot be coloured).
         forget = Gio.MenuItem()
@@ -2000,30 +1975,17 @@ class MediaPage(Gtk.Stack):
 
         group = Gio.SimpleActionGroup()
 
-        def add(name: str, callback, kind: str | None = None) -> None:
-            action = Gio.SimpleAction(
-                name=name, parameter_type=GLib.VariantType(kind)
-                if kind else None)
-            action.connect('activate', lambda _a, value: callback(
-                value.unpack() if value is not None else None))
+        def add(name: str, callback) -> None:
+            action = Gio.SimpleAction(name=name)
+            action.connect('activate', lambda _a, value: callback(value))
             group.add_action(action)
 
         add('open', lambda _v: self.open_item(single))
-        add('folder', lambda _v: self.show_in_folder(single))
-        add('transcript', lambda _v: open_transcript(self, single))
-        add('check', lambda _v: self.open_checks(single.media.uuid))
         add('path', lambda _v: self.get_clipboard().set(str(single.path)))
-        add('map', lambda _v: self._show_on_map(single))
-        add('place', lambda _v: self.place_on_map(items))
-        add('table', lambda _v: self.open_light_table())
-        add('rate', lambda value: self._sort(items, rating=value), 'i')
-        add('label', lambda value: self._sort(items, label=value), 's')
         add('note', lambda _v: (self.panel.flush(),
                                 open_notes(self, [single])))
         add('veil', lambda _v: self.veil(pictures, hide))
         add('write', lambda _v: self.write_metadata(here))
-        add('accept', lambda _v: [self._accept_quietly(i) for i in here
-                                  if i.media.uuid in problems])
         popover = Gtk.PopoverMenu.new_from_model(menu)
         popover.insert_action_group('item', group)
         remove = Gtk.Button(
@@ -2043,17 +2005,6 @@ class MediaPage(Gtk.Stack):
         popover.set_pointing_to(rect)
         popover.connect('closed', lambda p: GLib.idle_add(p.unparent))
         popover.popup()
-
-    def _sort(self, items: list[MediaItem], rating: int | None = None,
-              label: str | None = None) -> None:
-        """A rating or a colour label for several media at once."""
-        self.renew(items)
-        for item in items:
-            if rating is not None:
-                item.media.rating = rating
-            if label is not None:
-                item.media.label = label
-        self.save(items, write=True)
 
     def veil(self, items: list[MediaItem], on: bool) -> None:
         """Blur hard photos and videos on the screen, or show them."""
@@ -2101,27 +2052,6 @@ class MediaPage(Gtk.Stack):
         GLib.timeout_add(300, lambda: window.page._go_to(
             item.media.latitude, item.media.longitude, 15) or False)
 
-    def _accept_quietly(self, item: MediaItem) -> None:
-        """Accept a changed file as the reference (see integrity)."""
-        def work() -> None:
-            try:
-                stat = item.path.stat()
-                total = checksum(item.path)
-            except OSError:
-                return
-            GLib.idle_add(done, total, stat)
-
-        def done(total: str, stat) -> bool:
-            self.renew([item])      # only its checksum changes
-            item.media.checksum, item.media.size = total, stat.st_size
-            self.db.save_media([item.media], touch=False)
-            self.db.set_media_checks([(item.media.uuid, stat.st_size,
-                                       stat.st_mtime_ns, now_iso(),
-                                       integrity.OK)])
-            self._show_integrity(self.db.media_checks())
-            return GLib.SOURCE_REMOVE
-        threading.Thread(target=work, daemon=True).start()
-
     def selected_items(self) -> list[MediaItem]:
         bitset = self.selection.get_selection()
         model = self.selection.get_model()
@@ -2162,7 +2092,7 @@ class MediaPage(Gtk.Stack):
             return
         if item.media.veiled:
             dialog = Adw.AlertDialog(
-                heading=_('Open this veiled media?'),
+                heading=_('Open this hidden media?'),
                 body=_('It will be shown as it is, not blurred, and with '
                        'its sound if it is a video.'))
             dialog.add_response('cancel', _('Cancel'))

@@ -127,7 +127,7 @@ class WallWindow(Adw.Window):
         self.veil_button = Gtk.ToggleButton(
             visible=False, child=Adw.ButtonContent(
                 icon_name='view-conceal-symbolic'),
-            tooltip_text=_('Show the veiled photos until this window is '
+            tooltip_text=_('Show the hidden photos until this window is '
                            'closed'))
         self.veil_button.connect('toggled', self._on_unveil)
         header.pack_start(self.veil_button)
@@ -678,7 +678,7 @@ class WallWindow(Adw.Window):
         self.window_title.set_title(_named(self.wall))
         self.window_title.set_subtitle(' · '.join(parts))
         self.veil_button.get_child().set_label(
-            ngettext('%d veiled', '%d veiled', veiled) % veiled)
+            ngettext('%d hidden', '%d hidden', veiled) % veiled)
         self.veil_button.set_visible(bool(veiled))
         self._actions['undo'].set_enabled(bool(self._undo))
         self._actions['redo'].set_enabled(bool(self._redo))

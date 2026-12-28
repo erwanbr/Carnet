@@ -609,12 +609,11 @@ class ExportCard(Gtk.Box):
             then()
             return
         dialog = Adw.AlertDialog(
-            heading=ngettext('%d of the chosen photos is veiled',
-                             '%d of the chosen photos are veiled',
+            heading=ngettext('%d of the chosen photos is hidden',
+                             '%d of the chosen photos are hidden',
                              count) % count,
-            body=_('The veil is only on your screen: whoever receives '
-                   'them sees them as they are. You may want to warn '
-                   'them first.'))
+            body=_('Hidden only on your screen: whoever receives them sees '
+                   'them as they are.'))
         dialog.add_response('cancel', _('Cancel'))
         dialog.add_response('go', _('Go on'))
         dialog.set_response_appearance('go',
