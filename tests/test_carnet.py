@@ -6212,7 +6212,7 @@ class _CkView:
 _ckpage = types.SimpleNamespace(db=_ckdb, project=_ckp, videos=_ckvs)
 _ckone = _ck.Checks(_ckpage, _CkView())
 ok(_ckone.waiting() == ['both.mov', 'cut.mov', 'loud.wav'], f'checks: damaged videos first, one with both problems once ({_ckone.waiting()})')
-ok([(t, u) for t, u, _w in _ckone.settings()] == [('1 video at 30 fps', ['slow.mov'])] and _ckone.settings(['good.mov']) == [], f'checks: other settings are worth knowing, not to check ({_ckone.settings()})')
+ok(_ckone.settings() == ('25 fps', {'slow.mov': '30 fps'}), f'checks: other settings are worth knowing, not to check ({_ckone.settings()})')
 _ckvs.decide(_ckp, 'cut.mov', True); _CkView.states['both.mov'] = 'fine'; _cktwo = _ck.Checks(_ckpage, _CkView())
 ok(_cktwo.waiting() == ['both.mov', 'loud.wav'] and _cktwo.decided('cut.mov') and _cktwo.damaged('cut.mov') is not None and _ckbus == [_ckp.uuid], 'checks: a video said to be fine is no longer to check, the other problem of a media is')
 _ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()}); ok(_ckvs.fine(_ckp) == {'cut.mov'}, 'checks: decided once, checked again or not')

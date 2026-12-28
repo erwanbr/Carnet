@@ -14,11 +14,31 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango
 
-from .db import LABELS, REJECTED
+from .db import AUDIO, LABELS, REJECTED
 from .lighttable import label_name
 from .media import expand_codes
 from .textutils import fold
 from .tokenentry import TokenEntryRow
+from .widgets import veil
+
+
+def small_picture(item, width: int, height: int) -> Gtk.Widget:
+    """The thumbnail of a media (a `MediaItem`) in a row."""
+    frame = Gtk.Overlay(overflow=Gtk.Overflow.HIDDEN,
+                        valign=Gtk.Align.CENTER, width_request=width,
+                        height_request=height, css_classes=['media-thumb'])
+    if item.media.kind == AUDIO:
+        frame.set_child(Gtk.Image(icon_name='audio-x-generic-symbolic',
+                                  css_classes=['dim-label']))
+        return frame
+    picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True)
+    item.bind_property('texture', picture, 'paintable',
+                       GObject.BindingFlags.SYNC_CREATE)
+    veil(picture, item.media.veiled)
+    # Of the size asked for, whatever that of the picture.
+    frame.set_child(Gtk.Box())
+    frame.add_overlay(picture)
+    return frame
 
 
 class Preview(Gtk.Picture):

@@ -8,8 +8,8 @@
 problem, in one list. Each is seen and heard where it goes wrong, compared
 with another recording of the same moment, and decided: it is fine, the
 other one is enough, or it is to be recorded again (an event of the
-agenda, already filled). The videos filmed with other settings come last,
-as worth knowing."""
+agenda, already filled). The videos filmed with other settings come
+last."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from .dates import format_date
 from .checks import Checks
 from .db import EVENT, VIDEO, AgendaItem, Media
 from .media import duration_text
-from .panel_widgets import Preview
+from .panel_widgets import Preview, small_picture
 from .sound_check import AGAIN, FINE, OTHER, Problem, Sound
 from .sound_service import Overview
 from .sound_widgets import (ICONS, SoundWave, explain, listen_from,
@@ -342,7 +342,7 @@ class ChecksWindow(Adw.Window):
         if self._uuid and self._uuid not in waiting and again and \
                 checks.known(self._uuid):
             waiting.insert(0, self._uuid)
-        settings = checks.settings()
+        _usual, settings = checks.settings()
         busy = self._busy()
         left = checks.unchecked(self.page)
         self.heading.set_subtitle(' · '.join(filter(None, (
@@ -355,8 +355,9 @@ class ChecksWindow(Adw.Window):
         self._say_nothing(busy, left)
         rows = [(u, self._said(u), self._view.covered(u)) for u in waiting]
         if settings:
-            rows.append((SETTINGS, ' · '.join(
-                title for title, _uuids, _why in settings), False))
+            rows.append((SETTINGS, ngettext(
+                '%d video', '%d videos', len(settings)) % len(settings),
+                False))
         self.stack.set_visible_child_name('checks' if rows else 'nothing')
         if rows == getattr(self, '_rows', None) and not again:
             return
@@ -443,7 +444,7 @@ class ChecksWindow(Adw.Window):
     def _settings_row(said: str) -> Gtk.ListBoxRow:
         """The last row: nothing is wrong with these."""
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        words.append(Gtk.Label(label=_('Worth knowing'), xalign=0,
+        words.append(Gtk.Label(label=_('Other settings'), xalign=0,
                                css_classes=['heading']))
         words.append(Gtk.Label(label=said, xalign=0, wrap=True,
                                css_classes=['caption', 'dim-label']))
@@ -604,26 +605,33 @@ class ChecksWindow(Adw.Window):
         self.detail.append(Adw.Clamp(child=frame, maximum_size=320))
 
     def _show_settings(self) -> None:
-        """The videos filmed with other settings, by what differs."""
+        """The videos filmed with other settings: what differs in each."""
+        usual, videos = self._checks.settings()
         self.detail.append(Gtk.Label(
-            label=_('Worth knowing'), xalign=0, wrap=True,
+            label=_('Other settings'), xalign=0, wrap=True,
             css_classes=['title-2']))
-        self.detail.append(Gtk.Label(
-            label=_('Filmed with other settings'),
-            xalign=0, wrap=True, css_classes=['dim-label']))
-        for title, uuids, why in self._checks.settings():
-            group = Adw.PreferencesGroup(title=title, description=why)
-            for uuid in uuids:
-                media = self._view.media[uuid]
-                row = Adw.ActionRow(
-                    title=Path(media.rel_path).name, use_markup=False,
-                    subtitle=moment(media), activatable=True,
-                    tooltip_text=_('Show in Media'))
-                row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
-                row.connect('activated',
-                            lambda _r, u=uuid: self._show_in_media(u))
-                group.add(row)
-            self.detail.append(group)
+        if usual:
+            self.detail.append(Gtk.Label(
+                label=_('Usual: %s') % usual, xalign=0, wrap=True,
+                css_classes=['dim-label']))
+        items = {i.media.uuid: i for i in self.page.items()}
+        group = Adw.PreferencesGroup()
+        for uuid, said in videos.items():
+            row = Adw.ActionRow(
+                title=Path(self._view.media[uuid].rel_path).name,
+                use_markup=False, subtitle=said, activatable=True,
+                tooltip_text=_('Show in Media'))
+            if uuid in items:
+                self.page.loader.request(items[uuid])
+                picture = small_picture(items[uuid], 96, 54)
+                picture.set_margin_top(8)
+                picture.set_margin_bottom(8)
+                row.add_prefix(picture)
+            row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
+            row.connect('activated',
+                        lambda _r, u=uuid: self._show_in_media(u))
+            group.add(row)
+        self.detail.append(group)
 
     def _show_in_media(self, uuid: str) -> None:
         self.page.window.stack.set_visible_child_name('media')

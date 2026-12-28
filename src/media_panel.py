@@ -40,7 +40,7 @@ from .notes_dialog import open_notes
 from .map_page import SmallMap
 from .gear import gear_name
 from .panel_widgets import (CaptionEditor, NamesField, Preview, SortingRow,
-                            Tabs)
+                            Tabs, small_picture)
 from .places import world_places
 from .sound_check import FINE, OTHER, Sound
 from .sound_widgets import (ICONS as SOUND_ICONS, explain, level_text,
@@ -956,10 +956,10 @@ class MediaPanel(Gtk.Box):
         spoken = sound.spoken
         levels = []
         if spoken:
-            levels.append(_('voice at %s')
+            levels.append(_('voice %s')
                           % level_text(max(t.voice for t in spoken)))
         if not sound.silent:
-            levels.append(_('highest peak %s')
+            levels.append(_('peak %s')
                           % level_text(max(t.peak for t in sound.tracks)))
         if problems:
             if levels:
@@ -1117,31 +1117,11 @@ class MediaPanel(Gtk.Box):
             '%d without caption', '%d without caption', left) % left
             if left else '')
 
-    def _small_picture(self, item: MediaItem, width: int, height: int
-                       ) -> Gtk.Widget:
-        frame = Gtk.Overlay(overflow=Gtk.Overflow.HIDDEN,
-                            valign=Gtk.Align.CENTER, width_request=width,
-                            height_request=height,
-                            css_classes=['media-thumb'])
-        if item.media.kind == AUDIO:
-            frame.set_child(Gtk.Image(icon_name='audio-x-generic-symbolic',
-                                      css_classes=['dim-label']))
-            return frame
-        picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER,
-                              can_shrink=True)
-        item.bind_property('texture', picture, 'paintable',
-                           GObject.BindingFlags.SYNC_CREATE)
-        veil(picture, item.media.veiled)
-        # Of the size asked for, whatever that of the picture.
-        frame.set_child(Gtk.Box())
-        frame.add_overlay(picture)
-        return frame
-
     def _caption_row(self, item: MediaItem) -> Gtk.Widget:
         text = item.media.caption.strip()
         line = Gtk.Box(spacing=10, margin_top=8, margin_bottom=8,
                        margin_start=10, margin_end=10)
-        line.append(self._small_picture(item, 64, 46))
+        line.append(small_picture(item, 64, 46))
         line.append(Gtk.Label(
             label=text or _('No caption yet'), xalign=0, wrap=True, lines=2,
             hexpand=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
@@ -1170,7 +1150,7 @@ class MediaPanel(Gtk.Box):
                        margin_start=10, margin_end=10,
                        orientation=Gtk.Orientation.VERTICAL)
         if item.media.kind == AUDIO:
-            line.append(self._small_picture(item, 236, 150))
+            line.append(small_picture(item, 236, 150))
         else:
             picture = Preview(content_fit=Gtk.ContentFit.CONTAIN)
             item.bind_property('texture', picture, 'paintable',

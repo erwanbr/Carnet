@@ -11,11 +11,10 @@ check. This module does not import GTK."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from gettext import gettext as _
-from gettext import ngettext
 
 from . import video_check
+from .dates import upper_first
 from .db import VIDEO, Media
 from .sound_check import Problem
 from .sound_service import Overview
@@ -79,38 +78,34 @@ class Checks:
         return damaged + [u for u in self.sounds.waiting()
                           if u not in damaged]
 
-    def settings(self, uuids: Iterable[str] | None = None
-                 ) -> list[tuple[str, list[str], str]]:
-        """The videos filmed with other settings than the rest (among
-        `uuids`): (what they are, which, why it matters). Worth knowing
+    def settings(self) -> tuple[str, dict[str, str]]:
+        """The videos filmed with other settings than the rest: (the usual
+        ones, what differs in each, those alike together). Worth knowing
         before the edit, but nothing is wrong with them."""
-        chosen = set(self.videos if uuids is None else uuids)
-        new = {u: v for u, v in self.videos.items() if u in chosen
-               and v.state != UNREADABLE}
-        found = []
-        usual, odd = video_check.other_rates(new, self.videos, self.edit)
-        for rate, some in sorted(odd.items()):
-            found.append((ngettext(
-                '%(count)d video at %(rate)s fps',
-                '%(count)d videos at %(rate)s fps', len(some)) % {
-                    'count': len(some), 'rate': rate_text(rate)}, some,
-                (_('You edit at %s fps') if self.edit
-                 else _('The others are at %s fps')) % rate_text(usual)))
-        variable = [u for u, v in new.items() if v.variable]
-        if variable:
-            found.append((ngettext(
-                '%d video with a variable frame rate',
-                '%d videos with a variable frame rate',
-                len(variable)) % len(variable), variable,
-                _('The sound may drift in the edit')))
-        (width, height), sizes = video_check.other_sizes(new, self.videos)
-        for size, some in sorted(sizes.items()):
-            found.append((ngettext(
-                '%(count)d video in %(size)s',
-                '%(count)d videos in %(size)s', len(some)) % {
-                    'count': len(some), 'size': f'{size[0]} × {size[1]}'},
-                some, _('The others are in %s') % f'{width} × {height}'))
-        return found
+        new = {u: v for u, v in self.videos.items()
+               if v.state != UNREADABLE}
+        found: dict[str, list[str]] = {}
+        usual = []
+        rate, odd = video_check.other_rates(new, self.videos, self.edit)
+        if odd:
+            usual.append(_('%s fps') % rate_text(rate))
+        for other, uuids in odd.items():
+            for uuid in uuids:
+                found.setdefault(uuid, []).append(
+                    _('%s fps') % rate_text(other))
+        for uuid, video in new.items():
+            if video.variable:
+                found.setdefault(uuid, []).append(_('variable frame rate'))
+        size, others = video_check.other_sizes(new, self.videos)
+        if others:
+            usual.append(f'{size[0]} × {size[1]}')
+        for other, uuids in others.items():
+            for uuid in uuids:
+                found.setdefault(uuid, []).append(f'{other[0]} × {other[1]}')
+        return ' · '.join(usual), {
+            u: upper_first(' · '.join(found[u])) for u in sorted(
+                found, key=lambda u: (found[u], self.media[u].captured_at,
+                                      self.media[u].rel_path))}
 
     def unchecked(self, page) -> int:
         """How many were never checked, their file being away or the
