@@ -31,7 +31,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from . import caption_suggest, exif, faces, images, photo_notes
 from .dates import format_date, format_day, upper_first
-from .db import AUDIO, FOUND, NOTE, PHOTO, VIDEO, Media
+from .db import AUDIO, FOUND, NOTE, PHOTO, REJECTED, VIDEO, Media
 from .delivery import (added_by_template, around_caption,
                        caption_language)
 from .media import (Cancelled, caption_codes, categories_for,
@@ -1049,8 +1049,8 @@ class MediaPanel(Gtk.Box):
         self.sorting.show_sorting(
             high if low == high else 0,
             labels.pop() if len(labels) == 1 else '',
-            '' if low == high else _('%(low)d to %(high)d') % {
-                'low': max(0, low), 'high': high})
+            '' if low == high else
+            f"{'✕' if low == REJECTED else low}–{high}")
         self.box.append(self.sorting)
         ways = Adw.ToggleGroup(homogeneous=True)
         ways.add(Adw.Toggle(name='one', label=_('One by one')))

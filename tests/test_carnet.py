@@ -6322,6 +6322,8 @@ if Gtk.init_check():
     _pnsaid = []; _pnr = _pnw.SortingRow(lambda n, v: _pnsaid.append((n, v))); _pnr.show_sorting(3, 'red')
     _pnr.stars[2].emit('clicked'); _pnr.stars[4].emit('clicked'); _pnr.dots['red'].emit('clicked'); _pnr.dots['blue'].emit('clicked')
     ok(_pnsaid == [('rating', 0), ('rating', 5), ('label', ''), ('label', 'blue')] and (_pnr.rating, _pnr.label) == (5, 'blue'), 'sorting: a second click takes the stars or the colour away')
+    _pnsaid.clear(); _pnr.reject.emit('clicked'); _pnrej = (_pnr.reject.has_css_class('on'), _pnr.reject.get_tooltip_text()); _pnr.reject.emit('clicked'); _pnr.reject.emit('clicked'); _pnr.stars[1].emit('clicked')
+    ok(_pnsaid == [('rating', -1), ('rating', 0), ('rating', -1), ('rating', 2)] and _pnrej == (True, 'Rejected') and not _pnr.reject.has_css_class('on') and _pnr.reject.get_tooltip_text() == 'Reject', 'sorting: rejected by a click, a second one or a star takes it back')
     _pntold = []; _pnt = _pnw.Tabs(_pntold.append); [_pnt.add(n, n, 'x', Gtk.Box()) for n in ('a', 'b')]; _pnt.select('gone'); _pnfirst = _pnt.stack.get_visible_child_name(); _pnt._buttons['b'].set_active(True)
     ok(_pnfirst == 'a' and _pntold == ['b'], 'tabs: the first one when the last open is not there')
     # the next without a caption, from the start again after the last

@@ -1061,6 +1061,10 @@ button.pitch-choice:checked {
   color: #e5a50a;
 }
 
+.sorting-row .reject.on {
+  color: @error_color;
+}
+
 .sorting-row .star:not(.on) {
   opacity: 0.45;
 }

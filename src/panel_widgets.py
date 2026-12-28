@@ -308,7 +308,7 @@ class CaptionEditor(Gtk.Box):
 
 
 class SortingRow(Gtk.Box):
-    """The stars and the colour labels, a click each. A second click on
+    """Reject, the stars and the colour labels, a click each. A second click on
     the same one takes it away. `chosen(name, value)`: 'rating' or
     'label'."""
 
@@ -318,6 +318,13 @@ class SortingRow(Gtk.Box):
         super().__init__(css_classes=['sorting-row'])
         self._chosen = chosen
         self.rating, self.label = 0, ''
+        self.reject = Gtk.Button(icon_name='window-close-symbolic',
+                                 css_classes=['flat', 'star', 'reject'],
+                                 valign=Gtk.Align.CENTER,
+                                 tooltip_text=_('Reject'))
+        self.reject.connect('clicked', lambda _b: self._choose(
+            'rating', 0 if self.rating == REJECTED else REJECTED))
+        self.append(self.reject)
         self.stars = []
         for number in range(1, 6):
             button = Gtk.Button(icon_name='non-starred-symbolic',
@@ -351,11 +358,14 @@ class SortingRow(Gtk.Box):
             button.set_icon_name('starred-symbolic' if on
                                  else 'non-starred-symbolic')
             (button.add_css_class if on else button.remove_css_class)('on')
+        (self.reject.add_css_class if rating == REJECTED
+         else self.reject.remove_css_class)('on')
         for name, button in self.dots.items():
             (button.add_css_class if name == label
              else button.remove_css_class)('chosen')
-        self.said.set_label(said or (_('Rejected') if rating == REJECTED
-                                     else ''))
+        self.reject.set_tooltip_text(_('Rejected') if rating == REJECTED
+                                     else _('Reject'))
+        self.said.set_label(said)
 
     def _choose(self, name: str, value) -> None:
         self.show_sorting(**{'rating': self.rating, 'label': self.label,
