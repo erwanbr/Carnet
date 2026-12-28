@@ -32,22 +32,7 @@
                 <property name="action-name">app.projects</property>
               </object>
             </child>
-            <child type="end">
-              <object class="GtkMenuButton">
-                <property name="primary">True</property>
-                <property name="icon-name">open-menu-symbolic</property>
-                <property name="tooltip-text" translatable="yes">Main menu</property>
-                <property name="menu-model">primary_menu</property>
-              </object>
-            </child>
-            <child type="end">
-              <object class="GtkButton">
-                <property name="icon-name">system-search-symbolic</property>
-                <property name="tooltip-text" translatable="yes">Search this project (Ctrl+Shift+F)</property>
-                <property name="action-name">app.search</property>
-              </object>
-            </child>
-            <child type="end">
+            <child type="start">
               <object class="GtkButton" id="checks_button">
                 <property name="action-name">win.checks</property>
                 <property name="child">
@@ -69,6 +54,21 @@
                     </child>
                   </object>
                 </property>
+              </object>
+            </child>
+            <child type="end">
+              <object class="GtkMenuButton">
+                <property name="primary">True</property>
+                <property name="icon-name">open-menu-symbolic</property>
+                <property name="tooltip-text" translatable="yes">Main menu</property>
+                <property name="menu-model">primary_menu</property>
+              </object>
+            </child>
+            <child type="end">
+              <object class="GtkButton">
+                <property name="icon-name">system-search-symbolic</property>
+                <property name="tooltip-text" translatable="yes">Search this project (Ctrl+Shift+F)</property>
+                <property name="action-name">app.search</property>
               </object>
             </child>
             <child type="end">
