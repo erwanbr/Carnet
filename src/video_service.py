@@ -55,10 +55,10 @@ def problem_name(video: Video) -> str:
 def explain(video: Video) -> str:
     """What is wrong with a damaged video."""
     if video.state != CUT:
-        return _('This video cannot be read')
+        return _('Cannot be read')
     if not video.stops:
-        return _('This video stops before its end')
-    return _('This video stops at %(stop)s of %(length)s') % {
+        return _('Stops before its end')
+    return _('Stops at %(stop)s of %(length)s') % {
         'stop': duration_text(video.stops),
         'length': duration_text(video.duration)}
 

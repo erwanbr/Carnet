@@ -6188,7 +6188,7 @@ if _vc.available():
     _vcold = Media(None, _vcp.id, 'video', 'good.mov', 'good.mov', 1, 'g', uuid='good.mov'); _vcsv.ask_unknown(_vcp, [*_vcm, _vcold]); _vcasked = [_vcsv.todo(_vcp)]
     _vcsv._checked(_vcp, 'good.mov', None); _vcsv.ask_unknown(_vcp, [*_vcm, _vcold]); _vcasked.append(_vcsv.todo(_vcp))
     ok(_vcasked == [['gone.mov', 'good.mov'], ['gone.mov']], f'video check: those imported before too, once, not one that failed ({_vcasked})')
-    ok(_vcs.explain(_vcsv.found(_vcp)['half.mov']).startswith('This video stops at 0:0') and _vcs.problem_name(_vcf['junk']) == 'Unreadable', 'video check: what is said of it')
+    ok(_vcs.explain(_vcsv.found(_vcp)['half.mov']).startswith('Stops at 0:0') and _vcs.problem_name(_vcf['junk']) == 'Unreadable', 'video check: what is said of it')
 # one window for the videos and the sounds to check, and the import told in a few lines
 from carnet import backup as _ckbk, checks as _ck, sound_check as _cksc, sync as _cksync
 _ckdir = Path(tempfile.mkdtemp()); _ckdb = Database(_ckdir / 'c.db'); _ckp = _ckdb.save_project(Project(None, 'Checks'))
@@ -6251,12 +6251,12 @@ if Gtk.init_check():
         _ckrep = _ckr.ImportReport(_ckpage, list(_ckm.values()))
         def _cksays(rep): return rep._progress.get_label() if rep.going.get_visible() else '', rep.said.get_label() if rep.said.get_visible() else ''
         _ckthen = _cksays(_ckrep); _cksv.left, _cksv.going = [], False; _cksv.emit('changed', _ckp.uuid)
-        ok(_ckrep.what.get_label() == '1 photo · 4 videos · 2 sounds' and _ckthen == ('Checking… 4 of 6', '3 videos or sounds to check, in Checks') and _cksays(_ckrep) == ('', _ckthen[1]), f'import: what came, and what is to check, in a few words ({_ckthen}, {_cksays(_ckrep)})')
-        ok(_ckrep.careful.get_visible() and _ckrep.why.get_label() == 'Cannot be shown: p.jpg\nCannot be read: both.mov\nStops before its end: cut.mov', f'import: why the card must be kept, always said ({_ckrep.why.get_label()!r})')
-        _ckrep._soft = 2; _ckrep._show(); ok(_cksays(_ckrep)[1].startswith('2 soft photos, marked on the light table\n'), 'import: the soft photos are told'); _ckrep.let_go()
+        ok(_ckrep.what.get_label() == '1 photo · 4 videos · 2 sounds' and _ckthen == ('Checking… 4 of 6', '3 to check') and _cksays(_ckrep) == ('', _ckthen[1]), f'import: what came, and what is to check, in a few words ({_ckthen}, {_cksays(_ckrep)})')
+        ok(_ckrep.careful.get_visible() and _ckrep.why.get_label() == 'Cannot be shown: p.jpg\nUnreadable: both.mov\nCut short: cut.mov', f'import: why the card must be kept, always said ({_ckrep.why.get_label()!r})')
+        _ckrep._soft = 2; _ckrep._show(); ok(_cksays(_ckrep)[1].startswith('2 soft photos\n'), 'import: the soft photos are told'); _ckrep.let_go()
         _ckfine = _ckr.ImportReport(_ckpage, [_ckm['good.mov'], _ckm['fine.wav']]); _ckgood = (_cksays(_ckfine), _ckfine.careful.get_visible()); _ckfine.let_go()
         _cksv.left = ['fine.wav']; _ckstop = _ckr.ImportReport(_ckpage, [_ckm['good.mov'], _ckm['fine.wav']]); _ckhalf = _cksays(_ckstop); _ckstop.let_go(); _cksv.left = []
-        ok(_ckgood == (('', 'Nothing to check'), False) and _ckhalf == ('', '1 video or sound not checked'), f'import: never said to be well before all was checked ({_ckgood}, {_ckhalf})')
+        ok(_ckgood == (('', 'Nothing to check'), False) and _ckhalf == ('', '1 not checked'), f'import: never said to be well before all was checked ({_ckgood}, {_ckhalf})')
     finally:
         _ckr.Checks, _ckr.culling.available = _ckreal, _ckcull
 # the panel of Media: how a photo was taken, a caption as it is delivered

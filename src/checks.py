@@ -102,8 +102,7 @@ class Checks:
                 '%d video with a variable frame rate',
                 '%d videos with a variable frame rate',
                 len(variable)) % len(variable), variable,
-                _('The sound may drift in the edit: give them a constant '
-                  'rate first')))
+                _('The sound may drift in the edit')))
         (width, height), sizes = video_check.other_sizes(new, self.videos)
         for size, some in sorted(sizes.items()):
             found.append((ngettext(

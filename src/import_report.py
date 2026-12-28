@@ -60,7 +60,7 @@ class ImportReport(Gtk.Box):
         self.careful = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                                spacing=2, visible=False)
         careful = self._label('heading', 'warning')
-        careful.set_label(_('Do not erase the originals yet'))
+        careful.set_label(_('Do not erase the originals'))
         self.careful.append(careful)
         self.why = self._label('caption')
         self.careful.append(self.why)
@@ -167,19 +167,15 @@ class ImportReport(Gtk.Box):
             if busy else _('Looking for soft photos…'))
         said = []
         if self._soft:
-            said.append(ngettext(
-                '%d soft photo, marked on the light table',
-                '%d soft photos, marked on the light table',
-                self._soft) % self._soft)
+            said.append(ngettext('%d soft photo', '%d soft photos',
+                                 self._soft) % self._soft)
         count = sum(u in self._media for u in checks.waiting())
         if count:
-            said.append(ngettext('%d video or sound to check, in Checks',
-                                 '%d videos or sounds to check, in Checks',
+            said.append(ngettext('%d to check', '%d to check',
                                  count) % count)
         missed = len(never if busy else left | never)
         if missed:
-            said.append(ngettext('%d video or sound not checked',
-                                 '%d videos or sounds not checked',
+            said.append(ngettext('%d not checked', '%d not checked',
                                  missed) % missed)
         if not said and not self.going.get_visible() and \
                 (self._media or self._soft is not None):
@@ -196,9 +192,9 @@ class ImportReport(Gtk.Box):
         for media, text in (
                 (self._blind, _('Cannot be shown: %s')),
                 ([m for m, v in lost if v.state != CUT],
-                 _('Cannot be read: %s')),
+                 _('Unreadable: %s')),
                 ([m for m, v in lost if v.state == CUT],
-                 _('Stops before its end: %s'))):
+                 _('Cut short: %s'))):
             if media:
                 why.append(text % _names(media))
         self.why.set_label('\n'.join(why))

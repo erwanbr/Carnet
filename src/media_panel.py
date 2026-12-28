@@ -796,8 +796,7 @@ class MediaPanel(Gtk.Box):
         if video is not None and video.damaged and media.uuid not in \
                 self.page.videos.fine(self.page.project):
             self._player_box.append(Gtk.Label(
-                label=_('%s: keep its card as it is, the rest may still be '
-                        'recovered') % explain_video(video),
+                label=_('%s: keep the card') % explain_video(video),
                 xalign=0, wrap=True, margin_bottom=12,
                 css_classes=['warning', 'caption']))
         listener = self._listen_here(item)
@@ -836,8 +835,7 @@ class MediaPanel(Gtk.Box):
             group.add(_check_row(_('Sound is fine'), upper_first(good[-1]),
                                  fine=True))
         if waits:
-            group.add(Adw.ActionRow(title=_('Its pictures are still to be '
-                                            'checked')))
+            group.add(Adw.ActionRow(title=_('Pictures not checked yet')))
         self._sound_box.append(group)
         self.tabs.set_dot('checks', wrong)
 
@@ -889,8 +887,8 @@ class MediaPanel(Gtk.Box):
         if video.variable:
             rows.append(_check_row(
                 _('Uneven frame rate'),
-                _('About %s fps: sound and pictures may drift apart in an '
-                  'edit') % rate_text(video.rate), 'camera-video-symbolic'))
+                _('About %s fps: the sound may drift in the edit')
+                % rate_text(video.rate), 'camera-video-symbolic'))
         elif odd:
             rows.append(_check_row(
                 _('%s fps') % rate_text(video.rate),
@@ -925,10 +923,10 @@ class MediaPanel(Gtk.Box):
             waiting = media.uuid in service.todo(self.page.project)
             row = Adw.ActionRow(
                 title=_('Listening to it…') if waiting
-                else _('Its sound could not be read')
+                else _('Sound cannot be read')
                 if media.uuid in service.failed
                 else _('Not checked yet') if media.kind == AUDIO
-                else _('Its sound is not checked yet'))
+                else _('Sound not checked yet'))
             if not waiting:
                 button = Gtk.Button(label=_('Check'),
                                     valign=Gtk.Align.CENTER)

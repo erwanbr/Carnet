@@ -596,8 +596,8 @@ class ProgressDialog(Adw.Dialog):
         if self._cookie:
             self.window.get_application().uninhibit(self._cookie)
             self._cookie = 0
-        lines = [ngettext('%d file copied and checked.',
-                          '%d files copied and checked.',
+        lines = [ngettext('%d file copied and verified.',
+                          '%d files copied and verified.',
                           result.imported) % result.imported]
         if result.already_there:
             lines.append(ngettext(
@@ -626,9 +626,17 @@ class ProgressDialog(Adw.Dialog):
         if self._page is not None and self._media:
             from .import_report import ImportReport
             self._report = ImportReport(self._page, self._media)
+            self._report.careful.connect('notify::visible', self._careful)
+            self._careful()
             box = self.button.get_parent()
             box.set_size_request(480, -1)
             box.insert_child_after(self._report, self.errors)
+
+    def _careful(self, *_args) -> None:
+        """No green tick above a file that is damaged."""
+        if self._report.careful.get_visible():
+            self.icon.set_from_icon_name('dialog-warning-symbolic')
+            self.icon.set_css_classes(['warning'])
 
     def _finish(self, heading: str, icon: str, lines: list[str],
                 result: Result) -> None:
@@ -639,6 +647,7 @@ class ProgressDialog(Adw.Dialog):
         box = self.icon.get_parent()
         box.insert_child_after(image, self.icon)
         box.remove(self.icon)
+        self.icon = image
         self.title.set_label(heading)
         self.bar.set_visible(False)
         self.current.set_visible(False)

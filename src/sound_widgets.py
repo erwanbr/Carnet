@@ -76,23 +76,19 @@ def explain(problem: Problem, sound: Sound) -> tuple[str, str]:
     """(what is heard, what it means) for a problem as a whole."""
     if problem.kind == SILENT:
         return (_('Nothing was recorded'),
-                _('No sound on any track: a cable, a muted input or a '
-                  'level at zero'))
+                _('A cable, a muted input or a level at zero'))
     if problem.kind == LOW:
         voice = max(t.voice for t in sound.spoken)
         return (_('The voice is at %s') % level_text(voice),
-                _('It can be raised in the edit, but the noise of the '
-                  'place comes up with it'))
+                _('Raising it raises the noise too'))
     title = _span_text(problem, problem.spans[0])
     more = len(problem.spans) - 1
     if more:
         title = ngettext('%(what)s, and %(count)d more time',
                          '%(what)s, and %(count)d more times', more) % {
                              'what': title, 'count': more}
-    meaning = _('The loudest words are cut off: this cannot be repaired '
-                'well') if problem.kind == CLIPPED else _(
-        'Even the noise of the place is gone: a cable, a battery or the '
-        'radio link')
+    meaning = _('Hard to repair') if problem.kind == CLIPPED else _(
+        'A cable, a battery or the radio link')
     if problem.tracks:
         tracks = ', '.join(map(str, problem.tracks))
         meaning = ngettext('Only on track %s', 'Only on tracks %s',

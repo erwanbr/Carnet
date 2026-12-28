@@ -395,47 +395,42 @@ class ChecksWindow(Adw.Window):
         list the ones (`left`) never checked."""
         say = self.nothing
         here = min(left, len(self.page.unchecked_here()))
-        away = ngettext(
-            '%d could not be checked: its file is away or cannot be read.',
-            '%d could not be checked: their files are away or cannot be '
-            'read.', left - here) % (left - here) if left > here else ''
+        away = ngettext('%d file away or unreadable',
+                        '%d files away or unreadable',
+                        left - here) % (left - here) if left > here else ''
         for button in (self.ask, self.ask_more):
             button.set_visible(here > 0 and not busy)
             button.set_label(ngettext('Check %d file', 'Check %d files',
                                       here) % here)
         self.unknown.set_visible(left > 0 and not busy)
-        self.unknown_said.set_label(away or _(
-            'Never checked: they could have a problem too.'))
+        self.unknown_said.set_label(away)
+        self.unknown_said.set_visible(bool(away))
         total = len(self._checks.media)
         if busy:
             say.set_icon_name('view-refresh-symbolic')
-            say.set_title(_('Checking the videos and sounds…'))
-            say.set_description(ngettext(
-                '%d left. It will be shown here if it has a problem.',
-                '%d left. Those with a problem will be shown here.',
-                left) % left)
+            say.set_title(_('Checking…'))
+            say.set_description(_('%d left') % left)
             return
         if not total:
             say.set_icon_name('object-select-symbolic')
             say.set_title(_('Nothing to check'))
-            say.set_description(_('No video or sound in this reportage '
-                                  'yet.'))
+            say.set_description(_('No video or sound yet'))
             return
         if not self.service.ready():
             say.set_icon_name('dialog-information-symbolic')
-            say.set_title(_('The videos and sounds cannot be checked'))
+            say.set_title(_('Cannot check'))
             say.set_description(
-                _('ffmpeg and numpy are needed (python3-numpy)'))
+                _('ffmpeg and numpy are needed'))
             return
         done = total - left
         say.set_icon_name('object-select-symbolic' if done
                           else 'dialog-information-symbolic')
         say.set_title(_('Nothing left to check') if done
                       else _('Not checked yet'))
-        said = [ngettext('%d video or sound checked.',
-                         '%d videos and sounds checked.', done) % done] \
+        said = [ngettext('%d file checked', '%d files checked',
+                         done) % done] \
             if done else []
-        say.set_description(' '.join([*said, away] if away else said))
+        say.set_description(' · '.join([*said, away] if away else said))
 
     def _as_now(self, uuid: str) -> tuple:
         if uuid == SETTINGS:
@@ -528,8 +523,7 @@ class ChecksWindow(Adw.Window):
             xalign=0, wrap=True, css_classes=['dim-label']))
         if path is None:
             self.detail.append(Gtk.Label(
-                label=_('This file is not on this computer: it cannot be '
-                        'played here.'),
+                label=_('Not on this computer'),
                 xalign=0, wrap=True, css_classes=['warning']))
         playable = path is not None and (
             video is None or video.state != UNREADABLE)
@@ -563,8 +557,7 @@ class ChecksWindow(Adw.Window):
         if video is not None:
             row = Adw.ActionRow(
                 title=explain_video(video), use_markup=False,
-                subtitle=_('Keep the card as it is: the rest may still be '
-                           'recovered'))
+                subtitle=_('Keep the card: the rest may be recovered'))
             row.add_prefix(Gtk.Image(icon_name='camera-video-symbolic',
                                      css_classes=['sound-icon']))
             if cut and playable:
@@ -613,11 +606,10 @@ class ChecksWindow(Adw.Window):
     def _show_settings(self) -> None:
         """The videos filmed with other settings, by what differs."""
         self.detail.append(Gtk.Label(
-            label=_('Worth knowing before the edit'), xalign=0, wrap=True,
+            label=_('Worth knowing'), xalign=0, wrap=True,
             css_classes=['title-2']))
         self.detail.append(Gtk.Label(
-            label=_('Nothing is wrong with these videos, but they were not '
-                    'filmed like the others.'),
+            label=_('Filmed with other settings'),
             xalign=0, wrap=True, css_classes=['dim-label']))
         for title, uuids, why in self._checks.settings():
             group = Adw.PreferencesGroup(title=title, description=why)
@@ -668,10 +660,10 @@ class ChecksWindow(Adw.Window):
             name = Path(media.rel_path).name
             row = Adw.ActionRow(
                 use_markup=False,
-                title=_('%s recorded the same moment') % name,
-                subtitle=(_('Its sound is good there: the two waves match')
+                title=_('Also in %s') % name,
+                subtitle=(_('Good sound')
                           if good else
-                          _('It does not replace this one everywhere')
+                          _('Does not replace it fully')
                           if problems else _('The two waves match')))
             row.add_prefix(Gtk.Image(
                 icon_name='object-select-symbolic' if good
@@ -681,32 +673,19 @@ class ChecksWindow(Adw.Window):
             if path is not None and self._player is not None:
                 button = Gtk.ToggleButton(
                     label=_('Compare'), valign=Gtk.Align.CENTER,
-                    tooltip_text=_('Hear this one instead, at the same '
-                                   'moment'))
+                    tooltip_text=_('Hear this one instead'))
                 button.connect('toggled', self._on_compare, path, offset)
                 row.add_suffix(button)
                 self._switches.append(button)
             group.add(row)
         if others or not problems:
             return
-        near = self._view.by_clock(self._uuid)
-        if near:
-            names = ', '.join(Path(m.rel_path).name for m in near[:3])
-            title = _('No other recording of this moment')
-            said = ngettext(
-                '%s was recording around then, but its sound does not '
-                'match', '%s were recording around then, but their sound '
-                'does not match', len(near)) % names
-            if problems[0].kind == 'silent':    # nothing to compare
-                title = _('Perhaps another recording of this moment')
-                said = ngettext(
-                    '%s was recording around then: a silent file cannot '
-                    'be compared', '%s were recording around then: a '
-                    'silent file cannot be compared', len(near)) % names
-        else:
-            title = _('No other recording of this moment')
-            said = _('Nothing else was recording around then')
-        row = Adw.ActionRow(title=title, subtitle=said, use_markup=False)
+        near = self._view.by_clock(self._uuid) \
+            if problems[0].kind == 'silent' else []     # not comparable
+        row = Adw.ActionRow(
+            use_markup=False, title=_('Perhaps another recording') if near
+            else _('No other recording'),
+            subtitle=', '.join(Path(m.rel_path).name for m in near[:3]))
         row.add_prefix(Gtk.Image(icon_name='dialog-information-symbolic',
                                  css_classes=['dim-label']))
         group.add(row)
