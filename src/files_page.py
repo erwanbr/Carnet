@@ -28,7 +28,8 @@ from .dates import format_date
 from .db import Folder, StoredFile
 from .textutils import fold
 from .tokenentry import TokenEntryRow
-from .widgets import RecordDialog, ask_name, clear_box, confirm, plain_row
+from .widgets import (RecordDialog, ask_name, clear_box, confirm, plain_row,
+                      wrap_box)
 
 
 def _split(text: str) -> list[str]:
@@ -257,8 +258,8 @@ class FilesPage(Gtk.Box):
             gicon=Gio.content_type_get_symbolic_icon(mime), pixel_size=32,
             css_classes=['dim-label']))
         if stored.tags:
-            tags = Adw.WrapBox(child_spacing=4, line_spacing=2,
-                               halign=Gtk.Align.END, valign=Gtk.Align.CENTER)
+            tags = wrap_box(4, 2, halign=Gtk.Align.END,
+                            valign=Gtk.Align.CENTER)
             for tag in stored.tags:
                 tags.append(Gtk.Label(label=f'#{tag}',
                                       ellipsize=Pango.EllipsizeMode.END,

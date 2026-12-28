@@ -33,7 +33,7 @@ from .db import (AUDIO, EVENT, PHOTO, TASK, VIDEO, AgendaItem, Media,
 from .documents_ui import DocumentsCard
 from .media import one_each
 from .widgets import (RecordDialog, SplitColumns, clear_box, follow,
-                      heading, plain_row, status_badge)
+                      heading, plain_row, status_badge, wrap_box)
 
 SAVE_DELAY_MS = 600     # wait for a pause in typing before saving
 EVENING_HOUR = 18       # from then the end of the day is put forward
@@ -322,7 +322,7 @@ class DashboardPage(Gtk.ScrolledWindow):
                             (project.tags, None)):
             if not names:
                 continue
-            wrap = Adw.WrapBox(child_spacing=6, line_spacing=4)
+            wrap = wrap_box(6, 4)
             for name in names:
                 if icon:
                     chip = Gtk.Box(spacing=4, css_classes=['dim-label'])
@@ -677,7 +677,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         # that could not, a long forecast widened the whole column.
         line = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
                        css_classes=['day-sky'])
-        hours = Adw.WrapBox(child_spacing=12, line_spacing=2)
+        hours = wrap_box(12, 2)
         line.append(hours)
 
         def part(icon: str, text: str, into=hours) -> None:

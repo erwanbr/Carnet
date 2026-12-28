@@ -19,7 +19,7 @@ from .lighttable import label_name
 from .media import expand_codes
 from .textutils import fold
 from .tokenentry import TokenEntryRow
-from .widgets import veil
+from .widgets import veil, wrap_box
 
 
 def small_picture(item, width: int, height: int) -> Gtk.Widget:
@@ -424,9 +424,8 @@ class NamesField(Gtk.ListBox):
                 self.insert(row, place)
                 self._rows.append(row)
         elif self.names:
-            wrap = Adw.WrapBox(child_spacing=6, line_spacing=6,
-                               margin_top=10, margin_bottom=10,
-                               margin_start=12, margin_end=12)
+            wrap = wrap_box(6, 6, margin_top=10, margin_bottom=10,
+                            margin_start=12, margin_end=12)
             for name in self.names:
                 wrap.append(self._chip(name))
             row = Adw.PreferencesRow(child=wrap, activatable=False)

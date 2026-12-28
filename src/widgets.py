@@ -40,6 +40,19 @@ def status_badge(status: str) -> Gtk.Box | None:
     return box
 
 
+def wrap_box(spacing: int, lines: int, **props) -> Adw.WrapBox:
+    """Widgets on as many lines as they need, `spacing` apart, their lines
+    `lines` apart (a space style.css knows).
+
+    Always use this one. Given a line spacing, Adw.WrapBox (1.8, 1.9)
+    stops the whole program when it is allocated, even for one frame, less
+    height than the spaces between its lines: here the widgets carry that
+    space themselves, half above and half under."""
+    box = Adw.WrapBox(child_spacing=spacing, line_spacing=0, **props)
+    box.add_css_class(f'lines-{lines}')
+    return box
+
+
 def plain_row(title: str, subtitle: str = '', **props) -> Adw.ActionRow:
     """An action row showing text as is (titles may contain '&' or '<')."""
     row = Adw.ActionRow(use_markup=False, **props)

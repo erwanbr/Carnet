@@ -36,7 +36,7 @@ from .sound_widgets import problem_name as sound_problem
 from .video_check import CUT, UNREADABLE, Video
 from .video_service import explain as explain_video
 from .video_service import problem_name as video_problem
-from .widgets import clear_box, follow, remember_size
+from .widgets import clear_box, follow, remember_size, wrap_box
 
 BEFORE_CUT = 5.0            # seconds seen again before a video stops
 SMALL = (150, 100)                          # the picture
@@ -318,7 +318,7 @@ class AlikeRow(Gtk.ListBoxRow):
         words.append(Gtk.Label(
             label=ngettext('%d video', '%d videos', len(uuids)) % len(uuids),
             xalign=0, css_classes=['caption', 'dim-label']))
-        pictures = Adw.WrapBox(child_spacing=6, line_spacing=6)
+        pictures = wrap_box(6, 6)
         for uuid in uuids[:self.SHOWN]:
             item = window.items[uuid]
             window.page.loader.request(item)
@@ -366,7 +366,7 @@ class CheckRow(Gtk.ListBoxRow):
         self.top.append(words)
         self.top.append(self.actions)
         # Under the words, the buttons take as many lines as they need.
-        self.under = Adw.WrapBox(child_spacing=6, line_spacing=6)
+        self.under = wrap_box(6, 6)
         self.top.append(self.under)
         self.set_narrow(window.narrow)
         line = Gtk.Box(spacing=14, margin_top=12, margin_bottom=12,
@@ -654,7 +654,7 @@ class ChecksWindow(Adw.Window):
         self.add_breakpoint(small)
 
         self.heading = Adw.WindowTitle(title=_('Checks'))
-        self.days = Adw.WrapBox(child_spacing=8, line_spacing=8)
+        self.days = wrap_box(8, 8)
         # Those never checked: they could be bad too.
         self.unknown = Gtk.Box(spacing=12)
         self.unknown_said = Gtk.Label(xalign=0, wrap=True, hexpand=True,

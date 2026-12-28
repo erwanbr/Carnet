@@ -3168,6 +3168,11 @@ _igold, _igstat, _igcard = bad_.read_bytes(), bad_.stat().st_mtime_ns, card_.sta
 _igno = [_igtry(wrong_), _igtry(bad_), _igtry(card_, cancelled=lambda: True), _igtry(igd_ / 'none.NEF')]
 ok(_igno == ['NotTheSame', 'NotTheSame', 'Cancelled', 'FileNotFoundError'] and bad_.read_bytes() == _igold and not list(igd_.glob('.*')), f'integrity: another file, itself or a copy stopped replaces nothing ({_igno})')
 ok(_igtry(card_) == 'replaced' and bad_.read_bytes() == b'b' * 5000 and bad_.stat().st_mtime_ns == _igstat and card_.stat().st_mtime_ns == _igcard and not list(igd_.glob('.*')) and _ig.verify([(mb_, bad_)])[0].state == 'ok', 'integrity: a good copy, whatever its name, takes the place of the damaged file, at its date')
+import re as _wbre
+_wbold = [p.name for p in sorted((Path(__file__).resolve().parent.parent / 'src').glob('*.py')) if 'Adw.WrapBox(' in p.read_text() and p.name != 'widgets.py']
+_wbused = {n for p in (Path(__file__).resolve().parent.parent / 'src').glob('*.py') for n in _wbre.findall(r'(?<!def )\bwrap_box\(\s*\d+,\s*(\d+)', p.read_text())}
+_wbknown = set(_wbre.findall(r'\.lines-(\d+) >', (Path(__file__).resolve().parent.parent / 'src' / 'style.css').read_text()))
+ok(not _wbold and _wbused and _wbused <= _wbknown, f'widgets: no Adw.WrapBox with a line spacing (it can stop Carnet), every space known by the style ({_wbold}, {_wbused - _wbknown})')
 # places from the GPS: GeoNames, offline
 from carnet import geonames as _gn
 from carnet.places import place_text as _pt
@@ -5610,7 +5615,7 @@ if _ccgui:
     _pwwide = _pwsplit.get_max_sidebar_width(); _pwh.reset()
     ok((_pwwide, _pwsplit.get_max_sidebar_width(), _bddb.get_setting('media_panel_width')) == (520, 380, ''), 'panel: the width chosen is found again, a double click gives the usual one')
     _pwlight = (Path(__file__).resolve().parent.parent / 'src' / 'media_page.py').read_text()
-    ok('filters = Adw.WrapBox(' in _pwlight, 'media: the filters go on a second line rather than widen the window')
+    ok('filters = wrap_box(' in _pwlight, 'media: the filters go on a second line rather than widen the window')
 # cameras and lenses named as people write them
 from carnet.gear import gear_name as _gn
 _gngot = {n: _gn(n) for n in ('samsung Galaxy S24', 'NIKON Z fc', 'NIKON Z 6_3', 'NIKON Z 8', 'NIKON D750', 'Nikon Corporation NIKON D750', 'NIKKOR Z DX 24mm f/1.7', 'Viltrox AF 56/1.7 Z', 'Canon EOS R6m2', 'Sony ILCE-7RM5', 'Sony ILCE-7C', 'Sony ILCE-6700', 'Sony ILCE-7RM4A', 'Olympus Imaging Corp. E-M1', 'Apple iPhone 15 Pro', 'iPhone', 'DJI Air 3', 'H5', 'acme cam', 'NIKONIAN X', '')}

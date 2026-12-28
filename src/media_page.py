@@ -54,7 +54,7 @@ from .places import may_name, place_text
 from .textutils import fold, unique_names
 from .thumbnails import (is_outdated, make_thumbnail, mark_thumbnails,
                          media_info, thumbnail_file)
-from .widgets import anonymity_mark, follow, veil, veil_mark
+from .widgets import anonymity_mark, follow, veil, veil_mark, wrap_box
 from .notes_dialog import open_notes, state_of
 from .sound_check import PROBLEMS
 from .sound_service import Overview, enabled as sounds_enabled
@@ -451,9 +451,8 @@ class MediaPage(Gtk.Stack):
         self._allow_link(False)
 
         # On two lines in a narrow window, or beside a wide panel.
-        filters = Adw.WrapBox(child_spacing=6, line_spacing=6,
-                              margin_top=12, margin_bottom=6,
-                              margin_start=12, margin_end=12)
+        filters = wrap_box(6, 6, margin_top=12, margin_bottom=6,
+                           margin_start=12, margin_end=12)
         self._filters = (self.kind_filter, self.check_filter,
                          self.rating_filter, self.label_filter,
                          self.category_filter, self.camera_filter,

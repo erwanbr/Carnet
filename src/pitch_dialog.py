@@ -38,6 +38,7 @@ from .pitch import FULL, HALF, LANDSCAPE, PAGE, PORTRAIT, UNDER
 from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, to_markdown
 from .richtext import load as load_blocks
+from .widgets import wrap_box
 
 PAGE_SIDE = 300                 # the longest side of a page shown,
 LANDSCAPE_SIDE = 250            # smaller lengthwise: two fit side by side
@@ -348,9 +349,8 @@ class Preview(Gtk.Box):
         self.spinner = Adw.Spinner(visible=False)
         head.append(self.spinner)
         self.append(head)
-        self.flow = Adw.WrapBox(child_spacing=20, line_spacing=18, align=0.5,
-                                margin_top=12, margin_bottom=24,
-                                margin_start=18, margin_end=18)
+        self.flow = wrap_box(20, 18, align=0.5, margin_top=12,
+                             margin_bottom=24, margin_start=18, margin_end=18)
         self.scrolled = Gtk.ScrolledWindow(
             child=self.flow, vexpand=True,
             hscrollbar_policy=Gtk.PolicyType.NEVER)
@@ -525,8 +525,7 @@ class MakingBar(Gtk.Stack):
         self.open.connect('clicked', lambda _b: self._launcher().launch(
             self.get_root(), None, None))
         # On several lines when the window is narrow.
-        buttons = Adw.WrapBox(child_spacing=8, line_spacing=8, align=1,
-                              valign=Gtk.Align.CENTER)
+        buttons = wrap_box(8, 8, align=1, valign=Gtk.Align.CENTER)
         for button in (self.again, self.folder, self.open):
             buttons.append(button)
         made.append(buttons)

@@ -28,7 +28,7 @@ from .db import Database, Project
 from .project_dialog import ProjectDialog
 from .search import Searchable, parse_query, term_for
 from .searchfield import SearchField
-from .widgets import status_badge
+from .widgets import status_badge, wrap_box
 
 MIN_TILE = 320
 MAX_TILE = 800
@@ -397,7 +397,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
                          css_classes=css_classes)
 
     def _tags_box(self, project: Project) -> Adw.WrapBox:
-        box = Adw.WrapBox(child_spacing=4, line_spacing=2)
+        box = wrap_box(4, 2)
         for tag in project.tags:
             button = Gtk.Button(
                 label=f'#{tag}',
@@ -409,7 +409,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         return box
 
     def _places_box(self, project: Project) -> Adw.WrapBox:
-        box = Adw.WrapBox(child_spacing=2, line_spacing=2)
+        box = wrap_box(2, 2)
         for place in project.places:
             content = Gtk.Box(spacing=4)
             content.append(Gtk.Image(icon_name='mark-location-symbolic',

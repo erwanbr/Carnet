@@ -31,7 +31,7 @@ from .cloud import same_signature
 from .db import AUDIO, EXPENSE, PHOTO, VIDEO
 from .media import duration_text
 from .thumbnails import thumbnail_file
-from .widgets import clear_box
+from .widgets import clear_box, wrap_box
 
 
 # Photos measured for sharpness at most, for the report of a day.
@@ -575,7 +575,7 @@ class DayReportCard(Gtk.Box):
             box.append(tile)
         if self.narrow and len(tiles) > 3:
             box.set_homogeneous(False)
-            flow = Adw.WrapBox(child_spacing=8, line_spacing=8)
+            flow = wrap_box(8, 8)
             while (child := box.get_first_child()) is not None:
                 box.remove(child)
                 flow.append(child)
@@ -589,7 +589,7 @@ class DayReportCard(Gtk.Box):
         rows = {r['id']: r for r in self.window.db.list_people()}
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         box.append(self._title(_('People')))
-        wrap = Adw.WrapBox(child_spacing=6, line_spacing=6)
+        wrap = wrap_box(6, 6)
         for name, pid in zip(said.people, said.people_ids):
             person = rows.get(pid)
             content = Gtk.Box(spacing=8)
@@ -628,7 +628,7 @@ class DayReportCard(Gtk.Box):
         for title, buttons in rows:
             part = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             part.append(self._title(title))
-            wrap = Adw.WrapBox(child_spacing=4, line_spacing=4)
+            wrap = wrap_box(4, 4)
             for button in buttons:
                 wrap.append(button)
             part.append(wrap)
