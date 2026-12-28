@@ -21,7 +21,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango
 
-from .dates import format_date
+from .dates import day_label, format_date
 from .checks import Checks
 from .db import EVENT, VIDEO, AgendaItem, Media
 from .media import duration_text
@@ -614,7 +614,8 @@ class ChecksWindow(Adw.Window):
         self.detail.append(Adw.Clamp(child=frame, maximum_size=320))
 
     def _show_settings(self) -> None:
-        """The videos filmed with other settings: what differs in each."""
+        """The videos filmed with other settings, by day of the
+        reportage: what differs in each."""
         usual, videos = self._checks.settings()
         self.detail.append(Gtk.Label(
             label=_('Worth knowing'), xalign=0, wrap=True,
@@ -624,10 +625,17 @@ class ChecksWindow(Adw.Window):
                 label=_('Usual: %s') % usual, xalign=0, wrap=True,
                 css_classes=['dim-label']))
         items = {i.media.uuid: i for i in self.page.items()}
-        group = Adw.PreferencesGroup()
+        project, shown, group = self.page.project, None, None
         for uuid, said in videos.items():
+            media = self._view.media[uuid]
+            if group is None or media.day != shown:
+                shown = media.day
+                group = Adw.PreferencesGroup(
+                    title=GLib.markup_escape_text(day_label(
+                        shown, project.start_date, project.end_date)))
+                self.detail.append(group)
             row = Adw.ActionRow(
-                title=Path(self._view.media[uuid].rel_path).name,
+                title=Path(media.rel_path).name,
                 use_markup=False, subtitle=said, activatable=True,
                 tooltip_text=_('Show in Media'))
             if uuid in items:
@@ -640,7 +648,6 @@ class ChecksWindow(Adw.Window):
             row.connect('activated',
                         lambda _r, u=uuid: self._show_in_media(u))
             group.add(row)
-        self.detail.append(group)
 
     def _show_in_media(self, uuid: str) -> None:
         self.page.window.stack.set_visible_child_name('media')

@@ -6213,6 +6213,12 @@ _ckpage = types.SimpleNamespace(db=_ckdb, project=_ckp, videos=_ckvs)
 _ckone = _ck.Checks(_ckpage, _CkView())
 ok(_ckone.waiting() == ['both.mov', 'cut.mov', 'loud.wav'], f'checks: damaged videos first, one with both problems once ({_ckone.waiting()})')
 ok(_ckone.settings() == ('25 fps', {'slow.mov': '30 fps'}), f'checks: other settings are worth knowing, not to check ({_ckone.settings()})')
+_ckfour = {**_ckv, 'good.mov': _vc.Video(rate=30.0, width=1280, height=720)}; _ckwas = _ckm['slow.mov'].captured_at, _ckm['good.mov'].captured_at
+_ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckfour.items()}); _ckdb.set_setting('edit_rate', '25')
+_ckm['slow.mov'].captured_at, _ckm['good.mov'].captured_at = '', '2026-12-29T08:00:00'; _ckorder = [list(_ck.Checks(_ckpage, _CkView()).settings()[1])]
+_ckm['slow.mov'].captured_at = '2026-12-28T20:00:00'; _ckorder.append(list(_ck.Checks(_ckpage, _CkView()).settings()[1]))
+ok(_ckorder == [['good.mov', 'slow.mov'], ['slow.mov', 'good.mov']], f'checks: other settings by day, those without a date last ({_ckorder})')
+_ckm['slow.mov'].captured_at, _ckm['good.mov'].captured_at = _ckwas; _ckdb.set_setting('edit_rate', ''); _ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()})
 _ckvs.decide(_ckp, 'cut.mov', True); _CkView.states['both.mov'] = 'fine'; _cktwo = _ck.Checks(_ckpage, _CkView())
 ok(_cktwo.waiting() == ['both.mov', 'loud.wav'] and _cktwo.decided('cut.mov') and _cktwo.damaged('cut.mov') is not None and _ckbus == [_ckp.uuid], 'checks: a video said to be fine is no longer to check, the other problem of a media is')
 _ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()}); ok(_ckvs.fine(_ckp) == {'cut.mov'}, 'checks: decided once, checked again or not')

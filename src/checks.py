@@ -80,7 +80,7 @@ class Checks:
 
     def settings(self) -> tuple[str, dict[str, str]]:
         """The videos filmed with other settings than the rest: (the usual
-        ones, what differs in each, those alike together). Worth knowing
+        ones, what differs in each, the first taken first). Worth knowing
         before the edit, but nothing is wrong with them."""
         new = {u: v for u, v in self.videos.items()
                if v.state != UNREADABLE}
@@ -104,7 +104,8 @@ class Checks:
                 found.setdefault(uuid, []).append(f'{other[0]} × {other[1]}')
         return ' · '.join(usual), {
             u: upper_first(' · '.join(found[u])) for u in sorted(
-                found, key=lambda u: (found[u], self.media[u].captured_at,
+                found, key=lambda u: (not self.media[u].captured_at,
+                                      self.media[u].captured_at,
                                       self.media[u].rel_path))}
 
     def unchecked(self, page) -> int:
