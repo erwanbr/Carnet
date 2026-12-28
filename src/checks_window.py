@@ -41,6 +41,7 @@ from .widgets import clear_box, follow, remember_size
 BEFORE_CUT = 5.0            # seconds seen again before a video stops
 SMALL = (150, 100)                          # the picture
 LARGE, LARGE_NARROW = (384, 256), (240, 160)        # once played
+UPRIGHT = (150, 200)                        # the same, held upright
 NARROW, LEAST = 820, 690    # the buttons under the words, then no less
 ALIKE = 4                   # so many videos alike in a day: one row
 KINDS = (VIDEO, PHOTO, AUDIO)
@@ -382,7 +383,8 @@ class CheckRow(Gtk.ListBoxRow):
         self._add_actions()
 
     def set_narrow(self, narrow: bool) -> None:
-        under = narrow or self._large
+        upright = self._large and self._upright()
+        under = narrow or (self._large and not upright)
         self.top.set_orientation(Gtk.Orientation.VERTICAL if under
                                  else Gtk.Orientation.HORIZONTAL)
         here, there = (self.actions, self.under) if under else \
@@ -394,7 +396,8 @@ class CheckRow(Gtk.ListBoxRow):
         self.under.set_visible(under)
         if self._large:
             self.frame.set_size_request(
-                *(LARGE_NARROW if narrow else LARGE))
+                *(UPRIGHT if upright else LARGE_NARROW if narrow
+                  else LARGE))
 
     # -- what it is -------------------------------------------------------
 
@@ -411,6 +414,16 @@ class CheckRow(Gtk.ListBoxRow):
                 halign=Gtk.Align.END, valign=Gtk.Align.END, margin_end=6,
                 margin_bottom=6, css_classes=['media-kind']))
         return frame
+
+    def _upright(self) -> bool:
+        """A phone's video: as large as the others, it would be mostly
+        bars."""
+        video = self.checks.videos.get(self.uuid)
+        if video is not None and video.width:
+            return video.height > video.width
+        shown = self.item.texture
+        return shown is not None and \
+            shown.get_height() > shown.get_width()
 
     def _pictured(self) -> None:
         """The video plays where its thumbnail was, larger."""
