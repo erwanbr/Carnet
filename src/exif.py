@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 import struct
 from datetime import datetime
+from fractions import Fraction
 from pathlib import Path
 
 ORIENTATION_TAG = 0x0112
@@ -101,6 +102,9 @@ NIKON_COLOR_SPACE = 0x001E
 DATE_TIME, DATE_ORIGINAL = 0x0132, 0x9003
 OFFSET_TIME, OFFSET_ORIGINAL = 0x9010, 0x9011
 PIXEL_X, PIXEL_Y, LENS_MODEL = 0xA002, 0xA003, 0xA434
+EXPOSURE = {'shutter': 0x829A, 'aperture': 0x829D, 'iso': 0x8827,
+            'focal': 0x920A}
+EXPOSURE_INDEX = 0x8832         # the ISO, when above 65535
 
 
 class _Tiff:
@@ -226,9 +230,8 @@ def _offset_minutes(text) -> int | None:
     return minutes if -12 * 60 <= minutes <= 14 * 60 else None
 
 
-def utc_offset(path: str | Path) -> int | None:
-    """The time zone the camera was set to when it took this photo, in
-    minutes from UTC, summer time included (None if it did not say)."""
+def _exif_entries(path: str | Path) -> tuple[_Tiff, dict] | None:
+    """The EXIF block of a photo (how it was taken) and its entries."""
     try:
         with open(path, 'rb') as handle:
             data = handle.read(_HEAD_BYTES)
@@ -252,11 +255,69 @@ def utc_offset(path: str | Path) -> int | None:
                 entries, _next = tiff.ifd(tiff.value(entries, EXIF_IFD))
     except (OSError, struct.error, KeyError, TypeError, ValueError):
         return None
+    return tiff, entries
+
+
+def utc_offset(path: str | Path) -> int | None:
+    """The time zone the camera was set to when it took this photo, in
+    minutes from UTC, summer time included (None if it did not say)."""
+    found = _exif_entries(path)
+    if found is None:
+        return None
+    tiff, entries = found
     for tag in (OFFSET_ORIGINAL, OFFSET_TIME):
         minutes = _offset_minutes(tiff.value(entries, tag))
         if minutes is not None:
             return minutes
     return None
+
+
+def read_exposure(path: str | Path) -> dict[str, float]:
+    """How a photo was taken: shutter (seconds), aperture (f-number), iso
+    and focal (mm). What the camera did not say is left out."""
+    found = _exif_entries(path)
+    if found is not None:
+        tiff, entries = found
+        said = {name: tiff.value(entries, tag)
+                for name, tag in EXPOSURE.items()}
+        if said['iso'] == 65535:        # too high for its field
+            said['iso'] = tiff.value(entries, EXPOSURE_INDEX)
+    else:
+        said = _exposure_of_gexiv2(path)
+    return {name: float(value) for name, value in said.items()
+            if isinstance(value, (int, float)) and value > 0}
+
+
+def _exposure_of_gexiv2(path: str | Path) -> dict:
+    """The same from exiv2, for the formats this module does not read."""
+    metadata = _open_with_gexiv2(path)
+    said = {}
+    for name, tag in (('shutter', 'ExposureTime'), ('aperture', 'FNumber'),
+                      ('iso', 'ISOSpeedRatings'), ('focal', 'FocalLength')):
+        try:
+            text = metadata.try_get_tag_string(f'Exif.Photo.{tag}')
+            said[name] = float(Fraction(text.split()[0]))
+        except Exception:   # noqa: BLE001 - not said, or no exiv2
+            pass
+    return said
+
+
+def all_tags(path: str | Path) -> list[tuple[str, str]]:
+    """Every EXIF field of a photo in words, as exiv2 says them (nothing
+    without it); the blocks of data no one can read are left out."""
+    metadata = _open_with_gexiv2(path)
+    if metadata is None:
+        return []
+    found = []
+    for tag in metadata.get_exif_tags():
+        try:
+            value = metadata.try_get_tag_interpreted_string(tag) or ''
+        except Exception:   # noqa: BLE001 - a broken field
+            continue
+        value = value.strip()
+        if value and len(value) <= 200 and value.isprintable():
+            found.append((tag.removeprefix('Exif.'), value))
+    return found
 
 
 def _gps(tiff: _Tiff, entries: dict) -> tuple[float | None, float | None]:
@@ -397,12 +458,8 @@ def _read_cr3(boxes: dict, found: dict) -> None:
         pass
 
 
-def _complete_with_gexiv2(path: str | Path, found: dict) -> None:
-    """Fill what is missing with exiv2, when it is installed.
-
-    It reads formats this module does not (HEIC, CR3, RAF, XMP…). GObject
-    is loaded only on this path, so the command line never loads it.
-    """
+def _open_with_gexiv2(path: str | Path):
+    """The metadata of a file, read by exiv2 (None without it)."""
     try:
         import gi
         try:
@@ -413,7 +470,19 @@ def _complete_with_gexiv2(path: str | Path, found: dict) -> None:
         GExiv2.initialize()
         metadata = GExiv2.Metadata()
         metadata.open_path(str(path))
+        return metadata
     except Exception:   # noqa: BLE001 - missing library or unreadable file
+        return None
+
+
+def _complete_with_gexiv2(path: str | Path, found: dict) -> None:
+    """Fill what is missing with exiv2, when it is installed.
+
+    It reads formats this module does not (HEIC, CR3, RAF, XMP…). GObject
+    is loaded only on this path, so the command line never loads it.
+    """
+    metadata = _open_with_gexiv2(path)
+    if metadata is None:
         return
 
     def tag(name: str) -> str:

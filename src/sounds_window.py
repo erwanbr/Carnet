@@ -127,46 +127,59 @@ class Player:
 class Listener(Adw.PreferencesRow):
     """The wave of one sound or video, played where it is clicked (the
     panel of Media). `path`: None when the file cannot be played here;
-    `pictured`: called when the picture of a video can be shown."""
+    `pictured`: called when the picture of a video can be shown;
+    `compact`: on a single line, under that picture."""
 
     __gtype_name__ = 'CarnetListener'
 
     def __init__(self, uuid: str, path: Path | None,
-                 pictured: Callable[[], None] | None = None):
+                 pictured: Callable[[], None] | None = None,
+                 compact: bool = False):
         super().__init__(activatable=False)
         self.uuid, self.path = uuid, path
+        self._compact = compact
         self._pictured = pictured
         self._player: Player | None = None      # once asked for
         self._length = 0.0
-        self.wave = SoundWave(84, self.play if path else None)
+        self.wave = SoundWave(62 if compact else 110,
+                              self.play if path else None)
         self.wave.set_tooltip_text(_('Play from here') if path else None)
         self.button = Gtk.Button(
             icon_name='media-playback-start-symbolic',
             tooltip_text=_('Play or pause'), sensitive=path is not None,
-            css_classes=['circular'])
+            valign=Gtk.Align.CENTER,
+            css_classes=['circular', 'suggested-action'])
         self.button.connect('clicked', lambda _b: self.toggle())
         self.clock = Gtk.Label(css_classes=['numeric', 'dim-label'])
+        side = 8 if compact else 12
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                      margin_top=side, margin_bottom=side, margin_start=12,
+                      margin_end=12)
         line = Gtk.Box(spacing=12)
         line.append(self.button)
+        if compact:
+            line.append(self.wave)
+        else:
+            box.append(self.wave)
         line.append(self.clock)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                      margin_top=12, margin_bottom=12, margin_start=12,
-                      margin_end=12)
-        box.append(self.wave)
         box.append(line)
         self.set_child(box)
 
-    def show_sound(self, levels: bytes, sound, problems) -> None:
-        """Its wave, drawn again without stopping what plays."""
+    def show_sound(self, levels: bytes, sound, problems,
+                   stops: float = 0.0) -> None:
+        """Its wave, drawn again without stopping what plays. `stops`:
+        where the pictures of a video cut short stop."""
         now = self.wave.position
         self._length = sound.duration
         self.wave.show_sound(levels, sound, problems)
+        self.wave.stops = stops
         self._at(now or 0.0)
 
     def _at(self, seconds: float) -> None:
         self.wave.set_position(seconds)
-        self.clock.set_label(f'{duration_text(seconds)} / '
-                             f'{duration_text(self._length)}')
+        now = duration_text(seconds)
+        self.clock.set_label(now if self._compact else
+                             f'{now} / {duration_text(self._length)}')
 
     def _changed(self) -> None:
         playing = self._player is not None and self._player.playing

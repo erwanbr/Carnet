@@ -132,6 +132,7 @@ class SoundWave(Gtk.DrawingArea):
         self._duration = 0.0
         self._bars: list[float] = []
         self.position: float | None = None
+        self.stops = 0.0        # where a video cut short stops
         self.set_draw_func(self._draw)
         if seek is not None:
             click = Gtk.GestureClick()
@@ -186,12 +187,34 @@ class SoundWave(Gtk.DrawingArea):
             cr.rectangle(index / bars * width, tall / 2 - half,
                          max(1.0, width / bars - 1.5), 2 * half)
             cr.fill()
+        if 0 < self.stops < length:
+            self._missing(cr, self.stops / length * width, width, tall)
         if self.position is not None:
             cr.set_source_rgba(style.red, style.green, style.blue, 0.9)
             cr.rectangle(min(self.position / length, 1) * width - 1, 0, 2,
                          tall)
             cr.fill()
         self._times(cr, width, height, style)
+
+    @staticmethod
+    def _missing(cr: cairo.Context, start: float, end: float,
+                 tall: float) -> None:
+        """The end a video lost: hatched."""
+        cr.save()
+        cr.rectangle(start, 0, end - start, tall)
+        cr.clip()
+        cr.set_source_rgba(0.9, 0.38, 0.0, 0.12)
+        cr.paint()
+        cr.set_source_rgba(0.9, 0.38, 0.0, 0.45)
+        cr.set_line_width(2)
+        for x in range(int(start - tall), int(end), 9):
+            cr.move_to(x, tall)
+            cr.line_to(x + tall, 0)
+        cr.stroke()
+        cr.restore()
+        cr.set_source_rgb(0.9, 0.38, 0.0)
+        cr.rectangle(start, 0, 2, tall)
+        cr.fill()
 
     def _times(self, cr: cairo.Context, width: int, height: int,
                style) -> None:

@@ -50,6 +50,7 @@ src/manager_window.py
 src/map_page.py
 src/media.py
 src/media_page.py
+src/media_panel.py
 src/memo_dialog.py
 src/memo_player.py
 src/memo_voices.py
@@ -58,6 +59,7 @@ src/notes_dialog.py
 src/notes_page.py
 src/notes_service.py
 src/opening.py
+src/panel_widgets.py
 src/paper_edit_window.py
 src/people_page.py
 src/pitch_dialog.py

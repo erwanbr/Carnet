@@ -18,7 +18,7 @@ from gettext import ngettext
 from gi.repository import Adw, GLib, Gtk
 
 from . import copies, disks
-from .media_page import home_relative
+from .media_panel import home_relative
 from .xmp import sidecar_paths
 
 

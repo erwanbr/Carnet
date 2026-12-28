@@ -42,7 +42,7 @@ from gi.repository import Adw, Gio, GLib, GObject, Gtk
 from . import delivery, wall
 from .agency import load_agencies
 from .agency_send import SendDialog
-from .dates import caption_date, format_month, upper_first
+from .dates import format_month, upper_first
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
 from .media import author_name, developed_folder, is_raw, one_each, pairs
@@ -719,26 +719,12 @@ class ExportCard(Gtk.Box):
         """The photos with their caption as it leaves Carnet (Preferences ›
         Metadata › Captions): the same delivered, sent and in the PDF."""
         people = self.window.media.people_names()
-        author = author_name(self.db)
-        agency = self.db.get_setting('agency_name')
-        credit = delivery.credit_line(author, agency,
-                                      self.db.get_setting('copyright'))
         template = delivery.caption_template(self.db)
-        language = delivery.caption_language(self.db)
         captioned = []
         for item in items:
             media = item.media
-            city, country = split_place(media.place)
-            day = media.captured_at[:10]
-            values = {
-                'caption': media.caption, 'place': media.place,
-                'city': city, 'country': country,
-                'date': caption_date(date.fromisoformat(day), language)
-                if len(day) == 10 else '',
-                'people': ', '.join(people[p] for p in media.people
-                                    if p in people),
-                'author': author, 'agency': agency, 'credit': credit,
-                'title': self.project.title}
+            values = delivery.caption_values(self.db, media, people,
+                                             self.project.title)
             media = dataclasses.replace(
                 media, caption=delivery.caption_text(template, media,
                                                      values))

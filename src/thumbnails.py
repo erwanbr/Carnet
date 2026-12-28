@@ -164,6 +164,24 @@ def media_info(source: Path) -> dict:
     return info
 
 
+def stream_facts(source: Path) -> dict:
+    """How a video or sound was recorded: codec (of the pictures), and
+    hertz, bits and channels of its first sound; what is not known is
+    left out."""
+    found = _discover(source)
+    if found is None:
+        return {}
+    facts = {}
+    for stream in found.get_video_streams()[:1]:
+        name = GstPbutils.pb_utils_get_codec_description(stream.get_caps())
+        facts['codec'] = (name or '').partition(' (')[0]
+    for stream in found.get_audio_streams()[:1]:
+        facts.update(hertz=stream.get_sample_rate(),
+                     bits=stream.get_depth(),
+                     channels=stream.get_channels())
+    return {name: value for name, value in facts.items() if value}
+
+
 def video_frame(source: Path) -> GdkPixbuf.Pixbuf | None:
     """A frame from the first seconds of a video, downscaled, turned as
     it was filmed."""

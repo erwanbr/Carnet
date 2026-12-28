@@ -34,11 +34,15 @@ import shutil
 import tempfile
 import zipfile
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import date
 from pathlib import Path
 
+from .dates import caption_date
 from .db import PHOTO, REJECTED, Media
 from .exif import read_metadata
+from .media import author_name
+from .xmp import split_place
 
 EXPORTED = {'.jpg', '.jpeg'}
 XMP_HEADER = b'http://ns.adobe.com/xap/1.0/\x00'
@@ -318,6 +322,7 @@ _FIELD = re.compile(r'\{(\w+)\}')
 _EMPTY = '\uf8ff'                 # stands for a field with nothing to say
 _FIRST = 0xe000                  # and these for the values, by number
 _MARKS = ',:;/—–-'
+_NO_CAPTION = '\u2060'         # stands for one still to be written
 
 
 def caption_template(db) -> str:
@@ -344,6 +349,37 @@ def credit_line(author: str, agency: str, rights: str = '') -> str:
     if author and agency:
         return f'{author} / {agency}'
     return author or agency or rights
+
+
+def caption_values(db, media: Media, people: dict[int, str],
+                   title: str) -> dict[str, str]:
+    """What the fields of the template say of a media (`people`: names by
+    id; `title`: of the reportage)."""
+    city, country = split_place(media.place)
+    day = media.captured_at[:10]
+    author, agency = author_name(db), db.get_setting('agency_name')
+    return {
+        'caption': media.caption, 'place': media.place, 'city': city,
+        'country': country,
+        'date': caption_date(date.fromisoformat(day), caption_language(db))
+        if len(day) == 10 else '',
+        'people': ', '.join(people[p] for p in media.people if p in people),
+        'author': author, 'agency': agency,
+        'credit': credit_line(author, agency, db.get_setting('copyright')),
+        'title': title}
+
+
+def around_caption(db, media: Media, people: dict[int, str],
+                   title: str) -> tuple[str, str]:
+    """What is written before and after the caption once delivered."""
+    written = media.caption.strip()
+    media = replace(media, caption=written or _NO_CAPTION)
+    values = caption_values(db, media, people, title)
+    text = caption_text(caption_template(db), media, values)
+    before, found, after = text.partition(media.caption)
+    if not found:
+        return '', text
+    return before.strip(), after.strip() if written else after.lstrip(' ,')
 
 
 def caption_text(template: str, media: Media, values: dict[str, str]

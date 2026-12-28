@@ -5816,7 +5816,7 @@ if Gtk.init_check():
     _ndtwin = _pn.Name('Ana Lopez'); _ndcount = len(_nddb.list_people())
     _NdPage.use_note(_ndpage, _nditems[0], _pn.Read([_ndtwin]), _pn.Read(), set(), [_ndtwin])
     ok(len(_nddb.list_people()) == _ndcount + 1 and _ndtwin.person not in ('', _nddb.person_uuid(_ndother)), 'note: someone new of a known name has a sheet of their own')
-    from carnet.media_page import MediaPanel as _NdPanel
+    from carnet.media_panel import MediaPanel as _NdPanel
     _ndmedia[0].note, _ndmedia[0].note_read = dbm.NOTE, _pn.dump(_pn.Read([_pn.Name('A. Ruis', 'nurse', person=_nddb.person_uuid(_ndid))]))
     _ndpanel = types.SimpleNamespace(page=types.SimpleNamespace(db=_nddb, _items=[types.SimpleNamespace(media=m, raw=None) for m in _ndmedia]), _notes_box=Gtk.Box())
     def _ndshown(media):
@@ -5974,8 +5974,8 @@ if Gtk.init_check():
         ok(_lnfirst == 0 and _lnp.did == [30.0] and _lnl.wave.position == 31.0 and 'pause' in _lnl.button.get_icon_name(), 'listener: played from the click, not stopped when drawn again')
         _lnl.toggle(); _lnl.toggle(); _lnl.pause()
         ok(_lnp.did == [30.0, 'pause', None, 'pause'] and len(_LnPlayer.made) == 1 and 'start' in _lnl.button.get_icon_name(), 'listener: paused, then gone on with')
-        from carnet.media_page import MediaPanel as _LnPanel
-        _lnitem = types.SimpleNamespace(path=Path('/b.mov'), available=True, media=types.SimpleNamespace(uuid='v', veiled=True))
+        from carnet.media_panel import MediaPanel as _LnPanel
+        _lnitem = types.SimpleNamespace(path=Path('/b.mov'), available=True, media=types.SimpleNamespace(uuid='v', veiled=True, kind='video'))
         _lnself = types.SimpleNamespace(_shown_veiled=None, _listener=None); _lnself.pause = lambda: _LnPanel.pause(_lnself)
         _lnone = _LnPanel._listen_here(_lnself, _lnitem); _lngroup = _LnAdw.PreferencesGroup(); _lngroup.add(_lnone)
         _lnsame = _LnPanel._listen_here(_lnself, _lnitem); _lnself._shown_veiled = _lnitem; _lnother = _LnPanel._listen_here(_lnself, _lnitem)
@@ -6058,7 +6058,7 @@ _vcnew = {'a': _vc.Video(rate=25.0, width=3840, height=2160), 'b': _vc.Video(rat
 _vcall = {**_vcnew, 'x': _vc.Video(rate=25.0, width=3840, height=2160)}
 ok(_vc.other_rates(_vcnew, _vcall) == (25.0, {30.0: ['b']}) and _vc.other_sizes(_vcnew, _vcall) == ((3840, 2160), {(1920, 1080): ['c']}), 'video check: other settings than the rest, held upright or not')
 ok(_vc.other_rates(_vcnew, _vcall, 30.0) == (30.0, {25.0: ['a'], 50.0: ['c']}) and _vc.goes_with(59.94, 30) and not _vc.goes_with(24, 25), 'video check: compared to the rate of the edit, once chosen')
-from carnet.media_page import _details as _vcdet
+from carnet.media_panel import _details as _vcdet
 _vcone = Media(None, 1, 'video', 'v.mov', 'v.mov', 1, 'k')
 ok([dict(_vcdet(_vcone, types.SimpleNamespace(texture=None, path=None, copies=[]), _vcnew[u], e)).get('Frame rate') for u, e in (('a', 25.0), ('b', 25.0), ('b', 0.0), ('d', 25.0))] == ['25 fps', '30 fps · you edit at 25 fps', '30 fps', '29.8 fps, variable'], 'video check: the rate in the details')
 ok([_vcs.edit_rate(types.SimpleNamespace(get_setting=lambda _k: v)) for v in ('', '25', 'x')] == [0.0, 25.0, 0.0], 'video check: the rate of the edit, or that of most videos')
@@ -6091,6 +6091,61 @@ if _vc.available():
     _vcsv._checked(_vcp, 'good.mov', None); _vcsv.ask_unknown(_vcp, [*_vcm, _vcold]); _vcasked.append(_vcsv.todo(_vcp))
     ok(_vcasked == [['gone.mov', 'good.mov'], ['gone.mov']], f'video check: those imported before too, once, not one that failed ({_vcasked})')
     ok(_vcs.explain(_vcsv.found(_vcp)['half.mov']).startswith('This video stops at 0:0') and _vcs.problem_name(_vcf['junk']) == 'Unreadable', 'video check: what is said of it')
+# the panel of Media: how a photo was taken, a caption as it is delivered
+from carnet import exif as _pnex, delivery as _pndl, media_panel as _pnm
+import struct as _pnst
+def _pnjpeg(iso=200, order='<', extra=()):
+    """A JPEG with the EXIF block of a photo at 1/500 s, f/2.8, 35 mm."""
+    head = {'<': b'II*\0', '>': b'MM\0*'}[order]; rows = [(0x829A, 5, (1, 500)), (0x829D, 5, (28, 10)), (0x8827, 3, iso), *extra, (0x920A, 5, (350, 10))]
+    data = _pnst.pack(order + 'I', 8); start = 8 + 2 + 12 + 4; values = start + 2 + 12 * len(rows) + 4
+    body = _pnst.pack(order + 'HHHIII', 1, 0x8769, 4, 1, start, 0); ifd, tail = _pnst.pack(order + 'H', len(rows)), b''
+    for tag, kind, value in rows:
+        if kind == 5: ifd += _pnst.pack(order + 'HHII', tag, 5, 1, values + len(tail)); tail += _pnst.pack(order + 'II', *value)
+        elif kind == 3: ifd += _pnst.pack(order + 'HHIHH', tag, 3, 1, value, 0)
+        else: ifd += _pnst.pack(order + 'HHII', tag, 4, 1, value)
+    block = b'Exif\0\0' + head + data + body + ifd + bytes(4) + tail
+    return b'\xff\xd8\xff\xe1' + _pnst.pack('>H', len(block) + 2) + block + b'\xff\xd9'
+_pnd = Path(tempfile.mkdtemp())
+def _pnread(data): (_pnd / 'x.jpg').write_bytes(data); return _pnex.read_exposure(_pnd / 'x.jpg')
+_pnwant = {'shutter': 0.002, 'aperture': 2.8, 'iso': 200.0, 'focal': 35.0}
+ok(_pnread(_pnjpeg()) == _pnwant and _pnread(_pnjpeg(order='>')) == _pnwant, 'exposure: read from the photo, whatever its byte order')
+ok(_pnread(_pnjpeg(65535, extra=[(0x8832, 4, 102400)]))['iso'] == 102400 and _pnread(b'\xff\xd8\xff\xd9') == {} and _pnex.read_exposure(_pnd / 'gone.jpg') == {}, 'exposure: a very high ISO, nothing of a photo that says nothing or is away')
+ok([_pnm.shutter_text(s) for s in (0.002, 1 / 3, 0.5, 1.0, 2.5)] == ['1/500', '1/3', '0.5 s', '1 s', '2.5 s'], 'exposure: the shutter in words')
+_pnph = Media(None, 1, 'photo', 'a.jpg', 'a.jpg', 1, 'k', caption='A market.', place='Agadez, Niger', captured_at='2026-12-27T07:52:14')
+ok([q for _v, _t, q in _pnm.shooting(_pnph, _pnwant, None)] == ['1/500 s', 'f/2.8', 'ISO 200', '35 mm'] and _pnm.shooting(_pnph, {}, None) == [], 'exposure: the line under the picture')
+_pnvd = Media(None, 1, 'video', 'a.mp4', 'a.mp4', 1, 'k', duration=62.0, width=3840, height=2160)
+ok([(v, q) for v, _t, q in _pnm.shooting(_pnvd, {'codec': 'H.264'}, _vc.Video(rate=25.0), True)] == [('1:02', '1:02'), ('25', '25 fps'), ('4K', '2160 × 3840'), ('H.264', '')], 'panel: what is said of a video, as it is seen')
+_pnset = {'caption_template': _pndl.SCENE_FIRST, 'author_name': 'Ana', 'caption_language': 'en'}
+_pnfake = types.SimpleNamespace(get_setting=lambda k, d='': _pnset.get(k, d))
+import dataclasses as _pndc
+_pnaround = _pndl.around_caption(_pnfake, _pnph, {}, 'T')
+ok(_pnaround[0] == '' and _pnaround[1].startswith('— Agadez, Niger, ') and '2026' in _pnaround[1] and _pndl.around_caption(_pnfake, _pndc.replace(_pnph, caption=''), {}, 'T') == _pnaround, f'caption: what follows it once delivered, written or not ({_pnaround})')
+_pnset['caption_template'] = _pndl.DATELINE; _pnaround = _pndl.around_caption(_pnfake, _pnph, {}, 'T')
+ok(_pnaround[0].startswith('AGADEZ, Niger — ') and _pnaround[0].endswith(':'), f'caption: and what comes before it ({_pnaround})')
+if Gtk.init_check():
+    from carnet import panel_widgets as _pnw
+    _pntold = []; _pne = _pnw.CaptionEditor({'pm': 'Prime Minister'}, 'Say'); _pne.connect('changed', lambda e: _pntold.append(e.get_text()))
+    _pne.set_text('The =p= speaks'); _pne.buffer.place_cursor(_pne.buffer.get_iter_at_offset(6)); _pne.buffer.insert_at_cursor('m')
+    ok(_pne.get_text() == 'The Prime Minister speaks' and _pne.buffer.props.cursor_position in (18, 17) and _pntold[-1] == _pne.get_text(), f'caption: a shortcut replaced where it is typed ({_pne.get_text()}, {_pne.buffer.props.cursor_position})')
+    _pne.set_text('One\nparagraph'); _pnone = _pne.get_text(); _pne.insert('Ana Ruiz'); _pne.set_text(''); _pnempty = _pne.placeholder.get_visible(); _pne.insert('Ana')
+    ok(_pnone == 'One paragraph' and _pnempty and not _pne.placeholder.get_visible() and _pne.get_text() == 'Ana', 'caption: a single paragraph, a name put in it')
+    _pnsaid = []; _pnf = _pnw.NamesField('Tags', [], lambda n, a: _pnsaid.append((n, a))); _pnf.set_names(['one'])
+    _pnf.entry.set_text('tw'); _pnhalf = list(_pnf.names); _pnf.entry.set_text('two, thr'); _pnmid = (list(_pnf.names), _pnf.entry.get_text()); _pnf.finish(); _pnf.add('ONE'); _pnf.drop('one')
+    ok(_pnhalf == ['one'] and _pnmid == (['one', 'two'], 'thr') and _pnf.names == ['two', 'thr'] and _pnsaid == [('two', True), ('thr', True), ('one', False)], f'names: added once finished, never twice ({_pnf.names}, {_pnsaid})')
+    _pnsaid = []; _pnc = _pnw.NamesField('Tags', [], lambda n, a: _pnsaid.append((n, a)), total=3); _pnc.set_names(['all', 'some'], {'all': 3, 'some': 1})
+    [_pnc._chip(n).emit('clicked') for n in _pnc.names]
+    ok(_pnsaid == [('all', False), ('some', True)], 'names of several: a click gives it to all, or takes it from all')
+    _pnsaid = []; _pnr = _pnw.SortingRow(lambda n, v: _pnsaid.append((n, v))); _pnr.show_sorting(3, 'red')
+    _pnr.stars[2].emit('clicked'); _pnr.stars[4].emit('clicked'); _pnr.dots['red'].emit('clicked'); _pnr.dots['blue'].emit('clicked')
+    ok(_pnsaid == [('rating', 0), ('rating', 5), ('label', ''), ('label', 'blue')] and (_pnr.rating, _pnr.label) == (5, 'blue'), 'sorting: a second click takes the stars or the colour away')
+    _pntold = []; _pnt = _pnw.Tabs(_pntold.append); [_pnt.add(n, n, 'x', Gtk.Box()) for n in ('a', 'b')]; _pnt.select('gone'); _pnfirst = _pnt.stack.get_visible_child_name(); _pnt._buttons['b'].set_active(True)
+    ok(_pnfirst == 'a' and _pntold == ['b'], 'tabs: the first one when the last open is not there')
+    # the next without a caption, from the start again after the last
+    _pnits = [types.SimpleNamespace(media=types.SimpleNamespace(caption=c), n=n) for n, c in enumerate(('', 'b', 'c', ''))]
+    def _pnnext(at, items=_pnits):
+        me = types.SimpleNamespace(_items=[items[at]], page=types.SimpleNamespace(shown_media=lambda: items)); me._around = lambda: _pnm.MediaPanel._around(me); me._neighbour = lambda s: _pnm.MediaPanel._neighbour(me, s)
+        found, bare = _pnm.MediaPanel._following(me); return (items.index(found) if found else None, bare)
+    ok([_pnnext(i) for i in (0, 1, 3)] == [(3, True), (3, True), (0, True)] and _pnnext(0, _pnits[1:3]) == (1, False) and _pnnext(1, _pnits[1:3]) == (None, False), 'panel: the next media without a caption, else the next one')
 # photographed notes read in the background: with the lowest priority, and
 # each photo noted as soon as it is looked at
 from carnet import notes_service as _nbs, transcription as _nbt

@@ -170,8 +170,13 @@ class CarnetWindow(Adw.ApplicationWindow):
         self.stack.set_visible_child_name(name)
         return True
 
-    def toast(self, message: str) -> None:
-        self.toast_overlay.add_toast(Adw.Toast(title=message))
+    def toast(self, message: str, button: str = '', action=None) -> None:
+        """Say something in passing; `button` calls `action`."""
+        toast = Adw.Toast(title=message, use_markup=False)
+        if button:
+            toast.set_button_label(button)
+            toast.connect('button-clicked', lambda _t: action())
+        self.toast_overlay.add_toast(toast)
 
     # -- project metadata -------------------------------------------------
 
