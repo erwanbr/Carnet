@@ -6238,8 +6238,13 @@ if _vl.available():
     ok(_vlgot == {'sharp': '', 'soft': 'blurred', 'half': '', 'night': '', 'black': 'black', 'cap': 'black', 'white': 'blown', 'fog': ''}, f'video look: only what is plain, not one thing in focus, a night or the fog ({_vlgot})')
 if _vl.available() and _vc.available():
     _tvff('-f', 'lavfi', '-i', "testsrc=s=320x180:r=5:d=40,drawbox=color=black:t=fill:enable='between(t,16,40)'", '-c:v', 'mjpeg', _vcd / 'dark.mov')
-    _vlraw = (_vcd / 'dark.mov').read_bytes(); _vlv = _vc.check(_vcd / 'dark.mov'); _vlfound = _vl.look(_vcd / 'dark.mov', _vlv)
+    _vlv = _vc.check(_vcd / 'dark.mov'); _vlfound = _vl.look(_vcd / 'dark.mov', _vlv)
     ok([k for k, _s, _e in _vlfound] == ['black'] and 16 <= _vlfound[0][1] <= 20 and _vlfound[0][2] == 40, f'video look: a black end ({_vlfound})')
+    _vlraw = (_vcd / 'good.mov').read_bytes(); _vlthird = len(_vlraw) // 3; (_vcd / 'hole.mov').write_bytes(_vlraw[:_vlthird] + bytes(_vlthird) + _vlraw[2 * _vlthird:])
+    _vlhole = _vl.passages(120, lambda at: 'broken' if 40 < at < 70 else ''); _vlread = lambda: _vl.look(_vcd / 'good.mov', _vc.Video(duration=120.0, width=320, height=180))
+    _vlwas = _vl._picture; _vl._picture = lambda _p, at, _s, key=True: (bytes(range(256)) * 225, 40 < at < 70); _vlmid = _vlread(); _vl._picture = lambda _p, at, _s, key=True: (bytes(range(256)) * 225, True); _vlall = _vlread(); _vl._picture = _vlwas
+    ok(_vlmid == _vlhole and [k for k, _s, _e in _vlmid] == ['broken'] and _vlall == [], f'video look: damaged where ffmpeg complains, not if it does everywhere ({_vlmid})')
+    ok(_vl._picture(_vcd / 'hole.mov', 6.0, (320, 180))[1] and not _vl._picture(_vcd / 'good.mov', 6.0, (320, 180))[1], 'video look: a hole in a file is not passed over')
     try:
         _vlstop = threading.Event(); _vlstop.set(); _vl.look(_vcd / 'dark.mov', _vlv, _vlstop); ok(False, 'video look: stopped')
     except _vl.Cancelled:

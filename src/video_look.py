@@ -107,17 +107,19 @@ def _shape(video: Video) -> tuple[int, int]:
 
 
 def _picture(path: Path, at: float, shape: tuple[int, int],
-             key: bool = True) -> bytes:
+             key: bool = True) -> tuple[bytes, bool]:
     """The key picture before a time, in grey (`key`: False for that very
-    time, once there was none)."""
-    said = run(['ffmpeg', '-nostdin', '-v', 'quiet', '-threads', '1',
+    time, once there was none), and whether ffmpeg complained: it goes
+    past what is damaged, or mends it, and gives a picture all the same."""
+    said = run(['ffmpeg', '-nostdin', '-v', 'error', '-threads', '1',
                 *(['-noaccurate_seek', '-skip_frame', 'nokey']
                   if key else []), '-ss', f'{at:.3f}', '-i', str(path),
                 '-map', '0:V:0', '-frames:v', '1', '-vf',
                 f'scale={shape[0]}:{shape[1]}:flags=area', '-threads', '1',
                 '-pix_fmt', 'gray', '-f', 'rawvideo', '-'])
     size = shape[0] * shape[1]
-    return said.stdout[:size] if len(said.stdout) >= size else b''
+    return (said.stdout[:size] if len(said.stdout) >= size else b'',
+            bool(said.stderr.strip()))
 
 
 # -- a whole video --------------------------------------------------------
@@ -181,7 +183,8 @@ def look(path: Path, video: Video, cancel: threading.Event | None = None
             not video.width or not video.height:
         return []
     shape = _shape(video)
-    known: dict[float, str] = {}
+    known: dict[float, tuple[str, bool]] = {}
+    trusted = True              # what ffmpeg complains of
 
     def judged(at: float) -> str:
         at = round(max(0.0, min(at, length - 0.2)), 2)
@@ -189,16 +192,22 @@ def look(path: Path, video: Video, cancel: threading.Event | None = None
             if cancel.is_set():
                 raise Cancelled
             began = time.monotonic()
-            data = _picture(path, at, shape) or \
-                _picture(path, at, shape, key=False)
+            data, bad = _picture(path, at, shape)
+            if not data:
+                data, bad = _picture(path, at, shape, key=False)
             if not data and not path.is_file():
                 raise CheckError('the file is no longer there')
-            known[at] = judge(data, *shape) if data else BROKEN
+            known[at] = (judge(data, *shape) if data else BROKEN, bad)
             # The computer is for the reporter: at most half of one core.
             cancel.wait(min(2.0, time.monotonic() - began))
-        return known[at]
+        kind, bad = known[at]
+        return BROKEN if bad and trusted else kind
 
     found = passages(length, judged)
-    if all(kind == BROKEN for kind in known.values()):
+    if sum(bad for _kind, bad in known.values()) > len(known) * 0.7:
+        # Of all of it: the way of a camera, that does not harm.
+        trusted = False
+        found = passages(length, judged)
+    if all(kind == BROKEN for kind, _bad in known.values()):
         return []               # not a way of filming ffmpeg knows
     return found
