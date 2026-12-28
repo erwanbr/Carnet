@@ -4,15 +4,14 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""What an import brought, told while one can still go back: the photos
-first (how many, the soft ones, those that cannot be shown), then the
-videos and the sounds: those that cannot be read to the end, filmed with
-other settings, or to listen to again."""
+"""What an import brought, in three lines at most: the photos, the videos
+and sounds, and what is to check among these (see `checks_window`). Above
+them, only when it matters, why the originals must not be erased yet."""
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
 from gettext import ngettext
@@ -20,18 +19,18 @@ from pathlib import Path
 
 from gi.repository import Adw, Gtk
 
-from . import culling, soft_photos, video_check
+from . import culling, soft_photos
+from .checks import Checks
 from .dates import format_date
 from .db import AUDIO, PHOTO, VIDEO, Media
 from .media import duration_text, one_each
-from .sound_service import Overview, enabled
-from .sound_widgets import ICONS, summary
-from .sounds_window import who
+from .sound_check import PROBLEMS
+from .sound_service import enabled
+from .sound_widgets import problem_name
 from .thumbnails import thumbnail_file
-from .video_check import CUT, rate_text
-from .video_service import edit_rate, enabled as videos_enabled
+from .video_check import CUT, UNREADABLE
+from .video_service import enabled as videos_enabled
 
-MOST_SOUNDS = 3                 # problems named here; the rest is counted
 MOST_NAMES = 4
 
 
@@ -71,10 +70,19 @@ class ImportReport(Gtk.Box):
         self.page = page
         self._leave = leave
         self._stop = threading.Event()
-        self._handler = 0
-        self._video_handler = 0
-        self._sound_rows: list[Gtk.Widget] = []
-        self._video_rows: list[Gtk.Widget] = []
+        self._handlers: list[tuple] = []
+        self._soft = False              # soft photos were found
+        self._blind: list[Media] = []   # photos that cannot be shown
+        self._lost: list[Media] = []    # videos damaged
+        self._cut: set[str] = set()     # those read up to a point
+        # Never hidden among the rest: what is still only on the card.
+        self.careful = Adw.PreferencesGroup(visible=False)
+        self._why = self._row(_('Do not erase the originals yet'),
+                              'dialog-warning-symbolic', 'warning')
+        self.careful.add(self._why)
+        self.append(self.careful)
+        self.lines = Adw.PreferencesGroup()
+        self.append(self.lines)
         photos = one_each(m for m in media if m.kind == PHOTO)
         others = [m for m in media if m.kind in (VIDEO, AUDIO)]
         if photos:
@@ -86,31 +94,45 @@ class ImportReport(Gtk.Box):
     def let_go(self) -> None:
         """The dialog is closed: nothing more is measured or told."""
         self._stop.set()
-        if self._handler:
-            self.page.sounds.disconnect(self._handler)
-            self._handler = 0
-        if self._video_handler:
-            self.page.videos.disconnect(self._video_handler)
-            self._video_handler = 0
+        for service, handler in self._handlers:
+            service.disconnect(handler)
+        self._handlers = []
 
     def _then(self, action: Callable[[], None]) -> None:
         self._leave()
         action()
 
     @staticmethod
-    def _row(title: str, subtitle: str = '', icon: str = '',
-             *classes: str) -> Adw.ActionRow:
-        row = Adw.ActionRow(title=title, subtitle=subtitle,
-                            use_markup=False)
-        if icon:
-            row.add_prefix(Gtk.Image(icon_name=icon,
-                                     css_classes=list(classes)))
+    def _row(title: str, icon: str, *classes: str) -> Adw.ActionRow:
+        row = Adw.ActionRow(title=title, use_markup=False)
+        row.image = Gtk.Image(icon_name=icon, css_classes=list(classes))
+        row.add_prefix(row.image)
         return row
+
+    def _opens(self, row: Adw.ActionRow, action: Callable[[], None]
+               ) -> None:
+        """The whole line is a button."""
+        row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
+        row.set_activatable(True)
+        row.connect('activated', lambda _r: self._then(action))
+
+    def _tell_careful(self) -> None:
+        """What cannot be read here may still be on the card."""
+        said = []
+        cut = [m for m in self._lost if m.uuid in self._cut]
+        dead = [m for m in self._lost if m.uuid not in self._cut]
+        for media, text in (
+                (self._blind, _('Cannot be shown: %s')),
+                (dead, _('Cannot be read: %s')),
+                (cut, _('Stops before its end: %s'))):
+            if media:
+                said.append(text % _names(media))
+        self._why.set_subtitle('\n'.join(said))
+        self.careful.set_visible(bool(said))
 
     # -- photos -----------------------------------------------------------
 
     def _add_photos(self, photos: list[Media], files: int) -> None:
-        self._photos = Adw.PreferencesGroup()
         said = [when_text(photos)]
         paired = files - len(photos)
         if paired:
@@ -118,63 +140,46 @@ class ImportReport(Gtk.Box):
                                  paired) % paired)
         row = self._row(
             ngettext('%d photo', '%d photos', len(photos)) % len(photos),
-            ' · '.join(filter(None, said)), 'camera-photo-symbolic')
-        table = Gtk.Button(label=_('Light table'), valign=Gtk.Align.CENTER)
-        table.connect('clicked', lambda _b: self._then(
-            self.page.open_light_table))
-        row.add_suffix(table)
-        self._photos.add(row)
+            'camera-photo-symbolic')
+        self._opens(row, lambda: self.page.open_light_table(
+            soft=self._soft))
+        self.lines.add(row)
+        self.photos = row
+
+        def tell(more: str = '') -> None:
+            row.set_subtitle(' · '.join(filter(None, (*said, more))))
+
+        tell()
         # A photo no picture can be made of may be damaged: known now, it
         # can still be looked at on the card.
         thumbs = self.page.window.thumbnails_dir
-        blind = [m for m in photos
-                 if thumbnail_file(thumbs, m.uuid) is None]
-        if blind:
-            self._photos.add(self._row(
-                ngettext('%d photo cannot be shown',
-                         '%d photos cannot be shown', len(blind))
-                % len(blind),
-                _('%s: look at the originals before erasing the card')
-                % _names(blind), 'dialog-warning-symbolic', 'warning'))
-        self.append(self._photos)
+        self._blind = [m for m in photos
+                       if thumbnail_file(thumbs, m.uuid) is None]
+        self._tell_careful()
         if culling.available():
-            self._measure(photos)
+            self._measure(photos, tell)
 
-    def _measure(self, photos: list[Media]) -> None:
-        self._soft = self._row(_('Looking for soft photos…'), '',
-                               'find-location-symbolic')
-        self._photos.add(self._soft)
+    def _measure(self, photos: list[Media], tell: Callable[[str], None]
+                 ) -> None:
+        tell(_('looking for soft photos…'))
         uuids = {m.uuid for m in photos}
         items = [i for i in self.page.items() if i.media.uuid in uuids]
 
         def told(scores: dict[str, float], finished: bool) -> None:
-            if not finished:
-                return
-            found = culling.soft(scores, culling.bursts(photos))
-            count = len(found)
-            if not count:
-                self._soft.set_title(_('No soft photo'))
-                self._soft.set_subtitle('')
-                return
-            self._soft.set_title(ngettext(
-                '%d soft photo', '%d soft photos', count) % count)
-            self._soft.set_subtitle(_names(
-                [m for m in photos if m.uuid in found]))
-            look = Gtk.Button(label=_('Look…'), valign=Gtk.Align.CENTER)
-            look.connect('clicked', lambda _b: self._then(
-                lambda: self.page.open_light_table(soft=True)))
-            self._soft.add_suffix(look)
+            if finished:
+                count = len(culling.soft(scores, culling.bursts(photos)))
+                self._soft = count > 0
+                tell(ngettext('%d soft photo', '%d soft photos', count)
+                     % count if count else _('no soft photo'))
 
         soft_photos.measure(
             self.page.window.get_application(), self.page.db,
-            self.page.project, items, self._stop, told, lambda done, total: self._soft.set_subtitle(
-                _('%(done)d of %(total)d') % {'done': done,
-                                              'total': total}))
+            self.page.project, items, self._stop, told,
+            lambda _done, _total: None)
 
     # -- videos and sounds ------------------------------------------------
 
     def _add_others(self, media: list[Media]) -> None:
-        self._others = Adw.PreferencesGroup()
         parts = []
         for kind, singular, plural in ((VIDEO, '%d video', '%d videos'),
                                        (AUDIO, '%d sound', '%d sounds')):
@@ -182,158 +187,101 @@ class ImportReport(Gtk.Box):
             if count:
                 parts.append(ngettext(singular, plural, count) % count)
         length = sum(m.duration or 0 for m in media)
-        self._others.add(self._row(
-            ' · '.join(parts), duration_text(length) if length else '',
+        row = self._row(
+            ' · '.join(parts),
             'camera-video-symbolic' if any(m.kind == VIDEO for m in media)
-            else 'audio-x-generic-symbolic'))
-        self.append(self._others)
-        self._heard = media
-        self._filmed = {m.uuid: m for m in media if m.kind == VIDEO}
-        self._video_group = Adw.PreferencesGroup(visible=False)
-        self.append(self._video_group)
-        videos = self.page.videos
-        if self._filmed and videos is not None and videos.ready() and \
-                videos_enabled(self.page.db):
-            self._video_handler = videos.connect(
-                'changed', lambda _s, _uuid: self._show_videos())
-            self._show_videos()
-        service = self.page.sounds
-        if service is None or not enabled(self.page.db):
-            return
-        if not service.ready():
-            self._others.add(self._row(
-                _('Their sound was not checked'),
-                _('ffmpeg and numpy are needed (python3-numpy)'),
-                'dialog-information-symbolic', 'dim-label'))
-            return
-        self._handler = service.connect(
-            'changed', lambda _s, _uuid: self._show_sounds())
-        self._show_sounds()
+            else 'audio-x-generic-symbolic')
+        row.set_subtitle(duration_text(length) if length else '')
+        self.lines.add(row)
+        self._media = {m.uuid: m for m in media}
+        self.checks = self._row('', 'object-select-symbolic')
+        self._spinner = Adw.Spinner(visible=False)
+        self.checks.add_prefix(self._spinner)
+        self._opens(self.checks, self.page.open_checks)
+        self.lines.add(self.checks)
+        for service in (self.page.sounds, self.page.videos):
+            if service is not None:
+                self._handlers.append((service, service.connect(
+                    'changed', lambda _s, _uuid: self._show_checks())))
+        self._show_checks()
 
-    def _show_videos(self) -> None:
-        """The videos that cannot be read to their end, then those filmed
-        with other settings than the rest of the project."""
-        for row in self._video_rows:
-            self._video_group.remove(row)
-        self._video_rows = []
+    def _left(self) -> tuple[set[str], set[str], bool]:
+        """(those still to be checked, those that will not be, whether
+        it is going on)."""
+        page, project = self.page, self.page.project
+        left: set[str] = set()
+        never: set[str] = set()
+        busy = False
+        for service, on, kinds in (
+                (page.sounds, enabled(page.db), (VIDEO, AUDIO)),
+                (page.videos, videos_enabled(page.db), (VIDEO,))):
+            mine = {u for u, m in self._media.items() if m.kind in kinds}
+            if service is None or not on or not service.ready():
+                never |= mine
+                continue
+            left |= mine & set(service.todo(project))
+            never |= mine & service.failed
+            busy = busy or service.busy(project)
+        return left, never, busy
 
-        def add(title: str, media: Iterable[str], said: str = '%s',
-                *look: str) -> Adw.ActionRow:
-            row = self._row(title, said.replace('%s', _names(
-                [self._filmed[u] for u in media])), *look)
-            self._video_group.add(row)
-            self._video_rows.append(row)
-            return row
-
-        service, project = self.page.videos, self.page.project
-        known = service.found(project)
-        new = {u: known[u] for u in self._filmed if u in known}
-        left = len(self._filmed.keys() & set(service.todo(project)))
-        for cut in (False, True):
-            wrong = [u for u, v in new.items() if v.damaged
-                     and (v.state == CUT) == cut]
-            if wrong:
-                add((ngettext('%d video stops before its end',
-                              '%d videos stop before their end', len(wrong))
-                     if cut else
-                     ngettext('%d video cannot be read',
-                              '%d videos cannot be read', len(wrong)))
-                    % len(wrong), wrong,
-                    _('%s: keep the card as it is, the rest may still be '
-                      'recovered'), 'dialog-warning-symbolic', 'warning')
-        if left and service.busy(project):
-            add(_('Checking the videos…'), (), _(
-                '%(done)d of %(total)d') % {
-                    'done': len(self._filmed) - left,
-                    'total': len(self._filmed)}).add_prefix(Adw.Spinner())
-        elif new:
-            if not any(v.damaged for v in new.values()):
-                add(_('The videos can be read to their end'), (), '',
-                    'object-select-symbolic', 'success')
-            self._show_settings(new, known, add, edit_rate(self.page.db))
-        self._video_group.set_visible(bool(self._video_rows))
+    def _show_checks(self) -> None:
+        """One line for all: what is wrong is seen in the window of the
+        checks. Never said to be well before all of it was checked."""
+        checks = Checks(self.page)
+        left, never, busy = self._left()
+        busy = busy and bool(left)
+        waiting = [u for u in checks.waiting() if u in self._media]
+        self._lost = [self._media[u] for u in self._media
+                      if checks.bad_video(u) is not None]
+        self._cut = {m.uuid for m in self._lost
+                     if checks.videos[m.uuid].state == CUT}
+        self._tell_careful()
+        said = self._counted(checks, waiting)
+        if busy:
+            title = _('Checking… %(done)d of %(total)d') % {
+                'done': len(self._media) - len(left),
+                'total': len(self._media)}
+        elif waiting:
+            title = ngettext('%d to check', '%d to check',
+                             len(waiting)) % len(waiting)
+        elif left | never:
+            title = _('Not all checked')
+        else:
+            title = _('Nothing to check')
+        missed = len((left | never) if not busy else never)
+        if missed:
+            said.append(ngettext('%d not checked', '%d not checked',
+                                 missed) % missed)
+        others = {u for _t, uuids, _w in checks.settings(self._media)
+                  for u in uuids}
+        if others:
+            said.append(ngettext('%d filmed with other settings',
+                                 '%d filmed with other settings',
+                                 len(others)) % len(others))
+        self.checks.set_title(title)
+        self.checks.set_subtitle(' · '.join(said))
+        self._spinner.set_visible(busy)
+        image = self.checks.image
+        image.set_visible(not busy)
+        name, style = ('dialog-warning-symbolic', 'warning') if waiting \
+            else ('dialog-information-symbolic', 'dim-label') \
+            if left | never else ('object-select-symbolic', 'success')
+        image.set_from_icon_name(name)
+        image.set_css_classes([style])
 
     @staticmethod
-    def _show_settings(new: dict, known: dict, add: Callable,
-                       edit: float) -> None:
-        icon = 'dialog-information-symbolic', 'dim-label'
-        usual, odd = video_check.other_rates(new, known, edit)
-        for rate, uuids in sorted(odd.items()):
-            add(ngettext('%(count)d video at %(rate)s fps',
-                         '%(count)d videos at %(rate)s fps', len(uuids)) % {
-                             'count': len(uuids), 'rate': rate_text(rate)},
-                uuids, (_('You edit at %s fps') if edit
-                        else _('The others are at %s fps')).replace(
-                    '%s', rate_text(usual)) + ' · %s', *icon)
-        variable = [u for u, v in new.items() if v.variable]
-        if variable:
-            add(ngettext('%d video with a variable frame rate',
-                         '%d videos with a variable frame rate',
-                         len(variable)) % len(variable), variable,
-                _('The sound may drift in the edit: give them a constant '
-                  'rate first') + ' · %s', *icon)
-        (width, height), sizes = video_check.other_sizes(new, known)
-        for size, uuids in sorted(sizes.items()):
-            add(ngettext('%(count)d video in %(size)s',
-                         '%(count)d videos in %(size)s', len(uuids)) % {
-                             'count': len(uuids),
-                             'size': f'{size[0]} × {size[1]}'},
-                uuids, _('The others are in %s').replace(
-                    '%s', f'{width} × {height}') + ' · %s', *icon)
-
-    def _show_sounds(self) -> None:
-        for row in self._sound_rows:
-            self._others.remove(row)
-        self._sound_rows = []
-
-        def add(row: Adw.ActionRow) -> Adw.ActionRow:
-            self._others.add(row)
-            self._sound_rows.append(row)
-            return row
-
-        page = self.page
-        uuids = {m.uuid for m in self._heard}
-        left = len(uuids.intersection(page.sounds.todo(page.project)))
-        view = Overview(page.db, page.project.id)
-        found = [u for u in view.waiting() if u in uuids]
-        if left:
-            row = add(self._row(_('Listening to them…'), _(
-                '%(done)d of %(total)d') % {'done': len(uuids) - left,
-                                            'total': len(uuids)}))
-            row.add_prefix(Adw.Spinner())
-        elif not found:
-            failed = uuids & page.sounds.failed
-            if failed:
-                add(self._row(
-                    ngettext('%d sound could not be read',
-                             '%d sounds could not be read', len(failed))
-                    % len(failed), _names([m for m in self._heard
-                                           if m.uuid in failed]),
-                    'dialog-warning-symbolic', 'warning'))
-            elif uuids & set(view.sounds):
-                add(self._row(_('No problem in their sound'), '',
-                              'object-select-symbolic', 'success'))
-        if not found:
-            return
-        alone = sum(not view.covered(u) for u in found)
-        row = add(self._row(
-            ngettext('%d sound to check', '%d sounds to check',
-                     len(found)) % len(found),
-            ngettext('%d has no other good recording',
-                     '%d have no other good recording', alone) % alone
-            if alone else _('Another recording is good for each of them'),
-            'audio-volume-high-symbolic', 'sound-icon'))
-        listen = Gtk.Button(label=_('Listen…'), valign=Gtk.Align.CENTER)
-        listen.connect('clicked', lambda _b: self._then(page.open_sounds))
-        row.add_suffix(listen)
-        for uuid in found[:MOST_SOUNDS]:
-            problems = view.problems(uuid)
-            said = summary(problems)
-            if view.covered(uuid):
-                said = f'{said} · {_("good copy found")}'
-            row = add(self._row(who(page, view.media[uuid]), said,
-                                ICONS[problems[0].kind], 'sound-icon'))
-            row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
-            row.set_activatable(True)
-            row.connect('activated', lambda _r, u=uuid: self._then(
-                lambda: page.open_sounds(u)))
+    def _counted(checks: Checks, waiting: list[str]) -> list[str]:
+        """'1 cut short', '2 clipped': each problem and how many."""
+        found = []
+        for state, text in ((UNREADABLE, _('%d unreadable')),
+                            (CUT, _('%d cut short'))):
+            count = sum((v := checks.bad_video(u)) is not None
+                        and v.state == state for u in waiting)
+            if count:
+                found.append(text % count)
+        for kind in PROBLEMS:
+            count = sum(kind in [p.kind for p in checks.open_problems(u)]
+                        for u in waiting)
+            if count:
+                found.append(f'{count} {problem_name(kind).lower()}')
+        return found

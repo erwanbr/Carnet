@@ -1,13 +1,15 @@
-# sounds_window.py
+# checks_window.py
 #
 # Copyright 2026 Erwan Briand
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Sounds to check: the videos and recordings with a problem, to hear
-where it is, to compare with another recording of the same moment, and to
-decide: it is fine, the other one is enough, or it is to be recorded
-again (an event of the agenda, already filled)."""
+"""Checks: the videos that stop before their end and the sounds with a
+problem, in one list. Each is seen and heard where it goes wrong, compared
+with another recording of the same moment, and decided: it is fine, the
+other one is enough, or it is to be recorded again (an event of the
+agenda, already filled). The videos filmed with other settings come last,
+as worth knowing."""
 
 from __future__ import annotations
 
@@ -17,18 +19,25 @@ from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
-from gi.repository import Adw, Gdk, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango
 
 from .dates import format_date
-from .db import EVENT, AgendaItem, Media
+from .checks import Checks
+from .db import EVENT, VIDEO, AgendaItem, Media
 from .media import duration_text
-from .sound_check import AGAIN, FINE, OTHER, Problem
+from .panel_widgets import Preview
+from .sound_check import AGAIN, FINE, OTHER, Problem, Sound
 from .sound_service import Overview
 from .sound_widgets import (ICONS, SoundWave, explain, listen_from,
                             play_button, summary)
-from .widgets import clear_box, follow, remember_size
+from .video_check import CUT, UNREADABLE
+from .video_service import explain as explain_video
+from .video_service import problem_name as video_problem
+from .widgets import clear_box, follow, remember_size, veil
 
 MOST_PASSAGES = 6
+BEFORE_CUT = 5.0            # seconds seen again before a video stops
+SETTINGS = 'settings'       # the row of the videos filmed otherwise
 
 
 def who(page, media: Media) -> str:
@@ -223,32 +232,34 @@ class Listener(Adw.PreferencesRow):
         return self._player.stream
 
 
-class SoundsWindow(Adw.Window):
-    """The sounds of a project with a problem, one at a time."""
+class ChecksWindow(Adw.Window):
+    """The videos and sounds of a project to check, one at a time."""
 
-    __gtype_name__ = 'CarnetSoundsWindow'
+    __gtype_name__ = 'CarnetChecksWindow'
 
     def __init__(self, page, uuid: str = ''):
         super().__init__(transient_for=page.window, modal=False,
                          application=page.window.get_application(),
                          default_width=1000, default_height=680,
-                         title=_('Sounds to check'))
+                         title=_('Checks'))
         self.page = page
         self.app = page.window.get_application()
         self.service = page.sounds
         self.app.guard.watch(self)
-        remember_size(self, page.db, 'sounds')
+        remember_size(self, page.db, 'checks')
         self._uuid = uuid
         self._player: Player | None = None
         self._other: Player | None = None   # the other recording
         self._offset = 0.0                  # when it starts in this one
-        self._view = Overview(page.db, page.project.id)
+        self._checks = Checks(page)
+        self._view = self._checks.sounds
+        self._length = 0.0
         self._shown: tuple | None = None
         self._filling = False
 
         self.list = Gtk.ListBox(css_classes=['navigation-sidebar'])
         self.list.connect('row-selected', self._on_row)
-        self.heading = Adw.WindowTitle(title=_('Sounds to check'))
+        self.heading = Adw.WindowTitle(title=_('Checks'))
         self.detail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                               spacing=12, margin_top=18, margin_bottom=18,
                               margin_start=24, margin_end=24)
@@ -266,7 +277,7 @@ class SoundsWindow(Adw.Window):
                 hscrollbar_policy=Gtk.PolicyType.NEVER),
             min_sidebar_width=240, max_sidebar_width=320)
         self.stack = Gtk.Stack()
-        self.stack.add_named(split, 'sounds')
+        self.stack.add_named(split, 'checks')
         self.nothing = Adw.StatusPage()
         self.stack.add_named(self.nothing, 'nothing')
         view = Adw.ToolbarView(content=self.stack)
@@ -275,7 +286,13 @@ class SoundsWindow(Adw.Window):
         self.toasts = Adw.ToastOverlay(child=view)
         self.set_content(self.toasts)
 
-        follow(self, self.service, 'changed', self._on_changed)
+        self.ask = Gtk.Button(halign=Gtk.Align.CENTER, visible=False,
+                              css_classes=['pill', 'suggested-action'])
+        self.ask.connect('clicked', lambda _b: page.check_unknown())
+        self.nothing.set_child(self.ask)
+        for service in (self.service, page.videos):
+            if service is not None:
+                follow(self, service, 'changed', self._on_changed)
         self.connect('close-request', self._on_close)
         key = Gtk.EventControllerKey()
         key.connect('key-pressed', self._on_key)
@@ -288,82 +305,149 @@ class SoundsWindow(Adw.Window):
         if project_uuid in ('', self.page.project.uuid):
             self.reload()
 
-    def show_sound(self, uuid: str) -> None:
-        """Another sound is asked for, the window being open."""
+    def show_media(self, uuid: str) -> None:
+        """Another media is asked for, the window being open."""
         self._uuid = uuid
         self.reload(again=True)
 
+    def _busy(self) -> bool:
+        videos, project = self.page.videos, self.page.project
+        return self.service.busy(project) or (
+            videos is not None and videos.busy(project))
+
     def reload(self, again: bool = False) -> None:
-        """What is to check, as it is now; the sound shown stays."""
-        self._view = Overview(self.page.db, self.page.project.id)
-        waiting = self._view.waiting()
+        """What is to check, as it is now; the media shown stays."""
+        checks = self._checks = Checks(self.page)
+        self._view = checks.sounds
+        waiting = checks.waiting()
+        count = len(waiting)
         # One already decided, or fine, can still be looked at.
         if self._uuid and self._uuid not in waiting and again and \
-                self._view.sound(self._uuid) is not None:
+                checks.known(self._uuid):
             waiting.insert(0, self._uuid)
-        busy = self.service.busy(self.page.project)
+        settings = checks.settings()
+        busy = self._busy()
         self.heading.set_subtitle(' · '.join(filter(None, (
-            ngettext('%d sound', '%d sounds', len(waiting)) % len(waiting)
-            if waiting else '',
-            _('listening to the others…') if waiting and busy else ''))))
+            ngettext('%d to check', '%d to check', count) % count
+            if count else '' if busy else _('Nothing left to check'),
+            _('checking the others…') if busy else ''))))
         self._say_nothing(busy)
-        rows = [(u, summary(p) if (p := self._view.problems(u)) else '',
-                 self._view.covered(u)) for u in waiting]
-        self.stack.set_visible_child_name('sounds' if rows else 'nothing')
+        rows = [(u, self._said(u), self._view.covered(u)) for u in waiting]
+        if settings:
+            rows.append((SETTINGS, ' · '.join(
+                title for title, _uuids, _why in settings), False))
+        self.stack.set_visible_child_name('checks' if rows else 'nothing')
         if rows == getattr(self, '_rows', None) and not again:
             return
         self._rows = rows
         self._filling = True
         self.list.remove_all()
         for uuid, said, covered in rows:
-            self.list.append(self._row(uuid, said, covered))
+            self.list.append(self._settings_row(said) if uuid == SETTINGS
+                             else self._row(uuid, said, covered))
         self._filling = False
         if not rows:
             self._uuid = ''
             self._stop()
             return
-        index = waiting.index(self._uuid) if self._uuid in waiting else 0
-        # Others were heard meanwhile: what plays goes on.
+        shown = [uuid for uuid, _said, _covered in rows]
+        index = shown.index(self._uuid) if self._uuid in shown else 0
+        # Others were checked meanwhile: what plays goes on.
         self._filling = not again and self._shown == self._as_now(
-            waiting[index])
+            shown[index])
         self.list.select_row(self.list.get_row_at_index(index))
         self._filling = False
 
+    def _said(self, uuid: str) -> str:
+        """What is wrong, in a few words: its pictures, then its sound."""
+        checks = self._checks
+        video, problems = checks.bad_video(uuid), checks.open_problems(uuid)
+        if video is None and not problems:      # decided: what it was
+            video = checks.damaged(uuid)
+            problems = self._view.problems(uuid)
+        return ' · '.join(filter(None, (
+            video_problem(video) if video is not None else '',
+            summary(problems) if problems else '')))
+
     def _say_nothing(self, busy: bool) -> None:
-        """What the window shows without a sound to check."""
+        """What the window shows without anything to check."""
+        say = self.nothing
+        self.ask.set_visible(False)
+        total = len(self._checks.media)
+        left = self._checks.unchecked(self.page)
         if busy:
-            left = len(self.service.todo(self.page.project))
-            self.nothing.set_icon_name('audio-volume-high-symbolic')
-            self.nothing.set_title(_('Listening to the sounds…'))
-            self.nothing.set_description(ngettext(
+            say.set_icon_name('view-refresh-symbolic')
+            say.set_title(_('Checking the videos and sounds…'))
+            say.set_description(ngettext(
                 '%d left. It will be shown here if it has a problem.',
                 '%d left. Those with a problem will be shown here.',
                 left) % left)
             return
+        if not total:
+            say.set_icon_name('object-select-symbolic')
+            say.set_title(_('Nothing to check'))
+            say.set_description(_('No video or sound in this reportage '
+                                  'yet.'))
+            return
         if not self.service.ready():
-            self.nothing.set_icon_name('dialog-information-symbolic')
-            self.nothing.set_title(_('The sounds cannot be checked'))
-            self.nothing.set_description(
+            say.set_icon_name('dialog-information-symbolic')
+            say.set_title(_('The videos and sounds cannot be checked'))
+            say.set_description(
                 _('ffmpeg and numpy are needed (python3-numpy)'))
             return
-        self.nothing.set_icon_name('object-select-symbolic')
-        self.nothing.set_title(_('Nothing left to check'))
-        self.nothing.set_description(
-            _('The sounds heard have no problem, or you have decided for '
-              'each of them.'))
+        done = total - left
+        say.set_icon_name('object-select-symbolic' if done
+                          else 'dialog-information-symbolic')
+        say.set_title(_('Nothing left to check') if done
+                      else _('Not checked yet'))
+        said = [ngettext('%d video or sound checked.',
+                         '%d videos and sounds checked.', done) % done] \
+            if done else []
+        away = left - len(self.page.unchecked_here())
+        if away > 0:
+            said.append(ngettext(
+                '%d could not be checked: its file is away or cannot be '
+                'read.', '%d could not be checked: their files are away or '
+                'cannot be read.', away) % away)
+        say.set_description(' '.join(said))
+        here = left - away
+        if here > 0:
+            self.ask.set_label(ngettext('Check %d file', 'Check %d files',
+                                        here) % here)
+            self.ask.set_visible(True)
 
     def _as_now(self, uuid: str) -> tuple:
+        if uuid == SETTINGS:
+            return (uuid, self._checks.settings())
         return (uuid, self._view.problems(uuid), self._view.others(uuid),
-                self._view.state(uuid))
+                self._view.state(uuid), self._checks.videos.get(uuid),
+                self._checks.fine(uuid))
+
+    @staticmethod
+    def _settings_row(said: str) -> Gtk.ListBoxRow:
+        """The last row: nothing is wrong with these."""
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        words.append(Gtk.Label(label=_('Worth knowing'), xalign=0,
+                               css_classes=['heading']))
+        words.append(Gtk.Label(label=said, xalign=0, wrap=True,
+                               css_classes=['caption', 'dim-label']))
+        box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8)
+        box.append(Gtk.Image(icon_name='dialog-information-symbolic',
+                             css_classes=['dim-label']))
+        box.append(words)
+        row = Gtk.ListBoxRow(child=box)
+        row.uuid = SETTINGS
+        return row
 
     def _row(self, uuid: str, said: str, covered: bool) -> Gtk.ListBoxRow:
         media = self._view.media[uuid]
-        problems = self._view.problems(uuid)
+        checks = self._checks
+        problems = checks.open_problems(uuid)
+        icon = 'camera-video-symbolic' if checks.bad_video(uuid) else \
+            ICONS[problems[0].kind] if problems else ''
         box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8)
-        box.append(Gtk.Image(
-            icon_name=ICONS[problems[0].kind] if problems
-            else 'object-select-symbolic',
-            css_classes=['sound-icon'] if problems else []))
+        box.append(Gtk.Image(icon_name=icon or 'object-select-symbolic',
+                             css_classes=['sound-icon'] if icon else []))
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
                         hexpand=True)
         words.append(Gtk.Label(label=who(self.page, media), xalign=0,
@@ -399,24 +483,45 @@ class SoundsWindow(Adw.Window):
         clear_box(self.actions)
         uuid = self._uuid
         self._shown = self._as_now(uuid)
+        if uuid == SETTINGS:
+            self._show_settings()
+            return
         media = self._view.media[uuid]
         sound = self._view.sound(uuid)
         problems = self._view.problems(uuid)
+        video = self._checks.damaged(uuid)
         path = self._path(uuid)
-        self.detail.append(Gtk.Label(
-            label=who(self.page, media), xalign=0, wrap=True,
-            css_classes=['title-2']))
+        self._length = sound.duration if sound is not None and \
+            sound.duration else media.duration or 0.0
+        title, name = who(self.page, media), Path(media.rel_path).name
+        self.detail.append(Gtk.Label(label=title, xalign=0, wrap=True,
+                                     css_classes=['title-2']))
         self.detail.append(Gtk.Label(
             label=' · '.join(filter(None, (
-                Path(media.rel_path).name, moment(media), media.place,
-                duration_text(sound.duration)))),
+                name if name != title else '', moment(media), media.place,
+                duration_text(self._length) if self._length else ''))),
             xalign=0, wrap=True, css_classes=['dim-label']))
-        self.wave = SoundWave(seek=self._play if path else None)
-        self.wave.show_sound(self.page.db.levels(uuid), sound, problems)
-        self.detail.append(self.wave)
-
-        if path is not None:
+        if path is None:
+            self.detail.append(Gtk.Label(
+                label=_('This file is not on this computer: it cannot be '
+                        'played here.'),
+                xalign=0, wrap=True, css_classes=['warning']))
+        playable = path is not None and (
+            video is None or video.state != UNREADABLE)
+        if playable:
             self._player = Player(path, self._heard, self._playing)
+        if media.kind == VIDEO:
+            self._add_picture(media)
+        self.wave = SoundWave(seek=self._play if playable else None)
+        self.wave.show_sound(
+            self.page.db.levels(uuid) or b'', sound if sound is not None
+            and sound.tracks else Sound(self._length), problems)
+        cut = video is not None and video.state == CUT and video.stops
+        if cut:
+            self.wave.stops = video.stops
+        if self._length and (video is None or video.state != UNREADABLE):
+            self.detail.append(self.wave)
+        if playable:
             self.button = Gtk.Button(
                 icon_name='media-playback-start-symbolic',
                 tooltip_text=_('Play or pause (Space)'),
@@ -427,22 +532,89 @@ class SoundsWindow(Adw.Window):
             line.append(self.button)
             line.append(self.clock)
             self.detail.append(line)
-            start = listen_from(problems[0].spans[0]) if problems else 0.0
+            start = max(0.0, video.stops - BEFORE_CUT) if cut else \
+                listen_from(problems[0].spans[0]) if problems else 0.0
             self._from: float | None = start    # the first time it plays
             self._heard(start)
-        else:
-            self.detail.append(Gtk.Label(
-                label=_('This file is not on this computer: it cannot be '
-                        'played here.'),
-                xalign=0, wrap=True, css_classes=['warning']))
 
         group = Adw.PreferencesGroup()
+        if video is not None:
+            row = Adw.ActionRow(
+                title=explain_video(video), use_markup=False,
+                subtitle=_('Keep the card as it is: the rest may still be '
+                           'recovered'))
+            row.add_prefix(Gtk.Image(icon_name='camera-video-symbolic',
+                                     css_classes=['sound-icon']))
+            if cut and playable:
+                row.add_suffix(play_button(
+                    max(0.0, video.stops - BEFORE_CUT), self._play))
+            group.add(row)
         for problem in problems:
-            self._add_problem(group, problem, sound, path is not None)
+            self._add_problem(group, problem, sound, playable)
         others = self._view.others(uuid)
         self._add_others(group, others, problems)
         self.detail.append(group)
         self._add_actions(media, others, problems)
+
+    def _add_picture(self, media: Media) -> None:
+        """The video, played in place of its thumbnail; blurred until
+        asked for when it is veiled."""
+        item = next((i for i in self.page.items()
+                     if i.media.uuid == media.uuid), None)
+        picture = Preview(content_fit=Gtk.ContentFit.CONTAIN)
+        if item is not None:
+            self.page.loader.request(item)
+            thumb = item.bind_property('texture', picture, 'paintable',
+                                       GObject.BindingFlags.SYNC_CREATE)
+        frame = Gtk.Overlay(child=picture, overflow=Gtk.Overflow.HIDDEN)
+        veil(picture, media.veiled)
+        if media.veiled:
+            show = Gtk.Button(
+                halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
+                css_classes=['pill', 'osd'], child=Adw.ButtonContent(
+                    icon_name='view-reveal-symbolic', label=_('Show it')))
+            show.connect('clicked', lambda _b: (
+                veil(picture, False), show.set_visible(False)))
+            frame.add_overlay(show)
+        if self._player is not None:
+            stream = self._player.stream
+
+            def seen(_stream) -> None:
+                if stream.get_intrinsic_width() > 0 and \
+                        picture.get_paintable() is not stream:
+                    if item is not None:
+                        thumb.unbind()
+                    picture.set_paintable(stream)
+            stream.connect('invalidate-size', seen)
+        self.detail.append(Adw.Clamp(child=frame, maximum_size=320))
+
+    def _show_settings(self) -> None:
+        """The videos filmed with other settings, by what differs."""
+        self.detail.append(Gtk.Label(
+            label=_('Worth knowing before the edit'), xalign=0, wrap=True,
+            css_classes=['title-2']))
+        self.detail.append(Gtk.Label(
+            label=_('Nothing is wrong with these videos, but they were not '
+                    'filmed like the others.'),
+            xalign=0, wrap=True, css_classes=['dim-label']))
+        for title, uuids, why in self._checks.settings():
+            group = Adw.PreferencesGroup(title=title, description=why)
+            for uuid in uuids:
+                media = self._view.media[uuid]
+                row = Adw.ActionRow(
+                    title=Path(media.rel_path).name, use_markup=False,
+                    subtitle=moment(media), activatable=True,
+                    tooltip_text=_('Show in Media'))
+                row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
+                row.connect('activated',
+                            lambda _r, u=uuid: self._show_in_media(u))
+                group.add(row)
+            self.detail.append(group)
+
+    def _show_in_media(self, uuid: str) -> None:
+        self.page.window.stack.set_visible_child_name('media')
+        self.page.select_uuid(uuid)
+        self.page.window.present()
 
     def _add_problem(self, group, problem: Problem, sound,
                      playable: bool) -> None:
@@ -523,10 +695,18 @@ class SoundsWindow(Adw.Window):
             button.connect('clicked', lambda _b: action())
             self.actions.append(button)
 
-        if self._view.state(media.uuid):
+        add(_('Show in Media'), lambda: self._show_in_media(media.uuid),
+            'flat')
+        checks, uuid = self._checks, media.uuid
+        if checks.bad_video(uuid) is None and not \
+                checks.open_problems(uuid):
+            if not checks.decided(uuid):
+                return
             add(_('Check it again'), lambda: self._decide(''))
             return
+        problems = checks.open_problems(uuid)
         if not problems:
+            add(_('It is fine'), lambda: self._decide(FINE))
             return
         good = next((m for m, _offset, fine in others if fine), None)
         add(_('It is fine'), lambda: self._decide(FINE))
@@ -538,15 +718,26 @@ class SoundsWindow(Adw.Window):
                 lambda: self._decide(OTHER), 'suggested-action')
 
     def _decide(self, state: str) -> None:
-        uuid = self._uuid
+        """For its sound and its pictures alike ('': both are to check
+        again)."""
+        uuid, checks, project = self._uuid, self._checks, self.page.project
+        pictures = checks.damaged(uuid) is not None and \
+            state in ('', FINE)
+
+        def decide(sound: str, fine: bool) -> None:
+            if pictures:
+                self.page.videos.decide(project, uuid, fine)
+            self.service.decide(project, uuid, sound)
+
         if state:
+            before = self._view.state(uuid), checks.fine(uuid)
             toast = Adw.Toast(title=_('No longer to check'),
                               button_label=_('Undo'))
             toast.connect('button-clicked', lambda _t: (
-                self.service.decide(self.page.project, uuid, ''),
-                self.show_sound(uuid)))
+                decide(*before), self.show_media(uuid)))
             self.toasts.add_toast(toast)
-        self.service.decide(self.page.project, uuid, state)
+        decide(state if not state or checks.open_problems(uuid)
+               else self._view.state(uuid), bool(state))
 
     # -- playing ----------------------------------------------------------
 
@@ -563,9 +754,8 @@ class SoundsWindow(Adw.Window):
     def _at(self, seconds: float) -> None:
         self._now = seconds
         self.wave.set_position(seconds)
-        length = self._view.sound(self._uuid).duration
         self.clock.set_label(f'{duration_text(seconds)} / '
-                             f'{duration_text(length)}')
+                             f'{duration_text(self._length)}')
 
     def _current(self) -> Player | None:
         return self._other or self._player

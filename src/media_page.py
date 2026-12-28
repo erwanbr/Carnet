@@ -32,6 +32,8 @@ from .application_dialog import ApplicationDialog
 from .calendar_view import MonthCalendar
 from .dates import (day_label, day_number, format_date, format_day,
                     upper_first)
+from .checks import Checks
+from .checks_window import ChecksWindow
 from .db import (AUDIO, FOUND, HAND, LABELS, NOTE, PHOTO, REJECTED,
                  VIDEO, Media, now_iso)
 from . import disks
@@ -58,7 +60,6 @@ from .notes_dialog import open_notes, state_of
 from .sound_check import PROBLEMS
 from .sound_service import Overview, enabled as sounds_enabled
 from .sound_widgets import ICONS as SOUND_ICONS, problem_name
-from .sounds_window import SoundsWindow
 from .video_check import Video
 from .video_service import enabled as videos_enabled
 from .video_service import problem_name as video_problem
@@ -330,11 +331,9 @@ class MediaPage(Gtk.Stack):
         self.notes_banner = Adw.Banner(button_label=_('Check the names…'))
         self.notes_banner.connect('button-clicked',
                                   lambda _b: self._check_notes())
-        # Videos and recordings whose sound has a problem.
-        self.sound_banner = Adw.Banner(button_label=_('Listen…'))
-        self.sound_banner.connect('button-clicked',
-                                  lambda _b: self.open_sounds())
         self._sound_view: Overview | None = None
+        self._checks: Checks | None = None
+        self._to_check: list[str] = []
         self._verified_once = False
         self._problems: list = []
 
@@ -377,18 +376,6 @@ class MediaPage(Gtk.Stack):
         self.paper_button.connect('clicked',
                                   lambda _btn: self.open_paper_edit())
         sidebar.append(self.paper_button)
-        # The sounds with a problem, those never heard being listened to.
-        self.sound_button = Gtk.Button(
-            child=Adw.ButtonContent(icon_name='audio-volume-high-symbolic',
-                                    label=_('Sound checks')),
-            tooltip_text=_('Clipped, too low or silent sounds and lost '
-                           'microphones; those never checked are listened '
-                           'to'),
-            visible=False, css_classes=['pill'], margin_top=6,
-            margin_start=12, margin_end=12)
-        self.sound_button.connect('clicked',
-                                  lambda _btn: self.open_sound_checks())
-        sidebar.append(self.sound_button)
         sidebar.append(self.calendar)
         sidebar.append(Gtk.Separator())
         sidebar.append(Gtk.ScrolledWindow(
@@ -427,12 +414,12 @@ class MediaPage(Gtk.Stack):
         self._categories: list[str] = []
         self.category_filter.connect('notify::selected',
                                      lambda *_a: self._refilter())
-        # Shown when a sound of the reportage has a problem.
-        self.sound_filter = Gtk.DropDown.new_from_strings(
-            [_('Any sound'), _('To check'),
+        # Shown when a video or a sound of the reportage has a problem.
+        self.check_filter = Gtk.DropDown.new_from_strings(
+            [_('Any check'), _('To check'), _('Damaged video'),
              *[problem_name(kind) for kind in PROBLEMS]])
-        self.sound_filter.set_visible(False)
-        self.sound_filter.connect('notify::selected',
+        self.check_filter.set_visible(False)
+        self.check_filter.connect('notify::selected',
                                   lambda *_a: self._refilter())
         # Stars and colour labels, as on the light table.
         self._ratings = (None, 1, 2, 3, 4, 5, 0, REJECTED)
@@ -472,7 +459,7 @@ class MediaPage(Gtk.Stack):
         filters = Adw.WrapBox(child_spacing=6, line_spacing=6,
                               margin_top=12, margin_bottom=6,
                               margin_start=12, margin_end=12)
-        for widget in (self.kind_filter, self.sound_filter,
+        for widget in (self.kind_filter, self.check_filter,
                        self.rating_filter,
                        self.label_filter, self.category_filter,
                        self.camera_filter, self.person_filter, more):
@@ -551,7 +538,6 @@ class MediaPage(Gtk.Stack):
         page.append(self.found_banners[0])
         page.append(self.integrity_banner)
         page.append(self.notes_banner)
-        page.append(self.sound_banner)
         page.append(split)
         self.add_named(page, 'media')
 
@@ -708,6 +694,7 @@ class MediaPage(Gtk.Stack):
         if project_uuid not in ('', self.project.uuid):
             return
         self._videos = None
+        self._show_checks()             # before the badges, drawn from it
         for item in self._items:
             if item.media.kind == VIDEO:
                 item.version += 1
@@ -738,29 +725,29 @@ class MediaPage(Gtk.Stack):
         return self._sound_view
 
     def _show_sounds(self) -> None:
-        """The badges, the banner and the filter, as the sounds are."""
-        view = self._sound_view = Overview(
+        """The badges, the filter and the button, as the sounds are."""
+        self._sound_view = Overview(
             self.db, self.project.id, [i.media for i in self._items])
         for item in self._items:
             if item.media.kind in (AUDIO, VIDEO):
                 item.version += 1
-        waiting = view.waiting()
-        alone = sum(not view.covered(uuid) for uuid in waiting)
-        title = ngettext('%d sound to check', '%d sounds to check',
-                         len(waiting)) % len(waiting)
-        if alone:
-            title += ' · ' + ngettext(
-                '%d has no other good recording',
-                '%d have no other good recording', alone) % alone
-        self.sound_banner.set_title(title)
-        self.sound_banner.set_revealed(bool(waiting))
-        self._offer_sound_checks()
-        self.sound_filter.set_visible(
-            self.sound_filter.get_selected() > 0
-            or any(view.problems(uuid) for uuid in view.sounds))
-        if self.sound_filter.get_selected():
-            self._refilter()
+        self._show_checks()
         self.panel.refresh_sound()
+
+    def _show_checks(self) -> None:
+        """How many videos and sounds are to check: on the button of the
+        window, and in the filter."""
+        checks = self._checks = Checks(self, self.sound_view())
+        self._to_check = checks.waiting()
+        tell = getattr(self.window, 'show_checks', None)
+        if tell is not None:
+            tell(len(self._to_check))
+        chosen = self.check_filter.get_selected() > 0
+        self.check_filter.set_visible(chosen or any(
+            checks.damaged(u) or checks.sounds.problems(u)
+            for u in checks.media))
+        if chosen:
+            self._refilter()
 
     def _unheard(self) -> list[MediaItem]:
         """The videos and recordings here, never listened to."""
@@ -772,29 +759,36 @@ class MediaPage(Gtk.Stack):
                 and view.sound(i.media.uuid) is None
                 and i.media.uuid not in service.failed]
 
-    def _offer_sound_checks(self) -> None:
-        """Sound checks: shown with a sound to check or to listen to."""
-        view = self._sound_view
-        if view is None:
-            return
-        self.sound_button.set_visible(
-            bool(view.waiting() or self._unheard()))
-
-    def open_sound_checks(self) -> None:
-        """The sounds to check; those never heard are listened to."""
+    def unchecked_here(self) -> list[MediaItem]:
+        """The videos and recordings here, never checked."""
         unheard = self._unheard()
-        if unheard:
-            self.check_sounds(unheard)
-        self.open_sounds()
+        if self.videos is None or not self.videos.ready():
+            return unheard
+        known, failed = self.videos_found(), self.videos.failed
+        return [i for i in self._items if i in unheard or (
+            i.media.kind == VIDEO and i.available and i.path is not None
+            and i.media.uuid not in known and i.media.uuid not in failed)]
 
-    def open_sounds(self, uuid: str = '') -> None:
-        """The sounds to check, on this one."""
+    def check_unknown(self) -> None:
+        """Check them, their pictures and their sound."""
+        items = self.unchecked_here()
+        if not items:
+            return
+        self.sounds.ask(self.project, [i.media for i in self._unheard()])
+        if self.videos is not None:
+            known = self.videos_found()
+            self.videos.ask(self.project, [
+                i.media for i in items if i.media.uuid not in known])
+        self._listen()
+
+    def open_checks(self, uuid: str = '') -> None:
+        """The videos and sounds to check, on this one."""
         self.panel.pause()
-        window = getattr(self, '_sounds_window', None)
+        window = getattr(self, '_checks_window', None)
         if window is None or not window.get_visible():
-            window = self._sounds_window = SoundsWindow(self, uuid)
+            window = self._checks_window = ChecksWindow(self, uuid)
         elif uuid:
-            window.show_sound(uuid)
+            window.show_media(uuid)
         window.present()
 
     # -- notes ------------------------------------------------------------
@@ -1047,7 +1041,6 @@ class MediaPage(Gtk.Stack):
             self.missing_banner.set_button_label(label)
         self.missing_banner.set_revealed(bool(missing))
         self._allow_link(bool(missing))
-        self._offer_sound_checks()      # those never heard may be back
 
     def _on_missing_button(self) -> None:
         if self._absence.state == disks.UNMOUNTED:
@@ -1599,7 +1592,7 @@ class MediaPage(Gtk.Stack):
         self.label_filter.set_selected(0)
         self.camera_filter.set_selected(0)
         self.category_filter.set_selected(0)
-        self.sound_filter.set_selected(0)
+        self.check_filter.set_selected(0)
         self.person_filter.set_selected(
             1 + self._person_ids.index(person)
             if person in self._person_ids else 0)
@@ -1620,7 +1613,7 @@ class MediaPage(Gtk.Stack):
         self.label_filter.set_selected(0)
         self.camera_filter.set_selected(0)
         self.category_filter.set_selected(0)
-        self.sound_filter.set_selected(0)
+        self.check_filter.set_selected(0)
         if person_id in self._person_ids:
             self.person_filter.set_selected(
                 1 + self._person_ids.index(person_id))
@@ -1651,14 +1644,14 @@ class MediaPage(Gtk.Stack):
                 return False
         elif rating is not None and media.rating < rating:
             return False
-        sound = self.sound_filter.get_selected()
-        if sound:
-            view = self.sound_view()
-            wrong = view.problems(media.uuid)
-            if not wrong or (sound == 1 and view.state(media.uuid)) or (
-                    sound > 1 and PROBLEMS[sound - 2]
-                    not in [p.kind for p in wrong]):
-                return False
+        check = self.check_filter.get_selected()
+        if check and not (
+                media.uuid in self._to_check if check == 1
+                else self._checks.damaged(media.uuid) is not None
+                if check == 2 else PROBLEMS[check - 3] in [
+                    p.kind for p in
+                    self._checks.sounds.problems(media.uuid)]):
+            return False
         colour = self.label_filter.get_selected()
         if 0 < colour <= len(LABELS) and media.label != LABELS[colour - 1]:
             return False
@@ -1857,7 +1850,8 @@ class MediaPage(Gtk.Stack):
 
     def _show_sound_badge(self, badge: Gtk.Box, media: Media) -> None:
         video = self.video_of(media.uuid) if media.kind == VIDEO else None
-        if video is not None and video.damaged:
+        if video is not None and video.damaged and not \
+                self._checks.fine(media.uuid):
             badge.get_first_child().set_from_icon_name(
                 'dialog-warning-symbolic')
             badge.get_last_child().set_label(video_problem(video))
@@ -1902,7 +1896,7 @@ class MediaPage(Gtk.Stack):
         self.label_filter.set_selected(0)
         self.camera_filter.set_selected(0)
         self.category_filter.set_selected(0)
-        self.sound_filter.set_selected(0)
+        self.check_filter.set_selected(0)
         self.person_filter.set_selected(0)
         self._refilter()
         model = self.selection.get_model()
@@ -1954,8 +1948,9 @@ class MediaPage(Gtk.Stack):
             first.append(_('Show in folder'), 'item.folder')
             if single.media.kind in (AUDIO, VIDEO):
                 first.append(_('Transcript…'), 'item.transcript')
-                if self.sound_view().problems(single.media.uuid):
-                    first.append(_('Listen to the problem…'), 'item.sound')
+                if self._checks.damaged(single.media.uuid) or \
+                        self._checks.sounds.problems(single.media.uuid):
+                    first.append(_('See the problem…'), 'item.check')
             first.append(_('Copy the path'), 'item.path')
         if single is not None and single.media.latitude is not None:
             first.append(_('Show on the map'), 'item.map')
@@ -2011,7 +2006,7 @@ class MediaPage(Gtk.Stack):
         add('open', lambda _v: self.open_item(single))
         add('folder', lambda _v: self.show_in_folder(single))
         add('transcript', lambda _v: open_transcript(self, single))
-        add('sound', lambda _v: self.open_sounds(single.media.uuid))
+        add('check', lambda _v: self.open_checks(single.media.uuid))
         add('path', lambda _v: self.get_clipboard().set(str(single.path)))
         add('map', lambda _v: self._show_on_map(single))
         add('place', lambda _v: self.place_on_map(items))

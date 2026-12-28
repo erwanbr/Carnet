@@ -111,7 +111,10 @@ images.
   every copy verified, files sorted by date and kind. Files added by hand
   into the project's folders are offered too, and moved ones are
   followed. The summary counts the photos, finds the soft ones, and says
-  which sounds are clipped, too low, silent or lost the microphone.
+  when the card must be kept.
+- **Checks**: videos cut short or unreadable, sounds clipped, too low,
+  silent or without their microphone, in one window, to see and hear
+  where it goes wrong.
 - **Media** by day: photos, RAW files, videos and sounds, with captions,
   tags, people, places, shot types and ratings; batch editing; a local AI
   can suggest a caption by looking at the picture and knowing the

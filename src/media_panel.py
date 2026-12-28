@@ -45,7 +45,7 @@ from .places import world_places
 from .sound_check import FINE, OTHER, Sound
 from .sound_widgets import (ICONS as SOUND_ICONS, explain, level_text,
                             problem_name)
-from .sounds_window import Listener, record_again
+from .checks_window import Listener, record_again
 from .textutils import fold, merge_edit, unique_names
 from .thumbnails import stream_facts, video_frame
 from .tokenentry import TokenEntryRow
@@ -793,7 +793,8 @@ class MediaPanel(Gtk.Box):
             return
         self._player_box.set_visible(True)
         video = self.page.video_of(media.uuid)
-        if video is not None and video.damaged:
+        if video is not None and video.damaged and media.uuid not in \
+                self.page.videos.fine(self.page.project):
             self._player_box.append(Gtk.Label(
                 label=_('%s: keep its card as it is, the rest may still be '
                         'recovered') % explain_video(video),
@@ -868,6 +869,21 @@ class MediaPanel(Gtk.Box):
                     video.stops - BEFORE_CUT))
                 row.add_suffix(watch)
             rows.append(row)
+        fine = video.damaged and page.videos is not None and \
+            uuid in page.videos.fine(page.project)
+        if fine:
+            row = Adw.ActionRow(title=_('You said it is fine'))
+            undo = Gtk.Button(label=_('Undo'), valign=Gtk.Align.CENTER)
+            undo.connect('clicked', lambda _b: page.videos.decide(
+                page.project, uuid, False))
+            row.add_suffix(undo)
+            rows.append(row)
+        elif video.damaged:
+            row = Adw.ActionRow(title=_('See it in Checks…'),
+                                activatable=True)
+            row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
+            row.connect('activated', lambda _r: page.open_checks(uuid))
+            rows.append(row)
         edit = edit_rate(page.db)
         usual, odd = other_rates({uuid: video}, known, edit)
         if video.variable:
@@ -894,7 +910,7 @@ class MediaPanel(Gtk.Box):
             good.append(_('Complete'))
             if video.rate:
                 good.append(_('%s fps') % rate_text(video.rate))
-        return False, bool(rows)
+        return False, bool(rows) and not fine
 
     def _check_sound(self, item: MediaItem, group, good: list[str]) -> str:
         """'good', 'wrong' or '' (nothing to say of it yet)."""
@@ -933,7 +949,7 @@ class MediaPanel(Gtk.Box):
             row.add_suffix(Gtk.Label(label=_('Listen'),
                                      css_classes=['accent']))
             row.connect('activated', lambda _r:
-                        self.page.open_sounds(media.uuid))
+                        self.page.open_checks(media.uuid))
             group.add(row)
         if sound.empty_tracks:
             group.add(_property_row(_('Track with nothing on it'), ', '.join(

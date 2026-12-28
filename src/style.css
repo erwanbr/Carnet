@@ -935,6 +935,16 @@ button.pitch-choice:checked {
   font-size: 0.8em;
   font-weight: 800;
 }
+/* On the button of the checks: how many. */
+.checks-count {
+  padding: 0 6px;
+  border-radius: 9999px;
+  background-color: var(--warning-bg-color);
+  color: var(--warning-fg-color);
+  font-size: 0.85em;
+  font-weight: 700;
+}
+
 .sound-icon {
   color: var(--warning-color);
 }

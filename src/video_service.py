@@ -73,7 +73,7 @@ class VideosService(GObject.Object):
         self._running = ''              # the project being looked at
         self._again: dict[str, tuple] = {}
         self._stopped: set[str] = set()     # projects, for this session
-        self._failed: set[str] = set()      # media, for this session
+        self.failed: set[str] = set()      # media, for this session
 
     @staticmethod
     def ready() -> bool:
@@ -111,6 +111,32 @@ class VideosService(GObject.Object):
         return [uuid for uuid, data in self._kept(project).items()
                 if data is None]
 
+    # -- what the reporter decides ----------------------------------------
+
+    @staticmethod
+    def _fine_key(project) -> str:
+        return f'videos_fine:{project.uuid}'
+
+    def fine(self, project) -> set[str]:
+        """The damaged videos said to be fine as they are (kept apart: a
+        video checked again stays decided)."""
+        try:
+            found = json.loads(self.app.db.get_setting(
+                self._fine_key(project)) or '[]')
+        except ValueError:
+            return set()
+        return {u for u in found if isinstance(u, str)} \
+            if isinstance(found, list) else set()
+
+    def decide(self, project, uuid: str, fine: bool) -> None:
+        kept = self.fine(project)
+        if fine == (uuid in kept):
+            return
+        kept = kept | {uuid} if fine else kept - {uuid}
+        self.app.db.set_setting(self._fine_key(project),
+                                json.dumps(sorted(kept)))
+        self.emit('changed', project.uuid)
+
     # -- checking ---------------------------------------------------------
 
     def ask(self, project, media: Iterable[Media]) -> None:
@@ -125,7 +151,7 @@ class VideosService(GObject.Object):
         Carnet, or on another computer."""
         kept = self._kept(project)
         wanted = {m.uuid: None for m in media if m.kind == VIDEO
-                  and m.uuid not in kept and m.uuid not in self._failed}
+                  and m.uuid not in kept and m.uuid not in self.failed}
         if wanted and project.uuid not in self._stopped:
             self._keep(project, {**kept, **wanted})
 
@@ -194,7 +220,7 @@ class VideosService(GObject.Object):
         if video is not None and uuid in known:
             kept[uuid] = video_check.dump(video)
         elif video is None:
-            self._failed.add(uuid)
+            self.failed.add(uuid)
         self._keep(project, kept)
         self.emit('changed', project.uuid)
         return GLib.SOURCE_REMOVE

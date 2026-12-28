@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from gettext import gettext as _
+from gettext import ngettext
 from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk
@@ -40,6 +41,8 @@ class CarnetWindow(Adw.ApplicationWindow):
     stack = Gtk.Template.Child()
     header_bar = Gtk.Template.Child()
     toast_overlay = Gtk.Template.Child()
+    checks_button = Gtk.Template.Child()
+    checks_count = Gtk.Template.Child()
 
     def __init__(self, project: Project, **kwargs):
         super().__init__(**kwargs)
@@ -97,10 +100,23 @@ class CarnetWindow(Adw.ApplicationWindow):
         talk = Gio.SimpleAction(name='interpreter')
         talk.connect('activate', lambda *_args: self.open_interpreter())
         self.add_action(talk)
+        checks = Gio.SimpleAction(name='checks')
+        checks.connect('activate', lambda *_args: self.media.open_checks())
+        self.add_action(checks)
         self.interpreter = None
         self.connect('close-request', self._on_close_request)
         # Nothing focused at first: the summary would show up selected.
         self.connect('map', lambda _win: GLib.idle_add(self._unfocus))
+
+    def show_checks(self, count: int) -> None:
+        """On the button of the checks, always there: how many videos and
+        sounds are to check."""
+        self.checks_count.set_label(str(count))
+        self.checks_count.set_visible(count > 0)
+        self.checks_button.set_tooltip_text(
+            ngettext('%d video or sound to check',
+                     '%d videos and sounds to check', count) % count
+            if count else _('Checks of the videos and sounds'))
 
     def open_interpreter(self, person=None) -> None:
         from .interpreter_window import open_interpreter

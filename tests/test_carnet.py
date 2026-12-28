@@ -5521,7 +5521,7 @@ if Gtk.init_check():
     # Link media… is greyed while every file is found
     _lkact, _lkbtn = Gio.SimpleAction(name='link'), Gtk.Button()
     _lkgrey = types.SimpleNamespace(_link_action=_lkact, link_button=_lkbtn, missing_banner=Adw.Banner(), _absence=None)
-    _lkgrey._allow_link = lambda allowed: _RnPage._allow_link(_lkgrey, allowed); _lkgrey._offer_sound_checks = lambda: None
+    _lkgrey._allow_link = lambda allowed: _RnPage._allow_link(_lkgrey, allowed)
     _lkstates = []
     for _lkmiss in ([], [types.SimpleNamespace(absence=_lkdisks0.Absence(), linked=True)], []):
         _RnPage._tell_missing(_lkgrey, _lkmiss)
@@ -6053,7 +6053,7 @@ if Gtk.init_check():
     ok(_ffstart == ('Import 2 files', True) and _ffd.take.get_label() == 'Import 1 file' and _ffevery.get_inconsistent(), 'files added by hand: all chosen at first, one can be left')
     _ffd.leave.emit('clicked'); ok(_fftold == [('leave', [_ffroot / 'one.jpg'])], 'files added by hand: only those chosen are concerned')
     from carnet.dashboard import AgendaDialog as _ScAgenda
-    from carnet import sounds_window as _scwin, sound_widgets as _scui
+    from carnet import checks_window as _scwin, sound_widgets as _scui
     _scpage = types.SimpleNamespace(people_names=lambda: {1: 'Ana Ruiz'}, project=types.SimpleNamespace(id=7))
     _scmed = types.SimpleNamespace(people=[1], rel_path='a/Z13.WAV', place='Agadez')
     _scitem = _scwin.again_item(_scpage, _scmed, _sc.problems(_scs(400.0, lost=[(250, 324, 1)])), _scs(400.0, lost=[(250, 324, 1)]))
@@ -6061,7 +6061,7 @@ if Gtk.init_check():
     ok(_scdlg.get_title() == 'New event' and [(i.id, i.title, i.location, i.details) for i in _scgiven] == [(None, 'Record again: Ana Ruiz', 'Agadez', 'Nothing from 4:10 to 5:24 (Z13.WAV)')], f'sounds: recorded again, a new event already filled ({_scgiven})')
     ok(_scui.summary(_sc.problems(_scs(400.0, lost=[(250, 324, 1)]))) == 'Mic lost · 1 min 14 s' and _scui.level_text(-23.4) == '−23 dB', 'sounds: what is said of a problem')
 # a sound played from its wave, in the panel of Media
-from carnet import sounds_window as _lnw
+from carnet import checks_window as _lnw
 class _LnPlayer:
     made = []
     def __init__(self, path, told, changed):
@@ -6085,16 +6085,7 @@ if Gtk.init_check():
         _lnone = _LnPanel._listen_here(_lnself, _lnitem); _lngroup = _LnAdw.PreferencesGroup(); _lngroup.add(_lnone)
         _lnsame = _LnPanel._listen_here(_lnself, _lnitem); _lnself._shown_veiled = _lnitem; _lnother = _LnPanel._listen_here(_lnself, _lnitem)
         ok(_lnone.path is None and not _lnone.button.get_sensitive() and _lnsame is _lnone and _lnone.get_parent() is None and _lnother.path == Path('/b.mov') and _lnother.button.get_sensitive(), 'listener: a veiled video is heard once shown; the same one otherwise')
-        # « Sound checks »: only when there is something to do there
         from carnet.media_page import MediaPage as _LnPage
-        _lnit = types.SimpleNamespace(path=Path('/b.wav'), available=True, media=types.SimpleNamespace(uuid='v', kind='audio'))
-        _lnwait, _lnhad = [], {}
-        _lnv = types.SimpleNamespace(media={'v': 1}, sounds=_lnhad, sound=_lnhad.get, waiting=lambda: _lnwait)
-        _lnpg = types.SimpleNamespace(_items=[_lnit], _sound_view=_lnv, sound_button=Gtk.Button(), sounds=types.SimpleNamespace(ready=lambda: True, failed=set()))
-        _lnpg._unheard = lambda: _LnPage._unheard(_lnpg)
-        def _lnon(): _LnPage._offer_sound_checks(_lnpg); return _lnpg.sound_button.get_visible()
-        _lnsaid = [_lnon()]; _lnit.available = False; _lnsaid.append(_lnon()); _lnit.available = True; _lnhad['v'] = 1; _lnsaid.append(_lnon()); _lnwait.append('v'); _lnsaid.append(_lnon())
-        ok(_lnsaid == [True, False, False, True], f'sound checks: not shown without a sound to check nor to listen to ({_lnsaid})')
         # « Paper edit »: once something was transcribed, or already chosen
         from carnet.db import Clip as _PbClip, Sequence as _PbSeq, Transcript as _PbTr
         _pbdb = Database(Path(tempfile.mkdtemp()) / 'pb.db'); _pbp = _pbdb.save_project(Project(None, 'Paper'))
@@ -6198,6 +6189,63 @@ if _vc.available():
     _vcsv._checked(_vcp, 'good.mov', None); _vcsv.ask_unknown(_vcp, [*_vcm, _vcold]); _vcasked.append(_vcsv.todo(_vcp))
     ok(_vcasked == [['gone.mov', 'good.mov'], ['gone.mov']], f'video check: those imported before too, once, not one that failed ({_vcasked})')
     ok(_vcs.explain(_vcsv.found(_vcp)['half.mov']).startswith('This video stops at 0:0') and _vcs.problem_name(_vcf['junk']) == 'Unreadable', 'video check: what is said of it')
+# one window for the videos and the sounds to check, and the import told in a few lines
+from carnet import checks as _ck, sound_check as _cksc
+_ckdir = Path(tempfile.mkdtemp()); _ckdb = Database(_ckdir / 'c.db'); _ckp = _ckdb.save_project(Project(None, 'Checks'))
+_ckm = {n: Media(None, _ckp.id, k, n, n, 1, n, uuid=n, duration=60.0, captured_at=f'2026-12-27T0{i}:00:00') for i, (k, n) in enumerate((('video', 'good.mov'), ('video', 'cut.mov'), ('video', 'both.mov'), ('video', 'slow.mov'), ('audio', 'loud.wav'), ('audio', 'fine.wav'), ('photo', 'p.jpg')))}
+_ckdb.save_media(list(_ckm.values()))
+_ckv = {'good.mov': _vc.Video(rate=25.0, width=1920, height=1080), 'both.mov': _vc.Video('unreadable'), 'cut.mov': _vc.Video('cut', 60.0, 20.0, 25.0, False, 1920, 1080), 'slow.mov': _vc.Video(rate=30.0, width=1920, height=1080)}
+_ckbus = []
+_ckvs = _vcs.VideosService(types.SimpleNamespace(db=_ckdb)); _ckvs.connect('changed', lambda _s, u: _ckbus.append(u))
+_ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()})
+class _CkView:
+    """The sounds, as found: two with a problem."""
+    states = {}
+    def __init__(self, *_a): self.media = {u: m for u, m in _ckm.items() if m.kind != 'photo'}
+    def sound(self, uuid): return _cksc.Sound(60.0)
+    def state(self, uuid): return self.states.get(uuid, '')
+    def problems(self, uuid): return [_cksc.Problem('clipped', [(1.0, 2.0)])] if uuid in ('both.mov', 'loud.wav') else []
+    def waiting(self): return [u for u in ('loud.wav', 'both.mov') if not self.state(u)]
+    def covered(self, uuid): return False
+    def others(self, uuid): return []
+    def by_clock(self, uuid): return []
+_ckpage = types.SimpleNamespace(db=_ckdb, project=_ckp, videos=_ckvs)
+_ckone = _ck.Checks(_ckpage, _CkView())
+ok(_ckone.waiting() == ['both.mov', 'cut.mov', 'loud.wav'], f'checks: damaged videos first, one with both problems once ({_ckone.waiting()})')
+ok([(t, u) for t, u, _w in _ckone.settings()] == [('1 video at 30 fps', ['slow.mov'])] and _ckone.settings(['good.mov']) == [], f'checks: other settings are worth knowing, not to check ({_ckone.settings()})')
+_ckvs.decide(_ckp, 'cut.mov', True); _CkView.states['both.mov'] = 'fine'; _cktwo = _ck.Checks(_ckpage, _CkView())
+ok(_cktwo.waiting() == ['both.mov', 'loud.wav'] and _cktwo.decided('cut.mov') and _cktwo.damaged('cut.mov') is not None and _ckbus == [_ckp.uuid], 'checks: a video said to be fine is no longer to check, the other problem of a media is')
+_ckvs._keep(_ckp, {u: _vc.dump(v) for u, v in _ckv.items()}); ok(_ckvs.fine(_ckp) == {'cut.mov'}, 'checks: decided once, checked again or not')
+_ckvs.decide(_ckp, 'cut.mov', False); _CkView.states.clear(); ok(_ck.Checks(_ckpage, _CkView()).waiting() == ['both.mov', 'cut.mov', 'loud.wav'], 'checks: taken back')
+if Gtk.init_check():
+    from gi.repository import GObject
+    from carnet import import_report as _ckr
+    class _CkSounds(GObject.Object):
+        __gtype_name__ = 'CarnetTestCheckSounds'
+        __gsignals__ = {'changed': (GObject.SignalFlags.RUN_FIRST, None, (str,))}
+        left, failed, going = [], set(), False
+        def ready(self): return True
+        def todo(self, _p): return self.left
+        def busy(self, _p): return self.going
+    _cksv = _CkSounds(); _ckpage.sounds = _cksv; _ckpage.window = types.SimpleNamespace(thumbnails_dir=_ckdir, get_application=lambda: None); _ckpage.items = lambda: []
+    _ckopened = []; _ckpage.open_checks = lambda: _ckopened.append('checks'); _ckpage.open_light_table = lambda soft: _ckopened.append(('table', soft))
+    _ckreal, _ckr.Checks = _ckr.Checks, lambda page: _ck.Checks(page, _CkView())
+    _ckcull, _ckr.culling.available = _ckr.culling.available, lambda: False
+    try:
+        _cksv.left, _cksv.going = ['fine.wav', 'loud.wav'], True
+        _ckrep = _ckr.ImportReport(_ckpage, list(_ckm.values()), lambda: _ckopened.append('left'))
+        def _cksays(): return _ckrep.checks.get_title(), _ckrep.checks.get_subtitle()
+        _ckthen = _cksays(); _cksv.left, _cksv.going = [], False; _cksv.emit('changed', _ckp.uuid)
+        ok(_ckthen[0] == 'Checking… 4 of 6' and _cksays() == ('3 to check', '1 unreadable · 1 cut short · 2 clipped · 1 filmed with other settings'), f'import: one line for all the checks ({_ckthen}, {_cksays()})')
+        ok(_ckrep.careful.get_visible() and _ckrep._why.get_subtitle() == 'Cannot be shown: p.jpg\nCannot be read: both.mov\nStops before its end: cut.mov', f'import: why the card must be kept, always said ({_ckrep._why.get_subtitle()!r})')
+        _ckrep.checks.emit('activated'); _ckrep.photos.emit('activated')
+        ok(_ckopened == ['left', 'checks', 'left', ('table', False)], 'import: each line opens what it is about')
+        _ckrep.let_go()
+        _ckfine = _ckr.ImportReport(_ckpage, [_ckm['good.mov'], _ckm['fine.wav']], lambda: None); _ckgood = (_ckfine.checks.get_title(), _ckfine.careful.get_visible()); _ckfine.let_go()
+        _cksv.left = ['fine.wav']; _ckstop = _ckr.ImportReport(_ckpage, [_ckm['good.mov'], _ckm['fine.wav']], lambda: None); _ckhalf = (_ckstop.checks.get_title(), _ckstop.checks.get_subtitle()); _ckstop.let_go(); _cksv.left = []
+        ok(_ckgood == ('Nothing to check', False) and _ckhalf == ('Not all checked', '1 not checked'), f'import: never said to be well before all was checked ({_ckgood}, {_ckhalf})')
+    finally:
+        _ckr.Checks, _ckr.culling.available = _ckreal, _ckcull
 # the panel of Media: how a photo was taken, a caption as it is delivered
 from carnet import exif as _pnex, delivery as _pndl, media_panel as _pnm
 import struct as _pnst
