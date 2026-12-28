@@ -478,7 +478,8 @@ class CheckRow(Gtk.ListBoxRow):
                 filter(None, (told if told != name else '',
                               _('keep the card')))), 'serious'))
         looks = [(('dialog-warning-symbolic', look_name(kind),
-                   look_text(checks.videos[uuid], kind), 'serious')
+                   ' · '.join((look_text(checks.videos[uuid], kind),
+                               _('keep the card'))), 'serious')
                   if kind == BROKEN else
                   (KIND_ICONS[VIDEO], look_name(kind),
                    look_text(checks.videos[uuid], kind), ''))
@@ -798,9 +799,9 @@ class ChecksWindow(Adw.Window):
         self.states.connect('notify::active-name', lambda group, _p:
                             self._show(group.get_active_name()))
         self.kinds = Adw.ToggleGroup(hexpand=True, halign=Gtk.Align.END)
-        for kind, label in ((ALL, _('All')), (PHOTO, _('Photos')),
-                            (VIDEO, _('Videos')), (AUDIO, _('Sounds'))):
-            self.kinds.add(Adw.Toggle(name=kind, label=label))
+        self.kinds.add(Adw.Toggle(name=ALL, label=_('All')))
+        for kind in KINDS:
+            self.kinds.add(Adw.Toggle(name=kind))
         self.kinds.connect('notify::active-name', lambda group, _p:
                            self._on_kind(group.get_active_name()))
         bar = self.bar = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6,
@@ -822,8 +823,11 @@ class ChecksWindow(Adw.Window):
         self.states.set_active_name(self._state)
         if self._kind not in shown:
             self._kind = ''
-        for kind in KINDS:
-            self.kinds.get_toggle_by_name(kind).set_enabled(kind in shown)
+        for kind, text in ((PHOTO, _('Photos %d')), (VIDEO, _('Videos %d')),
+                           (AUDIO, _('Sounds %d'))):
+            toggle = self.kinds.get_toggle_by_name(kind)
+            toggle.set_label(text % shown.count(kind))
+            toggle.set_enabled(kind in shown)
         # Nothing to choose from a single kind.
         self.kinds.set_visible(len(set(shown)) > 1)
         self.kinds.set_active_name(self._kind or ALL)
