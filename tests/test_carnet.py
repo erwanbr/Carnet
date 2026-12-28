@@ -5600,6 +5600,8 @@ if _ccgui:
     _pwh = _PwHandle(_bddb, _pwsplit, Gtk.Label())
     _pwwide = _pwsplit.get_max_sidebar_width(); _pwh.reset()
     ok((_pwwide, _pwsplit.get_max_sidebar_width(), _bddb.get_setting('media_panel_width')) == (520, 380, ''), 'panel: the width chosen is found again, a double click gives the usual one')
+    _pwlight = (Path(__file__).resolve().parent.parent / 'src' / 'media_page.py').read_text()
+    ok('filters = Adw.WrapBox(' in _pwlight, 'media: the filters go on a second line rather than widen the window')
 # cameras and lenses named as people write them
 from carnet.gear import gear_name as _gn
 _gngot = {n: _gn(n) for n in ('samsung Galaxy S24', 'NIKON Z fc', 'NIKON Z 6_3', 'NIKON Z 8', 'NIKON D750', 'Nikon Corporation NIKON D750', 'NIKKOR Z DX 24mm f/1.7', 'Viltrox AF 56/1.7 Z', 'Canon EOS R6m2', 'Sony ILCE-7RM5', 'Sony ILCE-7C', 'Sony ILCE-6700', 'Sony ILCE-7RM4A', 'Olympus Imaging Corp. E-M1', 'Apple iPhone 15 Pro', 'iPhone', 'DJI Air 3', 'H5', 'acme cam', 'NIKONIAN X', '')}

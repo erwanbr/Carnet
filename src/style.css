@@ -320,6 +320,9 @@ picture.media-preview.letterbox {
   .media-thumb.letterbox,
   picture.media-preview.letterbox {
     background-color: white;
+    /* White on a page nearly white: where the picture ends. */
+    outline: 1px solid alpha(black, 0.12);
+    outline-offset: -1px;
   }
 }
 

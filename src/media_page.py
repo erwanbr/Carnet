@@ -468,8 +468,10 @@ class MediaPage(Gtk.Stack):
         self._link_action = group.lookup_action('link')
         self._allow_link(False)
 
-        filters = Gtk.Box(spacing=6, margin_top=12, margin_bottom=6,
-                          margin_start=12, margin_end=12)
+        # On two lines in a narrow window, or beside a wide panel.
+        filters = Adw.WrapBox(child_spacing=6, line_spacing=6,
+                              margin_top=12, margin_bottom=6,
+                              margin_start=12, margin_end=12)
         for widget in (self.kind_filter, self.sound_filter,
                        self.rating_filter,
                        self.label_filter, self.category_filter,
