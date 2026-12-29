@@ -6941,6 +6941,23 @@ _dpp = types.SimpleNamespace(rush=_dpr, _current=types.SimpleNamespace(start=2.0
 _dpp._choose = lambda p: setattr(_dpr, 'passages', p)
 _dpl.InterviewPage.keep_sentence(_dpp); _dpk = list(_dpr.passages); _dpl.InterviewPage.keep_sentence(_dpp)
 ok(_dpk == [(2.0, 5.0)] and _dpr.passages == [] and _dps == [1], 'derush: Enter keeps the sentence and goes on, once more it is not kept')
+# a story: all of it, or only what is chosen
+from carnet import derush_story as _dst
+class _DsPage(types.SimpleNamespace):
+    play_story, play_one, toggle, _stopped, seek_story = (getattr(_dst.StoryPage, n) for n in ('play_story', 'play_one', 'toggle', '_stopped', 'seek_story'))
+    def select(self, piece, play=False, offset=0.0, whole=None):
+        self.selected, self.whole = piece, play if whole is None else whole; t = self.teller
+        t.pieces, t.offset, t.over = ([p for q in self.parts for p in q.pieces] if self.whole else [piece]), offset, False; self.did.append((piece.media, offset, len(t.pieces)))
+        if play: t.play()
+def _dspage():
+    t = types.SimpleNamespace(pieces=[], offset=0.0, over=False, playing=False); t.play = lambda: setattr(t, 'playing', True); t.pause = lambda: setattr(t, 'playing', False)
+    q = [_dst.Piece(m, 0.0, 10.0) for m in 'abc']; part = _dst.Part('', q)
+    return _DsPage(whole=False, teller=t, parts=[part], _rows=[types.SimpleNamespace(piece=p) for p in q], selected=None, _extra=None, did=[]), q, t
+_dsv, _dsq, _dst_ = _dspage(); _dsv.select(_dsq[1]); _dsv.play_story(); ok(_dsv.did == [('b', 0.0, 1), ('a', 0.0, 3)] and _dst_.playing, f'story: all of it, from its start, whatever is chosen ({_dsv.did})')
+_dst_.offset = 4.0; _dsv.play_story(); _dsstop = _dst_.playing; _dsv.toggle(); ok(not _dsstop and _dst_.playing and len(_dsv.did) == 2, 'story: stopped, then on from there')
+_dsv.selected = _dsq[2]; _dsv.play_one(); ok(_dsv.did[-1] == ('c', 0.0, 1) and _dst_.playing and not _dsv.whole, 'story: only what is chosen')
+_dst_.offset = 3.0; _dsv.toggle(); _dsv.toggle(); ok(_dst_.playing and len(_dsv.did) == 3, 'story: the space bar goes on with what was stopped'); _dst_.playing, _dst_.over = False, True; _dsv.toggle(); ok(_dsv.did[-1] == ('a', 0.0, 3), 'story: then plays all of it')
+_dst_.playing = False; _dsv.seek_story(14.0); ok(_dsv.did[-1] == ('b', 4.0, 3) and not _dst_.playing, 'story: moved in it, stopped'); _dsv.play_story(); ok(_dst_.playing and len(_dsv.did) == 5, 'story: and played on from there')
 # Derush, one frame at a time
 _frates = (23.976, 24000 / 1001, 24, 25, 29.97, 30000 / 1001, 50, 59.94, 60, 120)
 ok(all(_ru.frame_at(n / r, r) == n == _ru.frame_at((n + 0.5) / r, r) for r in _frates for n in range(0, 20000, 7)), 'derush: the frame seen at a moment, at every rate')

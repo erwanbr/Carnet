@@ -214,6 +214,7 @@ class StoryPage(Gtk.Paned):
         self._scrolling = 0
         self._empty: bool | None = None
 
+        self.whole = False          # all of it is played, or one only
         self.teller = Teller(window.path_of, self._on_tick, self._on_seen,
                              self._on_playing)
         top = Gtk.Box(spacing=20, margin_start=16, margin_end=20,
@@ -289,12 +290,14 @@ class StoryPage(Gtk.Paned):
             tooltip_text=_('Play the story (Space)'),
             css_classes=['circular', 'suggested-action'],
             valign=Gtk.Align.CENTER)
-        self.play_button.connect('clicked', lambda _b: self.toggle())
+        self.play_button.connect('clicked', lambda _b: self.play_story())
         self.clock = Gtk.Label(css_classes=['numeric', 'heading'])
         self.map = StoryMap(self.seek_story)
-        line = Gtk.Box(spacing=10)
+        self.bar = line = Gtk.Box(spacing=10)
         for widget in (self.play_button, self.clock, self.map):
             line.append(widget)
+        self.one_button: Gtk.Button | None = None   # plays what is chosen
+        self.lasts = Gtk.Label()                    # how long it is
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                       margin_bottom=14, margin_top=4)
         for widget in (self.screen, line, self.who, self.text, self.other,
@@ -529,7 +532,7 @@ class StoryPage(Gtk.Paned):
         self._cover = self._extra = None
         self.rebuild()
         if self.selected is not None:
-            self.select(self.selected, play=playing)
+            self.select(self.selected, playing, whole=playing and self.whole)
 
     def step(self, redo: bool = False) -> None:
         """Undo, or do again."""
@@ -774,7 +777,8 @@ class StoryPage(Gtk.Paned):
         piece = self.selected or (self._extra and self._extra.shot)
         for widget in (self.who, self.text, self.other):
             widget.set_visible(False)
-        self.strip = None
+        self.strip = self.one_button = None
+        self.bar.set_visible(bool(self._rows))
         if piece is None:
             return
         who, text = self.words_of(piece)
@@ -788,13 +792,20 @@ class StoryPage(Gtk.Paned):
         self.other.set_label(other)
         self.other.set_visible(bool(other))
         line = Gtk.Box(spacing=8)
+        self.one_button = Gtk.Button(
+            focus_on_click=False, css_classes=['circular'],
+            tooltip_text=_('Play only this (Shift+Space)'))
+        self.one_button.connect('clicked', lambda _b: self.play_one())
+        self._on_playing()
+        line.append(self.one_button)
+        self.lasts = Gtk.Label(hexpand=True, xalign=0,
+                               css_classes=['numeric', 'dim-label'])
+        line.append(self.lasts)
         if self.selected is None:
             button = Gtk.Button(label=_('Add'), focus_on_click=False,
                                 css_classes=['suggested-action'])
             button.connect('clicked', lambda _b: self.add(self._extra))
-            line.append(Gtk.Label(
-                label=duration_text(piece.length), hexpand=True, xalign=0,
-                css_classes=['numeric', 'dim-label']))
+            self.lasts.set_label(duration_text(piece.length))
             line.append(button)
             self.cut.append(line)
             return
@@ -804,8 +815,7 @@ class StoryPage(Gtk.Paned):
         same = abs(was - shot.length) < 0.05
         times = duration_text(shot.length) if same else \
             f'{duration_text(was)} → {duration_text(shot.length)}'
-        line.append(Gtk.Label(label=times, hexpand=True, xalign=0,
-                              css_classes=['numeric', 'dim-label']))
+        self.lasts.set_label(times)
         out = Gtk.Button(label=_('Take out'), focus_on_click=False,
                          tooltip_text=_('Out of the story (Delete)'))
         out.connect('clicked', lambda _b: self.take_out())
@@ -883,14 +893,18 @@ class StoryPage(Gtk.Paned):
     # -- choosing, making -------------------------------------------------
 
     def select(self, piece: Piece, play: bool = False,
-               offset: float = 0.0) -> None:
+               offset: float = 0.0, whole: bool | None = None) -> None:
+        """`whole`: played on from there, or this one only (None: on if it
+        is to play)."""
         self.selected, self._cover, self._extra = piece, None, None
         pieces = story.pieces(self.parts)
         index = next((i for i, p in enumerate(pieces) if p is piece), None)
         if index is None:
             return
+        self.whole = play if whole is None else whole
         self._show_side()
-        self.teller.cue(pieces, index, offset)
+        self.teller.cue(*((pieces, index) if self.whole else ([piece], 0)),
+                        offset)
         if play:
             self.teller.play()
         self._show_row(piece)
@@ -898,6 +912,7 @@ class StoryPage(Gtk.Paned):
     def look_at(self, kept: Kept) -> None:
         """Something kept, seen before it is added."""
         self.selected, self._cover, self._extra = None, None, kept
+        self.whole = False
         self._show_side()
         shot = kept.shot
         self.teller.cue([Piece(shot.media, shot.start, shot.end)], 0)
@@ -1180,32 +1195,57 @@ class StoryPage(Gtk.Paned):
 
     # -- playing ----------------------------------------------------------
 
+    def play_story(self) -> None:
+        """All of it from its start, or from where it was stopped."""
+        if self.whole and self.teller.playing:
+            self.teller.pause()
+        elif self._stopped() and self.whole:
+            self.teller.play()
+        elif self._rows:
+            self.select(self._rows[0].piece, play=True)
+
+    def play_one(self) -> None:
+        """Only what is chosen."""
+        if not self.whole and self.teller.playing:
+            self.teller.pause()
+        elif self._stopped() and not self.whole:
+            self.teller.play()
+        elif self._extra is not None:
+            self.look_at(self._extra)
+        elif self.selected is not None:
+            self.select(self.selected, True, whole=False)
+
+    def _stopped(self) -> bool:
+        """On its way: it can go on from there."""
+        return bool(self.teller.pieces) and not self.teller.over and (
+            self.whole or self.teller.offset > 0)
+
     def toggle(self) -> None:
-        """The story, from what is chosen."""
+        """The space bar: what plays stops and goes on, else the
+        story."""
         if self.teller.playing:
             self.teller.pause()
-        elif self.teller.pieces:
+        elif self._stopped():
             self.teller.play()
-        elif self.parts and self._rows:
-            self.select(self._rows[0].piece, play=True)
+        else:
+            self.play_story()
 
     def seek_story(self, seconds: float) -> None:
         for at, piece in reversed(story.times(self.parts)):
             if at <= seconds:
-                self.select(piece, self.teller.playing, seconds - at)
+                self.select(piece, self.teller.playing, seconds - at, True)
                 return
 
     def _seek_in(self, shot: Shot, at: float) -> None:
-        """Clicked on the wave of what is cut."""
+        """Clicked on the wave of what is cut: moved there, stopped."""
         piece = self.selected
         if shot is not piece:
             before = next((t for t, s in story.covers(piece)
                            if s.media == shot.media
                            and s.start == shot.start), 0.0)
             at = piece.start + before + at - shot.start
-        self.teller.cue(story.pieces(self.parts), self.teller.index,
-                        at - piece.start)
-        self.teller.play()
+        self.whole = False
+        self.teller.cue([piece], 0, at - piece.start)
 
     def choose_next(self, by: int) -> None:
         pieces = story.pieces(self.parts)
@@ -1213,16 +1253,21 @@ class StoryPage(Gtk.Paned):
                       if p is self.selected), None)
         index = 0 if index is None else index + by
         if 0 <= index < len(pieces):
-            self.select(pieces[index], self.teller.playing)
+            self.select(pieces[index], self.teller.playing, whole=
+                        self.teller.playing and self.whole)
 
     def _say_time(self, offset: float | None) -> None:
         if offset is None:
             offset = self.teller.offset
         at = next((t for t, p in story.times(self.parts)
                    if p is self.selected), 0.0) + offset
-        self.clock.set_label(duration_text(at if self._extra is None
-                                           else offset))
-        self.map.set_position(at if self._extra is None else 0.0)
+        if self._extra is not None:
+            self.lasts.set_label(f'{duration_text(offset)} / '
+                                 f'{duration_text(self._extra.shot.length)}')
+            at = 0.0
+        self.clock.set_label(
+            f'{duration_text(at)} / {duration_text(self.length)}')
+        self.map.set_position(at)
 
     def _on_tick(self, index: int, offset: float) -> None:
         piece = self.teller.pieces[index]
@@ -1237,9 +1282,13 @@ class StoryPage(Gtk.Paned):
                 if self._cover is None else None)
 
     def _on_playing(self) -> None:
-        self.play_button.set_icon_name(
-            'media-playback-pause-symbolic' if self.teller.playing
-            else 'media-playback-start-symbolic')
+        for button, whole in ((self.play_button, True),
+                              (self.one_button, False)):
+            if button is not None:
+                button.set_icon_name(
+                    'media-playback-pause-symbolic' if self.teller.playing
+                    and self.whole == whole
+                    else 'media-playback-start-symbolic')
 
     def _on_seen(self, shot: Shot, stream) -> None:
         """What is seen: its picture, or its thumbnail meanwhile."""
@@ -1284,7 +1333,9 @@ class StoryPage(Gtk.Paned):
             return Gdk.EVENT_STOP
         moved = bool(state & Gdk.ModifierType.ALT_MASK)
         actions = {
-            Gdk.KEY_space: self.toggle, Gdk.KEY_k: self.toggle,
+            Gdk.KEY_space: self.play_one
+            if state & Gdk.ModifierType.SHIFT_MASK else self.toggle,
+            Gdk.KEY_k: self.toggle,
             Gdk.KEY_Down: lambda: (self.move_by if moved
                                    else self.choose_next)(1),
             Gdk.KEY_Up: lambda: (self.move_by if moved
