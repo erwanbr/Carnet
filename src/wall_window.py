@@ -195,7 +195,7 @@ class WallWindow(Adw.Window):
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         body.append(self.toasts)
         body.append(self._build_tray())
-        self.reading = Reading(self, self._save, self._stop_reading)
+        self.reading = Reading(self, self._take_off, self._stop_reading)
         whole = Gtk.Overlay(child=body)
         whole.add_overlay(self.reading)
         self.view = Adw.ToolbarView(content=whole)
@@ -312,6 +312,8 @@ class WallWindow(Adw.Window):
             forth.append(self.wall.content)
             self._keep(back.pop())
             self._show(self.wall.content)
+            if self.reading.get_visible():
+                self.reading.again()
 
     def _add_actions(self) -> None:
         group = Gio.SimpleActionGroup()
@@ -746,8 +748,6 @@ class WallWindow(Adw.Window):
         paper.cover(item.media.veiled and not self._unveiled)
         if self.page.protected_names(item.media):
             paper.warn()
-        if piece.doubt:
-            paper.flag(_('Does not fit'))
         told = [item.media.caption] if item.media.caption else []
         if edges != wall_paper.MARGINS:
             told.append(_('Not developed yet'))
@@ -831,9 +831,12 @@ class WallWindow(Adw.Window):
                      w=max(wall.NARROWEST, min(wall.WIDEST, wide)))
 
     def _remove(self) -> None:
-        if not self._selected:
-            return
-        gone = {id(p) for p in self._selected}
+        if self._selected:
+            self._take_off(self._selected)
+
+    def _take_off(self, pieces: list[Piece]) -> None:
+        """Back to the tray (or undo)."""
+        gone = {id(p) for p in pieces}
         for chapter in self.chapters:
             chapter.pieces = [p for p in chapter.pieces
                               if id(p) not in gone]
@@ -886,10 +889,6 @@ class WallWindow(Adw.Window):
     def _part_couple(self, pieces: list[Piece]) -> None:
         for piece in self._with_partners(pieces):
             piece.pair = ''
-        self._save()
-
-    def _fits(self, piece: Piece) -> None:
-        piece.doubt = False
         self._save()
 
     # -- the mouse --------------------------------------------------------
@@ -1124,9 +1123,6 @@ class WallWindow(Adw.Window):
         elif piece.pair:
             entries.append(('part', _('No longer side by side'),
                             lambda: self._part_couple([piece])))
-        if piece.doubt:
-            entries.append(('fits', _('It fits: remove the mark'),
-                            lambda: self._fits(piece)))
         entries.append(('remove', _('Take off the wall'), self._remove))
         others = Gio.Menu()
         menu.append_section(None, others)

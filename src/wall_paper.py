@@ -146,13 +146,6 @@ class TapedPhoto(Gtk.Overlay):
         danger.set_visible(True)
         self.add_overlay(danger)
 
-    def flag(self, words: str) -> None:
-        self.add_overlay(Gtk.Label(
-            label=words, halign=Gtk.Align.END, valign=Gtk.Align.START,
-            margin_top=self.picture.get_margin_top() + 4,
-            margin_end=self.picture.get_margin_end() + 4,
-            ellipsize=Pango.EllipsizeMode.END, css_classes=['wall-doubt']))
-
     # -- drawing ----------------------------------------------------------
 
     def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:

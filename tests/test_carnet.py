@@ -5768,6 +5768,8 @@ _wmc[0].pieces = [p for p in _wmc[0].pieces if p.media != 'd']; _wl.mend(_wmc); 
 ok(_wl.dump(_wl.parse('[{"title": "A", "for": {"most": 10}, "items": []}]')) == _wl.dump([_wl.Chapter('A')]), 'wall: what a wall had been prepared for is let go')
 _wmc = _wmch(); _wl.join(_wmc, _wmc[0].pieces[0], _wmc[0].pieces[1])
 ok([(s.chapter, s.text, [p.media for p in s.prints]) for s in _wl.steps(_wmc)] == [(0, '', ['a', 'b']), (0, '', ['c']), (1, 'Words', []), (1, '', ['d'])], 'wall: read step by step')
+_wmold = _wl.parse('[{"title": "A", "tidy": true, "items": [{"kind": "photo", "media": "a", "x": 180, "y": 18, "w": 210, "doubt": true}]}]')
+ok(_wl.photos(_wmold) == ['a'] and 'doubt' not in _wl.dump(_wmold), 'wall: a photo marked by an older Carnet stays where it was, without its mark')
 # the PDF: pairs on one page
 _wmpp = lambda photos, page='portrait', **k: [(p.kind, p.numbers) for p in pt.preview(pt.Pitch('T', photos=photos, page=page, **k), {})][1:]
 _wmph = lambda pair='', chapter=0, path=None: pt.Photo(path or _pvland, 'Caption', pair=pair, chapter=chapter)
@@ -5865,6 +5867,19 @@ if Gtk.init_check():
     _wffake._loupe_uuid = 'x'
     _wfstates += [_wfkey(k) for k in (_wfGdk.KEY_F11, _wfGdk.KEY_F11, _wfGdk.KEY_Escape, _wfGdk.KEY_Escape, _wfGdk.KEY_Escape)]
     ok(_wfstates == [True, False, True, False, True, True, False, False] and _wfsaid == ['loupe', 'close'], f'wall: full screen with F11, left by Escape ({_wfstates}, {_wfsaid})')
+    # read: what is taken off the wall leaves the reading, and comes back when undone
+    from carnet.wall_reading import Reading as _WrReading
+    _wrc = [_wl.Chapter('A', [_wl.Piece('photo', x=180 + 100 * i, media=m) for i, m in enumerate('abc')])]; _wrsaid = []
+    def _wroff(pieces):
+        _wrc[0].pieces = [p for p in _wrc[0].pieces if not any(p is q for q in pieces)]
+    _wrr = types.SimpleNamespace(place=1, _left=lambda: _wrsaid.append('left'), _take_off=_wroff)
+    _wrr._read = lambda: (setattr(_wrr, 'steps', _wl.steps(_wrc)), bool(_wrr.steps))[1]
+    _wrr.show_step = lambda i: (setattr(_wrr, 'place', i), _wrsaid.append(''.join(p.media for p in _wrr.steps[i].prints)))
+    _wrr.again = lambda: _WrReading.again(_wrr); _wrr._read()
+    _wrall = _wrc[0].pieces
+    _WrReading.take_off(_wrr); _WrReading.take_off(_wrr); _wrc[0].pieces = _wrall[:2]; _wrr.again()
+    _wrc[0].pieces = _wrall[:1]; _wrr.again(); _WrReading.take_off(_wrr)
+    ok(_wrsaid == ['c', 'a', 'b', 'a', 'left'], f'wall: read, a photo taken off gives way to the next, and is shown again when undone ({_wrsaid})')
     # in a tidy chapter every photo has the same height, upright or not, and all are resized together
     _wzshapes = {'a': (_wp.FILM, 2 / 3), 'b': (_wp.FILM, 0.75), 'c': (_wp.FILM, 2 / 3), 'd': (_wp.MARGINS, 2 / 3), 'u': (_wp.FILM_UPRIGHT, 1.5), 'v': (_wp.MARGINS, 1.5)}
     _wzc = _wl.Chapter('A', [_wl.Piece('photo', x=180 + 10 * i, w=w, media=m) for i, (m, w) in enumerate([('a', 210), ('b', 150), ('c', 210), ('d', 400), ('u', 90), ('v', 100)])])

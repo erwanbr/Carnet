@@ -875,14 +875,6 @@ button.pitch-choice:checked {
   border-radius: 10px;
   background-color: rgba(53, 132, 228, 0.18);
 }
-.wall-doubt {
-  padding: 1px 8px;
-  border-radius: 999px;
-  background-color: #e5a50a;
-  color: #241f31;
-  font-size: 0.8em;
-  font-weight: 800;
-}
 .wall-reading {
   background-color: #0b0b0b;
 }
@@ -900,9 +892,6 @@ button.pitch-choice:checked {
 .wall-thumb.now {
   opacity: 1;
   box-shadow: 0 0 0 3px #3584e4;
-}
-.wall-thumb.doubt {
-  border-bottom: 4px solid #e5a50a;
 }
 .wall-gone {
   color: #77767b;

@@ -9,7 +9,7 @@ who discovers it: one photo at a time (two of a pair), as large as the
 screen allows.
 
     → Space   the next one        ←    the one before
-    M         does not fit        Esc  back to the wall
+    M         off the wall        Esc  back to the wall
 
 Captions are those of the photos that leave Carnet: someone who asked for
 anonymity is not named.
@@ -35,14 +35,15 @@ def _wrapped(text: str, css: str, **props) -> Gtk.Label:
 
 
 class Reading(Gtk.Box):
-    """`window`: the wall, which knows the photos; `doubted(pieces)` is
-    called when a mark is put or removed, `left()` when one goes back."""
+    """`window`: the wall, which knows the photos; `take_off(pieces)`
+    removes photos from it, `left()` is called when one goes back."""
 
-    def __init__(self, window, doubted, left):
+    def __init__(self, window, take_off, left):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=10,
                          css_classes=['loupe', 'wall-reading'],
                          visible=False)
         self.window = window
+        self._take_off, self._left = take_off, left
         self.steps: list[Step] = []
         self.place = 0
         self._pictures: dict[str, Gtk.Picture] = {}
@@ -69,13 +70,12 @@ class Reading(Gtk.Box):
             child=self.strip, hexpand=True,
             vscrollbar_policy=Gtk.PolicyType.NEVER)
         foot.append(self.scroll)
-        self.doubt = Gtk.ToggleButton(
-            label=_('Does not fit'), focus_on_click=False,
+        self.off = Gtk.Button(
+            label=_('Take off the wall'), focus_on_click=False,
             valign=Gtk.Align.CENTER,
-            tooltip_text=_('Put a mark on it, to be seen again on the '
-                           'wall (M)'))
-        self.doubt.connect('toggled', self._on_doubt, doubted)
-        foot.append(self.doubt)
+            tooltip_text=_('It goes back below the wall (M)'))
+        self.off.connect('clicked', lambda _b: self.take_off())
+        foot.append(self.off)
         self.back = Gtk.Button(icon_name='go-previous-symbolic',
                                focus_on_click=False,
                                valign=Gtk.Align.CENTER,
@@ -95,6 +95,32 @@ class Reading(Gtk.Box):
     def start(self, piece: Piece | None = None) -> bool:
         """From a print of the wall, or from the beginning; False when
         there is nothing to read."""
+        if not self._read():
+            return False
+        self.set_visible(True)
+        self.show_step(next((i for i, step in enumerate(self.steps)
+                             if any(p is piece for p in step.prints)), 0))
+        return True
+
+    def again(self) -> None:
+        """The wall changed meanwhile: a photo that came back is shown,
+        else what is now at the same place."""
+        known = {p.media for step in self.steps for p in step.prints}
+        if not self._read():
+            self._left()
+            return
+        self.show_step(next(
+            (i for i, step in enumerate(self.steps)
+             if any(p.media not in known for p in step.prints)),
+            min(self.place, len(self.steps) - 1)))
+
+    def take_off(self) -> None:
+        """What is shown leaves the wall, and the next one comes."""
+        if self.steps[self.place].prints:
+            self._take_off(self.steps[self.place].prints)
+            self.again()
+
+    def _read(self) -> bool:
         window = self.window
         items = window._items()
         self.steps = []
@@ -107,9 +133,6 @@ class Reading(Gtk.Box):
         self._captions = window._exports.captions(
             wall.photos(window.chapters))
         self._fill_strip(items)
-        self.set_visible(True)
-        self.show_step(next((i for i, step in enumerate(self.steps)
-                             if any(p is piece for p in step.prints)), 0))
         return True
 
     def stop(self) -> None:
@@ -132,10 +155,7 @@ class Reading(Gtk.Box):
             'place': place + 1, 'count': len(self.steps)})
         self.back.set_sensitive(place > 0)
         self.next.set_sensitive(place + 1 < len(self.steps))
-        self.doubt.set_sensitive(bool(step.prints))
-        self._filling = True
-        self.doubt.set_active(any(p.doubt for p in step.prints))
-        self._filling = False
+        self.off.set_sensitive(bool(step.prints))
         clear_box(self.page)
         self._pictures = {}
         if step.text:
@@ -208,8 +228,6 @@ class Reading(Gtk.Box):
                                css_classes=['flat', 'wall-thumb'],
                                focus_on_click=False,
                                valign=Gtk.Align.CENTER)
-            if any(p.doubt for p in step.prints):
-                thumb.add_css_class('doubt')
             thumb.connect('clicked',
                           lambda _b, i=index: self.show_step(i))
             self._thumbs.append(thumb)
@@ -230,21 +248,6 @@ class Reading(Gtk.Box):
         if picture is not None:
             picture.set_paintable(self.window._full.get(key))
 
-    # -- the mark ---------------------------------------------------------
-
-    def _on_doubt(self, button, doubted) -> None:
-        if self._filling:
-            return
-        pieces = self.steps[self.place].prints
-        for piece in pieces:
-            piece.doubt = button.get_active()
-        thumb = self._thumbs[self.place]
-        if button.get_active():
-            thumb.add_css_class('doubt')
-        else:
-            thumb.remove_css_class('doubt')
-        doubted()
-
     # -- the keyboard -----------------------------------------------------
 
     def on_key(self, keyval: int) -> bool:
@@ -254,8 +257,7 @@ class Reading(Gtk.Box):
         elif keyval in (Gdk.KEY_Left, Gdk.KEY_Page_Up):
             self.turn(-1)
         elif keyval in (Gdk.KEY_m, Gdk.KEY_M):
-            if self.doubt.get_sensitive():
-                self.doubt.set_active(not self.doubt.get_active())
+            self.take_off()
         else:
             return False
         return True

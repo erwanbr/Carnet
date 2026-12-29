@@ -51,7 +51,6 @@ class Piece:
     w: float = WIDTH
     media: str = ''
     pair: str = ''              # shown beside the other one
-    doubt: bool = False         # does not fit, once read
     hand: tuple[float, float] | None = None     # its place before `tidy`
 
     def as_dict(self) -> dict:
@@ -62,8 +61,6 @@ class Piece:
         data['media'] = self.media
         if self.pair:
             data['pair'] = self.pair
-        if self.doubt:
-            data['doubt'] = True
         return data
 
 
@@ -136,7 +133,7 @@ def _piece(item) -> Piece | None:
     piece = Piece(PRINT, _number(item.get('x'), LEFT, FARTHEST, LEFT),
                   _number(item.get('y'), 0, BAND, GAP),
                   _number(item.get('w'), NARROWEST, WIDEST, WIDTH),
-                  media[:64], pair[:64], item.get('doubt') is True)
+                  media[:64], pair[:64])
     hand = item.get('hand')
     if isinstance(hand, list) and len(hand) == 2:
         piece.hand = (_number(hand[0], LEFT, FARTHEST, LEFT),
