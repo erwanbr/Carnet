@@ -24,7 +24,7 @@ from . import derush_send, rushes, speed_stream, story
 from .checks_window import Player, who
 from .dates import day_label
 from .db import AUDIO, VIDEO, Media, MediaRush, Story
-from .derush_player import InterviewPage
+from .derush_player import FRAME_KEYS, InterviewPage, frame_buttons
 from .derush_story import StoryPage
 from .derush_widgets import BEGUN, PASSAGE, Strip, Words
 from .media import duration_text
@@ -174,7 +174,7 @@ class ShotCard(Gtk.Box):
         leave.connect('clicked', lambda _b: self.window.decide(LEFT))
         self.said = Gtk.Label(hexpand=True, width_chars=5, css_classes=[
             'caption', 'dim-label', 'numeric'],
-            ellipsize=Pango.EllipsizeMode.END)
+            ellipsize=Pango.EllipsizeMode.START)
         whole = Gtk.Button(icon_name='view-fullscreen-symbolic',
                            tooltip_text=_('Open large (double-click)'),
                            css_classes=['flat'], focus_on_click=False)
@@ -189,6 +189,9 @@ class ShotCard(Gtk.Box):
                                 focus_on_click=False)
             button.connect('clicked', lambda _b, end=last: self.set_end(end))
             line.append(button)
+        if self.media.kind == VIDEO and self.fits is not LARGE[-1] and \
+                not upright:            # no room
+            line.append(frame_buttons(self.nudge))
         line.append(self.said)
         line.append(whole)
         line.append(self.keep)
@@ -221,7 +224,7 @@ class ShotCard(Gtk.Box):
     def _play_soon(self, path: Path, at: float | None = None) -> bool:
         self._soon = 0
         self.player = Player(path, self._at, lambda: None,
-                             self.window.speed)
+                             self.window.speed, self._show_picture)
         if self.picture is not None:
             self.player.stream.connect(
                 'invalidate-size', lambda _s: self._show_picture())
@@ -252,9 +255,10 @@ class ShotCard(Gtk.Box):
         self._show_choice()
 
     def _show_picture(self) -> None:
-        if self.player is not None and \
-                self.player.stream.get_intrinsic_width() > 0:
-            self.picture.set_paintable(self.player.stream)
+        seen = self.player and (self.player.still or self.player.stream)
+        if seen and self.picture is not None and \
+                seen.get_intrinsic_width() > 0:
+            self.picture.set_paintable(seen)
             self.picture.set_visible(True)
 
     def _show_choice(self) -> None:
@@ -298,7 +302,10 @@ class ShotCard(Gtk.Box):
         if self.strip is None:
             return
         self.strip.set_position(seconds)
-        self.said.set_label(duration_text(seconds))
+        frame = self.player.frame if self.player is not None else None
+        self.said.set_label(
+            duration_text(seconds) if frame is None else
+            rushes.frame_text(frame, self.window.rate_of(self.uuid)))
         if self.words is not None:
             self.words.follow(seconds)
         passages = self.window.rush(self.uuid).passages
@@ -329,13 +336,20 @@ class ShotCard(Gtk.Box):
         else:
             self.player.play()
 
+    def nudge(self, by: int) -> None:
+        """Stopped, one frame further or back."""
+        if self.player is not None and self.media.kind == VIDEO:
+            self.player.step(by, self.window.rate_of(self.uuid),
+                             self.strip.position or 0.0, self.length)
+
     def _choose(self, passages: list[tuple[float, float]]) -> None:
         self.window.rush(self.uuid).passages = passages
         self.window.save(self.uuid)
         self._show_choice()
         # Past the last one, what was chosen here does not stop it.
-        self._past = bool(passages) and \
-            (self.strip.position or 0.0) >= passages[-1][1]
+        # The last frame of a passage is in it.
+        self._past = bool(passages) and (self.strip.position or 0.0) + \
+            1.5 / self.window.rate_of(self.uuid) >= passages[-1][1]
 
     def _trimmed(self, index: int, start: float, end: float) -> None:
         passages = self.window.rush(self.uuid).passages
@@ -370,6 +384,9 @@ class ShotCard(Gtk.Box):
         now = self.strip.position if self.strip is not None else None
         if now is None:
             return
+        if self.media.kind == VIDEO:
+            now = min(rushes.on_frame(now, self.window.rate_of(self.uuid),
+                                      last), self.length)
         passages, self._begun = rushes.set_end(
             self.window.rush(self.uuid).passages, self._begun, now, last)
         self._choose(passages)
@@ -1307,6 +1324,8 @@ class DerushWindow(Adw.Window):
                         Gdk.KEY_o: lambda: card.set_end(True),
                         Gdk.KEY_BackSpace: card.take_away,
                         Gdk.KEY_Delete: card.take_away}
+            actions |= {key: lambda n=by: card.nudge(n)
+                        for key, by in FRAME_KEYS.items()}
         action = actions.get(Gdk.keyval_to_lower(keyval))
         if action is None:
             return Gdk.EVENT_PROPAGATE

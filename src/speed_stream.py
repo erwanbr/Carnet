@@ -31,8 +31,8 @@ NEEDED = ('playbin', 'scaletempo', 'appsink', 'videoconvertscale')
 CHIP = 'vapostproc'
 SMALLER = 'videoconvertscale n-threads=4'
 PICTURE = ('{smaller} ! videoflip video-direction=auto '
-           f'! capsfilter caps="video/x-raw,format=BGRx,'
-           f'width=[1,{LARGEST}],height=[1,{LARGEST}],'
+           '! capsfilter caps="video/x-raw,format=BGRx,'
+           'width=[1,{largest}],height=[1,{largest}],'
            'pixel-aspect-ratio=1/1" ! appsink name=seen max-buffers=1 '
            'drop=true emit-signals=true')
 
@@ -69,6 +69,20 @@ def is_deep(path: Path) -> bool:
     return _colours(path)[0]
 
 
+def by_chip(path: Path) -> tuple[bool, ...]:
+    """How to make its pictures smaller, the best first: by the graphics
+    chip (it takes every colour for one from 16 to 235), or not."""
+    return (True, False) if path not in _not_by_chip and \
+        Gst.ElementFactory.find(CHIP) is not None and \
+        not _colours(path)[1] else (False,)
+
+
+def picture_sink(chip: bool, largest: int = LARGEST) -> Gst.Bin:
+    """Where the pictures go, its appsink named « seen »."""
+    return Gst.parse_bin_from_description(PICTURE.format(
+        smaller=CHIP if chip else SMALLER, largest=largest), True)
+
+
 class SpeedStream(Gtk.MediaStream, Gdk.Paintable):
     __gtype_name__ = 'CarnetSpeedStream'
 
@@ -87,16 +101,12 @@ class SpeedStream(Gtk.MediaStream, Gdk.Paintable):
     # -- GStreamer --------------------------------------------------------
 
     def _open(self) -> None:
-        # The chip takes every colour for one from 16 to 235.
-        self._chip = self._path not in _not_by_chip and \
-            Gst.ElementFactory.find(CHIP) is not None and \
-            not _colours(self._path)[1]
+        self._chip = by_chip(self._path)[0]
         self._play = Gst.ElementFactory.make('playbin')
         self._play.set_property('uri', self._path.as_uri())
         self._play.set_property('audio-filter',
                                 Gst.ElementFactory.make('scaletempo'))
-        seen = Gst.parse_bin_from_description(PICTURE.format(
-            smaller=CHIP if self._chip else SMALLER), True)
+        seen = picture_sink(self._chip)
         sink = seen.get_by_name('seen')
         sink.connect('new-sample', self._on_picture, 'pull-sample')
         sink.connect('new-preroll', self._on_picture, 'pull-preroll')

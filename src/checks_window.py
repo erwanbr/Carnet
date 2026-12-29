@@ -13,6 +13,7 @@ A day filmed with other settings is one row."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable
 from datetime import date, timedelta
 from gettext import gettext as _
@@ -26,10 +27,12 @@ from .dates import day_label, format_date, upper_first
 from .checks import Checks
 from .db import (AUDIO, EVENT, FOUND, NOTE, NOT_NOTE, PHOTO, VIDEO, AgendaItem,
                  Media)
+from .frame_reader import FrameReader
 from .media import duration_text
 from .notes_dialog import open_notes
 from .panel_widgets import small_picture
 from .photo_notes import parse
+from .rushes import frame_at
 from .speed_stream import SpeedStream
 from .sound_check import AGAIN, FINE, OTHER, Problem, Sound
 from .sound_service import Overview
@@ -111,19 +114,22 @@ class Player:
     """Plays a file from a time; `told` hears where it is."""
 
     def __init__(self, path: Path, told: Callable[[float], None],
-                 changed: Callable[[], None], speed: float = 1.0):
+                 changed: Callable[[], None], speed: float = 1.0,
+                 pictured: Callable[[], None] = lambda: None):
         own = speed != 1.0 or (speed_stream.is_deep(path)
                                and speed_stream.available())
         self.stream = SpeedStream(path, speed) if own \
             else Gtk.MediaFile.new_for_filename(str(path))
         self._wanted: float | None = None
         self._gone = False
+        self._path, self._told, self._pictured = path, told, pictured
+        self.frame: int | None = None       # stopped on it (see `step`)
+        self.still: Gdk.Texture | None = None       # that frame
+        self._rate = 25.0
+        self._reader: FrameReader | None = None
         self.stream.connect('notify::prepared', lambda *_a: self._seek())
-        self.stream.connect(
-            'notify::timestamp', lambda *_a: told(self.position)
-            if self._wanted is None and not self._gone
-            # Where it was, until it is where it was asked to go.
-            and not self.stream.is_seeking() else None)
+        self.stream.connect('notify::timestamp',
+                            lambda *_a: self._on_time())
         self.stream.connect('notify::playing', lambda *_a: changed()
                             if not self._gone else None)
 
@@ -135,7 +141,42 @@ class Player:
     def playing(self) -> bool:
         return self.stream.get_playing()
 
+    def step(self, by: int, rate: float, at: float, length: float) -> None:
+        """Stopped `by` frames from a moment: each is seen."""
+        self.pause()
+        last = max(0, math.ceil(length * rate - 0.02) - 1)
+        self._rate = rate
+        self.frame = max(0, min(frame_at(at, rate) + by, last))
+        self._told(self.frame / rate)
+        if self._reader is None:
+            self._reader = FrameReader(self._path, self._on_frame)
+        self._reader.ask((self.frame + 0.5) / rate)
+
+    def _on_frame(self, texture: Gdk.Texture) -> None:
+        if self.frame is not None:
+            self.still = texture
+            self._pictured()
+
+    def _on_time(self) -> None:
+        # Where it was, until it is where it was asked to go.
+        if self._wanted is not None or self._gone or \
+                self.frame is not None or self.stream.is_seeking():
+            return
+        if self.still is not None:      # it is there: seen again
+            self.still = None
+            self._pictured()
+        self._told(self.position)
+
+    def _read_no_more(self) -> None:
+        if self._reader is not None:
+            self._reader.close()
+            self._reader = None
+
     def play(self, seconds: float | None = None) -> None:
+        if self.frame is not None:
+            seconds = self.frame / self._rate if seconds is None else seconds
+            self.frame = None
+            self._read_no_more()
         if seconds is not None:
             self._wanted = max(0.0, seconds)
         self.stream.play()
@@ -143,6 +184,8 @@ class Player:
 
     def ready(self, seconds: float) -> None:
         """Stopped there, to be played later."""
+        self.frame = None
+        self._read_no_more()
         self._wanted = max(0.0, seconds)
         self._seek()
 
@@ -159,6 +202,8 @@ class Player:
         """Done with the file."""
         self._wanted = None
         self._gone = True
+        self.still = None
+        self._read_no_more()
         let_go(self.stream)
 
 

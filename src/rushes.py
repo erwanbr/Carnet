@@ -184,6 +184,25 @@ def set_end(passages: list[tuple[float, float]], begun: float | None,
     return passages, begun
 
 
+def frame_at(seconds: float, rate: float) -> int:
+    """The frame seen at a moment of a video, from 0."""
+    return max(0, int(seconds * rate + 0.02))   # 3 / 25 * 25 is under 3
+
+
+def frame_text(frame: int, rate: float) -> str:
+    """'00:01:05:12': its place, the last figures counting the frames."""
+    seconds = int(frame / rate + 1e-6)
+    first = math.ceil(seconds * rate - 1e-6)    # of that second
+    return (f'{seconds // 3600:02d}:{seconds // 60 % 60:02d}:'
+            f'{seconds % 60:02d}:{max(0, frame - first):02d}')
+
+
+def on_frame(seconds: float, rate: float, last: bool) -> float:
+    """I and O of a video: where the frame seen starts, or (`last`) where
+    it ends, so that it is in the passage."""
+    return (frame_at(seconds, rate) + last) / rate
+
+
 def drop(passages: list[tuple[float, float]], start: float, end: float
          ) -> list[tuple[float, float]]:
     """Without what is between these times."""

@@ -6941,6 +6941,35 @@ _dpp = types.SimpleNamespace(rush=_dpr, _current=types.SimpleNamespace(start=2.0
 _dpp._choose = lambda p: setattr(_dpr, 'passages', p)
 _dpl.InterviewPage.keep_sentence(_dpp); _dpk = list(_dpr.passages); _dpl.InterviewPage.keep_sentence(_dpp)
 ok(_dpk == [(2.0, 5.0)] and _dpr.passages == [] and _dps == [1], 'derush: Enter keeps the sentence and goes on, once more it is not kept')
+# Derush, one frame at a time
+_frates = (23.976, 24000 / 1001, 24, 25, 29.97, 30000 / 1001, 50, 59.94, 60, 120)
+ok(all(_ru.frame_at(n / r, r) == n == _ru.frame_at((n + 0.5) / r, r) for r in _frates for n in range(0, 20000, 7)), 'derush: the frame seen at a moment, at every rate')
+ok([_ru.frame_text(n, r) for n, r in ((0, 25), (24, 25), (25, 25), (1637, 25), (90000, 25), (30, 30000 / 1001), (29, 30000 / 1001))] == ['00:00:00:00', '00:00:00:24', '00:00:01:00', '00:01:05:12', '01:00:00:00', '00:00:01:00', '00:00:00:29'], 'derush: a frame told by its time')
+_frio = (_ru.on_frame(3.013, 25, False), _ru.on_frame(3.013, 25, True)); ok(_frio == (3.0, 3.04), f'derush: I at the start of the frame seen, O at its end ({_frio})')
+from carnet.checks_window import Player as _FrP
+_frst = types.SimpleNamespace(went=[]); _frst.is_seeking = lambda: False; _frst.is_prepared = lambda: True; _frst.pause = lambda: None; _frst.seek = _frst.went.append; _frst.play = lambda: None
+_frp = _FrP.__new__(_FrP); _frtold, _frask = [], []; _frp.stream, _frp.frame, _frp.still, _frp._wanted, _frp._gone, _frp._told = _frst, None, None, None, False, _frtold.append
+_frp._reader = types.SimpleNamespace(ask=_frask.append, close=lambda: _frask.append('closed')); _frat = 1.0
+for _ in range(6): _frp.step(1, 25, _frat, 1.2); _frat = _frtold[-1]
+ok(_frp.frame == 29 and _frtold == [1.04, 1.08, 1.12, 1.16, 1.16, 1.16] and round(_frask[-1], 3) == 1.18, f'derush: one frame further each time, not past the end ({_frtold}, {_frask})')
+_frp.play(); ok(_frp.frame is None and _frst.went == [1160000] and _frask[-1] == 'closed', f'derush: played again from the frame seen ({_frst.went})')
+# the frame seen is the right one, also before a key frame of an open group
+from carnet import frame_reader as _fr, speed_stream as _frss
+if shutil.which('ffmpeg') and _frss.available():
+    import numpy as _frnp
+    from gi.repository import Gdk as _FrGdk
+    _frpx = _frnp.zeros((150, 48, 320), _frnp.uint8)
+    for _k in range(150):
+        for _b in range(8): _frpx[_k, :, _b * 40:_b * 40 + 40] = 235 if _k >> _b & 1 else 16
+    _frf = tmp / 'numbered.mp4'
+    _frmade = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', '320x48', '-r', '25', '-i', '-', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-x264-params', 'keyint=12:min-keyint=12:scenecut=0:open-gop=1:bframes=3', str(_frf)], input=_frpx.tobytes()).returncode == 0
+    if _frmade:
+        def _frnum(t):
+            b, stride = _FrGdk.TextureDownloader.new(t).download_bytes(); b = b.get_data()
+            return sum(1 << k for k in range(8) if b[t.get_height() // 2 * stride + (k * 40 + 20) * 4 + 1] > 125)
+        _frr = _fr.FrameReader(_frf, lambda _t: None)
+        _frgot = [(n, _frnum(_frr.frame((n + 0.5) / 25))) for n in [*range(150), *range(149, -1, -1), 140, 5, 59, 22, 23, 10, 11, 0, 175]]
+        ok(all(a == b for a, b in _frgot[:-1]) and _frgot[-1][1] == 149, f'derush: each frame is the one asked, forward, back and far ({[g for g in _frgot if g[0] != g[1]]})'); _frr._shut()
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
