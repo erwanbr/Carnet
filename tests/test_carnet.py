@@ -5993,7 +5993,8 @@ if Gtk.init_check():
     _mfbar.clear(); _mfbar.set_sort('rating', True); _mfbar.set_sort('rating', True); ok(_mfbar.kinds.get_active_name() == 'all' and _mftold[-1] == 'sort' and _mftold.count('sort') == 1 and _mfbar._sort_name.get_label() == 'Rating', 'filter bar: cleared; sorted once')
     _mfrows = [_mb2._Option(k, v, n) for k, v, n in ((_mf.CATEGORY, 'street', 'Street'), (_mf.CATEGORY, '', 'No category'), (_mf.UNRATED, 0, 'Not rated'), (_mf.UNLABELLED, '', 'No label'))]
     [_mb2.FilterMenu._header(r, b) for r, b in zip(_mfrows, [None, *_mfrows])]; ok([isinstance(r.get_header(), Gtk.Separator) for r in _mfrows] == [False, True, False, False], 'filter menu: a line before those without a category')
-    from carnet.media_page import thumb_size as _mpts
+    from carnet.media_page import thumb_size as _mpts, count_text as _mpct
+    ok([_mpct(k, n) for k, n in ((None, 4), ('photo', 1), ('video', 4), ('audio', 0))] == ['4 media', '1 photo', '4 videos', '0 sounds'], 'media: the count says what is looked at')
     ok([_mpts(s) for s in ('', '168', 171.0, '90', 900)] == [168, 168, 168, 120, 336], 'media: the size of the thumbnails, within its limits')
     # how the photos were taken, read once and kept
     from carnet.exposure_service import ExposuresService as _ExS

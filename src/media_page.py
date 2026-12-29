@@ -256,6 +256,17 @@ def taken_message(outside: list[xmp_watch.Outside]) -> str:
                               'count': count}
 
 
+def count_text(kind: str | None, count: int) -> str:
+    """'4 videos', or '4 media' when all kinds are shown."""
+    if kind == PHOTO:
+        return ngettext('%d photo', '%d photos', count) % count
+    if kind == VIDEO:
+        return ngettext('%d video', '%d videos', count) % count
+    if kind == AUDIO:
+        return ngettext('%d sound', '%d sounds', count) % count
+    return ngettext('%d media', '%d media', count) % count
+
+
 def thumb_size(said: str | float) -> int:
     """The width of the thumbnails, from the slider or the settings."""
     try:
@@ -1785,8 +1796,7 @@ class MediaPage(Gtk.Stack):
 
     def _update_count(self) -> None:
         shown = self.selection.get_n_items()
-        self.count.set_label(ngettext('%d media', '%d media', shown)
-                             % shown)
+        self.count.set_label(count_text(self.filters.kind, shown))
         self.no_match.set_visible(shown == 0 and bool(self._items))
         self.grid_scroll.set_visible(shown > 0 or not self._items)
 
