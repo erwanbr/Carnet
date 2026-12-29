@@ -5922,6 +5922,24 @@ if Gtk.init_check():
     ok(_tyfirst == (0, 2, True, 0, 1) and _tyset['deliver_stars:t'] == '4' and _tycard.selection().stars == 4 and not _tycard.selection().labels, f'wall: the choice made under it is that of Export ({_tyfirst}, {_tyset})')
     _tycard.anonymous_row.set_active(False); _tycard.stars_row.set_selected(1)
     ok(not _tyrows[2].get_active() and _tyrows[0].get_selected() == 1 and len(_tyfills) == 5, f'wall: and the other way round, told each time ({len(_tyfills)})')
+    # one day of these photos
+    _tdi = [types.SimpleNamespace(raw=None, media=types.SimpleNamespace(uuid=u, day=d, captured_at=d, rel_path=u, veiled=False, caption='')) for u, d in (('a', '2026-12-01'), ('b', '2026-12-02'), ('c', '2026-12-02'), ('n', ''))]
+    _tdw = types.SimpleNamespace(chapters=[_wl.Chapter('A')], _unveiled=False, _texture=lambda _i: None, _show_later=lambda *_a: None, _exports=types.SimpleNamespace(selection=lambda: types.SimpleNamespace(wants=lambda _m: True, stars=3, labels=[])),
+                                 page=types.SimpleNamespace(_items=_tdi, project=types.SimpleNamespace(start_date='2026-12-01', end_date='2026-12-09')))
+    _tdsaid = []; _tdw._tray_says = _tdsaid.append; _tdw._offer_piece = lambda *_a: None; _tdw._choice_popover = Gtk.Popover
+    for _tdname in ('_build_tray', '_fill_photos', '_fill_tray_days', '_day_name', '_on_tray_day'):
+        setattr(_tdw, _tdname, types.MethodType(getattr(_WfWall, _tdname), _tdw))
+    def _tdrows():
+        rows = []
+        while (row := _tdw.tray_days.get_row_at_index(len(rows))) is not None: rows.append(row)
+        return [(row.day, row.get_child().get_last_child().get_label()) for row in rows]
+    _tdbar = _tdw._build_tray(); _tdw._fill_photos()
+    ok(_tdrows() == [('', '4'), ('2026-12-01', '1'), ('2026-12-02', '2')] and _tdw.when.get_visible() and list(_tdw._thumbs) == ['n', 'a', 'b', 'c'], f'wall: the days of the photos that wait under it ({_tdrows()})')
+    _tdw._on_tray_day(None, _tdw.tray_days.get_row_at_index(2))
+    ok(list(_tdw._thumbs) == ['b', 'c'] and _tdw.tray_days.get_selected_row().day == '2026-12-02' and _tdw.tray_count.get_label().startswith('Day 2'), f'wall: only those of the day chosen ({_tdw.tray_count.get_label()})')
+    _tdw.chapters[0].pieces = [_wl.Piece('photo', media=m) for m in 'bc']; _tdw._fill_photos()
+    ok(not _tdw._thumbs and len(_tdsaid) == 1 and _tdrows()[-1] == ('2026-12-02', '0'), f'wall: a day all on the wall is said so, and stays chosen ({_tdrows()})')
+    _tdw._on_tray_day(None, _tdw.tray_days.get_row_at_index(0)); ok(list(_tdw._thumbs) == ['n', 'a'], 'wall: every day again')
     # Files: a file shown where it is kept, by the file manager
     from carnet import files_page as _sfp
     _sfsaid, _sfshown = [], []; _sfwhere = [Path(tempfile.mkdtemp()) / 'a.pdf']; _sfwhere[0].write_text('x')

@@ -24,6 +24,7 @@ from gettext import ngettext
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango
 
 from . import wall, wall_paper
+from .dates import day_label
 from .db import Wall
 from .lighttable import label_name
 from .map_page import SquareThumb
@@ -1328,8 +1329,21 @@ class WallWindow(Adw.Window):
             tooltip_text=_('Which photos wait here'))
         self.tray = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6,
                             margin_start=4, margin_end=4)
+        self._tray_day = ''     # '' for every day
+        self.tray_days = Gtk.ListBox(css_classes=['navigation-sidebar'])
+        self.tray_days.connect('row-activated', self._on_tray_day)
+        self.when = Gtk.MenuButton(
+            icon_name='x-office-calendar-symbolic', css_classes=['flat'],
+            valign=Gtk.Align.CENTER, tooltip_text=_('Photos of one day'),
+            popover=Gtk.Popover(child=Gtk.ScrolledWindow(
+                child=self.tray_days, propagate_natural_height=True,
+                propagate_natural_width=True, max_content_height=360,
+                hscrollbar_policy=Gtk.PolicyType.NEVER)))
         bar = Gtk.Box(spacing=16, css_classes=['wall-tray'])
-        bar.append(self.which)
+        choice = Gtk.Box(spacing=2)
+        choice.append(self.which)
+        choice.append(self.when)
+        bar.append(choice)
         bar.append(Gtk.ScrolledWindow(
             child=self.tray, hexpand=True,
             vscrollbar_policy=Gtk.PolicyType.NEVER))
@@ -1371,12 +1385,17 @@ class WallWindow(Adw.Window):
                 if i.raw is None and selection.wants(i.media)
                 and i.media.uuid not in pinned]
         kept.sort(key=lambda i: (i.media.captured_at, i.media.rel_path))
+        self._fill_tray_days([i.media.day for i in kept])
+        if self._tray_day:
+            kept = [i for i in kept if i.media.day == self._tray_day]
         parts = [ngettext('%d photo', '%d photos', len(kept)) % len(kept)]
         if selection.stars:
             parts.append(f'★ {selection.stars}+')
         parts += [label_name(label) for label in selection.labels]
+        if self._tray_day:
+            parts.insert(0, self._day_name(self._tray_day))
         self.tray_count.set_label(' · '.join(parts))
-        now = (PRINT, self._unveiled,
+        now = (PRINT, self._unveiled, self._tray_day,
                [(i.media.uuid, i.media.veiled, id(i)) for i in kept])
         if now == self._tray_shown:
             return
@@ -1396,11 +1415,48 @@ class WallWindow(Adw.Window):
                               lambda u=uuid: self._new_print(u))
             if thumb.paintable is None:
                 self._show_later(item, thumb)
-        if not kept:
+        if not kept and self._tray_day:
+            self._tray_says(_('Nothing more of this day'))
+        elif not kept:
             self._tray_says(
                 _('Every photo of this choice is on the wall') if pinned
                 else _('Give stars to the photos on the light table, or '
                        'change the choice on the left'))
+
+    def _day_name(self, day: str) -> str:
+        project = self.page.project
+        return day_label(day, project.start_date, project.end_date)
+
+    def _fill_tray_days(self, days: list[str]) -> None:
+        """The days whose photos wait here, with how many; the one chosen
+        stays, even once all its photos are on the wall."""
+        counts = {day: 0 for day in [self._tray_day] if day}
+        for day in days:
+            if day:
+                counts[day] = counts.get(day, 0) + 1
+        self.when.set_visible(len(counts) > 1 or bool(self._tray_day))
+        self.tray_days.remove_all()
+        for day, name, count in [('', _('Every day'), len(days)), *(
+                (day, self._day_name(day), counts[day])
+                for day in sorted(counts))]:
+            box = Gtk.Box(spacing=18)
+            box.append(Gtk.Label(label=name, xalign=0, hexpand=True))
+            box.append(Gtk.Label(label=str(count),
+                                 css_classes=['dim-label', 'numeric']))
+            row = Gtk.ListBoxRow(child=box)
+            row.day = day
+            self.tray_days.append(row)
+            if day == self._tray_day:
+                self.tray_days.select_row(row)
+        if self._tray_day:
+            self.when.add_css_class('accent')
+        else:
+            self.when.remove_css_class('accent')
+
+    def _on_tray_day(self, _list, row: Gtk.ListBoxRow) -> None:
+        self._tray_day = row.day
+        self.when.popdown()
+        self._fill_photos()
 
     def _show_later(self, item, thumb: SquareThumb) -> None:
         def came(one, _param) -> None:
