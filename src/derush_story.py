@@ -348,7 +348,7 @@ class StoryPage(Gtk.Paned):
                 icon_name='media-playback-start-symbolic',
                 label=_('Play the story')),
             focus_on_click=False, tooltip_text=_('Space'),
-            css_classes=['suggested-action'])
+            css_classes=['story-all'])
         self.play_button.connect('clicked', lambda _b: self.play_story())
         self.clock = Gtk.Label(css_classes=['numeric', 'heading'])
         self.map = StoryMap(self.seek_story)

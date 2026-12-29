@@ -278,7 +278,7 @@ class DerushWindow(Adw.Window):
             follow(self, page.sounds, 'changed', lambda *_a: self.reload())
         if self.app.transcriber is not None:
             follow(self, self.app.transcriber, 'finished',
-                   lambda _s, _u, error: self._on_words(error))
+                   lambda _s, uuid, error: self._on_words(uuid, error))
             follow(self, self.app.transcriber, 'progress',
                    lambda *_a: self._on_progress())
         key = Gtk.EventControllerKey(
@@ -436,8 +436,9 @@ class DerushWindow(Adw.Window):
             media, said = mate[0], self.db.transcript(mate[0].uuid)
         job = service.jobs.get(media.uuid)
         if said is None:
+            sound = self.view.sound(media.uuid)     # None: not known yet
             return (media, True, job) if job is not None or (
-                self.view.sound(media.uuid) is not None
+                (sound is None or sound.tracks and not sound.silent)
                 and self.path_of(media.uuid) is not None) else None
         reader, version = self._reader(), said.translated()
         if said.language in ('', reader) or \
@@ -459,10 +460,13 @@ class DerushWindow(Adw.Window):
         else:
             service.translate(media, self.db.transcript(media.uuid))
 
-    def _on_words(self, error: str) -> None:
+    def _on_words(self, uuid: str, error: str) -> None:
         """What is said is read again, what plays goes on."""
+        said = self.db.transcript(uuid) if uuid in self.items else None
         if error:
             self.toast(error)
+        elif said is not None and not said.parts():
+            self.toast(_('Nothing said here'))
         self.reload()
         if self.interview is not None:
             self.interview.show_words()
@@ -511,7 +515,10 @@ class DerushWindow(Adw.Window):
                 mine = self.interview.rush
                 fresh[self.interview.uuid] = mine
         self._rushes, self._said = fresh, {}
-        self.transcribed = self.db.transcribed(project.id)
+        # Listened to and nothing was said: a shot like the others.
+        self.transcribed = {
+            uuid for uuid in self.db.transcribed(project.id)
+            if (said := self.db.transcript(uuid)) and said.parts()}
         # A video is, when the recorder beside it was.
         self.transcribed |= {
             uuid for uuid in self.items if uuid not in self.transcribed

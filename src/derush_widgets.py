@@ -425,6 +425,9 @@ class WordsButton(Gtk.Button):
         self.set_sensitive(job is None)
         if job is None:
             self.set_label(_('Transcribe') if write else _('Translate'))
+        elif job.fraction < 0.01:       # a short text goes in one step
+            self.set_label(_('Transcribing…') if write
+                           else _('Translating…'))
         else:
             self.set_label((_('Transcribing… %d%%') if write else
                             _('Translating… %d%%'))
