@@ -175,6 +175,10 @@ class ShotCard(Gtk.Box):
         self.said = Gtk.Label(hexpand=True, width_chars=5, css_classes=[
             'caption', 'dim-label', 'numeric'],
             ellipsize=Pango.EllipsizeMode.END)
+        whole = Gtk.Button(icon_name='view-fullscreen-symbolic',
+                           tooltip_text=_('Open large (double-click)'),
+                           css_classes=['flat'], focus_on_click=False)
+        whole.connect('clicked', lambda _b: self.window.enlarge(self.uuid))
         self.keep = Gtk.Button(focus_on_click=False, tooltip_text='→',
                                css_classes=['derush-keep'])
         self.keep.connect('clicked', lambda _b: self.window.decide(KEPT))
@@ -186,6 +190,7 @@ class ShotCard(Gtk.Box):
             button.connect('clicked', lambda _b, end=last: self.set_end(end))
             line.append(button)
         line.append(self.said)
+        line.append(whole)
         line.append(self.keep)
         left.append(line)
         self.beside = Gtk.Box(
@@ -519,10 +524,6 @@ class DerushWindow(Adw.Window):
                                     focus_on_click=False)
         self.translate.connect('clicked', lambda _b: self._translate())
         header.pack_start(self.translate)
-        self.done = Gtk.Button(label=_('Done'), visible=False,
-                               css_classes=['suggested-action'])
-        self.done.connect('clicked', lambda _b: self.finish_interview())
-        header.pack_end(self.done)
 
         self.days = Adw.ToggleGroup(halign=Gtk.Align.START)
         self.days.connect('notify::active-name', lambda group, _p:
@@ -532,6 +533,13 @@ class DerushWindow(Adw.Window):
         self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
                             margin_start=20, margin_end=20, margin_top=18,
                             margin_bottom=24)
+        # The first click makes a shot larger: the second is then on what
+        # took its place, so both are followed here.
+        self._pressed = ''
+        twice = Gtk.GestureClick(
+            propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        twice.connect('pressed', self._on_pressed)
+        self.body.add_controller(twice)
         # Never as wide as its widest: the window can then be made
         # narrower, and the shot played follows (see `_on_width`).
         self.scroll = Gtk.ScrolledWindow(vexpand=True, child=self.body)
@@ -560,7 +568,7 @@ class DerushWindow(Adw.Window):
             title=_('No video or sound yet')), 'nothing')
         self.toasts = Adw.ToastOverlay(child=self.stack)
         view = Adw.ToolbarView(content=self.toasts)
-        for button in (self.back, self.translate, self.done, self.send,
+        for button in (self.back, self.translate, self.send,
                        self.speed_button, fullscreen):
             button.add_css_class('derush-top')
         view.add_top_bar(header)
@@ -1011,6 +1019,30 @@ class DerushWindow(Adw.Window):
             card.show_large()
             GLib.timeout_add(60, self._show_card, uuid)
 
+    def _on_pressed(self, gesture: Gtk.GestureClick, times: int, x: float,
+                    y: float) -> None:
+        """A double-click on a shot opens it in the whole window."""
+        if times == 2 and self._pressed:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.enlarge(self._pressed)
+        elif times == 1:
+            under = self.body.pick(x, y, Gtk.PickFlags.DEFAULT)
+            card = under and (under if isinstance(under, ShotCard)
+                              else under.get_ancestor(ShotCard))
+            # Of a large one, its picture only: not its buttons.
+            self._pressed = card.uuid if card and (
+                not card.large or under is card.frame
+                or under.is_ancestor(card.frame)) else ''
+
+    def enlarge(self, uuid: str) -> None:
+        """A shot in the whole window, played from where it is."""
+        card = self._cards.get(uuid)
+        strip = card.strip if isinstance(card, ShotCard) else None
+        passages = self.rush(uuid).passages
+        self.open_interview(uuid, strip.position if strip is not None
+                            and strip.position else
+                            passages[0][0] if passages else 0.0)
+
     def _show_card(self, uuid: str) -> bool:
         card = self._cards.get(uuid)
         if card is not None:
@@ -1053,25 +1085,52 @@ class DerushWindow(Adw.Window):
 
     # -- the interviews ---------------------------------------------------
 
-    def open_interview(self, uuid: str) -> None:
+    def open_interview(self, uuid: str, at: float | None = None) -> None:
+        """In the whole window; `at`: played at once, from there."""
         self.choose('')
-        self.interview = InterviewPage(self, uuid)
+        self.interview = InterviewPage(self, uuid, at)
         self.stack.add_named(self.interview, 'interview')
         self.stack.set_visible_child_name('interview')
         self.back.set_visible(True)
-        self.done.set_visible(True)
         self.heading.set_title(self.interview.title)
         self.heading.set_subtitle(self.interview.subtitle)
         self._say()
         self.set_focus(None)
 
-    def finish_interview(self) -> None:
-        """All of it was seen."""
+    def settle(self, state: str) -> None:
+        """Keep or leave what is open, then see the next of the day."""
         page = self.interview
-        if page is not None:
-            page.rush.state = page.done()
-            self.save(page.uuid)
+        if page is None:
+            return
+        if state == KEPT:
+            page.finish()
+        page.rush.state = state
+        self.save(page.uuid)
+        after = self._order.index(page.uuid) + 1 \
+            if page.uuid in self._order else 0
+        following = next((u for u in self._order[after:]
+                          + self._order[:after] if not self.state(u)), '')
+        if following:
+            self._open_other(following)
+        else:
             self.leave_interview()
+
+    def turn(self, by: int) -> None:
+        """What was taken before or after, in the whole window too."""
+        if self.interview is not None and \
+                self.interview.uuid in self._order:
+            index = self._order.index(self.interview.uuid) + by
+            if 0 <= index < len(self._order):
+                self._open_other(self._order[index])
+
+    def _open_other(self, uuid: str) -> None:
+        page, self.interview = self.interview, None
+        page.close()
+        self.stack.remove(page)
+        if isinstance(self._cards.get(uuid), ShotCard):
+            self.enlarge(uuid)
+        else:
+            self.open_interview(uuid)
 
     def leave_interview(self) -> None:
         page, self.interview = self.interview, None
@@ -1081,7 +1140,6 @@ class DerushWindow(Adw.Window):
         self.stack.set_visible_child_name('day')
         self.stack.remove(page)
         self.back.set_visible(False)
-        self.done.set_visible(False)
         self.reload()
 
     # -- to Resolve -------------------------------------------------------

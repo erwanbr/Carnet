@@ -4,9 +4,10 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""An interview in Derush: played, with the sentences on its right. A
-sentence is kept or left, a marker is put where it plays, and the sound
-of the recorder is placed under that of the camera."""
+"""A video or a sound of Derush in the whole window, with the sentences
+on its right when it is transcribed. It is kept or left as on the page of
+the day, and so is each sentence; a marker is put where it plays, and the
+sound of the recorder is placed under that of the camera."""
 
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ from .widgets import clear_box, let_go, veil, wrap_box
 
 UPRIGHT = 380               # the width of a video filmed upright
 BACK = 5.0                  # seconds, with J and L
+SOON = 180                  # ms before a shot plays, see derush_window
 NEAR_MARKER = 0.5           # seconds: the marker that is here
 SAME_MARKER = 0.2           # seconds: the same one, set twice
 
@@ -49,7 +51,8 @@ class InterviewPage(Gtk.Box):
 
     __gtype_name__ = 'CarnetInterviewPage'
 
-    def __init__(self, window, uuid: str):
+    def __init__(self, window, uuid: str, at: float | None = None):
+        """`at`: played at once, from there."""
         super().__init__(spacing=20, margin_start=20, margin_end=20,
                          margin_bottom=20, margin_top=16)
         self.window, self.uuid = window, uuid
@@ -60,6 +63,7 @@ class InterviewPage(Gtk.Box):
         self.player: Player | None = None
         self._begun: float | None = None    # an I without its O
         self._closed = False
+        self._soon = 0
         self._playing_excerpt: Gtk.MediaFile | None = None
         self._folder = ''           # of the excerpts, removed at the end
         self._placing = False
@@ -97,15 +101,20 @@ class InterviewPage(Gtk.Box):
         line.append(self.sync)
         left.append(line)
         keys = wrap_box(8, 8, justify=Adw.JustifyMode.FILL)
+        self.keep_button = key_button('→', _('Keep'), 'keep')
+        self.sentence_button = key_button('⏎', _('Sentence'))
+        self.sentence_button.set_tooltip_text(
+            _('Keep this sentence, or not'))
         self.play_button = key_button('␣', _('Play'))
         self.marker_button = key_button('M', _('Marker'), 'marker')
         for button, action in (
-                (key_button('←', _('Leave')), self.leave),
+                (key_button('←', _('Leave')), lambda: window.settle(LEFT)),
                 (self.play_button, self.toggle),
                 (key_button('I', _('Start')), lambda: self.set_end(False)),
                 (key_button('O', _('End')), lambda: self.set_end(True)),
                 (self.marker_button, self.mark),
-                (key_button('→', _('Keep'), 'keep'), self.keep)):
+                (self.sentence_button, self.keep_sentence),
+                (self.keep_button, lambda: window.settle(KEPT))):
             button.connect('clicked', lambda _b, a=action: a())
             keys.append(button)
         left.append(keys)
@@ -115,9 +124,13 @@ class InterviewPage(Gtk.Box):
         self._show_strip()
         self.refresh()
         self._show_sync()
-        self._at(0.0)
+        self.sentence_button.set_visible(bool(self.rows))
+        self._at(at or 0.0)
         if self.path is not None and not self._hidden():
-            self._open()
+            if at is None:
+                self._open()
+            else:       # several may be passed quickly
+                self._soon = GLib.timeout_add(SOON, self._play_soon, at)
         self._place()
 
     # -- the picture ------------------------------------------------------
@@ -163,6 +176,12 @@ class InterviewPage(Gtk.Box):
         if self.media.kind == VIDEO:
             self.player.stream.connect(
                 'invalidate-size', lambda _s: self._show_picture())
+
+    def _play_soon(self, at: float) -> bool:
+        self._soon = 0
+        self._open()
+        self.player.play(at)
+        return GLib.SOURCE_REMOVE
 
     def on_speed(self) -> None:
         """Opened again at the speed asked, where it is."""
@@ -237,9 +256,10 @@ class InterviewPage(Gtk.Box):
         return self.words.current
 
     def _step(self, by: int) -> None:
-        """The next or the previous sentence."""
+        """The next or the previous sentence, or shot when nothing is
+        written."""
         if not self.rows:
-            self.seek(self.position() + by * BACK)
+            self.window.turn(by)
             return
         now = self.position()
         index = self.rows.index(self._current) if self._current else next(
@@ -268,6 +288,13 @@ class InterviewPage(Gtk.Box):
             row.flags.set_visible(row.flags.get_first_child() is not None)
         if not self.rows:
             self._list_choices(names)
+            # All to the picture; the strip shows the passages, and a
+            # marker is renamed in the list.
+            self.words.set_visible(bool(rush.markers))
+            self.frame.set_hexpand(not rush.markers)
+        kept = sum(b - a for a, b in rush.passages)
+        self.keep_button.get_child().get_last_child().set_label(
+            _('Keep %s') % duration_text(kept) if kept else _('Keep'))
 
     def _list_choices(self, names: list[str]) -> None:
         """Without a transcript: the passages and the markers, by time."""
@@ -295,12 +322,6 @@ class InterviewPage(Gtk.Box):
                               else Gtk.Align.START)
             row = Gtk.ListBoxRow(child=widget, activatable=False)
             self.list.append(row)
-        if not told:
-            self.list.append(Gtk.ListBoxRow(activatable=False, child=Gtk.Label(
-                label=_('Not transcribed\nI and O: start and end of a '
-                        'passage'), wrap=True, margin_top=24,
-                margin_bottom=24, justify=Gtk.Justification.CENTER,
-                css_classes=['dim-label'])))
 
     # -- keeping ----------------------------------------------------------
 
@@ -309,24 +330,24 @@ class InterviewPage(Gtk.Box):
         self.window.save(self.uuid)
         self.refresh()
 
-    def keep(self) -> None:
-        """This sentence, then the next one."""
-        row = self._current
-        if row is None:
-            if not self.rows:
-                self.window.toast(_('I and O: start and end of a passage'))
-            return
-        self._choose(rushes.keep(self.rush.passages, row.start, row.end))
-        self._step(1)
-
-    def leave(self) -> None:
+    def keep_sentence(self) -> None:
+        """This one, then the next; no longer kept if it was."""
         row = self._current
         if row is None:
             return
         if rushes.holds(self.rush.passages, row.start, row.end):
             self._choose(rushes.drop(self.rush.passages, row.start,
                                      row.end))
+            return
+        self._choose(rushes.keep(self.rush.passages, row.start, row.end))
         self._step(1)
+
+    def finish(self) -> None:
+        """Kept: a passage that has only begun goes to the end."""
+        if self._begun is not None:
+            begun, self._begun = self._begun, None
+            self._choose(rushes.keep(self.rush.passages, begun,
+                                     self.length))
 
     def set_end(self, last: bool) -> None:
         """I and O: a passage from here, then to here, as many times as
@@ -371,10 +392,6 @@ class InterviewPage(Gtk.Box):
         self.rush.markers.append(marker)
         self.rush.markers.sort(key=lambda m: m.at)
         self._choose(self.rush.passages)
-
-    def done(self) -> str:
-        """What the interview becomes once seen."""
-        return KEPT if self.rush.passages or self.rush.markers else LEFT
 
     # -- the markers ------------------------------------------------------
 
@@ -617,7 +634,10 @@ class InterviewPage(Gtk.Box):
     def on_key(self, keyval: int) -> bool:
         actions = {
             Gdk.KEY_space: self.toggle, Gdk.KEY_k: self.toggle,
-            Gdk.KEY_Right: self.keep, Gdk.KEY_Left: self.leave,
+            Gdk.KEY_Right: lambda: self.window.settle(KEPT),
+            Gdk.KEY_Left: lambda: self.window.settle(LEFT),
+            Gdk.KEY_Return: self.keep_sentence,
+            Gdk.KEY_KP_Enter: self.keep_sentence,
             Gdk.KEY_Down: lambda: self._step(1),
             Gdk.KEY_Up: lambda: self._step(-1),
             Gdk.KEY_m: self.mark,
@@ -635,6 +655,9 @@ class InterviewPage(Gtk.Box):
 
     def close(self) -> None:
         self._closed = True
+        if self._soon:
+            GLib.source_remove(self._soon)
+            self._soon = 0
         self._stop_excerpt()
         self.picture.set_paintable(None)
         if self.player is not None:

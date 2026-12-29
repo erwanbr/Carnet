@@ -6902,6 +6902,25 @@ _rr.connect = _dsno
 try: _dstold = _ds.send(_dsg)
 finally: _rr.connect = _dskeep
 ok(_dstold.explain.startswith('Not running') and 'Local' in _dstold.explain, 'resolve: not reached, said how')
+# Derush in the whole window: the arrows are for all of it, then the next to see
+from carnet import derush_player as _dpl, derush_window as _dwi
+def _dwfake(states, here):
+    opened = []
+    rush_ = {u: _ru.Rush(state=v) for u, v in states.items()}
+    page_ = types.SimpleNamespace(uuid=here, rush=rush_[here], finish=lambda: opened.append('finish'))
+    return types.SimpleNamespace(interview=page_, _order=list(states), rush=rush_.get, state=lambda u: rush_[u].state, save=lambda u: opened.append(('save', u)), leave_interview=lambda: opened.append('day'), _open_other=opened.append), opened, rush_
+_dww, _dwo, _dwr = _dwfake({'a': '', 'b': '', 'c': 'kept', 'd': ''}, 'b')
+_dwi.DerushWindow.settle(_dww, 'kept')
+ok(_dwr['b'].state == 'kept' and _dwo == ['finish', ('save', 'b'), 'd'], f'derush: kept in the whole window, then the next to see ({_dwo})')
+_dww, _dwo, _dwr = _dwfake({'a': 'left', 'b': ''}, 'b')
+_dwi.DerushWindow.settle(_dww, 'left'); ok(_dwr['b'].state == 'left' and _dwo == [('save', 'b'), 'day'], 'derush: the last one left, back to the day')
+_dww, _dwo, _dwr = _dwfake({'a': 'left', 'b': ''}, 'b')
+[_dwi.DerushWindow.turn(_dww, by) for by in (1, -1)]; ok(_dwo == ['a'], 'derush: up and down go through all of the day, seen or not')
+_dpr = _ru.Rush(); _dps = []
+_dpp = types.SimpleNamespace(rush=_dpr, _current=types.SimpleNamespace(start=2.0, end=5.0), _step=_dps.append)
+_dpp._choose = lambda p: setattr(_dpr, 'passages', p)
+_dpl.InterviewPage.keep_sentence(_dpp); _dpk = list(_dpr.passages); _dpl.InterviewPage.keep_sentence(_dpp)
+ok(_dpk == [(2.0, 5.0)] and _dpr.passages == [] and _dps == [1], 'derush: Enter keeps the sentence and goes on, once more it is not kept')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
