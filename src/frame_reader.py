@@ -149,11 +149,18 @@ class FrameReader:
     def _not_wanted(self, pad: Gst.Pad, info: Gst.PadProbeInfo
                     ) -> Gst.PadProbeReturn:
         """Dropped before it is made smaller, which takes long too."""
-        told = pad.get_sticky_event(Gst.EventType.SEGMENT, 0)
+        told, buffer = pad.get_sticky_event(
+            Gst.EventType.SEGMENT, 0), info.get_buffer()
         at = told.parse_segment().to_stream_time(
-            Gst.Format.TIME, info.get_buffer().pts) if told else 0
-        return Gst.PadProbeReturn.DROP if at < self._sure * Gst.SECOND \
-            else Gst.PadProbeReturn.OK
+            Gst.Format.TIME, buffer.pts) if told else 0
+        if at >= self._sure * Gst.SECOND:
+            return Gst.PadProbeReturn.OK
+        # Given back while the chip still draws in it, it would be used
+        # again too soon and show another moment: to read it is to wait.
+        done, seen = buffer.map(Gst.MapFlags.READ)
+        if done:
+            buffer.unmap(seen)
+        return Gst.PadProbeReturn.DROP
 
     def _read(self) -> None:
         """One more frame, or the end."""

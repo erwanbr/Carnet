@@ -407,7 +407,17 @@ class InterviewPage(Gtk.Box):
         self._choose(passages)
 
     def _trimmed(self, index: int, start: float, end: float) -> None:
+        """An end was drawn: on a frame of a video, which is then seen."""
+        before, rate = self.rush.passages[index], self._rate()
+        first = abs(start - before[0]) > abs(end - before[1])
+        if self.media.kind == VIDEO:
+            if first:
+                start = round(start * rate) / rate
+            else:
+                end = min(round(end * rate) / rate, self.length)
         self._choose(rushes.replaced(self.rush.passages, index, start, end))
+        self.seek(start if first else end - (
+            1 / rate if self.media.kind == VIDEO else 0.0))
 
     def take_away(self) -> None:
         """The passage begun, or the marker or the passage that is here."""
