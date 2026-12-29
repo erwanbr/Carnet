@@ -5,12 +5,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """A video or a sound played faster, the voices at their own pitch. GTK's
-own player has one speed only: this one drives GStreamer, and is used as
-the other (a `Gtk.MediaStream`, seen in a `Gtk.Picture`). The picture is
+own player has one speed only, and does not bear every video (see
+`is_deep`): this one drives GStreamer, and is used as the other (a `Gtk.MediaStream`, seen in a `Gtk.Picture`). The picture is
 made smaller before it is copied, so that a 4K film stays light."""
 
 from __future__ import annotations
 
+import shutil
+import subprocess
+from functools import lru_cache
 from pathlib import Path
 
 import gi
@@ -23,7 +26,7 @@ LARGEST = 1280              # pixels of a picture's longer side
 TICK = 40                   # ms between two times told
 SECOND = 1_000_000          # GTK counts in microseconds, Gst in nano
 NEEDED = ('playbin', 'scaletempo', 'appsink', 'videoconvertscale')
-PICTURE = ('videoconvertscale name=first ! videoflip video-direction=auto '
+PICTURE = ('videoconvertscale name=first n-threads=4 ! videoflip video-direction=auto '
            f'! capsfilter caps="video/x-raw,format=BGRx,'
            f'width=[1,{LARGEST}],height=[1,{LARGEST}],'
            'pixel-aspect-ratio=1/1" ! appsink name=seen max-buffers=1 '
@@ -34,6 +37,24 @@ def available() -> bool:
     if not Gst.is_initialized():
         Gst.init(None)
     return all(Gst.ElementFactory.find(name) for name in NEEDED)
+
+
+@lru_cache(maxsize=2000)
+def is_deep(path: Path) -> bool:
+    """Whether a video has more than 8 bits a colour. GTK (4.24) stops the
+    whole program when its own player shows one where one of 8 bits was
+    seen: such a video is played here, at any speed."""
+    if shutil.which('ffprobe') is None:
+        return False
+    try:
+        said = subprocess.run(
+            ['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+             '-show_entries', 'stream=pix_fmt', '-of', 'csv=p=0',
+             str(path)], stdin=subprocess.DEVNULL, capture_output=True,
+            timeout=5, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return any(depth in said for depth in (b'10', b'12', b'14', b'16'))
 
 
 class SpeedStream(Gtk.MediaStream, Gdk.Paintable):

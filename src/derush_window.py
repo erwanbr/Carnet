@@ -142,6 +142,8 @@ class ShotCard(Gtk.Box):
         upright = self.window.upright(self.uuid)
         if upright:
             width, height = UPRIGHT_LARGE[height]
+        seen = round(height * self.window.shape(self.uuid)) if upright \
+            else width
         left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.append(left)
         self.frame = Gtk.Overlay(css_classes=['derush-screen'],
@@ -149,8 +151,10 @@ class ShotCard(Gtk.Box):
         self.picture = None
         path = self.window.path_of(self.uuid)
         if self.media.kind == VIDEO:
-            self.frame.set_child(small_picture(self.item, width, height,
+            self.frame.set_child(small_picture(self.item, seen, height,
                                                upright))
+            if upright:         # no wider than it, whatever is under it
+                self.frame.set_halign(Gtk.Align.CENTER)
             self.picture = Gtk.Picture(
                 content_fit=Gtk.ContentFit.CONTAIN, visible=False,
                 can_target=False, css_classes=['media-preview', 'letterbox'])
@@ -275,6 +279,10 @@ class ShotCard(Gtk.Box):
             line.append(remove)
             self.listed.append(line)
         self.beside.set_visible(bool(passages) or self.words is not None)
+        # Without a text, an upright one takes no more than it needs.
+        self.set_halign(
+            Gtk.Align.START if self.words is None
+            and self.window.upright(self.uuid) else Gtk.Align.FILL)
         kept = sum(b - a for a, b in passages)
         self.keep.set_label(_('Keep %s') % duration_text(kept)
                             if kept else _('Keep'))
@@ -498,6 +506,7 @@ class DerushWindow(Adw.Window):
         fullscreen.connect('clicked', lambda _b: self._toggle_fullscreen())
         header.pack_end(fullscreen)
         self.speed = 1.0
+        self._asked = 0             # how many are being translated
         self.speed_button = Gtk.Button(
             label='1×', tooltip_text=_('Speed (S)'), focus_on_click=False,
             css_classes=['numeric'], visible=speed_stream.available())
@@ -549,6 +558,9 @@ class DerushWindow(Adw.Window):
             title=_('No video or sound yet')), 'nothing')
         self.toasts = Adw.ToastOverlay(child=self.stack)
         view = Adw.ToolbarView(content=self.toasts)
+        for button in (self.back, self.translate, self.done, self.send,
+                       self.speed_button, fullscreen):
+            button.add_css_class('derush-top')
         view.add_top_bar(header)
         self.set_content(view)
         if page.sounds is not None:
@@ -612,6 +624,17 @@ class DerushWindow(Adw.Window):
         found = videos.found(self.page.project).get(uuid) \
             if videos is not None else None
         return found.rate if found is not None and found.rate else 25.0
+
+    def shape(self, uuid: str) -> float:
+        """The width of a video for a height of 1, as it is seen."""
+        item, videos = self.items[uuid], self.page.videos
+        found = videos.found(self.page.project).get(uuid) \
+            if videos is not None else None
+        if found is not None and found.width and found.height:
+            return found.width / found.height
+        seen = item.texture
+        return seen.get_intrinsic_width() / seen.get_intrinsic_height() \
+            if seen is not None and seen.get_intrinsic_height() else 9 / 16
 
     def upright(self, uuid: str) -> bool:
         """Whether a video was filmed upright."""
@@ -707,9 +730,14 @@ class DerushWindow(Adw.Window):
         busy = [jobs[m.uuid] for m in left if m.uuid in jobs]
         self.translate.set_visible(bool(left))
         self.translate.set_sensitive(len(busy) < len(left))
+        if not busy:
+            self._asked = 0
+        # Those that are done count too: it never goes back.
+        self._asked = max(self._asked, len(busy))
         self.translate.set_label(
             _('Translating… %d%%') % round(
-                100 * sum(j.fraction for j in busy) / len(busy))
+                100 * (self._asked - len(busy)
+                       + sum(j.fraction for j in busy)) / self._asked)
             if busy else _('Translate'))
 
     def _translate(self) -> None:
@@ -914,6 +942,13 @@ class DerushWindow(Adw.Window):
                 card.stop()
         clear_box(self.body)
         self._cards, self._order = {}, self._uuids(self._day or '')
+        # How each is to be played is known before it is asked.
+        paths = [path for u in self._order
+                 if self.items[u].media.kind == VIDEO
+                 and (path := self.path_of(u)) is not None]
+        threading.Thread(target=lambda: [
+            speed_stream.is_deep(path) for path in paths],
+            daemon=True).start()
         for moment in self.moments.get(self._day or '', ()):
             self.body.append(self._row(moment))
         if self._current in self._cards and self.interview is None:
@@ -945,7 +980,7 @@ class DerushWindow(Adw.Window):
             if text:
                 about.append(Gtk.Label(
                     label=text, xalign=0, wrap=True, lines=2,
-                    width_chars=14, max_width_chars=14,
+                    width_chars=11, max_width_chars=14,
                     ellipsize=Pango.EllipsizeMode.END, css_classes=[style]))
         row = Gtk.Box(spacing=14, css_classes=['card', 'derush-moment'])
         row.append(about)
@@ -1138,6 +1173,9 @@ class DerushWindow(Adw.Window):
             self._undoing = toast
             toast.set_button_label(_('Undo'))
             toast.connect('button-clicked', lambda _t: undo())
+        # Over the wave of an interview, not over its keys.
+        (self.toasts.add_css_class if self.interview is not None
+         else self.toasts.remove_css_class)('derush-over-keys')
         self.toasts.add_toast(toast)
 
     def sizes(self) -> tuple[int, int, int, int]:

@@ -21,6 +21,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
+from . import speed_stream
 from .dates import day_label, format_date, upper_first
 from .checks import Checks
 from .db import (AUDIO, EVENT, FOUND, NOTE, NOT_NOTE, PHOTO, VIDEO, AgendaItem,
@@ -111,8 +112,10 @@ class Player:
 
     def __init__(self, path: Path, told: Callable[[float], None],
                  changed: Callable[[], None], speed: float = 1.0):
-        self.stream = Gtk.MediaFile.new_for_filename(str(path)) \
-            if speed == 1.0 else SpeedStream(path, speed)
+        own = speed != 1.0 or (speed_stream.is_deep(path)
+                               and speed_stream.available())
+        self.stream = SpeedStream(path, speed) if own \
+            else Gtk.MediaFile.new_for_filename(str(path))
         self._wanted: float | None = None
         self._gone = False
         self.stream.connect('notify::prepared', lambda *_a: self._seek())

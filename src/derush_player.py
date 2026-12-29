@@ -289,6 +289,8 @@ class InterviewPage(Gtk.Box):
             line.append(remove)
             told.append((start, line))
         for at, widget in sorted(told, key=lambda t: t[0]):
+            widget.set_margin_start(12)
+            widget.set_margin_end(6)
             widget.set_halign(Gtk.Align.FILL if isinstance(widget, Gtk.Box)
                               else Gtk.Align.START)
             row = Gtk.ListBoxRow(child=widget, activatable=False)
