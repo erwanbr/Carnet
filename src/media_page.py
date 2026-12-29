@@ -352,8 +352,8 @@ class MediaPage(Gtk.Stack):
         wall = Gtk.Button(
             child=Adw.ButtonContent(icon_name='view-paged-symbolic',
                                     label=_('Story wall')),
-            tooltip_text=_('Lay out the photos kept and slips of paper '
-                           'to find the story, then use its order'),
+            tooltip_text=_('Lay out the photos kept to find the story, '
+                           'then use its order'),
             css_classes=['pill'], margin_top=6, margin_start=12,
             margin_end=12)
         wall.connect('clicked', lambda _btn: self.open_wall())

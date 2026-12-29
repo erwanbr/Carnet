@@ -19,6 +19,7 @@ from gi.repository import GLib, Gtk
 
 from . import roles, voice_memo
 from .db import Note, StoredFile
+from .widgets import let_go
 
 
 class MemoPlayer:
@@ -121,6 +122,5 @@ class MemoPlayer:
     def stop(self) -> None:
         stream, self.stream, self.playing = self.stream, None, ''
         if stream is not None:
-            stream.pause()
-            stream.clear()              # lets go of the file
+            let_go(stream)
         self._update()

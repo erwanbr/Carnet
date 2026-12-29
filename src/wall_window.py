@@ -6,10 +6,9 @@
 
 """The wall: the prints of a reportage laid out to find its story.
 
-Photos and slips of paper are pinned in
-chapters, moved with the mouse, made larger or smaller. Their places
-give an order (see `wall`), used by the PDF for an editor and a
-delivery.
+Photos are pinned in chapters, moved with the mouse, made larger or
+smaller. Their places give an order (see `wall`), used by the PDF for an
+editor and a delivery.
 
     Drag     move what is selected     Ctrl+click   select more
     Space    see a print large         Delete       take off the wall
@@ -34,8 +33,8 @@ from .pictures import Pictures
 from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, to_markdown, to_plain
 from .richtext import load as load_blocks
-from .wall import BAND, GAP, LEFT, PRINT, QUOTE, SLIP, Chapter, Piece
-from .wall_paper import TapedPaper, TapedPhoto
+from .wall import BAND, GAP, LEFT, PRINT, Chapter, Piece
+from .wall_paper import TapedPhoto
 from .wall_reading import Reading
 from .widgets import clear_box, veil, veil_mark
 
@@ -358,8 +357,8 @@ class WallWindow(Adw.Window):
     def _delete_wall(self) -> None:
         dialog = Adw.AlertDialog(
             heading=_('Delete this wall?'),
-            body=_('The photos and the sentences stay in the project; only '
-                   'the way they are laid out here is lost.'))
+            body=_('The photos stay in the project; only the way they are '
+                   'laid out here is lost.'))
         dialog.add_response('cancel', _('Cancel'))
         dialog.add_response('delete', _('Delete'))
         dialog.set_response_appearance('delete',
@@ -373,37 +372,20 @@ class WallWindow(Adw.Window):
         dialog.connect('response', answered)
         dialog.present(self)
 
-    def _ask(self, heading: str, text: str, done,
-             long: bool = False) -> None:
-        """A short text, or the words of a slip (`long`)."""
+    def _ask(self, heading: str, text: str, done) -> None:
+        """A short text."""
         dialog = Adw.AlertDialog(heading=heading)
-        if long:
-            view = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR,
-                                top_margin=8, bottom_margin=8,
-                                left_margin=10, right_margin=10,
-                                accepts_tab=False)
-            view.get_buffer().set_text(text)
-            child = Gtk.ScrolledWindow(child=view, min_content_height=110,
-                                       css_classes=['card'])
-            field = view
-
-            def said() -> str:
-                buffer = view.get_buffer()
-                return buffer.get_text(*buffer.get_bounds(), False)
-        else:
-            child = field = Gtk.Entry(text=text, activates_default=True)
-
-            def said() -> str:
-                return field.get_text()
-        dialog.set_extra_child(child)
+        field = Gtk.Entry(text=text, activates_default=True)
+        dialog.set_extra_child(field)
         dialog.add_response('cancel', _('Cancel'))
         dialog.add_response('ok', _('OK'))
         dialog.set_response_appearance('ok',
                                        Adw.ResponseAppearance.SUGGESTED)
         dialog.set_default_response('ok')
         dialog.set_close_response('cancel')
-        dialog.connect('response', lambda _d, answer: done(said().strip())
-                       if answer == 'ok' and said().strip() else None)
+        dialog.connect('response', lambda _d, answer: done(
+            field.get_text().strip()) if answer == 'ok'
+            and field.get_text().strip() else None)
         dialog.present(self)
         field.grab_focus()
 
@@ -668,21 +650,16 @@ class WallWindow(Adw.Window):
         self.canvas.set_size_request(round(width * scale),
                                      round(bottom * scale) + 60)
         photos = wall.photos(self.chapters)
-        quotes = wall.clips(self.chapters)
-        parts = [ngettext('%d print', '%d prints', len(photos))
-                 % len(photos)]
-        if quotes:
-            parts.append(ngettext('%d quote', '%d quotes', len(quotes))
-                         % len(quotes))
         self.window_title.set_title(_named(self.wall))
-        self.window_title.set_subtitle(' · '.join(parts))
+        self.window_title.set_subtitle(ngettext(
+            '%d print', '%d prints', len(photos)) % len(photos))
         self.veil_button.get_child().set_label(
             ngettext('%d hidden', '%d hidden', veiled) % veiled)
         self.veil_button.set_visible(bool(veiled))
         self._actions['undo'].set_enabled(bool(self._undo))
         self._actions['redo'].set_enabled(bool(self._redo))
         self.use.set_menu_model(self._use_menu())
-        self.use.set_sensitive(bool(photos or quotes))
+        self.use.set_sensitive(bool(photos))
         self._actions['read'].set_enabled(bool(wall.steps(self.chapters)))
         self._fill_photos()
         self._want_retouches()
@@ -704,13 +681,9 @@ class WallWindow(Adw.Window):
             lambda text: self._title(chapter, text)))
         box.append(rename)
         prints = sum(1 for p in chapter.pieces if p.kind == PRINT)
-        quotes = sum(1 for p in chapter.pieces if p.kind == QUOTE)
-        parts = [ngettext('%d print', '%d prints', prints) % prints]
-        if quotes:
-            parts.append(ngettext('%d quote', '%d quotes', quotes)
-                         % quotes)
-        count = Gtk.Label(label=' · '.join(parts), xalign=0, wrap=True,
-                          max_width_chars=1, css_classes=['wall-count'])
+        count = Gtk.Label(label=ngettext('%d print', '%d prints', prints)
+                          % prints, xalign=0, wrap=True, max_width_chars=1,
+                          css_classes=['wall-count'])
         _sized(count, 0.85 * self._scale)
         box.append(count)
         words = Gtk.Label(
@@ -729,11 +702,6 @@ class WallWindow(Adw.Window):
         group = Gio.SimpleActionGroup()
         last = len(self.chapters) - 1
         for name, label, usable, callback in (
-                ('slip', _('Add a slip of paper…'), True,
-                 lambda: self._ask(_('Slip of paper'), '', lambda text:
-                                   self._pin(Piece(SLIP, text=text,
-                                                   w=wall.WIDTHS[SLIP]),
-                                             index), long=True)),
                 ('tidy', _('Tidy up'), True, lambda: self._tidy(chapter)),
                 ('up', _('Move up'), index > 0,
                  lambda: self._move_chapter(index, -1)),
@@ -756,34 +724,7 @@ class WallWindow(Adw.Window):
         return box
 
     def _draw(self, piece: Piece, item, number: int) -> Gtk.Widget:
-        """A print, a sentence or a slip of paper."""
-        width = round(piece.w * self._scale)
-        if piece.kind == PRINT:
-            widget = self._draw_print(piece, item, number)
-        else:
-            slip = piece.kind == SLIP
-            widget = TapedPaper(self._scale, piece.text, spacing=4,
-                                css_classes=['wall-slip' if slip
-                                             else 'wall-quote'])
-            text = ' '.join(piece.text.split()) if not slip else piece.text
-            words = Gtk.Label(
-                label=text if slip else f'« {text} »', xalign=0, wrap=True,
-                max_width_chars=1, lines=6, hexpand=True,
-                ellipsize=Pango.EllipsizeMode.END,
-                wrap_mode=Pango.WrapMode.WORD_CHAR)
-            _sized(words, self._scale)
-            widget.append(words)
-            widget.set_tooltip_text(text)
-            if not slip:
-                clock = f'{piece.start // 60000:02d}:' \
-                    f'{piece.start // 1000 % 60:02d}'
-                who = Gtk.Label(
-                    label=f'{piece.who} · {clock}' if piece.who else clock,
-                    xalign=0, max_width_chars=1, css_classes=['wall-who'],
-                    ellipsize=Pango.EllipsizeMode.END)
-                _sized(who, 0.8 * self._scale)
-                widget.append(who)
-            widget.set_size_request(width, -1)
+        widget = self._draw_print(piece, item, number)
         if any(piece is p for p in self._selected):
             widget.add_css_class('chosen')
         return widget
@@ -871,7 +812,8 @@ class WallWindow(Adw.Window):
 
     def _delete_chapter(self, index: int) -> None:
         """What was pinned there goes back to the tray (or undo)."""
-        self.chapters.pop(index)
+        gone = self.chapters.pop(index)
+        self.chapters[0].aside += gone.aside
         self._selected = []
         self._save()
 
@@ -906,12 +848,6 @@ class WallWindow(Adw.Window):
                               if id(p) not in gone]
         self._selected = []
         self._save()
-
-    def _edit(self, piece: Piece) -> None:
-        def done(text: str) -> None:
-            piece.text = text
-            self._save()
-        self._ask(_('Slip of paper'), piece.text, done, long=True)
 
     # -- pairs ------------------------------------------------------------
 
@@ -1147,9 +1083,7 @@ class WallWindow(Adw.Window):
         piece, _corner = self._at(x, y)
         if presses != 2 or piece is None:
             return
-        if piece.kind == SLIP:
-            self._edit(piece)
-        elif piece.kind == PRINT:
+        if piece.kind == PRINT:
             self._open_loupe(piece.media)
 
     def _on_menu(self, _gesture, _presses: int, x: float,
@@ -1163,7 +1097,7 @@ class WallWindow(Adw.Window):
         group = Gio.SimpleActionGroup()
         entries = []
         item = self._items().get(piece.media) \
-            if piece.kind in (PRINT, QUOTE) else None
+            if piece.kind == PRINT else None
         if item is not None:
             files = Gio.Menu()
             files.append(_('Open'), 'piece.open')
@@ -1198,11 +1132,6 @@ class WallWindow(Adw.Window):
         if piece.doubt:
             entries.append(('fits', _('It fits: remove the mark'),
                             lambda: self._fits(piece)))
-        if piece.kind == QUOTE and item is not None:
-            entries.append(('media', _('Show the interview in Media'),
-                            lambda: self._show_in_media(piece.media)))
-        if piece.kind == SLIP:
-            entries.append(('edit', _('Edit…'), lambda: self._edit(piece)))
         entries.append(('remove', _('Take off the wall'), self._remove))
         others = Gio.Menu()
         menu.append_section(None, others)

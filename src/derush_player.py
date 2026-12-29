@@ -20,13 +20,13 @@ from pathlib import Path
 from gi.repository import Gdk, GLib, Gtk, Pango
 
 from . import rushes
-from .checks_window import LET_GO, Player, who
+from .checks_window import Player, who
 from .db import AUDIO, VIDEO
 from .derush_widgets import Strip
 from .media import duration_text
 from .panel_widgets import small_picture
 from .rushes import KEPT, LEFT, Marker, Shift
-from .widgets import clear_box, veil, wrap_box
+from .widgets import clear_box, let_go, veil, wrap_box
 
 BACK = 5.0                  # seconds, with J and L
 SAME_MARKER = 0.2           # seconds: the same one, set twice
@@ -588,9 +588,8 @@ class InterviewPage(Gtk.Box):
     def _stop_excerpt(self) -> bool:
         stream, self._playing_excerpt = self._playing_excerpt, None
         if stream is not None:
-            stream.pause()
+            let_go(stream)
             self._show_picture()
-            GLib.timeout_add(LET_GO, lambda: stream.clear() or False)
         return GLib.SOURCE_REMOVE
 
     # -- the keys ---------------------------------------------------------

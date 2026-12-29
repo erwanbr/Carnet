@@ -40,6 +40,16 @@ def status_badge(status: str) -> Gtk.Box | None:
     return box
 
 
+LET_GO = 400                # ms before a file played is closed
+
+
+def let_go(stream: Gtk.MediaStream) -> None:
+    """Done with a file played: closed once what it was asked is over (one
+    cleared while it is looked for can crash GStreamer)."""
+    stream.pause()
+    GLib.timeout_add(LET_GO, lambda: stream.clear() or GLib.SOURCE_REMOVE)
+
+
 def wrap_box(spacing: int, lines: int, **props) -> Adw.WrapBox:
     """Widgets on as many lines as they need, `spacing` apart, their lines
     `lines` apart (a space style.css knows).

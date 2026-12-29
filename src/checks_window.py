@@ -37,9 +37,9 @@ from .video_check import CUT, UNREADABLE, Video
 from .video_look import BROKEN
 from .video_service import explain as explain_video, look_name, look_text
 from .video_service import problem_name as video_problem
-from .widgets import clear_box, confirm, follow, remember_size, wrap_box
+from .widgets import (clear_box, confirm, follow, let_go, remember_size,
+                      wrap_box)
 
-LET_GO = 400                # ms before a file is closed
 BEFORE_CUT = 5.0            # seconds seen again before a video stops
 SMALL = (150, 100)                          # the picture
 LARGE, LARGE_NARROW = (384, 256), (240, 160)        # once played
@@ -144,16 +144,10 @@ class Player:
         self.stream.pause()
 
     def close(self) -> None:
-        """Done with the file: let go once what it was asked is over (a
-        video cleared while it is looked for can crash GStreamer)."""
-        self.pause()
+        """Done with the file."""
+        self._wanted = None
         self._gone = True
-        stream = self.stream
-
-        def let_go() -> bool:
-            stream.clear()
-            return GLib.SOURCE_REMOVE
-        GLib.timeout_add(LET_GO, let_go)
+        let_go(self.stream)
 
 
 class Listener(Adw.PreferencesRow):

@@ -5719,7 +5719,9 @@ ok(_wlnames == [_wlb.uuid, _wla.uuid] and [d.media.uuid for d in _wldel.delivery
 # the wall: read, written, its order
 _wlch = [_wl.Chapter('One', [_wl.Piece('photo', 500, 18, 200, 'b'), _wl.Piece('photo', 200, 60, 200, 'a'), _wl.Piece('quote', 400, 0, 230, 'v', 'Said', 'Ibrahim', 1000, 2000)]), _wl.Chapter('Two', [_wl.Piece('slip', 200, 0, 180, text='To do'), _wl.Piece('photo', 300, 0, 200, 'c'), _wl.Piece('photo', 600, 0, 200, 'a')])]
 ok(_wl.photos(_wlch) == ['a', 'b', 'c'] and [(c.media, c.start, c.end, c.who) for c in _wl.clips(_wlch)] == [('v', 1000, 2000, 'Ibrahim')], 'wall: chapters from the top, prints from the left, each once')
-ok(_wl.dump(_wl.parse(_wl.dump(_wlch))) == _wl.dump(_wlch), 'wall: read as it was written')
+_wlback = _wl.parse(_wl.dump(_wlch))
+ok([[(p.kind, p.media) for p in c.ordered()] for c in _wlback] == [[('photo', 'a'), ('photo', 'b')], [('photo', 'c'), ('photo', 'a')]] and [[(p.kind, p.text) for p in c.aside] for c in _wlback] == [[('quote', 'Said')], [('slip', 'To do')]], 'wall: photos only; what the first versions pinned is not shown')
+_wlback[0].pieces.pop(); ok(_wl.dump(_wl.parse(_wl.dump(_wlback))) == _wl.dump(_wlback) and '"Said"' in _wl.dump(_wlback) and '"To do"' in _wl.dump(_wlback), 'wall: read as it was written, nothing of the first versions lost')
 _wlbad = json.dumps([3, {'title': 4, 'items': [{'kind': 'photo'}, {'kind': 'x'}, 7, {'kind': 'photo', 'media': 'm', 'x': -9, 'y': 'no', 'w': 1e99}, {'kind': 'quote', 'media': 'v', 'text': 'a', 'start': 5, 'end': 2}]}])
 ok([(p.media, p.x, p.y, p.w) for c in _wl.parse(_wlbad) for p in c.pieces] == [('m', _wl.LEFT, _wl.GAP, _wl.WIDEST)] and _wl.parse('{') == _wl.parse('null') == [], 'wall: what is not well formed is left out')
 _wlh = lambda p: 60 if p.kind == 'slip' else 90 if p.kind == 'quote' else 150
@@ -5844,14 +5846,14 @@ _wldir = _wltmp / 'sync'; _wldir.mkdir(); _wlo = Database(_wltmp / 'b' / 'carnet
 _wlsync.synchronize(_wldb, _wldir); _wlsync.synchronize(_wlo, _wldir)
 _wlgot = _wlo.media_by_uuid(_wlc.uuid); _wlgp = _wlo.list_projects()[0]
 ok(_wlgot.note == _NOTE and _wlgot.note_read == _wlc.note_read and _wlo.media_by_uuid(_wlb.uuid).veiled, 'sync: veils and notes follow')
-ok([(w.title, w.content) for w in _wlo.walls(_wlgp.id)] == [('The story', _wl.dump(_wlch))], 'sync: walls follow')
+ok([(w.title, w.content) for w in _wlo.walls(_wlgp.id)] == [('The story', _wl.dump(_wl.parse(_wl.dump(_wlch))))], 'sync: walls follow')
 ok(_wlsync._marks({}, _wlb) == (True, '', '') and _wlsync._marks({}, None) == (False, '', '') and _wlsync._marks({'veiled': 1, 'note': 'x', 'note_read': 3}, _wlb) == (False, '', ''), 'sync: an older Carnet does not lift a veil; unknown values left out')
 _wldb.delete_wall(_wlw.id); _wlsync.synchronize(_wldb, _wldir); _wlsync.synchronize(_wlo, _wldir)
 ok(_wlo.walls(_wlgp.id) == [], 'sync: a wall deleted is deleted everywhere')
 _wlw = _wldb.save_wall(_Wall(None, _wlp.id, 'Again', _wl.dump(_wlch)))
 _wlzip = _wltmp / 'b.zip'; _wlbk.export_backup(_wldb, _wlzip); _wlr = Database(_wltmp / 'c' / 'carnet.db'); _wlbk.import_backup(_wlr, _wlzip)
 _wlrp = _wlr.list_projects()[0]
-ok([(w.title, w.content, w.uuid) for w in _wlr.walls(_wlrp.id)] == [('Again', _wl.dump(_wlch), _wlw.uuid)] and _wlr.media_by_uuid(_wlc.uuid).note_read == _wlc.note_read and _wlr.media_by_uuid(_wlb.uuid).veiled, 'backup: walls, veils and notes come back')
+ok([(w.title, w.content, w.uuid) for w in _wlr.walls(_wlrp.id)] == [('Again', _wl.dump(_wl.parse(_wlw.content)), _wlw.uuid)] and _wlr.media_by_uuid(_wlc.uuid).note_read == _wlc.note_read and _wlr.media_by_uuid(_wlb.uuid).veiled, 'backup: walls, veils and notes come back')
 if Gtk.init_check():
     # the wall in full screen: F11 or F, Escape goes back before closing
     from gi.repository import Gdk as _wfGdk

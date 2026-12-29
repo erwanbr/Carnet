@@ -4,8 +4,8 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""A wall of prints: chapters, one band under the other, where photos,
-sentences of the interviews and slips of paper are laid out freely.
+"""A wall of prints: chapters, one band under the other, where photos are
+laid out freely.
 
 The order of the story is read from their places: the chapters from the
 top, and in each its pieces from the left. This module does not import
@@ -15,6 +15,8 @@ A wall is kept as JSON (`db.Wall.content`): [{"title", "text", "items":
 [{"kind", "x", "y", "w", …}]}, …], in pixels at the normal size; the text
 of a chapter, in Markdown, is for the PDF offered to editors. Two prints
 with the same "pair" are shown side by side.
+The wall is for photos only. The sentences and the slips of paper that the
+first versions pinned are not shown; they are written back as they were.
 A chapter is kept tidy unless it says "tidy": false; the "hand" of a piece
 is where it had been put before.
 """
@@ -84,6 +86,7 @@ class Chapter:
     pieces: list[Piece] = field(default_factory=list)
     text: str = ''              # Markdown of Carnet's rich text
     tidy: bool = True           # laid out by Carnet, in the same order
+    aside: list[Piece] = field(default_factory=list)    # not photos
 
     def ordered(self) -> list[Piece]:
         """As one reads: from the left (then from the top); nothing
@@ -125,7 +128,8 @@ def parse(text: str) -> list[Chapter]:
         for item in items if isinstance(items, list) else []:
             piece = _piece(item)
             if piece is not None:
-                chapter.pieces.append(piece)
+                (chapter.pieces if piece.kind == PRINT
+                 else chapter.aside).append(piece)
         chapter.tidy = entry.get('tidy') is not False
         if 'tidy' not in entry:     # laid out by hand, until now
             for piece in chapter.pieces:
@@ -165,7 +169,8 @@ def _piece(item) -> Piece | None:
 
 def dump(chapters: list[Chapter]) -> str:
     data = [{'title': c.title, **({'text': c.text} if c.text else {}),
-             'tidy': c.tidy, 'items': [p.as_dict() for p in c.pieces]}
+             'tidy': c.tidy, 'items': [
+                 p.as_dict() for p in (*c.pieces, *c.aside)]}
             for c in chapters]
     return json.dumps(data, ensure_ascii=False)
 

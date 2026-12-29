@@ -96,19 +96,6 @@ def _stick(widget: Gtk.Widget, snapshot: Gtk.Snapshot, scale: float,
         cr.restore()
 
 
-class TapedPaper(Gtk.Box):
-    """A sentence, or a slip."""
-
-    def __init__(self, scale: float, seed: str, **props):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, **props)
-        self._scale = scale
-        self._seed = seed
-
-    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
-        Gtk.Box.do_snapshot(self, snapshot)
-        _stick(self, snapshot, self._scale, (0.5,), self._seed)
-
-
 class TapedPhoto(Gtk.Overlay):
     """A photo of the wall, print or film. In a strip, `start` is how far
     along it this frame begins, `first` and `last` whether it ends it."""

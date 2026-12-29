@@ -867,26 +867,8 @@ button.pitch-choice:checked {
   background-color: #0d0b09;
 }
 .wall-print.chosen,
-.wall-film.chosen,
-.wall-quote.chosen,
-.wall-slip.chosen {
+.wall-film.chosen {
   box-shadow: 0 0 0 4px #e5243b, 0 8px 18px rgba(0, 0, 0, 0.45);
-}
-.wall-quote,
-.wall-slip {
-  padding: 14px 12px 10px;
-  border-radius: 1px;
-  color: #2b2620;
-  background-color: #f4eedd;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5), 0 8px 18px rgba(0, 0, 0, 0.35);
-}
-.wall-slip {
-  color: #3a3110;
-  background-color: #f9e58b;
-}
-.wall-who {
-  font-weight: 700;
-  opacity: 0.65;
 }
 .wall-pair {
   border: 2px solid #62a0ea;
