@@ -886,12 +886,6 @@ button.pitch-choice:checked {
 .wall-reading {
   background-color: #0b0b0b;
 }
-.wall-said {
-  color: #f4eedd;
-  font-family: serif;
-  font-size: 1.7em;
-  font-style: italic;
-}
 .wall-opening {
   color: #e8e8e8;
   font-family: serif;

@@ -6,14 +6,13 @@
 
 """The story of a wall read from its first photo to the last, as someone
 who discovers it: one photo at a time (two of a pair), as large as the
-screen allows, with the sentences that follow it, which can be heard.
+screen allows.
 
     → Space   the next one        ←    the one before
     M         does not fit        Esc  back to the wall
 
-Captions are those of the photos that leave Carnet. Someone who asked for
-anonymity is not named, and their voice is not played: the screen may be
-shown to somebody.
+Captions are those of the photos that leave Carnet: someone who asked for
+anonymity is not named.
 """
 
 from __future__ import annotations
@@ -46,11 +45,8 @@ class Reading(Gtk.Box):
         self.window = window
         self.steps: list[Step] = []
         self.place = 0
-        self.stream: Gtk.MediaFile | None = None
-        self._stop_at = 0
         self._pictures: dict[str, Gtk.Picture] = {}
         self._captions: dict[str, str] = {}
-        self._said: dict[int, object] = {}      # id(piece) -> who says it
         head = Gtk.Box(spacing=12, margin_start=6, margin_end=6)
         self.title = Gtk.Label(xalign=0, hexpand=True,
                                ellipsize=Pango.EllipsizeMode.END,
@@ -104,15 +100,12 @@ class Reading(Gtk.Box):
         self.steps = []
         for step in wall.steps(window.chapters):
             step.prints = [p for p in step.prints if p.media in items]
-            if step.text or step.prints or step.quotes:
+            if step.text or step.prints:
                 self.steps.append(step)
         if not self.steps:
             return False
         self._captions = window._exports.captions(
             wall.photos(window.chapters))
-        self._said = {id(one.piece): one for one
-                      in window._exports.wall_quotes(window.chapters)}
-        self._signs = window._exports.signs()
         self._fill_strip(items)
         self.set_visible(True)
         self.show_step(next((i for i, step in enumerate(self.steps)
@@ -120,7 +113,6 @@ class Reading(Gtk.Box):
         return True
 
     def stop(self) -> None:
-        self._silence()
         self.set_visible(False)
         self._pictures = {}
         clear_box(self.page)
@@ -131,7 +123,6 @@ class Reading(Gtk.Box):
             self.show_step(self.place + step)
 
     def show_step(self, place: int) -> None:
-        self._silence()
         self.place = place
         step = self.steps[place]
         chapter = self.window.chapters[step.chapter]
@@ -151,8 +142,6 @@ class Reading(Gtk.Box):
             self.page.append(self._text(chapter.title, step.text))
         for piece in step.prints:
             self.page.append(self._print(piece))
-        if step.quotes:
-            self.page.append(self._quotes(step))
         self._want()
         for index, thumb in enumerate(self._thumbs):
             if index == place:
@@ -190,47 +179,6 @@ class Reading(Gtk.Box):
                             lines=3, ellipsize=Pango.EllipsizeMode.END))
         return box
 
-    def _quotes(self, step: Step) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=28,
-                      valign=Gtk.Align.CENTER)
-        for piece in step.quotes:
-            box.append(self._quote(piece))
-        scrolled = Gtk.ScrolledWindow(
-            child=box, hscrollbar_policy=Gtk.PolicyType.NEVER,
-            vexpand=True, hexpand=not step.prints,
-            halign=Gtk.Align.FILL if step.prints else Gtk.Align.CENTER)
-        scrolled.set_size_request(340 if step.prints else 620, -1)
-        return scrolled
-
-    def _quote(self, piece: Piece) -> Gtk.Widget:
-        said = self._said.get(id(piece))
-        secret = said is not None and bool(said.secret)
-        who = said.who if said is not None else piece.who
-        if secret:
-            who = self._signs.get(str(said.secret)) \
-                or _('Someone who asked for anonymity')
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        named = said is not None and said.named
-        box.append(_wrapped(
-            _('This sentence names someone who asked for anonymity.')
-            if named else f'« {" ".join(piece.text.split())} »',
-            'wall-count' if named else 'wall-said', xalign=0,
-            width_chars=22))
-        foot = Gtk.Box(spacing=10)
-        item = self.window._items().get(piece.media)
-        if item is not None and item.path is not None and item.available \
-                and not secret and not named:
-            hear = Gtk.Button(icon_name='media-playback-start-symbolic',
-                              css_classes=['circular'],
-                              focus_on_click=False,
-                              valign=Gtk.Align.CENTER,
-                              tooltip_text=_('Hear it'))
-            hear.connect('clicked', lambda _b: self._play(item.path, piece))
-            foot.append(hear)
-        foot.append(_wrapped(who, 'wall-count', xalign=0, hexpand=True))
-        box.append(foot)
-        return box
-
     @staticmethod
     def _text(title: str, text: str) -> Gtk.Widget:
         """The text that opens a chapter."""
@@ -254,7 +202,7 @@ class Reading(Gtk.Box):
                                    paintable=self.window._texture(item))
                 veil(face, item.media.veiled and not self.window._unveiled)
             else:
-                face = Gtk.Label(label='¶' if step.text else '«')
+                face = Gtk.Label(label='¶')
             face.set_size_request(THUMB, THUMB)
             thumb = Gtk.Button(child=face, overflow=Gtk.Overflow.HIDDEN,
                                css_classes=['flat', 'wall-thumb'],
@@ -296,29 +244,6 @@ class Reading(Gtk.Box):
         else:
             thumb.remove_css_class('doubt')
         doubted()
-
-    # -- the voices -------------------------------------------------------
-
-    def _play(self, path, piece: Piece) -> None:
-        self._silence()
-        self.stream = Gtk.MediaFile.new_for_filename(str(path))
-        self._stop_at = piece.end * 1000
-
-        def ready(stream, _param) -> None:
-            if stream.is_prepared() and stream is self.stream:
-                stream.seek(piece.start * 1000)
-                stream.play()
-
-        def said(stream, _param) -> None:
-            if stream.get_timestamp() >= self._stop_at:
-                stream.pause()
-        self.stream.connect('notify::timestamp', said)
-        self.stream.connect('notify::prepared', ready)
-
-    def _silence(self) -> None:
-        if self.stream is not None:
-            self.stream.pause()
-            self.stream = None
 
     # -- the keyboard -----------------------------------------------------
 

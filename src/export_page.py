@@ -46,10 +46,9 @@ from .dates import format_month, upper_first
 from .db import LABELS, PHOTO, Media
 from .lighttable import label_name
 from .media import author_name, developed_folder, is_raw, one_each, pairs
-from .pitch import (FULL, PORTRAIT, UNDER, Photo, Pitch, Quote,
+from .pitch import (FULL, PORTRAIT, UNDER, Photo, Pitch,
                     write_pitch)
 from .pitch_dialog import PitchDialog
-from .textutils import fold
 from .xmp import fields_for, split_place, strip_sorting
 from .widgets import anonymity_sign
 from .xmp import write as write_xmp
@@ -60,18 +59,6 @@ JPEG = {'.jpg', '.jpeg'}
 def _open(widget: Gtk.Widget, path: Path) -> None:
     Gtk.FileLauncher.new(Gio.File.new_for_path(str(path))).launch(
         widget.get_root(), None, None)
-
-
-@dataclasses.dataclass
-class Said:
-    """A quote of a wall."""
-
-    piece: wall.Piece
-    chapter: int
-    rank: int                   # among all the pieces of the wall
-    who: str
-    secret: int = 0             # who, when they asked for anonymity
-    named: bool = False         # it says the name of someone who did
 
 
 class ExportCard(Gtk.Box):
@@ -786,7 +773,7 @@ class ExportCard(Gtk.Box):
         """
         layout = {'page': PORTRAIT, 'cover': FULL, 'captions': UNDER,
                   'sheet': False, 'month': True, 'cover_file': '',
-                  'map': False, 'quotes': True}
+                  'map': False}
         try:
             saved = json.loads(self.db.get_setting(
                 f'pitch_layout:{self.project.uuid}') or '{}')
@@ -822,9 +809,9 @@ class ExportCard(Gtk.Box):
                      chapters: list[wall.Chapter] = ()) -> list[Photo]:
         """The photos of the PDF, with what is written about them; `places`
         says the chapter of each (its index), the `chapters` of a wall
-        their place among the quotes, and the pairs."""
+        the pairs."""
         photos, seen = [], set()
-        ranks, pairs = wall.ranks(chapters), wall.pairs(chapters)
+        pairs = wall.pairs(chapters)
         for item in self._captioned(delivery.delivery_names(
                 self.deliverable(story), story=story)):
             media = item.media
@@ -833,75 +820,11 @@ class ExportCard(Gtk.Box):
             seen.add(media.uuid)
             photo = Photo(item.source, media.caption,
                           chapter=(places or {}).get(media.uuid, 0),
-                          rank=ranks.get(media.uuid, 0),
                           pair=pairs.get(media.uuid, ''))
             if media.latitude is not None and media.longitude is not None:
                 photo.position = (media.longitude, media.latitude)
             photos.append(photo)
         return photos
-
-    # -- the quotes of a wall ---------------------------------------------
-
-    def wall_quotes(self, chapters: list[wall.Chapter]) -> list[Said]:
-        """The sentences of a wall, and who says them."""
-        found = []
-        places = [i for i, c in enumerate(chapters) for _p in c.pieces]
-        names: dict[int, str] = {}
-        for rank, piece in enumerate(wall.story(chapters)):
-            if piece.kind != wall.QUOTE:
-                continue
-            if not names:
-                names = self.window.media.people_names()
-                hidden = self.db.anonymous_people() & set(names)
-            media = self.db.media_by_uuid(piece.media)
-            shown = [p for p in (media.people if media else [])
-                     if p in names]
-            who = piece.who or ', '.join(names[p] for p in shown)
-            # Whole names first, so that someone else with the same first
-            # name keeps theirs; then "Alhassane" alone is found too.
-            rest, known = fold(who), False
-            for person in names:
-                if person not in hidden and fold(names[person]) in rest:
-                    rest, known = rest.replace(fold(names[person]), ' '), \
-                        True
-            secret = next((p for p in hidden
-                           if fold(names[p]) in rest
-                           or wall.names_someone(rest, [names[p]])), 0)
-            if not secret and not known:
-                # A voice without a known name: anyone of the recording.
-                secret = next((p for p in shown if p in hidden), 0)
-            found.append(Said(
-                piece, places[rank], rank, who, secret,
-                wall.names_someone(piece.text,
-                                   [names[p] for p in hidden])))
-        return found
-
-    def _signs_key(self) -> str:
-        return f'quote_signs:{self.project.uuid}'
-
-    def signs(self) -> dict[str, str]:
-        """How the people who asked for anonymity sign their quotes, by
-        id (a setting of this computer, without their names)."""
-        try:
-            kept = json.loads(self.db.get_setting(self._signs_key())
-                              or '{}')
-        except ValueError:
-            return {}
-        return kept if isinstance(kept, dict) else {}
-
-    def set_sign(self, person: int, sign: str) -> None:
-        self.db.set_setting(self._signs_key(), json.dumps(
-            {**self.signs(), str(person): sign}))
-
-    def pitch_quotes(self, said: list[Said]) -> list[Quote]:
-        """Those that can leave: never the name of someone who asked for
-        anonymity, neither as a signature nor in the sentence."""
-        signs = self.signs()
-        return [Quote(one.piece.text,
-                      signs[str(one.secret)] if one.secret else one.who,
-                      one.chapter, one.rank) for one in said
-                if not one.named and (not one.secret
-                                      or signs.get(str(one.secret)))]
 
     def captions(self, uuids: list[str]) -> dict[str, str]:
         """The captions of photos as they leave Carnet."""
@@ -914,8 +837,7 @@ class ExportCard(Gtk.Box):
 
     def make_pitch(self, photos: list[Photo], title: str, summary: str,
                    email: str, layout: dict,
-                   chapters: list[tuple[str, str]] = (),
-                   quotes: list[Quote] = ()) -> Pitch:
+                   chapters: list[tuple[str, str]] = ()) -> Pitch:
         """What goes into the PDF, for the file and for its preview."""
         # The cover photo chosen on the disk, not among the pages; else
         # the first photo of the selection.
@@ -937,7 +859,7 @@ class ExportCard(Gtk.Box):
              'byline': _('Photographs and text by %s')},
             page=layout['page'], cover_style=layout['cover'],
             captions=layout['captions'], contact_sheet=layout['sheet'],
-            chapters=list(chapters), quotes=list(quotes),
+            chapters=list(chapters),
             map_folder=self.app.transcriber.models_folder
             if layout['map'] else None)
 

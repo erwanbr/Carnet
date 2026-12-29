@@ -680,7 +680,7 @@ class WallWindow(Adw.Window):
             _('Rename this chapter'), chapter.title,
             lambda text: self._title(chapter, text)))
         box.append(rename)
-        prints = sum(1 for p in chapter.pieces if p.kind == PRINT)
+        prints = len(chapter.pieces)
         count = Gtk.Label(label=ngettext('%d print', '%d prints', prints)
                           % prints, xalign=0, wrap=True, max_width_chars=1,
                           css_classes=['wall-count'])
@@ -812,8 +812,7 @@ class WallWindow(Adw.Window):
 
     def _delete_chapter(self, index: int) -> None:
         """What was pinned there goes back to the tray (or undo)."""
-        gone = self.chapters.pop(index)
-        self.chapters[0].aside += gone.aside
+        self.chapters.pop(index)
         self._selected = []
         self._save()
 

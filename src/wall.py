@@ -15,8 +15,8 @@ A wall is kept as JSON (`db.Wall.content`): [{"title", "text", "items":
 [{"kind", "x", "y", "w", …}]}, …], in pixels at the normal size; the text
 of a chapter, in Markdown, is for the PDF offered to editors. Two prints
 with the same "pair" are shown side by side.
-The wall is for photos only. The sentences and the slips of paper that the
-first versions pinned are not shown; they are written back as they were.
+The wall is for photos only: the sentences and the slips of paper that the
+first versions pinned are not read.
 A chapter is kept tidy unless it says "tidy": false; the "hand" of a piece
 is where it had been put before.
 """
@@ -24,25 +24,20 @@ is where it had been put before.
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from uuid import uuid4
 
-from .db import Clip
-from .textutils import fold
 
-PRINT, QUOTE, SLIP = 'photo', 'quote', 'slip'
-KINDS = (PRINT, QUOTE, SLIP)
+PRINT = 'photo'
 BAND = 210              # the height of a chapter
 LEFT = 180              # its title, on the left
 GAP = 18
 PAIR_GAP = 8            # between the two prints of a pair
-PILE_GAP = 12           # between two papers, one under the other
 WIDEST, NARROWEST = 480, 70
 FARTHEST = 20_000
 LONGEST_TEXT = 20_000
-WIDTHS = {PRINT: 210, QUOTE: 230, SLIP: 180}
+WIDTH = 210
 
 
 @dataclass
@@ -52,14 +47,10 @@ class Piece:
     kind: str
     x: float = LEFT
     y: float = GAP
-    w: float = 210
-    media: str = ''             # a print, or where a sentence is said
-    text: str = ''              # of a sentence, of a slip
-    who: str = ''
-    start: int = 0              # ms, of a sentence
-    end: int = 0
-    pair: str = ''              # of a print, shown beside the other one
-    doubt: bool = False         # a print that does not fit, once read
+    w: float = WIDTH
+    media: str = ''
+    pair: str = ''              # shown beside the other one
+    doubt: bool = False         # does not fit, once read
     hand: tuple[float, float] | None = None     # its place before `tidy`
 
     def as_dict(self) -> dict:
@@ -67,16 +58,11 @@ class Piece:
                 'w': round(self.w)}
         if self.hand is not None:
             data['hand'] = [round(place) for place in self.hand]
-        if self.kind != SLIP:
-            data['media'] = self.media
-        if self.kind != PRINT:
-            data['text'] = self.text
-        if self.kind == PRINT and self.pair:
+        data['media'] = self.media
+        if self.pair:
             data['pair'] = self.pair
-        if self.kind == PRINT and self.doubt:
+        if self.doubt:
             data['doubt'] = True
-        if self.kind == QUOTE:
-            data.update(who=self.who, start=self.start, end=self.end)
         return data
 
 
@@ -86,7 +72,6 @@ class Chapter:
     pieces: list[Piece] = field(default_factory=list)
     text: str = ''              # Markdown of Carnet's rich text
     tidy: bool = True           # laid out by Carnet, in the same order
-    aside: list[Piece] = field(default_factory=list)    # not photos
 
     def ordered(self) -> list[Piece]:
         """As one reads: from the left (then from the top); nothing
@@ -128,8 +113,7 @@ def parse(text: str) -> list[Chapter]:
         for item in items if isinstance(items, list) else []:
             piece = _piece(item)
             if piece is not None:
-                (chapter.pieces if piece.kind == PRINT
-                 else chapter.aside).append(piece)
+                chapter.pieces.append(piece)
         chapter.tidy = entry.get('tidy') is not False
         if 'tidy' not in entry:     # laid out by hand, until now
             for piece in chapter.pieces:
@@ -139,38 +123,40 @@ def parse(text: str) -> list[Chapter]:
 
 
 def _piece(item) -> Piece | None:
-    if not isinstance(item, dict) or item.get('kind') not in KINDS:
+    if not isinstance(item, dict) or item.get('kind') != PRINT:
         return None
-    kind = item['kind']
-    texts = {name: value if isinstance(value := item.get(name), str) else ''
-             for name in ('media', 'text', 'who', 'pair')}
-    piece = Piece(kind, _number(item.get('x'), LEFT, FARTHEST, LEFT),
+    media, pair = (value if isinstance(value := item.get(name), str) else ''
+                   for name in ('media', 'pair'))
+    if not media:
+        return None
+    piece = Piece(PRINT, _number(item.get('x'), LEFT, FARTHEST, LEFT),
                   _number(item.get('y'), 0, BAND, GAP),
-                  _number(item.get('w'), NARROWEST, WIDEST, WIDTHS[kind]),
-                  texts['media'][:64], texts['text'][:4000],
-                  texts['who'][:200])
+                  _number(item.get('w'), NARROWEST, WIDEST, WIDTH),
+                  media[:64], pair[:64], item.get('doubt') is True)
     hand = item.get('hand')
     if isinstance(hand, list) and len(hand) == 2:
         piece.hand = (_number(hand[0], LEFT, FARTHEST, LEFT),
                       _number(hand[1], 0, BAND, GAP))
-    if kind == PRINT:
-        piece.pair = texts['pair'][:64]
-        piece.doubt = item.get('doubt') is True
-    if kind == QUOTE:
-        piece.start = int(_number(item.get('start'), 0, 1e10, 0))
-        piece.end = int(_number(item.get('end'), 0, 1e10, 0))
-        if not piece.text or not piece.media or piece.end <= piece.start:
-            return None
-    if (kind == PRINT and not piece.media) or \
-            (kind == SLIP and not piece.text.strip()):
-        return None
     return piece
+
+
+def only_photos(text: str) -> bool:
+    """Whether a wall was kept without the papers of the first versions."""
+    try:
+        data = json.loads(text or '[]')
+    except ValueError:
+        return True
+    return not any(
+        isinstance(item, dict) and item.get('kind') != PRINT
+        for entry in (data if isinstance(data, list) else [])
+        if isinstance(entry, dict)
+        for item in (entry.get('items')
+                     if isinstance(entry.get('items'), list) else []))
 
 
 def dump(chapters: list[Chapter]) -> str:
     data = [{'title': c.title, **({'text': c.text} if c.text else {}),
-             'tidy': c.tidy, 'items': [
-                 p.as_dict() for p in (*c.pieces, *c.aside)]}
+             'tidy': c.tidy, 'items': [p.as_dict() for p in c.pieces]}
             for c in chapters]
     return json.dumps(data, ensure_ascii=False)
 
@@ -182,8 +168,7 @@ def story(chapters: list[Chapter]) -> list[Piece]:
 
 def photos(chapters: list[Chapter]) -> list[str]:
     """The photos (uuids) in the order of the story, each once."""
-    return list(dict.fromkeys(p.media for p in story(chapters)
-                              if p.kind == PRINT))
+    return list(dict.fromkeys(p.media for p in story(chapters)))
 
 
 def places(chapters: list[Chapter]) -> dict[str, int]:
@@ -195,29 +180,6 @@ def places(chapters: list[Chapter]) -> dict[str, int]:
     return found
 
 
-def clips(chapters: list[Chapter]) -> list[Clip]:
-    """The sentences in the order of the story."""
-    return [Clip(p.media, p.start, p.end, p.text, p.who)
-            for p in story(chapters) if p.kind == QUOTE]
-
-
-def _piles(chapter: Chapter, height: Callable[[Piece], float]
-           ) -> list[list[Piece]]:
-    """What is side by side in a tidy chapter: a print, or the papers
-    of a kind that follow each other, while they fit one under the
-    other."""
-    piles: list[list[Piece]] = []
-    for piece in chapter.ordered():
-        last = piles[-1] if piles else []
-        if last and piece.kind != PRINT and last[0].kind == piece.kind and \
-                sum(height(p) + PILE_GAP for p in last) + height(piece) \
-                <= BAND - 2 * PILE_GAP:
-            last.append(piece)
-        else:
-            piles.append([piece])
-    return piles
-
-
 def strips(chapter: Chapter, on_film: Callable[[Piece], bool]
            ) -> list[list[Piece]]:
     """The photos that follow each other on one strip of film: at least
@@ -226,7 +188,7 @@ def strips(chapter: Chapter, on_film: Callable[[Piece], bool]
     found: list[list[Piece]] = []
     strip: list[Piece] = []
     for piece in chapter.ordered() if chapter.tidy else []:
-        if piece.kind == PRINT and not piece.pair and on_film(piece):
+        if not piece.pair and on_film(piece):
             strip.append(piece)
         else:
             found.append(strip)
@@ -238,37 +200,28 @@ def tidy(chapter: Chapter, height: Callable[[Piece], float],
          width: Callable[[Piece], float] = lambda piece: piece.w,
          on_strips: list[list[Piece]] | None = None) -> None:
     """The pieces of a chapter side by side, in the same order, halfway
-    up; short papers one under the other, the photos of a strip without
-    a gap."""
+    up; the photos of a strip without a gap."""
     follows = {id(piece) for strip in on_strips or [] for piece in strip[1:]}
     x = LEFT
     before = None
-    for pile in _piles(chapter, height):
-        if before is not None and id(pile[0]) not in follows:
-            x += PAIR_GAP if pile[0].pair and \
-                pile[0].pair == before.pair else GAP
-        heights = [height(piece) for piece in pile]
-        y = max(0, (BAND - sum(heights) - PILE_GAP * (len(pile) - 1)) / 2)
-        for piece, tall in zip(pile, heights):
-            piece.x, piece.y = x, y
-            y += tall + PILE_GAP
-        x += max(width(piece) for piece in pile)
-        before = pile[0]
+    for piece in chapter.ordered():
+        if before is not None and id(piece) not in follows:
+            x += PAIR_GAP if piece.pair and piece.pair == before.pair \
+                else GAP
+        piece.x, piece.y = x, max(0, (BAND - height(piece)) / 2)
+        x += width(piece)
+        before = piece
 
 
 def drop(chapter: Chapter, piece: Piece, x: float) -> None:
     """Put a piece in a chapter where it is let go (`x`, its left, may be
     before the first place). In a tidy one its place in the order is what
-    counts: over a paper, a paper goes above or under it."""
+    counts."""
     others = chapter.pieces
     piece.x = min(FARTHEST, max(LEFT, x))
     if chapter.tidy:
         piece.hand = None
-        under = next((p for p in others if PRINT not in (p.kind, piece.kind)
-                      and p.x <= x + piece.w / 2 <= p.x + p.w), None)
-        if under is not None:
-            piece.x = under.x
-        elif x <= LEFT:
+        if x <= LEFT:
             for other in others:
                 other.x += 1
     chapter.pieces = [*others, piece]
@@ -348,8 +301,7 @@ def ranks(chapters: list[Chapter]) -> dict[str, int]:
     """Photo (uuid) → its place among all the pieces, the first."""
     found: dict[str, int] = {}
     for rank, piece in enumerate(story(chapters)):
-        if piece.kind == PRINT:
-            found.setdefault(piece.media, rank)
+        found.setdefault(piece.media, rank)
     return found
 
 
@@ -364,12 +316,11 @@ def pairs(chapters: list[Chapter]) -> dict[str, str]:
 @dataclass
 class Step:
     """What is seen at once when the wall is read: the text of a chapter,
-    or a print (two, of a pair) with the sentences that follow it."""
+    or a print (two, of a pair)."""
 
     chapter: int
     text: str = ''
     prints: list[Piece] = field(default_factory=list)
-    quotes: list[Piece] = field(default_factory=list)
 
 
 def steps(chapters: list[Chapter]) -> list[Step]:
@@ -379,24 +330,10 @@ def steps(chapters: list[Chapter]) -> list[Step]:
             found.append(Step(index, chapter.text))
         step = None
         for piece in chapter.ordered():
-            if piece.kind == PRINT:
-                if step is not None and len(step.prints) == 1 and \
-                        piece.pair and step.prints[0].pair == piece.pair:
-                    step.prints.append(piece)
-                    continue
-                step = Step(index, prints=[piece])
-                found.append(step)
-            elif piece.kind == QUOTE:
-                if step is None:
-                    step = Step(index)
-                    found.append(step)
-                step.quotes.append(piece)
+            if step is not None and len(step.prints) == 1 and \
+                    piece.pair and step.prints[0].pair == piece.pair:
+                step.prints.append(piece)
+                continue
+            step = Step(index, prints=[piece])
+            found.append(step)
     return found
-
-
-def names_someone(text: str, names: list[str]) -> bool:
-    """Whether a sentence says the name of one of these people, whole or
-    in part."""
-    words = set(re.findall(r'\w+', fold(text)))
-    return any(len(part) > 2 and part in words
-               for name in names for part in re.findall(r'\w+', fold(name)))

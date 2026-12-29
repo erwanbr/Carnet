@@ -15,6 +15,7 @@ which is what backups compare when they are merged.
 from __future__ import annotations
 
 import hashlib
+import contextlib
 import json
 import os
 import re
@@ -633,7 +634,14 @@ MIGRATIONS = [
     );
     CREATE INDEX media_rushes_media ON media_rushes(media_uuid);
     """,
+    # The walls are for photos only (see `_only_photos`); how someone
+    # quoted on them signed goes too.
+    """
+    DELETE FROM local_settings WHERE key LIKE 'quote!_signs:%' ESCAPE '!';
+    """,
 ]
+
+PHOTO_WALLS = len(MIGRATIONS)    # the step that erased the papers
 
 
 def _json_dict(text: str) -> dict:
@@ -1320,6 +1328,28 @@ class Database:
                 f'PRAGMA user_version = {index + 1};COMMIT;')
             if index + 1 == 30:
                 self._split_contacts()
+            if index + 1 == PHOTO_WALLS:
+                self._only_photos()
+
+    def _only_photos(self) -> None:
+        """The sentences and slips of paper of the walls, erased. A wall
+        that had some is new for the other computers."""
+        from . import wall
+        found = [row for row in self.conn.execute(
+            'SELECT id, content FROM walls') if not wall.only_photos(
+                row['content'])]
+        if not found:
+            return
+        with self.conn:
+            for row in found:
+                self.conn.execute(
+                    'UPDATE walls SET content = ?, updated_at = ? '
+                    'WHERE id = ?', (wall.dump(wall.parse(row['content'])),
+                                     now_iso(), row['id']))
+        # Nothing of them is left in the file either.
+        with contextlib.suppress(sqlite3.OperationalError):
+            self.conn.execute('VACUUM')
+            self.conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
 
     def _split_contacts(self) -> None:
         """The free 'contact' of every person sorted into phone, e-mail

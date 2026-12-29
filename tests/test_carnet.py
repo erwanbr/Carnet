@@ -5717,36 +5717,37 @@ if Gtk.init_check():
 _wlnames = [d.media.uuid for d in _wldel.delivery_names([(_wla, Path('/P0.JPG')), (_wlb, Path('/P1.JPG'))], story=[_wlb.uuid, _wla.uuid])]
 ok(_wlnames == [_wlb.uuid, _wla.uuid] and [d.media.uuid for d in _wldel.delivery_names([(_wlb, Path('/P1.JPG')), (_wla, Path('/P0.JPG'))])] == [_wla.uuid, _wlb.uuid], 'deliver: in the order of the wall, else as taken')
 # the wall: read, written, its order
-_wlch = [_wl.Chapter('One', [_wl.Piece('photo', 500, 18, 200, 'b'), _wl.Piece('photo', 200, 60, 200, 'a'), _wl.Piece('quote', 400, 0, 230, 'v', 'Said', 'Ibrahim', 1000, 2000)]), _wl.Chapter('Two', [_wl.Piece('slip', 200, 0, 180, text='To do'), _wl.Piece('photo', 300, 0, 200, 'c'), _wl.Piece('photo', 600, 0, 200, 'a')])]
-ok(_wl.photos(_wlch) == ['a', 'b', 'c'] and [(c.media, c.start, c.end, c.who) for c in _wl.clips(_wlch)] == [('v', 1000, 2000, 'Ibrahim')], 'wall: chapters from the top, prints from the left, each once')
+_wlch = [_wl.Chapter('One', [_wl.Piece('photo', 500, 18, 200, 'b'), _wl.Piece('photo', 200, 60, 200, 'a')]), _wl.Chapter('Two', [_wl.Piece('photo', 300, 0, 200, 'c'), _wl.Piece('photo', 600, 0, 200, 'a')])]
+ok(_wl.photos(_wlch) == ['a', 'b', 'c'], 'wall: chapters from the top, prints from the left, each once')
 _wlback = _wl.parse(_wl.dump(_wlch))
-ok([[(p.kind, p.media) for p in c.ordered()] for c in _wlback] == [[('photo', 'a'), ('photo', 'b')], [('photo', 'c'), ('photo', 'a')]] and [[(p.kind, p.text) for p in c.aside] for c in _wlback] == [[('quote', 'Said')], [('slip', 'To do')]], 'wall: photos only; what the first versions pinned is not shown')
-_wlback[0].pieces.pop(); ok(_wl.dump(_wl.parse(_wl.dump(_wlback))) == _wl.dump(_wlback) and '"Said"' in _wl.dump(_wlback) and '"To do"' in _wl.dump(_wlback), 'wall: read as it was written, nothing of the first versions lost')
+ok([[(p.kind, p.media) for p in c.ordered()] for c in _wlback] == [[('photo', 'a'), ('photo', 'b')], [('photo', 'c'), ('photo', 'a')]], 'wall: kept with its photos')
+_wlold = json.dumps([dict(c, items=[*c['items'], {'kind': 'quote', 'x': 400, 'y': 0, 'w': 230, 'media': 'v', 'text': 'Said', 'who': 'Ibrahim', 'start': 1, 'end': 2}, {'kind': 'slip', 'x': 200, 'y': 0, 'w': 180, 'text': 'To do'}]) for c in json.loads(_wl.dump(_wlch))])
+ok(_wl.dump(_wl.parse(_wlold)) == _wl.dump(_wl.parse(_wl.dump(_wlch))) and not _wl.only_photos(_wlold) and _wl.only_photos(_wl.dump(_wlch)) and _wl.only_photos('{') and _wl.only_photos('[1, {"items": 3}]'), 'wall: the sentences and papers of the first versions are not kept')
 _wlbad = json.dumps([3, {'title': 4, 'items': [{'kind': 'photo'}, {'kind': 'x'}, 7, {'kind': 'photo', 'media': 'm', 'x': -9, 'y': 'no', 'w': 1e99}, {'kind': 'quote', 'media': 'v', 'text': 'a', 'start': 5, 'end': 2}]}])
 ok([(p.media, p.x, p.y, p.w) for c in _wl.parse(_wlbad) for p in c.pieces] == [('m', _wl.LEFT, _wl.GAP, _wl.WIDEST)] and _wl.parse('{') == _wl.parse('null') == [], 'wall: what is not well formed is left out')
-_wlh = lambda p: 60 if p.kind == 'slip' else 90 if p.kind == 'quote' else 150
-_wl.tidy(_wlch[0], _wlh); ok([p.x for p in _wlch[0].ordered()] == [180, 398, 646] and _wl.photos(_wlch)[:2] == ['a', 'b'], 'wall: tidied, in the same order')
-# kept tidy: papers one under the other, dropped at their place, by hand again
+_wlh = lambda p: 150
+_wl.tidy(_wlch[0], _wlh); ok([p.x for p in _wlch[0].ordered()] == [180, 398] and _wl.photos(_wlch)[:2] == ['a', 'b'], 'wall: tidied, in the same order')
+# kept tidy: dropped at their place, by hand again
 _wtP = _wl.Piece
-_wtc = _wl.Chapter('T', [_wtP('photo', 180, 0, 200, 'a'), _wtP('slip', 400, 90, 180, text='1'), _wtP('slip', 420, 10, 180, text='2'), _wtP('slip', 440, 0, 180, text='3'), _wtP('photo', 900, 9, 100, 'b')])
-_wl.tidy(_wtc, _wlh); _wtat = [(p.text or p.media, p.x, p.y) for p in _wtc.ordered()]
-ok(_wtat == [('a', 180, 30), ('1', 398, 39), ('2', 398, 111), ('3', 596, 75), ('b', 794, 30)], f'wall: tidied, short papers one under the other, halfway up ({_wtat})')
-_wl.tidy(_wtc, _wlh); ok([(p.text or p.media, p.x, p.y) for p in _wtc.ordered()] == _wtat, 'wall: tidied twice, nothing moves')
+_wtc = _wl.Chapter('T', [_wtP('photo', 180, 0, 200, 'a'), _wtP('photo', 400, 90, 180, 'c'), _wtP('photo', 900, 9, 100, 'b')])
+_wl.tidy(_wtc, _wlh); _wtat = [(p.media, p.x, p.y) for p in _wtc.ordered()]
+ok(_wtat == [('a', 180, 30), ('c', 398, 30), ('b', 596, 30)], f'wall: tidied, halfway up ({_wtat})')
+_wl.tidy(_wtc, _wlh); ok([(p.media, p.x, p.y) for p in _wtc.ordered()] == _wtat, 'wall: tidied twice, nothing moves')
 def _wtmove(name, x, y):
-    piece = next(p for p in _wtc.pieces if name in (p.text, p.media)); _wtc.pieces = [p for p in _wtc.pieces if p is not piece]; piece.y = y
-    _wl.drop(_wtc, piece, x); _wl.tidy(_wtc, _wlh); return ''.join(p.text or p.media for p in _wtc.ordered())
-ok([_wtmove('3', 420, 100), _wtmove('b', -50, 150), _wtmove('a', 5000, 0)] == ['a132b', 'ba132', 'b132a'], 'wall: in a tidy chapter, a piece let go takes its place in the order')
+    piece = next(p for p in _wtc.pieces if p.media == name); _wtc.pieces = [p for p in _wtc.pieces if p is not piece]; piece.y = y
+    _wl.drop(_wtc, piece, x); _wl.tidy(_wtc, _wlh); return ''.join(p.media for p in _wtc.ordered())
+ok([_wtmove('c', 5000, 100), _wtmove('b', -50, 150), _wtmove('a', 5000, 0)] == ['abc', 'bac', 'bca'], 'wall: in a tidy chapter, a piece let go takes its place in the order')
 _wto = _wl.parse(json.dumps([{'title': 'Old', 'items': [{'kind': 'photo', 'media': 'a', 'x': 300, 'y': 40, 'w': 200}, {'kind': 'photo', 'media': 'b', 'x': 700, 'y': 5, 'w': 200}]}]))
 _wl.tidy(_wto[0], _wlh); _wto = _wl.parse(_wl.dump(_wto)); _wtt = [p.x for p in _wto[0].ordered()]; _wl.keep_tidy(_wto[0], False)
 ok(_wto[0].tidy is False and _wtt == [180, 398] and [(p.x, p.y) for p in _wto[0].ordered()] == [(300, 40), (700, 5)] and _wl.parse(_wl.dump(_wto))[0].tidy is False, 'wall: tidy unless told otherwise; laid out by hand again as it was')
 _wl.keep_tidy(_wto[0], True); _wl.tidy(_wto[0], _wlh); _wl.drop(_wto[0], _wto[0].pieces.pop(0), 5000); _wl.tidy(_wto[0], _wlh); _wl.keep_tidy(_wto[0], False)
 ok([(p.media, p.x) for p in _wto[0].ordered()] == [('b', 180), ('a', 398)], 'wall: the order changed since is kept, never the old places')
 # what is not developed is on film, one strip when nothing comes between
-_wsp = lambda name, x, kind='photo', pair='': _wl.Piece(kind, x=x, w=200, media=name if kind == 'photo' else '', text='' if kind == 'photo' else name, pair=pair)
-_wsc = _wl.Chapter('A', [_wsp('dev', 180), _wsp('f1', 300), _wsp('f2', 400), _wsp('f3', 500), _wsp('note', 600, 'slip'), _wsp('f4', 700), _wsp('up', 800), _wsp('f5', 900), _wsp('f6', 1000, pair='z'), _wsp('f7', 1100, pair='z')])
+_wsp = lambda name, x, pair='': _wl.Piece('photo', x=x, w=200, media=name, pair=pair)
+_wsc = _wl.Chapter('A', [_wsp('dev', 180), _wsp('f1', 300), _wsp('f2', 400), _wsp('f3', 500), _wsp('done', 600), _wsp('f4', 700), _wsp('up', 800), _wsp('f5', 900), _wsp('f6', 1000, pair='z'), _wsp('f7', 1100, pair='z')])
 _wsfilm = lambda p: p.media.startswith('f')
 _wsnames = lambda: [[p.media for p in strip] for strip in _wl.strips(_wsc, _wsfilm)]
-ok(_wsnames() == [['f1', 'f2', 'f3']], f'wall: photos to develop on one strip; a print, a paper or an upright photo cuts it, a pair keeps to itself ({_wsnames()})')
+ok(_wsnames() == [['f1', 'f2', 'f3']], f'wall: photos to develop on one strip; a print or an upright photo cuts it, a pair keeps to itself ({_wsnames()})')
 _wl.tidy(_wsc, _wlh, lambda p: 150, _wl.strips(_wsc, _wsfilm))
 ok([round(p.x) for p in _wsc.ordered()][:6] == [180, 348, 498, 648, 816, 984] and _wsnames() == [['f1', 'f2', 'f3']], f'wall: no gap between the frames of a strip ({[round(p.x) for p in _wsc.ordered()]})')
 _wsmoved = next(p for p in _wsc.pieces if p.media == 'f3'); _wsc.pieces = [p for p in _wsc.pieces if p is not _wsmoved]; _wl.drop(_wsc, _wsmoved, 400)
@@ -5757,7 +5758,7 @@ ok(_wp.edges(True, 0.7) == _wp.edges(True, 1.5) == _wp.MARGINS and _wp.edges(Fal
 ok(all(abs(_wp.width(e, _wp.height(e, 240, r), r) - 240) < 1e-6 for e in (_wp.MARGINS, _wp.FILM, _wp.FILM_UPRIGHT) for r in (0.5, 0.75, 1.5)), 'wall: the width of a paper and its height agree')
 # pairs, what a wall is for, and reading it
 _wmP = _wl.Piece
-def _wmch(): return [_wl.Chapter('One', [_wmP('photo', 180, 18, 200, 'a'), _wmP('photo', 400, 18, 200, 'b'), _wmP('photo', 620, 30, 100, 'c')]), _wl.Chapter('Two', [_wmP('photo', 180, 18, 200, 'd'), _wmP('quote', 400, 0, 230, 'v', 'Said', 'Ibrahim', 1000, 2000)], 'Words')]
+def _wmch(): return [_wl.Chapter('One', [_wmP('photo', 180, 18, 200, 'a'), _wmP('photo', 400, 18, 200, 'b'), _wmP('photo', 620, 30, 100, 'c')]), _wl.Chapter('Two', [_wmP('photo', 180, 18, 200, 'd')], 'Words')]
 _wmc = _wmch(); _wl.join(_wmc, _wmc[1].pieces[0], _wmc[0].pieces[0])
 ok(_wl.photos(_wmc) == ['a', 'd', 'b', 'c'] and [round(p.x) for p in _wmc[0].ordered()] == [180, 388, 606, 826] and set(_wl.pairs(_wmc)) == {'a', 'd'}, 'wall: two prints made a pair, the others make room')
 ok(_wl.dump(_wl.parse(_wl.dump(_wmc))) == _wl.dump(_wmc), 'wall: pairs are kept')
@@ -5766,27 +5767,13 @@ _wl.tidy(_wmc[0], _wlh); ok(_wmc[0].ordered()[1].x == 180 + 200 + _wl.PAIR_GAP, 
 _wmc[0].pieces = [p for p in _wmc[0].pieces if p.media != 'd']; _wl.mend(_wmc); ok(not _wl.pairs(_wmc), 'wall: a print alone is no longer a pair')
 ok(_wl.dump(_wl.parse('[{"title": "A", "for": {"most": 10}, "items": []}]')) == _wl.dump([_wl.Chapter('A')]), 'wall: what a wall had been prepared for is let go')
 _wmc = _wmch(); _wl.join(_wmc, _wmc[0].pieces[0], _wmc[0].pieces[1])
-ok([(s.chapter, s.text, [p.media for p in s.prints], [q.text for q in s.quotes]) for s in _wl.steps(_wmc)] == [(0, '', ['a', 'b'], []), (0, '', ['c'], []), (1, 'Words', [], []), (1, '', ['d'], ['Said'])], 'wall: read step by step, the quote beside the photo before it')
-ok(_wl.names_someone('Then Moussa left.', ['Ibrahim Moussa']) and not _wl.names_someone('He left.', ['Ibrahim Moussa']), 'wall: a sentence that names someone')
-# the PDF: quotes where they are, pairs on one page
+ok([(s.chapter, s.text, [p.media for p in s.prints]) for s in _wl.steps(_wmc)] == [(0, '', ['a', 'b']), (0, '', ['c']), (1, 'Words', []), (1, '', ['d'])], 'wall: read step by step')
+# the PDF: pairs on one page
 _wmpp = lambda photos, page='portrait', **k: [(p.kind, p.numbers) for p in pt.preview(pt.Pitch('T', photos=photos, page=page, **k), {})][1:]
-_wmph = lambda rank, pair='', chapter=0, path=None: pt.Photo(path or _pvland, 'Caption', rank=rank, pair=pair, chapter=chapter)
-ok(_wmpp([_wmph(0), _wmph(2), _wmph(3)], quotes=[pt.Quote('Last', rank=9), pt.Quote('I start at five.', 'Ibrahim', rank=1)]) == [('photos', (1,)), ('quote', ()), ('photos', (2, 3)), ('quote', ())], 'PDF: quotes where they are on the wall')
-ok(_wmpp([_wmph(0), _wmph(1, 'x'), _wmph(2, 'x'), _wmph(3)]) == [('photos', (1,)), ('photos', (2, 3)), ('photos', (4,))] and _wmpp([_wmph(0, 'x'), _wmph(1, 'x')], 'landscape') == [('photos', (1, 2))], 'PDF: a pair shares a page, whatever its direction')
-ok(_wmpp([_wmph(1, chapter=1)], quotes=[pt.Quote('A', chapter=0, rank=0), pt.Quote('B', chapter=2, rank=2)], chapters=[('One', ''), ('Two', ''), ('Three', '')]) == [('chapter', (1,)), ('quote', ()), ('chapter', (2,)), ('photos', (1,)), ('chapter', (3,)), ('quote', ())], 'PDF: a quote is in its chapter, even without photos')
-ok(_wmpp([_wmph(0)], quotes=[pt.Quote('Long words ' * 360, rank=1)]) == [('photos', (1,)), ('quote', ())], 'PDF: a long quote keeps to its page')
-# who says it: never the name of someone who asked for anonymity
-from carnet.export_page import ExportCard as _WmE
-_wmset = {}
-_wmcard = types.SimpleNamespace(project=types.SimpleNamespace(uuid='p'), window=types.SimpleNamespace(media=types.SimpleNamespace(people_names=lambda: {1: 'Ibrahim Moussa', 2: 'Alhassane Oumarou'})),
-    db=types.SimpleNamespace(anonymous_people=lambda: {2}, media_by_uuid=lambda u: types.SimpleNamespace(people={'v': [1], 'w': [2], 'x': []}[u]), get_setting=lambda k: _wmset.get(k, ''), set_setting=_wmset.__setitem__))
-for _wmn in ('signs', 'set_sign', '_signs_key', 'pitch_quotes'): setattr(_wmcard, _wmn, types.MethodType(getattr(_WmE, _wmn), _wmcard))
-_wmq = lambda m, text, who='': _wmP('quote', 180, 0, 230, m, text, who, 0, 9)
-_wmsaid = _WmE.wall_quotes(_wmcard, [_wl.Chapter('A', [_wmq('v', 'One')]), _wl.Chapter('B', [_wmq('w', 'Two')]), _wl.Chapter('C', [_wmq('x', 'Three', 'Alhassane Oumarou')]), _wl.Chapter('D', [_wmq('v', 'Oumarou waits')]), _wl.Chapter('E', [_wmq('w', 'Four', 'Speaker 1')])])
-ok([(q.text, q.who, q.chapter) for q in _wmcard.pitch_quotes(_wmsaid)] == [('One', 'Ibrahim Moussa', 0)], 'quotes: nobody who asked for anonymity is named, nor quoted before signing')
-_wmcard.set_sign(2, 'A driver')
-ok([(q.text, q.who) for q in _wmcard.pitch_quotes(_wmsaid)] == [('One', 'Ibrahim Moussa'), ('Two', 'A driver'), ('Three', 'A driver'), ('Four', 'A driver')] and not any('Alhassane' in v for v in _wmset.values()), 'quotes: signed otherwise, a sentence that names them stays out')
-ok([o.secret for o in _WmE.wall_quotes(_wmcard, [_wl.Chapter('A', [_wmq('x', 'a', 'Alhassane'), _wmq('v', 'b', 'Oumarou, driver'), _wmq('w', 'c', 'Ibrahim Moussa'), _wmq('v', 'd', 'Ibrahim')])])] == [2, 2, 0, 0], 'quotes: a first name alone gives nobody away')
+_wmph = lambda pair='', chapter=0, path=None: pt.Photo(path or _pvland, 'Caption', pair=pair, chapter=chapter)
+ok(_wmpp([_wmph(), _wmph(), _wmph()]) == [('photos', (1, 2)), ('photos', (3,))], 'PDF: two photos that lie across share a page')
+ok(_wmpp([_wmph(), _wmph('x'), _wmph('x'), _wmph()]) == [('photos', (1,)), ('photos', (2, 3)), ('photos', (4,))] and _wmpp([_wmph('x'), _wmph('x')], 'landscape') == [('photos', (1, 2))], 'PDF: a pair shares a page, whatever its direction')
+ok(_wmpp([_wmph(chapter=1)], chapters=[('One', ''), ('Two', ''), ('Three', '')]) == [('chapter', (2,)), ('photos', (1,))], 'PDF: a chapter without text nor photos is left out')
 _wlw = _wldb.save_wall(_Wall(None, _wlp.id, ' The story ', _wl.dump(_wlch)))
 ok([w.title for w in _wldb.walls(_wlp.id)] == ['The story'], 'wall: kept')
 # notes: what Gemma answers, and what is kept
@@ -5847,6 +5834,11 @@ _wlsync.synchronize(_wldb, _wldir); _wlsync.synchronize(_wlo, _wldir)
 _wlgot = _wlo.media_by_uuid(_wlc.uuid); _wlgp = _wlo.list_projects()[0]
 ok(_wlgot.note == _NOTE and _wlgot.note_read == _wlc.note_read and _wlo.media_by_uuid(_wlb.uuid).veiled, 'sync: veils and notes follow')
 ok([(w.title, w.content) for w in _wlo.walls(_wlgp.id)] == [('The story', _wl.dump(_wl.parse(_wl.dump(_wlch))))], 'sync: walls follow')
+_wldb.save_wall(dataclasses.replace(_wlw, content=_wlold)); _wlsync.synchronize(_wldb, _wldir); _wlsync.synchronize(_wlo, _wldir)
+ok([_wl.only_photos(w.content) for w in _wlo.walls(_wlgp.id)] == [True], 'sync: the papers an older Carnet sends are not kept')
+_wldb.conn.execute("INSERT OR REPLACE INTO local_settings (key, value) VALUES ('quote_signs:p', 'x')"); _wldb.conn.execute(f'PRAGMA user_version = {dbm.PHOTO_WALLS - 1}'); _wldb.conn.commit(); _wlwas = _wldb.walls(_wlp.id)[0]
+ok('To do' in _wlwas.content, 'migration: a wall with papers, before'); _wldb.conn.close(); _wldb = Database(_wldb.path); _wlnow = _wldb.walls(_wlp.id)[0]
+ok(_wlnow.content == _wl.dump(_wl.parse(_wlold)) and _wlnow.updated_at > _wlwas.updated_at and not _wldb.get_setting('quote_signs:p') and b'To do' not in Path(_wldb.path).read_bytes(), 'migration: the papers and sentences of the walls erased, the photos kept')
 ok(_wlsync._marks({}, _wlb) == (True, '', '') and _wlsync._marks({}, None) == (False, '', '') and _wlsync._marks({'veiled': 1, 'note': 'x', 'note_read': 3}, _wlb) == (False, '', ''), 'sync: an older Carnet does not lift a veil; unknown values left out')
 _wldb.delete_wall(_wlw.id); _wlsync.synchronize(_wldb, _wldir); _wlsync.synchronize(_wlo, _wldir)
 ok(_wlo.walls(_wlgp.id) == [], 'sync: a wall deleted is deleted everywhere')
