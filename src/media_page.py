@@ -34,8 +34,8 @@ from .dates import (day_label, day_number, format_date, format_day,
                     upper_first)
 from .checks import Checks
 from .checks_window import ChecksWindow
-from .db import (AUDIO, FOUND, HAND, LABELS, NOTE, PHOTO, REJECTED,
-                 VIDEO, Media, MediaRush, now_iso)
+from .db import (AUDIO, FOUND, HAND, NOTE, PHOTO, VIDEO, Media, MediaRush,
+                 now_iso)
 from . import disks
 from .copies import load_disks
 from .cloud_service import disk_moved
@@ -45,7 +45,7 @@ from .folder_watch import Changes, look, others_files, places
 from .gear import gear_name
 from .importer import (cable_of, library_folders, make_media,
                        removable_sources)
-from .media import (CATEGORIES, Cancelled, category_label, checksum,
+from .media import (Cancelled, category_label, checksum,
                     developed_folder, duration_text, find_media,
                     follow_preferences, free_name, in_folder,
                     looks_like_card, pairs, project_folder, source_file)
@@ -54,14 +54,16 @@ from .places import may_name, place_text
 from .textutils import fold, unique_names
 from .thumbnails import (is_outdated, make_thumbnail, mark_thumbnails,
                          media_info, thumbnail_file)
-from .widgets import anonymity_mark, follow, veil, veil_mark, wrap_box
+from .widgets import anonymity_mark, follow, veil, veil_mark
 from .notes_dialog import open_notes, state_of
 from .sound_service import Overview, enabled as sounds_enabled
 from .sound_widgets import ICONS as SOUND_ICONS, problem_name
 from .video_check import Video
 from .video_service import enabled as videos_enabled
 from .video_service import look_name, problem_name as video_problem
-from .lighttable import LightTable, label_name, table_items
+from .lighttable import LightTable, table_items
+from .media_filter_bar import FilterBar
+from .media_filters import PEOPLE, TAKEN, ranks
 from .media_panel import MediaPanel, is_upright
 from .panel_widgets import WidthHandle
 from .metadata_writer import NEW
@@ -259,8 +261,8 @@ class MediaPage(Gtk.Stack):
         super().__init__(**kwargs)
         self.window = window
         self._day: str | None = None
-        self._person: int | None = None
         self._items: list[MediaItem] = []
+        self._shot: dict[str, dict] | None = None   # how they were taken
         self._people: dict[int, str] = {}
         self._card: Path | None = None
         self._looking = False
@@ -393,35 +395,8 @@ class MediaPage(Gtk.Stack):
         sidebar.append(self.link_button)
 
         # Filters (the search of the window looks for words).
-        self._needle = ''       # a place of the day report (dashboard)
-        self.kind_filter = Gtk.DropDown.new_from_strings(
-            [_('All media'), _('Photos'), _('Videos'), _('Sounds')])
-        self.kind_filter.connect('notify::selected',
-                                 lambda *_a: self._refilter())
-        self.camera_filter = Gtk.DropDown.new_from_strings(
-            [_('All cameras')])
-        self.camera_filter.connect('notify::selected',
-                                   lambda *_a: self._refilter())
-        self.category_filter = Gtk.DropDown.new_from_strings(
-            [_('Any category')])
-        self._categories: list[str] = []
-        self.category_filter.connect('notify::selected',
-                                     lambda *_a: self._refilter())
-        # Stars and colour labels, as on the light table.
-        self._ratings = (None, 1, 2, 3, 4, 5, 0, REJECTED)
-        self.rating_filter = Gtk.DropDown.new_from_strings(
-            [_('Any rating'), '★ 1+', '★ 2+', '★ 3+', '★ 4+', '★ 5',
-             _('Not rated'), _('Rejected')])
-        self.rating_filter.connect('notify::selected',
-                                   lambda *_a: self._refilter())
-        self.label_filter = Gtk.DropDown.new_from_strings(
-            [_('Any colour'), *[label_name(n) for n in LABELS],
-             _('No label')])
-        self.label_filter.connect('notify::selected',
-                                  lambda *_a: self._refilter())
-        self.person_filter = Gtk.DropDown.new_from_strings([_('Everyone')])
-        self.person_filter.connect('notify::selected',
-                                   lambda *_a: self._on_person_filter())
+        self.bar = FilterBar(self._refilter, self._resort, self._reading)
+        self.filters = self.bar.filters
         menu = Gio.Menu()
         # Written as the media are described (Preferences › Author); by
         # hand only when that is off.
@@ -441,20 +416,14 @@ class MediaPage(Gtk.Stack):
         self._link_action = group.lookup_action('link')
         self._allow_link(False)
 
-        # On two lines in a narrow window, or beside a wide panel.
-        filters = wrap_box(6, 6, margin_top=12, margin_bottom=6,
-                           margin_start=12, margin_end=12)
-        self._filters = (self.kind_filter, self.rating_filter,
-                         self.label_filter, self.category_filter,
-                         self.camera_filter, self.person_filter)
-        # Shown once there is something to clear.
-        self.clear_button = Gtk.Button(
-            icon_name='edit-clear-symbolic', visible=False,
-            tooltip_text=_('Clear the filters'), css_classes=['flat'])
-        self.clear_button.connect('clicked', lambda _b: (
-            self._clear_filters(), self._refilter()))
-        for widget in (*self._filters, self.clear_button, more):
-            filters.append(widget)
+        filters = Gtk.Box(spacing=6, margin_top=12, margin_bottom=2,
+                          margin_start=12, margin_end=12)
+        self.bar.set_hexpand(True)
+        filters.append(self.bar)
+        filters.append(more)
+        more.set_valign(Gtk.Align.START)
+        for side in ('start', 'end'):
+            getattr(self.bar.chips, f'set_margin_{side}')(18)
         self.title = Gtk.Label(xalign=0, css_classes=['title-3'],
                                hexpand=True, ellipsize=Pango.EllipsizeMode.END)
         self.count = Gtk.Label(css_classes=['dim-label', 'numeric'])
@@ -466,7 +435,10 @@ class MediaPage(Gtk.Stack):
         # Grid.
         self.store = Gio.ListStore(item_type=MediaItem)
         self.filter = Gtk.CustomFilter.new(self._matches)
-        filtered = Gtk.FilterListModel(model=self.store, filter=self.filter)
+        # In the order they were taken, unless another is asked for.
+        self._ranks: dict[str, int] = {}
+        self.sorted = Gtk.SortListModel(model=self.store)
+        filtered = Gtk.FilterListModel(model=self.sorted, filter=self.filter)
         self.selection = Gtk.MultiSelection(model=filtered)
         # Of the selection, not the filtered model: it has caught up then.
         self.selection.connect('items-changed',
@@ -489,6 +461,7 @@ class MediaPage(Gtk.Stack):
         grid_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         grid_box.append(filters)
         grid_box.append(title_bar)
+        grid_box.append(self.bar.chips)
         self.grid_scroll = Gtk.ScrolledWindow(
             child=self.grid, vexpand=True,
             hscrollbar_policy=Gtk.PolicyType.NEVER)
@@ -509,6 +482,9 @@ class MediaPage(Gtk.Stack):
             follow(window, self.videos, 'changed', self._videos_changed)
         if self.photos is not None:
             follow(window, self.photos, 'changed', self._photos_changed)
+        if self.exposures is not None:
+            follow(window, self.exposures, 'changed',
+                   self._exposures_changed)
         transcriber = getattr(window.get_application(), 'transcriber', None)
         if transcriber is not None:   # "Transcribing…", then the text
             for signal in ('finished', 'progress'):
@@ -595,6 +571,8 @@ class MediaPage(Gtk.Stack):
         self._items = [MediaItem(m, self.db.locate(m, root, paths))
                        for m in media]
         pair_items(self._items)
+        if (self.bar.sort, self.bar.backwards) != (TAKEN, False):
+            self._ranks = ranks(media, self.bar.sort, self.bar.backwards)
         self.store.splice(0, self.store.get_n_items(), self._items)
         self.set_visible_child_name('media' if media else 'empty')
         if not self._verified_once:     # once a window, a moment later
@@ -661,6 +639,12 @@ class MediaPage(Gtk.Stack):
                     if item.media.kind == PHOTO and item.path is not None]
             self.photos.ask_unknown(self.project, [m for m, _p in here])
             self.photos.scan(self.project, here)
+        if self.exposures is not None:
+            here = [(item.media, item.path) for item in self._items
+                    if item.media.kind == PHOTO and item.path is not None
+                    and item.raw is None]       # its RAW says the same
+            self.exposures.ask_unknown(self.project, [m for m, _p in here])
+            self.exposures.scan(self.project, here)
         if self.sounds is None:
             return
         if new and sounds_enabled(self.db):
@@ -1614,66 +1598,42 @@ class MediaPage(Gtk.Stack):
                 return
             index += 1
 
-    def _fill_filters(self) -> None:
-        # The camera chosen stays chosen (a new list starts at "All").
-        chosen = self.camera_filter.get_selected()
-        previous = self._cameras[chosen - 1] \
-            if 0 < chosen <= len(getattr(self, '_cameras', [])) else None
-        cameras = unique_names(gear_name(item.media.camera)
-                               for item in self._items if item.media.camera)
-        self._cameras = sorted(cameras, key=fold)
-        self.camera_filter.set_model(Gtk.StringList.new(
-            [_('All cameras'), *self._cameras]))
-        self.camera_filter.set_selected(
-            1 + self._cameras.index(previous)
-            if previous in self._cameras else 0)
-        self.camera_filter.set_visible(len(self._cameras) > 1
-                                       or previous in self._cameras)
-        self._fill_categories()
-        self._person_ids = sorted(self._people,
-                                  key=lambda pid: fold(self._people[pid]))
-        self.person_filter.set_model(Gtk.StringList.new(
-            [_('Everyone'), *[self._people[p] for p in self._person_ids]]))
-        self.person_filter.set_visible(bool(self._person_ids))
-        if self._person in self._person_ids:
-            self.person_filter.set_selected(
-                1 + self._person_ids.index(self._person))
-        else:
-            self._person = None
+    @property
+    def exposures(self):
+        """Reads how the photos were taken (an ExposuresService)."""
+        return getattr(self.window.get_application(), 'exposures', None)
 
-    def _fill_categories(self) -> None:
-        """The categories given to media of the project, in their order,
-        then none (''): what is still to sort."""
-        used = {item.media.category for item in self._items
-                if item.media.category}
-        found = [*(k for k in CATEGORIES if k in used),
-                 *sorted(used - set(CATEGORIES)), '']
-        if found == self._categories:
-            return
-        chosen = self.category_filter.get_selected()
-        previous = self._categories[chosen - 1] \
-            if 0 < chosen <= len(self._categories) else None
-        self._categories = found
-        self.category_filter.set_model(Gtk.StringList.new(
-            [_('Any category'),
-             *[category_label(k) if k else _('No category')
-               for k in found]]))
-        self.category_filter.set_selected(
-            1 + found.index(previous) if previous in found else 0)
+    def _reading(self) -> bool:
+        return self.exposures is not None and \
+            self.exposures.busy(self.project)
+
+    def _exposures_changed(self, _service, project_uuid: str) -> None:
+        if project_uuid == self.project.uuid:
+            self._shot = None
+            self._fill_filters()
+            self._refilter()
+
+    def _fill_filters(self) -> None:
+        """What the filters offer: what the media of the project have."""
+        if self._shot is None:
+            self._shot = self.exposures.found(self.project) \
+                if self.exposures is not None else {}
+        self.bar.learn([item.media for item in self._items], self._people,
+                       self._shot)
 
     # -- days and filters -------------------------------------------------
 
     def _on_day_row(self, _list, row: Gtk.ListBoxRow | None) -> None:
         if row is None:
             return
-        self._needle = ''
+        self.filters.text = ''
         self._day = row.day
         if row.day:
             self.calendar.select(date.fromisoformat(row.day), emit=False)
         self._refilter()
 
     def _on_calendar_day(self, calendar: MonthCalendar) -> None:
-        self._needle = ''
+        self.filters.text = ''
         self._day = calendar.selected.isoformat()
         self._select_day_row()
         if self.days.get_selected_row() is not None and \
@@ -1683,32 +1643,22 @@ class MediaPage(Gtk.Stack):
 
     def _clear_filters(self) -> None:
         """Everything of the day shown, whatever was chosen."""
-        self._needle = ''
-        for widget in self._filters:
-            widget.set_selected(0)
-
-    def _on_person_filter(self) -> None:
-        index = self.person_filter.get_selected()
-        self._person = (self._person_ids[index - 1]
-                        if 0 < index <= len(self._person_ids) else None)
-        self._refilter()
+        self.filters.clear()
 
     def show_filtered(self, day: str | None, kind: str | None = None,
                       person: int | None = None, text: str = '') -> None:
         """Show the media of a day (from the dashboard): of a kind, of
         a person, or matching a text (a place)."""
         self._clear_filters()
-        self.kind_filter.set_selected(
-            (None, PHOTO, VIDEO, AUDIO).index(kind) if kind in (
-                PHOTO, VIDEO, AUDIO) else 0)
-        self.person_filter.set_selected(
-            1 + self._person_ids.index(person)
-            if person in self._person_ids else 0)
+        if kind in (PHOTO, VIDEO, AUDIO):
+            self.filters.kind = kind
+        if person in self._people:
+            self.filters.choose(PEOPLE, {person})
         self._day = day
         self._select_day_row()
         if day:
             self.calendar.select(date.fromisoformat(day), emit=False)
-        self._needle = text     # after the day: choosing one clears it
+        self.filters.text = text    # after the day: choosing one clears it
         self._refilter()
 
     def show_person(self, person_id: int) -> None:
@@ -1716,10 +1666,9 @@ class MediaPage(Gtk.Stack):
         self._day = None
         self._select_day_row()
         self._clear_filters()
-        if person_id in self._person_ids:
-            self.person_filter.set_selected(
-                1 + self._person_ids.index(person_id))
-        self._refilter()        # even when that person was chosen
+        if person_id in self._people:
+            self.filters.choose(PEOPLE, {person_id})
+        self._refilter()
 
     def _matches(self, item: MediaItem) -> bool:
         if item.raw is not None:
@@ -1727,31 +1676,9 @@ class MediaPage(Gtk.Stack):
         media = item.media
         if self._day is not None and media.day != self._day:
             return False
-        kind = (None, PHOTO, VIDEO, AUDIO)[self.kind_filter.get_selected()]
-        if kind and media.kind != kind:
+        if not self.filters.matches(media):
             return False
-        camera = self.camera_filter.get_selected()
-        if 0 < camera <= len(self._cameras) and \
-                fold(gear_name(media.camera)) != fold(self._cameras[camera - 1]):
-            return False
-        category = self.category_filter.get_selected()
-        if 0 < category <= len(self._categories) and \
-                media.category != self._categories[category - 1]:
-            return False
-        if self._person is not None and self._person not in media.people:
-            return False
-        rating = self._ratings[self.rating_filter.get_selected()]
-        if rating == REJECTED or rating == 0:
-            if media.rating != rating:
-                return False
-        elif rating is not None and media.rating < rating:
-            return False
-        colour = self.label_filter.get_selected()
-        if 0 < colour <= len(LABELS) and media.label != LABELS[colour - 1]:
-            return False
-        if colour == len(LABELS) + 1 and media.label:
-            return False
-        needle = fold(self._needle.strip())
+        needle = fold(self.filters.text.strip())
         if needle:
             haystack = fold(' '.join([
                 media.original_name, Path(media.rel_path).name,
@@ -1765,8 +1692,10 @@ class MediaPage(Gtk.Stack):
 
     def _refilter(self) -> None:
         self.filter.changed(Gtk.FilterChange.DIFFERENT)
-        self.clear_button.set_visible(bool(self._needle) or any(
-            widget.get_selected() > 0 for widget in self._filters))
+        self.bar.show_chosen()
+        self.bar.look_at([
+            item.media for item in self._items if item.raw is None
+            and self._day in (None, item.media.day)])
         if self._day:
             when = date.fromisoformat(self._day)
             title = upper_first(format_day(when))
@@ -1776,10 +1705,32 @@ class MediaPage(Gtk.Stack):
                                                           'date': title}
         else:
             title = _('Whole reportage')
-        if self._needle:
-            title = f'{title} · {self._needle}'
         self.title.set_label(title)
         self._update_count()
+
+    def _resort(self) -> None:
+        """The order asked for; what is selected stays so."""
+        chosen = {id(item) for item in self.selected_items()}
+        media = [item.media for item in self._items]
+        if (self.bar.sort, self.bar.backwards) == (TAKEN, False):
+            self.sorted.set_sorter(None)
+        else:
+            self._ranks = ranks(media, self.bar.sort, self.bar.backwards)
+            self.sorted.set_sorter(Gtk.CustomSorter.new(self._compare))
+        places = Gtk.Bitset.new_empty()
+        for place, item in enumerate(self.shown_media()):
+            if id(item) in chosen:
+                places.add(place)
+        if chosen:
+            self.selection.set_selection(places, places)
+        if self.selection.get_n_items():
+            self.grid.scroll_to(0, Gtk.ListScrollFlags.NONE, None)
+
+    def _compare(self, one: MediaItem, other: MediaItem, _data) -> int:
+        last = len(self._ranks)         # imported since: at the end
+        first, second = (self._ranks.get(item.media.uuid, last)
+                         for item in (one, other))
+        return (first > second) - (first < second)
 
     def _shown_changed(self) -> None:
         """Media shown or hidden (a filter, a day, a reload): those hidden
@@ -2509,7 +2460,7 @@ class MediaPage(Gtk.Stack):
             item.version += 1           # redraw the cells
         if any(i.media.kind in (AUDIO, VIDEO) for i in items):
             self._show_sounds()         # the category counts
-        self._fill_categories()
+        self._fill_filters()
         self._refilter()
         self.window.people.refresh()   # how many media each person is in
         self._follow_wall()

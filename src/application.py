@@ -115,6 +115,8 @@ class CarnetApplication(Adw.Application):
         self.videos = VideosService(self)
         from .photo_service import PhotosService
         self.photos = PhotosService(self)
+        from .exposure_service import ExposuresService
+        self.exposures = ExposuresService(self)
         self.cloud = CloudService(self)
         self.cloud.start()
         self.backup = BackupService(self)

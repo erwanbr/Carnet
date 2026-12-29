@@ -5669,8 +5669,9 @@ if _ccgui:
     _pwh = _PwHandle(_bddb, _pwsplit, Gtk.Label())
     _pwwide = _pwsplit.get_max_sidebar_width(); _pwh.reset()
     ok((_pwwide, _pwsplit.get_max_sidebar_width(), _bddb.get_setting('media_panel_width')) == (520, 380, ''), 'panel: the width chosen is found again, a double click gives the usual one')
-    _pwlight = (Path(__file__).resolve().parent.parent / 'src' / 'media_page.py').read_text()
-    ok('filters = wrap_box(' in _pwlight, 'media: the filters go on a second line rather than widen the window')
+    from carnet.media_filter_bar import FilterBar as _PwBar
+    _pwbar = _PwBar(lambda: None, lambda: None); _pwleast, _pwall = _pwbar.measure(Gtk.Orientation.HORIZONTAL, -1)[:2]
+    ok(_pwleast < 260 < 500 < _pwall, f'media: the filters go on a second line rather than widen the window ({_pwleast}, {_pwall})')
 # cameras and lenses named as people write them
 from carnet.gear import gear_name as _gn
 _gngot = {n: _gn(n) for n in ('samsung Galaxy S24', 'NIKON Z fc', 'NIKON Z 6_3', 'NIKON Z 8', 'NIKON D750', 'Nikon Corporation NIKON D750', 'NIKKOR Z DX 24mm f/1.7', 'Viltrox AF 56/1.7 Z', 'Canon EOS R6m2', 'Sony ILCE-7RM5', 'Sony ILCE-7C', 'Sony ILCE-6700', 'Sony ILCE-7RM4A', 'Olympus Imaging Corp. E-M1', 'Apple iPhone 15 Pro', 'iPhone', 'DJI Air 3', 'H5', 'acme cam', 'NIKONIAN X', '')}
@@ -5954,15 +5955,47 @@ if Gtk.init_check():
     _sfgtk = _sfp.Gtk; _sfp.Gtk = types.SimpleNamespace(FileLauncher=types.SimpleNamespace(new=lambda f: types.SimpleNamespace(open_containing_folder=lambda *_a: _sfshown.append(f.get_path()))))
     _sfp.FilesPage._show_in_folder(_sfpage, None); _sfwhere[0] = None; _sfp.FilesPage._show_in_folder(_sfpage, None); _sfp.Gtk = _sfgtk
     ok(len(_sfshown) == 1 and _sfshown[0].endswith('a.pdf') and len(_sfsaid) == 1, 'files: shown in its folder, or said to be missing')
-    # Media: the categories are always among the filters, and follow
-    from carnet.media_page import MediaPage as _CgM
-    _cgi = [types.SimpleNamespace(media=types.SimpleNamespace(category=c)) for c in ('street', '', 'portrait', 'street')]
-    _cgp = types.SimpleNamespace(_items=_cgi[1:2], _categories=[], category_filter=Gtk.DropDown.new_from_strings(['All']))
-    def _cgnames(): m = _cgp.category_filter.get_model(); return [m.get_string(i) for i in range(m.get_n_items())]
-    _CgM._fill_categories(_cgp); _cgnone = _cgnames(); _cgp._items = _cgi; _cgp.category_filter.set_selected(1); _CgM._fill_categories(_cgp)
-    ok(len(_cgnone) == 2 and _cgp._categories == ['portrait', 'street', ''] and len(_cgnames()) == 4 and _cgp.category_filter.get_selected() == 3, f'media: the categories in use, then none; the one chosen stays ({_cgnames()})')
-    _cgp.category_filter.set_selected(1); _cgi[2].media.category = ''; _CgM._fill_categories(_cgp)
-    ok(_cgp._categories == ['street', ''] and _cgp.category_filter.get_selected() == 0, 'media: a category no longer used, all of them again')
+    # Media: the filters above it, and the order
+    from carnet import media_filters as _mf, media_filter_bar as _mb2
+    def _mfm(u, kind='photo', **k): return dbm.Media(None, 1, kind, f'Photos/{u}.jpg', f'{u}.jpg', k.pop('size', 1), u, uuid=u, **k)
+    _mfall = [_mfm('a', category='street', people=[1], place='Kalo, Niger', latitude=17.0, longitude=8.0, camera='Nikon Z6III', lens='24-70', rating=3, label='red', captured_at='2026-12-02T10:00:00', size=5),
+              _mfm('b', category='portrait', people=[1, 2], place='Bani, Niger', latitude=17.3, longitude=8.0, camera='Nikon Zf', lens='24-70', rating=0, captured_at='2026-12-01T10:00:00', size=9),
+              _mfm('c', category='', place='', rating=-1, captured_at='', size=7), _mfm('d', 'video', category='street', place='Kalo, Niger', camera='Nikon Z6III', rating=5, captured_at='2026-12-03T10:00:00', size=2)]
+    _mff = _mf.Filters(); _mff.learn(_mfall, {'a': dict(aperture=2.8, shutter=1 / 500, iso=100, focal=24), 'b': dict(aperture=7.1, iso=3200), 'c': {}})
+    def _mfs(): return ''.join(m.uuid for m in _mfall if _mff.matches(m))
+    _mfgot = [_mfs()]
+    for _mfk, _mfv in ((_mf.CATEGORY, 'street'), (_mf.CATEGORY, 'portrait'), (_mf.CAMERA, _mf.fold('Nikon Zf'))): _mff.toggle(_mfk, _mfv); _mfgot.append(_mfs())
+    ok(_mfgot == ['abcd', 'ad', 'abd', 'b'], f'filters: values of a kind add up, kinds narrow down ({_mfgot})')
+    ok(_mff.counts(_mfall, _mf.CATEGORY) == {'portrait': 1} and _mff.counts(_mfall, _mf.CAMERA) == {_mf.fold('Nikon Z6III'): 2, _mf.fold('Nikon Zf'): 1}, 'filters: what each choice would show, its own kind left aside')
+    _mff.clear(); _mff.toggle(_mf.PLACE, _mf.fold('Kalo, Niger')); _mfgot = [_mfs()]; _mff.radius = 10; _mfgot.append(_mfs()); _mff.radius = 50; _mfgot.append(_mfs()); _mff.toggle(_mf.PLACE, _mf.fold('Kalo, Niger'))
+    ok(_mfgot == ['ad', 'ad', 'abd'] and _mff.radius == 0 and not _mff.active, f'filters: a place, then around it ({_mfgot})')
+    _mfgot = []
+    for _mfk, _mfv in ((_mf.PEOPLE, ''), (_mf.PLACE, ''), (_mf.CATEGORY, ''), (_mf.UNRATED, 0), (_mf.UNRATED, -1), (_mf.UNLABELLED, '')): _mff.clear(); _mff.toggle(_mfk, _mfv); _mfgot.append(_mfs())
+    ok(_mfgot == ['cd', 'c', 'c', 'b', 'c', 'bcd'], f'filters: those without anyone, a place, a category, stars, a colour; the rejected ({_mfgot})')
+    _mff.clear(); _mff.toggle(_mf.UNRATED, 0); _mff.set_rating(3); _mfgot = [_mfs()]; _mff.toggle(_mf.UNRATED, 0); _mfgot.append((_mff.rating, _mfs()))
+    ok(_mfgot == ['ad', (0, 'b')], 'filters: stars, or not rated, never both')
+    _mff.clear(); _mfa = _mf.APERTURE; _mfat = _mfa.nearest
+    _mff.set_range('aperture', (_mfat(2.8), _mfat(4))); _mfgot = [_mfs()]; _mff.set_range('aperture', (_mfat(2.8), _mfat(8))); _mfgot.append(_mfs()); _mff.set_range('iso', (_mf.ISO.nearest(100),) * 2); _mfgot.append(_mfs())
+    ok(_mfgot == ['a', 'ab', 'a'] and _mff.stop_counts(_mfall, _mfa) == {_mfat(2.8): 1}, f'filters: a range of apertures, then of ISO; those that say nothing are left out ({_mfgot})')
+    ok([_mf.click(None, (3, 3)), _mf.click((3, 3), (5, 5)), _mf.click((3, 5), (4, 4)), _mf.click((3, 3), (3, 3)), _mf.click((3, 5), (0, 1))] == [(3, 3), (3, 5), (4, 4), None, (0, 5)], 'filters: one bar, then as far as another')
+    _mfw = _mf.bars_of(_mf.SHUTTER, _mf.Counter({_mf.SHUTTER.nearest(1 / s): n for s, n in ((60, 5), (125, 9), (250, 9), (4000, 3), (32000, 1), (1 / 2, 1))}))
+    ok(len(_mfw) == 10 and _mfw[0][0] == 0 and _mfw[-1][1] == len(_mf.SHUTTER.stops) - 1 and [b[0] - a[1] for a, b in zip(_mfw, _mfw[1:])] == [1] * 9 and _mf.bars_of(_mfa, _mf.Counter()) == [], f'filters: ten bars, those at the ends hold the rest ({[_mb2.bar_text(_mf.SHUTTER, b) for b in _mfw]})')
+    ok([_mb2.range_text(_mfa, (_mfat(2.8), _mfat(5.6))), _mb2.range_text(_mf.ISO, (_mf.ISO.nearest(100),) * 2), _mb2.range_text(_mf.FOCAL, (_mf.FOCAL.nearest(24), _mf.FOCAL.nearest(70))), _mb2.range_text(_mf.SHUTTER, (0, _mf.SHUTTER.nearest(1 / 60)))] == ['f/2.8 – f/5.6', 'ISO 100', '24 – 70 mm', '≤ 1/60'], 'filters: a range, in words')
+    _mff.clear(); _mff.toggle(_mf.CATEGORY, 'portrait'); _mfall[1].category = ''; _mff.learn(_mfall, {}); ok(not _mff.active and not _mff.stops, 'filters: a category no media has any more is no longer chosen'); _mfall[1].category = 'portrait'
+    def _mfr(*a): r = _mf.ranks(_mfall, *a); return ''.join(sorted(r, key=r.get))
+    ok([_mfr('taken', False), _mfr('taken', True), _mfr('rating', True), _mfr('size', False), _mfr('place', True)] == ['badc', 'dabc', 'dabc', 'dacb', 'adbc'], f"order: either way, what is not known last ({[_mfr('taken', False), _mfr('taken', True), _mfr('rating', True), _mfr('size', False), _mfr('place', True)]})")
+    _mftold = []; _mfbar = _mb2.FilterBar(lambda: _mftold.append('filter'), lambda: _mftold.append('sort'))
+    _mfbar.learn(_mfall, {1: 'Ana', 2: 'Bo'}, {}); _mfbar.look_at(_mfall)
+    _mfbar.stars[2].emit('clicked'); _mfbar.dots['red'].emit('clicked'); _mfbar.kinds.set_active_name('photo'); _mfbar.filters.toggle(_mf.PEOPLE, 2); _mfbar.filters.toggle(_mf.PLACE, _mf.fold('Kalo, Niger')); _mfbar.filters.radius = 50; _mfbar.changed()
+    ok([t for t, _c, _w in _mfbar.said()] == ['★ 3+', 'Red', 'Bo', 'Kalo · 50 km'] and _mfbar.badge.get_label() == '2' and _mfbar.chips.get_visible() and _mftold == ['filter'] * 4, f'filter bar: what is chosen is said ({[t for t, _c, _w in _mfbar.said()]})')
+    [w() for _t, _c, w in _mfbar.said()]; _mfbar.changed(); ok(_mfbar.filters.kind == 'photo' and not _mfbar.said() and not _mfbar.chips.get_visible(), 'filter bar: each taken away; the kind stays')
+    _mfbar.clear(); _mfbar.set_sort('rating', True); _mfbar.set_sort('rating', True); ok(_mfbar.kinds.get_active_name() == 'all' and _mftold[-1] == 'sort' and _mftold.count('sort') == 1 and _mfbar._sort_name.get_label() == 'Rating', 'filter bar: cleared; sorted once')
+    # how the photos were taken, read once and kept
+    from carnet.exposure_service import ExposuresService as _ExS
+    _exdb = Database(tmp / 'exposures' / 'carnet.db'); _exp = _exdb.save_project(Project(None, 'Shots')); _exm = _mfm('x'); _exm.project_id = _exp.id; _exdb.save_media(_exm)
+    _exs = _ExS(types.SimpleNamespace(db=_exdb)); _exs.ask_unknown(_exp, [_exm]); _exleft = _exs.todo(_exp); _exs._take(_exp, {_exm.uuid: {'iso': 200.0}}); _exs.ask_unknown(_exp, [_exm])
+    ok(_exleft == [_exm.uuid] and _exs.todo(_exp) == [] and _exs.found(_exp) == {_exm.uuid: {'iso': 200.0}}, 'exposures: read once, then kept')
+    _exs._take(_exp, {_exm.uuid: {}}); ok(_exs.found(_exp) == {_exm.uuid: {}} and _exs.todo(_exp) == [], 'exposures: a photo that says nothing is not read again')
     # opened from Media, the wall and the light table are in full screen
     # (never shown here: `present` only says how they would be)
     from carnet import media_page as _wfmp

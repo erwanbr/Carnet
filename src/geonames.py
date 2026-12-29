@@ -124,7 +124,7 @@ def network_error(error: urllib.error.URLError, url: str) -> str:
     return _('Connection error')
 
 
-def _km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+def distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     p1, p2 = math.radians(lat1), math.radians(lat2)
     dp, dl = p2 - p1, math.radians(lon2 - lon1)
     a = math.sin(dp / 2) ** 2 + \
@@ -160,7 +160,7 @@ class Gazetteer:
             (lat - dlat, lat + dlat, lon - dlon, lon + dlon)).fetchall()
         best, score = None, None
         for plat, plon, name, country, population in rows:
-            distance = _km(lat, lon, plat, plon)
+            distance = distance_km(lat, lon, plat, plon)
             if distance > within:
                 continue
             # Size counts: a town of 50 000 at 3 km beats a village of 600

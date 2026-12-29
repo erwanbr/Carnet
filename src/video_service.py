@@ -127,6 +127,10 @@ class VideosService(GObject.Object):
     def look(path: Path, stop: threading.Event) -> Video:
         return video_check.check(path, stop)
 
+    # How what is found is kept (`exposure_service` has its own).
+    parse = staticmethod(video_check.parse)
+    dump = staticmethod(video_check.dump)
+
     def busy(self, project) -> bool:
         return project.uuid == self._running or project.uuid in self._again
 
@@ -149,7 +153,7 @@ class VideosService(GObject.Object):
 
     def found(self, project) -> dict[str, Video]:
         """The videos checked (uuid -> what was found)."""
-        videos = {uuid: video_check.parse(data)
+        videos = {uuid: self.parse(data)
                   for uuid, data in self._kept(project).items()
                   if data is not None}
         return {uuid: v for uuid, v in videos.items() if v is not None}
@@ -305,7 +309,7 @@ class VideosService(GObject.Object):
             if video is None:
                 self.failed.add(uuid)
             elif uuid in known:
-                kept[uuid] = video_check.dump(video)
+                kept[uuid] = self.dump(video)
         self._keep(project, kept)
         self.emit('changed', project.uuid)
         return GLib.SOURCE_REMOVE

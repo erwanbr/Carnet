@@ -1490,3 +1490,93 @@ button.pitch-choice:checked {
 .derush-flag.pink { background-color: #cc3d80; }
 .derush-flag.cyan { background-color: #00858f; }
 .derush-flag.yellow { background-color: #997500; }
+
+/* The line of filters above the media. */
+.filter-group {
+  padding: 0 7px;
+  border-radius: 9px;
+  background-color: alpha(currentColor, 0.1);
+}
+
+.filter-group .star {
+  min-width: 23px;
+}
+
+.filter-group .dot.chosen .label-dot {
+  box-shadow: 0 0 0 2px @window_bg_color, 0 0 0 4px alpha(currentColor, 0.6);
+}
+
+.filter-badge {
+  min-width: 18px;
+  min-height: 18px;
+  border-radius: 9999px;
+  font-size: 0.8em;
+  background-color: @accent_bg_color;
+  color: @accent_fg_color;
+}
+
+.filter-chip {
+  min-height: 28px;
+  padding: 0 10px 0 12px;
+  border-radius: 9999px;
+  font-size: 0.9em;
+  background-color: alpha(@accent_bg_color, 0.22);
+}
+
+.filter-chip:hover {
+  background-color: alpha(@accent_bg_color, 0.32);
+}
+
+.filter-chip .label-dot {
+  min-width: 12px;
+  min-height: 12px;
+}
+
+.filter-clear {
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 0.9em;
+  color: @accent_color;
+}
+
+.filter-menu > contents {
+  padding: 0;
+}
+
+.filter-menu .navigation-sidebar > row {
+  min-height: 32px;
+}
+
+.filter-group-name {
+  padding: 8px 14px 2px 14px;
+}
+
+.stop {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 4px;
+}
+
+.stop-space {
+  border-bottom: 1px solid alpha(currentColor, 0.18);
+}
+
+.stop-fill {
+  border-radius: 3px 3px 0 0;
+  background-color: alpha(@accent_bg_color, 0.45);
+}
+
+.stop-fill.on {
+  background-color: @accent_bg_color;
+}
+
+.stop-fill.off {
+  background-color: alpha(currentColor, 0.18);
+}
+
+.stop-name {
+  font-size: 0.72em;
+  font-weight: normal;
+  opacity: 0.75;
+}

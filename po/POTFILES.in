@@ -37,6 +37,7 @@ src/faces_service.py
 src/facts_window.py
 src/files_page.py
 src/found_files.py
+src/exposure_service.py
 src/geonames.py
 src/import_dialog.py
 src/import_report.py
@@ -49,6 +50,7 @@ src/lock_window.py
 src/manager_window.py
 src/map_page.py
 src/media.py
+src/media_filter_bar.py
 src/media_page.py
 src/media_panel.py
 src/memo_dialog.py
