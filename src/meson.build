@@ -178,3 +178,4 @@ carnet_sources = [
 ]
 
 install_data(carnet_sources, install_dir: moduledir)
+install_data('silero-v6.2.0.ggml', install_dir: moduledir)

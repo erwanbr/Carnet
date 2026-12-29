@@ -9,7 +9,7 @@
 Nothing leaves the computer: the sound (of a recording or of a video) is
 converted to 16 kHz mono WAV (ffmpeg, or GStreamer), then read by
 whisper.cpp's command line program with a model downloaded once into
-Carnet's data folder. The result is a list of timed segments (see
+Carnet's data folder. The silences are skipped (see `without_silences`). The result is a list of timed segments (see
 `db.Transcript`). This module does not import GTK.
 """
 
@@ -28,6 +28,7 @@ import wave
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 MODEL_URL = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{}'
@@ -36,6 +37,11 @@ GGML_MAGIC = b'lmgg'            # 0x67676d6c, little endian
 USER_AGENT = 'Carnet'
 SHORTEST_WINDOW = 512       # see `window`: about 10 seconds
 WINDOW_MARGIN = 2           # seconds
+# Silero VAD (MIT, github.com/snakers4/silero-vad), as whisper.cpp reads
+# it: it hears where someone speaks.
+VOICE = Path(__file__).with_name('silero-v6.2.0.ggml')
+BLANK = 1000                # ms: a shorter silence is a breath, and kept
+AROUND = 200                # ms kept around the voices
 LANGUAGES = ('auto', 'fr', 'en', 'es', 'de', 'it', 'pt', 'ar', 'uk', 'ru')
 
 
@@ -77,6 +83,27 @@ def program() -> str | None:
         if found:
             return found
     return None
+
+
+@lru_cache(maxsize=4)
+def _knows_voices(whisper: str) -> bool:
+    """Whether this whisper.cpp can skip the silences (since 1.7.6)."""
+    try:
+        said = subprocess.run([whisper, '-h'], stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return b'--vad-model' in said.stdout + said.stderr
+
+
+def without_silences(whisper: str) -> list[str]:
+    """The options by which whisper.cpp listens to the voices only. It
+    takes as long over a silence as over speech, and makes up a sentence
+    there. The times stay those of the recording."""
+    if not VOICE.is_file() or not _knows_voices(whisper):
+        return []
+    return ['--vad', '-vm', str(VOICE), '-vt', '0.4', '-vsd', str(BLANK),
+            '-vp', str(AROUND)]
 
 
 def model_path(folder: Path, name: str = DEFAULT_MODEL,
@@ -230,6 +257,11 @@ def extract_audio(source: Path, target: Path,
 
 _PROGRESS = re.compile(r'progress\s*=\s*(\d+)\s*%')
 _NOISE = re.compile(r'^\s*[\[(*♪][^\])]*[\])*♪]?\s*$')
+# What Whisper read at the end of films, and says when nobody speaks.
+_CREDITS = re.compile(
+    r"^\W*(sous-titr(age|es|é)\b.*(radio-canada|st'? ?\d+|amara|"
+    r"communaut|soustitreur).*|(subtitles|captions|transcri\w+) by\b.*"
+    r"(amara|community).*|(amara\.org))\W*$", re.IGNORECASE)
 
 
 def parse_output(data: dict) -> tuple[str, list[tuple[int, int, str]]]:
@@ -248,7 +280,7 @@ def parse_output(data: dict) -> tuple[str, list[tuple[int, int, str]]]:
             start, end = int(offsets['from']), int(offsets['to'])
         except (KeyError, TypeError, ValueError):
             continue
-        if not text or _NOISE.match(text):
+        if not text or _NOISE.match(text) or _CREDITS.match(text):
             continue        # silence: [Music], (applause), ♪…
         parts.append((start, max(start, end), text))
     return language, parts
@@ -313,7 +345,8 @@ def transcribe(source: Path, model: Path, language: str = 'auto',
         def listen(size: int) -> tuple[str, list[tuple[int, int, str]]]:
             _run([whisper, '-m', str(model), '-f', str(sound), '-l',
                   language, '-t', str(threads), '-pp', '-oj', '-of',
-                  str(base)] + (['-ac', str(size)] if size else []),
+                  str(base)] + (['-ac', str(size)] if size else [])
+                 + without_silences(whisper),
                  cancel, line)
             try:
                 data = json.loads(base.with_suffix('.json').read_text(
@@ -328,7 +361,8 @@ def transcribe(source: Path, model: Path, language: str = 'auto',
         if size and said_twice(parts):
             found, parts = listen(0)
     progress(1.0)
-    return found or ('' if language == 'auto' else language), parts
+    # Of a silence, whisper.cpp says that it is in English.
+    return found if language == 'auto' else language, parts
 
 
 def timestamp(ms: int) -> str:
