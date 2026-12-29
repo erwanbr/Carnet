@@ -27,12 +27,12 @@ images.
   </tr>
   <tr>
     <td align="center"><a href="data/screenshots/budget.png"><img src="data/screenshots/budget.png" width="260" alt="The budget of a reportage, in several currencies"></a></td>
-    <td align="center"><a href="data/screenshots/paper-edit.png"><img src="data/screenshots/paper-edit.png" width="260" alt="A paper edit made of sentences of an interview"></a></td>
+    <td align="center"><a href="data/screenshots/derush.png"><img src="data/screenshots/derush.png" width="260" alt="The videos and sounds of a day, to keep or leave"></a></td>
     <td align="center"><a href="data/screenshots/notes.png"><img src="data/screenshots/notes.png" width="260" alt="The notes of a day, with voice memos transcribed"></a></td>
   </tr>
   <tr>
     <td align="center">Budget</td>
-    <td align="center">Paper edit</td>
+    <td align="center">Derush</td>
     <td align="center">Notes, text and voice</td>
   </tr>
 </table>
@@ -105,9 +105,6 @@ images.
   sentences to keep, markers, and the sound of the recorder placed under
   that of the camera. What was kept opens in DaVinci Resolve Studio: a
   bin a day, markers and a timeline.
-- **Paper edit**: sentences picked from the transcripts and put in
-  order, then exported as an EDL or a Final Cut 7 XML for DaVinci
-  Resolve and Premiere, with subtitles that follow the edit.
 
 ## In your workflow
 

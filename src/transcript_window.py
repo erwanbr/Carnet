@@ -321,11 +321,10 @@ class TranscriptWindow(Adw.Window):
             line.append(quote)
             edit = Gtk.Button(icon_name='list-add-symbolic',
                               valign=Gtk.Align.START,
-                              tooltip_text=_('Add to the paper edit'),
+                              tooltip_text=_('Keep in Derush'),
                               css_classes=['flat'])
             edit.connect('clicked',
-                         lambda _b, s=start, e=end, t=text, i=index:
-                         self._add_to_edit(s, e, t, i))
+                         lambda _b, s=start, e=end: self._keep(s, e))
             line.append(edit)
             row.set_child(line)
             self.list.append(row)
@@ -455,23 +454,13 @@ class TranscriptWindow(Adw.Window):
             window.notes.refresh()
         self.toasts.add_toast(Adw.Toast(title=_('Quoted in the notes')))
 
-    def _add_to_edit(self, start: int, end: int, text: str,
-                     index: int = -1) -> None:
-        """The sentence, at the end of the current paper edit."""
-        from .paper_edit_window import add_sentence
-        project = self.page.project
-        if project.id != self.media.project_id:
+    def _keep(self, start: int, end: int) -> None:
+        """The sentence, kept in Derush."""
+        if self.page.project.id != self.media.project_id:
             return
-        said = self.app.db.transcript(self.media.uuid)
-        who = said.speaker_of(index) if said is not None else ''
-        sequence = add_sentence(self.app.db, project, self.media, start,
-                                end, text, who)
-        self.page.paper_edit_changed()
-        toast = Adw.Toast(title=_('Added to “%(title)s” (%(count)d)') % {
-            'title': sequence.title, 'count': len(sequence.parts())},
-            button_label=_('Show'))
-        toast.connect('button-clicked',
-                      lambda _t: self.page.open_paper_edit())
+        self.page.keep_sentence(self.media, start, end)
+        toast = Adw.Toast(title=_('Kept in Derush'), button_label=_('Show'))
+        toast.connect('button-clicked', lambda _t: self.page.open_derush())
         self.toasts.add_toast(toast)
 
     def _copy_all(self) -> None:

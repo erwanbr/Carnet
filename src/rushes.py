@@ -26,7 +26,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .db import AUDIO, REJECTED, VIDEO, Media
+from .db import AUDIO, REJECTED, VIDEO, Clip, Media, Transcript
+from .textutils import fold
 
 KEPT, LEFT = 'kept', 'left'
 STATES = ('', KEPT, LEFT)
@@ -162,6 +163,20 @@ def holds(passages: list[tuple[float, float]], start: float, end: float
     """Whether most of these times is kept."""
     kept = sum(max(0.0, min(b, end) - max(a, start)) for a, b in passages)
     return end > start and kept >= 0.8 * (end - start)
+
+
+def said_in(said: Transcript, passages: list[tuple[float, float]],
+            secret: Iterable[str] = ()) -> list[Clip]:
+    """The sentences of a transcript that were kept, with who says them
+    (someone in `secret` asked for anonymity)."""
+    hidden = {fold(name) for name in secret}
+    found = []
+    for index, (start, end, text) in enumerate(said.parts()):
+        if text.strip() and holds(passages, start / 1000, end / 1000):
+            name = said.speaker_of(index)
+            found.append(Clip(said.media_uuid, start, end, text.strip(),
+                              '' if fold(name) in hidden else name))
+    return found
 
 
 def colour_of(name: str, names: Iterable[str]) -> str:

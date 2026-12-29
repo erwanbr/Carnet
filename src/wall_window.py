@@ -8,8 +8,8 @@
 
 Photos, sentences of the interviews and slips of paper are pinned in
 chapters, moved with the mouse, made larger or smaller. Their places
-give an order (see `wall`), used by the PDF for an editor, a delivery
-and the paper edit.
+give an order (see `wall`), used by the PDF for an editor and a
+delivery.
 
     Drag     move what is selected     Ctrl+click   select more
     Space    see a print large         Delete       take off the wall
@@ -25,8 +25,8 @@ from statistics import median_low
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango
 
-from . import wall, wall_paper
-from .db import Sequence, Wall
+from . import rushes, wall, wall_paper
+from .db import Wall
 from .lighttable import label_name
 from .map_page import SquareThumb
 from .opening import kind_of_media, open_with_menu
@@ -342,8 +342,7 @@ class WallWindow(Adw.Window):
             self._actions[name] = action
         # The chapter whose order is used; -1 for the whole wall.
         for name, callback in (('offer', self._offer),
-                               ('deliver', self._deliver),
-                               ('quotes', self._send_quotes)):
+                               ('deliver', self._deliver)):
             action = Gio.SimpleAction(name=name,
                                       parameter_type=GLib.VariantType('i'))
             action.connect('activate', lambda _a, value, cb=callback:
@@ -1524,12 +1523,18 @@ class WallWindow(Adw.Window):
         pinned = {(c.media, c.start, c.end)
                   for c in wall.clips(self.chapters)}
         quotes = {}
-        for sequence in self.db.sequences(self.project.id):
-            for clip in sequence.parts():
-                key = (clip.media, clip.start, clip.end)
-                if key not in pinned and clip.text.strip():
-                    quotes.setdefault(key, clip)
+        hidden = self.db.anonymous_people()
         names = self.page.people_names()
+        secret = [names[p] for p in hidden if p in names]
+        for one in self.db.rushes(self.project.id):
+            rush = rushes.parse(one.content, one.state)
+            said = self.db.transcript(one.media_uuid) \
+                if rush.passages and rush.state != rushes.LEFT else None
+            for clip in rushes.said_in(said, rush.passages, secret) \
+                    if said is not None else ():
+                key = (clip.media, clip.start, clip.end)
+                if key not in pinned:
+                    quotes.setdefault(key, clip)
         items = self._items()
         self._tray_quotes = list(quotes.values())
         self._tray_shown, self._thumbs = None, {}
@@ -1540,7 +1545,7 @@ class WallWindow(Adw.Window):
             item = items.get(clip.media)
             if not clip.who and item is not None:
                 clip.who = ', '.join(names[p] for p in item.media.people
-                                     if p in names)
+                                     if p in names and p not in hidden)
             card = Gtk.Box(css_classes=['wall-quote'])
             card.set_size_request(220, 72)
             card.append(Gtk.Label(
@@ -1550,8 +1555,7 @@ class WallWindow(Adw.Window):
             self._offer_piece(card, f'{QUOTE}:{index}', clip.text,
                               lambda c=clip: self._new_quote(c))
         if not quotes:
-            self._tray_says(_('Add sentences with + in the transcript of an '
-                              'interview: they wait here'))
+            self._tray_says(_('The sentences kept in Derush wait here'))
 
     def _tray_says(self, text: str) -> None:
         self.tray.append(Gtk.Label(label=text, height_request=86,
@@ -1586,15 +1590,12 @@ class WallWindow(Adw.Window):
                 menu.append(_('Offer to an editor…'), f'wall.offer({index})')
                 menu.append(_('Deliver the photos…'),
                             f'wall.deliver({index})')
-            if wall.clips(chapters):
-                menu.append(_('Send the quotes to the paper edit'),
-                            f'wall.quotes({index})')
             return menu
 
         menu = Gio.Menu()
         menu.append_section(None, entries(-1, self.chapters))
         full = [(i, c) for i, c in enumerate(self.chapters)
-                if wall.photos([c]) or wall.clips([c])]
+                if wall.photos([c])]
         if len(full) > 1:
             parts = Gio.Menu()
             for index, chapter in full:
@@ -1653,23 +1654,6 @@ class WallWindow(Adw.Window):
         story = self._story(chapters)
         if story:
             self._exports.deliver(story, self)
-
-    def _send_quotes(self, chapters: list[Chapter]) -> None:
-        """A new paper edit, in the order of the wall: the others stay
-        as they are."""
-        title = _named(self.wall)
-        if len(chapters) == 1 and len(self.chapters) > 1:
-            title = chapters[0].title or title
-        sequence = Sequence(None, self.project.id, title)
-        sequence.set_parts(wall.clips(chapters))
-        self.db.save_sequence(sequence)
-        self.db.set_setting(f'paper_edit:{self.project.uuid}',
-                            sequence.uuid)
-        toast = Adw.Toast(title=_('New paper edit: %s') % title,
-                          button_label=_('Open'))
-        toast.connect('button-clicked',
-                      lambda _t: self.page.open_paper_edit(renew=True))
-        self.toasts.add_toast(toast)
 
 
 def _sized(label: Gtk.Label, scale: float) -> None:

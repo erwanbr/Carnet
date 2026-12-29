@@ -120,8 +120,6 @@ carnet_sources = [
   'ocr.py',
   'opening.py',
   'panel_widgets.py',
-  'paper_edit.py',
-  'paper_edit_window.py',
   'people_page.py',
   'phones.py',
   'photo_check.py',

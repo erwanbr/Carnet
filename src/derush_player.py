@@ -29,13 +29,14 @@ from .rushes import KEPT, LEFT, Marker, Shift
 from .widgets import clear_box, veil, wrap_box
 
 BACK = 5.0                  # seconds, with J and L
+SAME_MARKER = 0.2           # seconds: the same one, set twice
 
 
 def key_button(key: str, label: str, *classes: str) -> Gtk.Button:
     """A button that shows its key."""
-    box = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
+    box = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
     box.append(Gtk.Label(label=key, css_classes=['derush-key']))
-    box.append(Gtk.Label(label=label))
+    box.append(Gtk.Label(label=label, ellipsize=Pango.EllipsizeMode.END))
     return Gtk.Button(child=box, hexpand=True, focus_on_click=False,
                       css_classes=['derush-action', *classes])
 
@@ -229,7 +230,7 @@ class InterviewPage(Gtk.Box):
             self.list.append(row)
         self.scroll = Gtk.ScrolledWindow(
             hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True,
-            child=self.list, css_classes=['card'], width_request=340)
+            child=self.list, css_classes=['card'], width_request=300)
         return self.scroll
 
     def _select(self, row: SentenceRow) -> None:
@@ -393,6 +394,9 @@ class InterviewPage(Gtk.Box):
         def settle(name: str) -> None:
             marker.name = ' '.join(name.split())[:200]
             if new:
+                self.rush.markers = [
+                    m for m in self.rush.markers if m.name != marker.name
+                    or abs(m.at - marker.at) >= SAME_MARKER]
                 self.rush.markers.append(marker)
                 self.rush.markers.sort(key=lambda m: m.at)
             popover.popdown()
@@ -507,7 +511,8 @@ class InterviewPage(Gtk.Box):
         told = Gtk.Box(spacing=6, css_classes=[style],
                        tooltip_text=Path(media.rel_path).name)
         told.append(Gtk.Image(icon_name=icon))
-        told.append(Gtk.Label(label=text))
+        told.append(Gtk.Label(label=text,
+                              ellipsize=Pango.EllipsizeMode.END))
         self.sync.append(told)
         if self._placing or self.path is None or \
                 self.window.path_of(media.uuid) is None:

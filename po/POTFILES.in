@@ -64,7 +64,6 @@ src/derush_player.py
 src/derush_send.py
 src/derush_window.py
 src/resolve_rushes.py
-src/paper_edit_window.py
 src/people_page.py
 src/pitch_dialog.py
 src/places.py

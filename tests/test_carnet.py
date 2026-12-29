@@ -3039,37 +3039,9 @@ with open(old_, 'wb') as raw_:
     w_ = vault._Writer(raw_, vault._key('the old passphrase', salt_, vault.N, vault.R, vault.P), pre_)
     vault._write_tar(w_, real_c, vault._manifest(real_c), lambda _n: None)
 ok(vault.open_vault(old_, 'the old passphrase', dv_ / 'out4.zip', lambda m: None)['project'] == 'real-uuid', 'vaults of the first version still open')
-# paper edits: sentences in the order of the story, to Resolve/Premiere
-from carnet import paper_edit as _pe
+# paper edits of the first Carnets: still synchronised and in backups, for the computers that have them
 from carnet.db import Clip as _Clip, Sequence as _Seq
-from fractions import Fraction as _Fr
-cl_ = _pe.add([], _Clip('a', 1000, 3000, 'Nous creusons.'))
-cl_ = _pe.add(cl_, _Clip('a', 3200, 5000, 'Tous les jours.'))
-cl_ = _pe.add(cl_, _Clip('b', 0, 2000, 'Le prix monte.'))
-cl_ = _pe.add(cl_, _Clip('a', 9000, 11000, 'Plus tard.'))
-ok([(c.media, c.start, c.end) for c in cl_] == [('a', 1000, 5000), ('b', 0, 2000), ('a', 9000, 11000)] and cl_[0].text == 'Nous creusons. Tous les jours.', 'paper edit: a following sentence lengthens the clip, others are new clips')
-ok(_pe.timecode(_pe.frames(3661.48, _Fr(25)), _Fr(25)) == '01:01:01:12' and abs(_pe._timecode_seconds('10:00:01:12', _Fr(25)) - 36001.48) < 1e-9, 'paper edit: timecodes')
-src_ = {'a': _pe.Source(Path('/r/INTERVIEW.MOV'), 'INTERVIEW.MOV', True, start=36000.0, duration=600), 'b': _pe.Source(Path('/r/ZOOM 1.WAV'), 'ZOOM 1.WAV', False, start=0, duration=60)}
-edl_ = _pe.edl('Sujet', cl_, src_, _Fr(25))
-ok('001  AX01     AA/V  C        10:00:01:00 10:00:05:00 01:00:00:00 01:00:04:00' in edl_ and '002  AX02     AA    C        00:00:00:00 00:00:02:00 01:00:04:00 01:00:06:00' in edl_ and '* FROM CLIP NAME: ZOOM 1.WAV' in edl_ and '003  AX01' in edl_, f'paper edit: EDL events, source and record timecodes, reels by file')
-xml_ = _pe.fcp7_xml('Sujet', cl_, src_, _Fr(25))
-import xml.dom.minidom as _md
-dom_ = _md.parseString(xml_.split('\n', 2)[2])
-items_ = dom_.getElementsByTagName('clipitem')
-ok(len([i for i in items_ if i.getAttribute('id').startswith('v')]) == 2 and len([i for i in items_ if i.getAttribute('id').startswith('a')]) == 3 and 'file:///r/ZOOM%201.WAV' in xml_ and len(dom_.getElementsByTagName('file')) == 5, 'paper edit: Final Cut 7 XML, video and sound, files linked once')
-ok('02. [0:04] Amadou — ZOOM 1.WAV 0:00–0:02' in _pe.script('Sujet', cl_, {'a': 'INTERVIEW.MOV', 'b': 'ZOOM 1.WAV'}, {'b': 'Amadou'}), 'paper edit: the script, for the newsroom')
-n30_ = _Fr(30000, 1001)
-ok(_pe.frames(600, n30_) == 17982 and _pe.timecode(17982, n30_, True) == '00:10:00;00' and _pe.timecode(1800, n30_, True) == '00:01:00;02' and _pe.timecode(1799, n30_, True) == '00:00:59;29' and all(round(_pe._timecode_seconds(_pe.timecode(n, r, True), r) * round(r)) == n for r in (n30_, _Fr(60000, 1001)) for n in range(0, 120000, 7)), 'paper edit: real time at 29.97, drop frame timecodes both ways')
-s50_ = {'a': _pe.Source(Path('/r/A.MOV'), 'A.MOV', True, start=36000.0, rate=_Fr(50), duration=600, channels=2, width=3840, height=2160), 'b': _pe.Source(Path('/r/B.WAV'), 'B.WAV', False, duration=60)}
-x50_ = _md.parseString(_pe.fcp7_xml('Sujet', [_Clip('a', 1000, 3000, 'Un & deux.', 'Fatima'), _Clip('gone', 0, 9000, 'x'), _Clip('b', 0, 2000, 'Trois.')], s50_, _Fr(25)).split('\n', 2)[2])
-txt_ = lambda node, tag: node.getElementsByTagName(tag)[0].firstChild.data
-it50_ = {i.getAttribute('id'): i for i in x50_.getElementsByTagName('clipitem')}
-ok(sorted(it50_) == ['a1', 'a1-2', 'a2', 'v1'] and [txt_(it50_['v1'], t) for t in ('in', 'out', 'start', 'end', 'timebase')] == ['50', '150', '0', '50', '50'] and [txt_(it50_['a2'], t) for t in ('start', 'end')] == ['50', '100'], 'paper edit: a rush at 50 frames a second cut in its own frames, a media no longer there leaves no gap')
-ok(len(x50_.getElementsByTagName('track')) == 3 and len(it50_['v1'].getElementsByTagName('link')) == 3 and [i.firstChild.data for i in it50_['a1-2'].getElementsByTagName('linkclipref')] == ['v1', 'a1', 'a1-2'] and not it50_['a2'].getElementsByTagName('link') and txt_(it50_['v1'], 'string') == '10:00:00:00' and txt_(it50_['v1'], 'width') == '3840', 'paper edit: each microphone on its track, linked to the picture')
-ok([(txt_(m, 'name'), txt_(m, 'comment'), txt_(m, 'in')) for m in x50_.getElementsByTagName('marker')] == [('Fatima', 'Un & deux.', '0'), ('B.WAV', 'Trois.', '50')], 'paper edit: a marker on each sentence, who and what')
-sp50_ = _pe.subtitle_parts([_Clip('a', 1000, 5000, 'Un. Deux.'), _Clip('b', 0, 2000, 'Three.')], s50_, _Fr(25), {'a': [(0, 900, 'Avant.'), (1000, 2500, 'Un.'), (3000, 5000, 'Deux.')], 'b': [(0, 2000, 'Trois.')]})
-ok(sp50_ == [(0, 1500, 'Un.'), (2000, 4000, 'Deux.'), (4000, 6000, 'Three.')], 'paper edit: subtitles timed on the edit, by sentence, a translated clip with its own text')
-ok(_pe.usual_rate(s50_.values()) == _Fr(50) and _pe.usual_rate([s50_['b']]) is None, 'paper edit: the frame rate of the rushes')
+cl_ = [_Clip('a', 1000, 5000, 'Nous creusons.'), _Clip('b', 0, 2000, 'Le prix monte.'), _Clip('a', 9000, 11000, 'Plus tard.')]
 sq_ = _Seq(None, 1, 'Sujet'); sq_.set_parts(cl_); sq_.clips = sq_.clips[:-1] + ', {"media": "", "start": 5, "end": 1}, "junk"]'
 ok(len(sq_.parts()) == 3, 'paper edit: clips not well formed left out')
 pdb_ = Database(tmp / 'paper_a' / 'carnet.db'); qdb_ = Database(tmp / 'paper_b' / 'carnet.db')
@@ -3082,16 +3054,7 @@ pz_ = Path(tempfile.mkdtemp()) / 'p.zip'; backup.export_backup(pdb_, pz_)
 rdb_ = Database(tmp / 'paper_c' / 'carnet.db'); backup.import_backup(rdb_, pz_)
 ok([len(s.parts()) for s in rdb_.sequences(rdb_.find_project_by_uuid(pp2_.uuid).id)] == [3], 'paper edit: in backups')
 import shutil as _sh
-if _sh.which('ffmpeg'):
-    tcd_ = Path(tempfile.mkdtemp())
-    import subprocess as _sp
-    _sp.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=1:size=64x64:rate=25', '-timecode', '10:20:30:12', str(tcd_ / 'tc.mov')], check=True, stdin=_sp.DEVNULL)
-    _sp.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', '-ar', '48000', '-write_bext', '1', '-metadata', 'time_reference=1728000000', str(tcd_ / 'bwf.wav')], check=True, stdin=_sp.DEVNULL)
-    vt_ = _pe.probe(tcd_ / 'tc.mov', True); at_ = _pe.probe(tcd_ / 'bwf.wav', False)
-    ok(vt_.rate == _Fr(25) and abs(vt_.start - (10 * 3600 + 20 * 60 + 30 + 12 / 25)) < 1e-6 and at_.start == 36000.0, f"paper edit: start timecodes read from a video and a recorder's WAV ({vt_.start}, {at_.start})")
-    _sp.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=1:size=64x32:rate=30000/1001', '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo', '-shortest', '-timecode', '01:00:00;02', str(tcd_ / 'df.mov')], check=True, stdin=_sp.DEVNULL)
-    df_ = _pe.probe(tcd_ / 'df.mov', True)
-    ok(df_.drop and df_.rate == n30_ and (df_.width, df_.height, df_.channels) == (64, 32, 2) and _pe.timecode(_pe.start_frame(df_, n30_), n30_, True) == '01:00:00;02', 'paper edit: size, sound channels and drop frame timecode read')
+import subprocess as _sp
 # who speaks: sherpa-onnx's turns given to the sentences
 from carnet import speakers as _spk
 from carnet.db import Transcript as _Tr
@@ -3127,7 +3090,6 @@ ok(tdb2.transcript('vox1').speaker_of(2) == 'Fatima', 'speakers: synchronised wi
 z2_ = Path(tempfile.mkdtemp()) / 's.zip'; backup.export_backup(sdb2, z2_)
 udb2 = Database(tmp / 'spk_c' / 'carnet.db'); backup.import_backup(udb2, z2_)
 ok(udb2.transcript('vox1').speaker_labels() == [0, 1, 0, -1] and udb2.transcript('vox1').speaker_of(0) == 'Fatima', 'speakers: in backups')
-ok(_pe.add([_Clip('m', 0, 1000, 'a', 'Fatima')], _Clip('m', 1100, 2000, 'b', 'Amadou'))[1].who == 'Amadou' and '* COMMENT: Fatima: a' in _pe.edl('t', [_Clip('m', 0, 1000, 'a', 'Fatima')], {'m': _pe.Source(None, 'm.wav', False)}, _Fr(25)), 'paper edit: a change of speaker starts a new clip, named in the EDL')
 # delivery names: a file keeps its own extension
 from carnet import delivery as _dl3
 nm_ = [d.name for d in _dl3.delivery_names([(_Media(None, 1, 'photo', 'a.NEF', 'a.NEF', 1, 'a', uuid='o1', captured_at='2026-12-01T10:00:00'), Path('/x/DSC_1.NEF')), (_Media(None, 1, 'photo', 'b.JPG', 'b.JPG', 1, 'b', uuid='o2', captured_at='2026-12-01T11:00:00'), Path('/x/DSC_2.JPG'))])]
@@ -6218,18 +6180,16 @@ if Gtk.init_check():
         _lnsame = _LnPanel._listen_here(_lnself, _lnitem); _lnself._shown_veiled = _lnitem; _lnother = _LnPanel._listen_here(_lnself, _lnitem)
         ok(_lnone.path is None and not _lnone.button.get_sensitive() and _lnsame is _lnone and _lnone.get_parent() is None and _lnother.path == Path('/b.mov') and _lnother.button.get_sensitive(), 'listener: a veiled video is heard once shown; the same one otherwise')
         from carnet.media_page import MediaPage as _LnPage
-        # « Derush »: once there is a video, something transcribed, or a paper edit
-        from carnet.db import Clip as _PbClip, Sequence as _PbSeq, Transcript as _PbTr
+        # « Derush »: once there is a video, something transcribed
+        from carnet.db import Transcript as _PbTr
         _pbdb = Database(Path(tempfile.mkdtemp()) / 'pb.db'); _pbp = _pbdb.save_project(Project(None, 'Paper'))
         _pbpg = types.SimpleNamespace(db=_pbdb, project=_pbp, derush_button=Gtk.Button(), _items=[])
         def _pbon(): _LnPage._offer_derush(_pbpg); return _pbpg.derush_button.get_visible()
-        _pbseq = _pbdb.save_sequence(_PbSeq(None, _pbp.id, 'Empty')); _pbsaid = [_pbon()]
-        _pbseq.set_parts([_PbClip('m', 0, 1000, 'Yes', '')]); _pbdb.save_sequence(_pbseq); _pbsaid.append(_pbon())
-        _pbdb.delete_sequence(_pbseq.id); _pbsaid.append(_pbon())
+        _pbsaid = [_pbon()]
         _pbt = _PbTr(None, _pbp.id, 'm', 'en'); _pbt.set_parts([(0, 1000, 'Yes')]); _pbdb.save_transcript(_pbt); _pbsaid.append(_pbon())
         _pbdb.delete_transcript(_pbdb.transcript('m').id); _pbpg._items = [types.SimpleNamespace(media=types.SimpleNamespace(kind='photo'))]; _pbsaid.append(_pbon())
         _pbpg._items.append(types.SimpleNamespace(media=types.SimpleNamespace(kind='video'))); _pbsaid.append(_pbon())
-        ok(_pbsaid == [False, True, False, True, False, True], f'derush: shown with a video, a transcript or a paper edit ({_pbsaid})')
+        ok(_pbsaid == [False, True, False, True], f'derush: shown with a video or a transcript ({_pbsaid})')
     finally:
         _lnw.Player = _lnreal
 # videos filmed upright: thumbnails and size as they are seen
@@ -6630,8 +6590,17 @@ _ruother = Database(tmp / 'rush-b' / 'carnet.db'); _rudir = tmp / 'rush-share'; 
 for _db in (_rudb, _ruother): _rusync.synchronize(_db, _rudir)
 _ruthere = _ruother.rushes(_ruother.find_project_by_uuid(_rup.uuid).id)
 ok([(r.state, _ru.parse(r.content, 'kept')) for r in _ruthere] == [('left', _rur)], f'derush: synchronised ({_ruthere})')
+# a sentence of a transcript, kept: with the others, and for the wall
+from carnet.media_page import MediaPage as _RuPage
+_rupg = types.SimpleNamespace(db=_rudb, follow_wall=lambda: None); _rumb = _rudb.media_by_uuid('b' * 32)
+_RuPage.keep_sentence(_rupg, _rumb, 1000, 2000); _RuPage.keep_sentence(_rupg, _rumb, 2000, 3000); _RuPage.keep_sentence(_rupg, _rumb, 9000, 9500)
+_rubs = next(r for r in _rudb.rushes(_rup.id) if r.media_uuid == 'b' * 32); _rubr = _ru.parse(_rubs.content, _rubs.state)
+ok(_rubr.state == 'kept' and _rubr.passages == [(1.0, 3.0), (9.0, 9.5)], f'derush: sentences kept from the transcript ({_rubr})')
+from carnet.db import Transcript as _RuTr
+_rutr = _RuTr(None, _rup.id, 'b' * 32); _rutr.set_parts([(0, 1000, 'No.'), (1000, 2000, 'One.'), (2000, 3000, 'Two.'), (9000, 9500, 'Three.')]); _rutr.set_speakers([0, 1, 0, 1], {0: 'Fatima', 1: 'Awa'})
+ok([(c.text, c.who, c.start) for c in _ru.said_in(_rutr, _rubr.passages, ['awa'])] == [('One.', '', 1000), ('Two.', 'Fatima', 2000), ('Three.', '', 9000)], 'derush: the sentences kept, for the wall, no name of who asked for anonymity')
 _rudb.forget_media([_rudb.media_by_uuid('a' * 32).id])
-ok(_rudb.rushes(_rup.id) == [], 'derush: forgotten with its media')
+ok([r.media_uuid for r in _rudb.rushes(_rup.id)] == ['b' * 32], 'derush: forgotten with its media')
 # the recorder placed to the millisecond, two clocks apart
 import shutil as _rush
 if _rush.which('ffmpeg'):

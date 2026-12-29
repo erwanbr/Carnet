@@ -25,7 +25,6 @@ from fractions import Fraction
 from pathlib import Path
 
 from .media import Cancelled
-from .paper_edit import closest_rate, _size
 
 OK, UNREADABLE, CUT = 'ok', 'unreadable', 'cut'
 SEEN = 'seen'                   # its pictures too were said to be fine
@@ -35,6 +34,27 @@ SIDE = 16                       # pixels: pictures are counted, not seen
 TIMEOUT = 120
 SAMPLE = 10                     # seconds looked at for a variable rate
 FAMILIES = (24, 25, 30)         # 50 goes with 25, 60 and 120 with 30
+
+
+RATES = (Fraction(24000, 1001), Fraction(24), Fraction(25),
+         Fraction(30000, 1001), Fraction(30), Fraction(50),
+         Fraction(60000, 1001))
+
+
+def closest_rate(rate: Fraction) -> Fraction:
+    return min(RATES, key=lambda r: abs(float(r - rate)))
+
+
+def _size(stream: dict) -> tuple[int, int]:
+    """Width and height as shown (a phone held upright is rotated)."""
+    width, height = (int(stream.get(k) or 0) for k in ('width', 'height'))
+    turned = next((d.get('rotation') for d in
+                   stream.get('side_data_list') or [] if 'rotation' in d), 0)
+    try:
+        upright = round(float(turned)) % 180 == 90
+    except (TypeError, ValueError):
+        upright = False
+    return (height, width) if upright else (width, height)
 
 
 class CheckError(Exception):

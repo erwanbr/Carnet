@@ -17,7 +17,7 @@ from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from . import derush_send, rushes
 from .checks_window import Player, who
@@ -342,16 +342,6 @@ class DerushWindow(Adw.Window):
                                visible=False)
         self.back.connect('clicked', lambda _b: self.leave_interview())
         header.pack_start(self.back)
-        menu = Gio.Menu()
-        menu.append(_('Paper edit'), 'derush.paper')
-        self.more = Gtk.MenuButton(icon_name='view-more-symbolic',
-                                   menu_model=menu, tooltip_text=_('More'))
-        actions = Gio.SimpleActionGroup()
-        paper = Gio.SimpleAction(name='paper')
-        paper.connect('activate', lambda *_a: page.open_paper_edit())
-        actions.add_action(paper)
-        self.insert_action_group('derush', actions)
-        header.pack_end(self.more)
         self.send = Gtk.Button(label=_('Open in Resolve'),
                                css_classes=['suggested-action'])
         self.send.connect('clicked', lambda _b: self._ask_send())
@@ -411,6 +401,17 @@ class DerushWindow(Adw.Window):
             None, self.page.project.id, uuid, rush.state,
             rushes.dump(rush)))
 
+    def keep(self, uuid: str, start: float, end: float) -> None:
+        """A sentence kept from its transcript."""
+        rush = self.rush(uuid)
+        rush.passages = rushes.keep(rush.passages, start, end)
+        rush.state = KEPT
+        self.save(uuid)
+        if self.interview is None:
+            self.reload()
+        elif self.interview.uuid == uuid:
+            self.interview.refresh()
+
     def marker_names(self) -> list[str]:
         """The names given in the reportage, in the order of the days."""
         found = [(self.items[uuid].media.captured_at, uuid)
@@ -468,8 +469,6 @@ class DerushWindow(Adw.Window):
                 fresh[self.interview.uuid] = mine
         self._rushes = fresh
         self.transcribed = self.db.transcribed(project.id)
-        self.more.set_visible(any(
-            s.parts() for s in self.db.sequences(project.id)))
         self.moments: dict[str, list[Moment]] = {}
         by_day: dict[str, list] = {}
         for item in self.items.values():
@@ -487,9 +486,9 @@ class DerushWindow(Adw.Window):
             self.stack.set_visible_child_name(
                 'day' if self.moments else 'nothing')
         if self._day not in self.moments:
-            self._day = next(
-                (d for d in reversed(self.moments) if self._left(d)),
-                next(reversed(self.moments), None))
+            days = sorted(self.moments, reverse=True)   # no date: last
+            self._day = next((d for d in days if self._left(d)),
+                             next(iter(days), None))
         self._fill_days()
         self._fill()
 
@@ -657,7 +656,6 @@ class DerushWindow(Adw.Window):
         self.stack.set_visible_child_name('interview')
         self.back.set_visible(True)
         self.done.set_visible(True)
-        self.more.set_visible(False)
         self.heading.set_title(self.interview.title)
         self.heading.set_subtitle(self.interview.subtitle)
         self._say()
@@ -761,6 +759,7 @@ class DerushWindow(Adw.Window):
         for card in self._cards.values():
             if isinstance(card, ShotCard):
                 card.stop()
+        self.page.follow_wall()         # its quotes
         return GLib.SOURCE_REMOVE
 
 

@@ -191,7 +191,7 @@ def places(chapters: list[Chapter]) -> dict[str, int]:
 
 
 def clips(chapters: list[Chapter]) -> list[Clip]:
-    """The sentences in the order of the story, for a paper edit."""
+    """The sentences in the order of the story."""
     return [Clip(p.media, p.start, p.end, p.text, p.who)
             for p in story(chapters) if p.kind == QUOTE]
 

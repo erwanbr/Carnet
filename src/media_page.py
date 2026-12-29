@@ -35,7 +35,7 @@ from .dates import (day_label, day_number, format_date, format_day,
 from .checks import Checks
 from .checks_window import ChecksWindow
 from .db import (AUDIO, FOUND, HAND, LABELS, NOTE, PHOTO, REJECTED,
-                 VIDEO, Media, now_iso)
+                 VIDEO, Media, MediaRush, now_iso)
 from . import disks
 from .copies import load_disks
 from .cloud_service import disk_moved
@@ -67,7 +67,7 @@ from .panel_widgets import WidthHandle
 from .metadata_writer import NEW
 from .xmp import written_for
 from .xmp import sidecar_paths as xmp_sidecars
-from . import geonames, integrity, photo_notes, xmp_watch
+from . import geonames, integrity, photo_notes, rushes, xmp_watch
 
 KIND_ICONS = {PHOTO: 'camera-photo-symbolic', VIDEO: 'camera-video-symbolic',
               AUDIO: 'audio-x-generic-symbolic'}
@@ -613,7 +613,7 @@ class MediaPage(Gtk.Stack):
         self._follow_derush()
         self._listen()
         self._faces_soon()
-        self._follow_wall()
+        self.follow_wall()
         dashboard = getattr(self.window, 'dashboard', None)
         if dashboard is not None:
             dashboard.evening_changed()     # today's media
@@ -2518,7 +2518,7 @@ class MediaPage(Gtk.Stack):
         self._fill_categories()
         self._refilter()
         self.window.people.refresh()   # how many media each person is in
-        self._follow_wall()
+        self.follow_wall()
         if write or self.db.get_setting('write_metadata_auto', '1') == '1':
             self.write_metadata(items, quiet=True)
         self.panel.refresh_if_showing(items)
@@ -2531,22 +2531,10 @@ class MediaPage(Gtk.Stack):
             window.fullscreen()     # the whole screen for the prints
         window.present()
 
-    def _follow_wall(self) -> None:
+    def follow_wall(self) -> None:
         window = getattr(self, '_wall_window', None)
         if window is not None and window.get_visible():
             window.reload()
-
-    def open_paper_edit(self, renew: bool = False) -> None:
-        """`renew`: on the paper edit just made (the wall)."""
-        from .paper_edit_window import PaperEditWindow
-        window = getattr(self, '_paper_window', None)
-        if renew and window is not None:
-            window.close()
-            window = None
-        if window is None or window.get_root() is None or \
-                not window.get_visible():
-            window = self._paper_window = PaperEditWindow(self)
-        window.present()
 
     def open_derush(self) -> None:
         from .derush_window import DerushWindow
@@ -2561,18 +2549,30 @@ class MediaPage(Gtk.Stack):
             window.reload()
 
     def _offer_derush(self) -> None:
-        """Derush: shown once there is a video or a sound, an interview
-        transcribed, or a paper edit already made."""
+        """Derush: shown once there is a video or a sound, or an interview
+        transcribed."""
         self.derush_button.set_visible(
             any(i.media.kind in (VIDEO, AUDIO) for i in self._items)
-            or bool(self.db.transcribed(self.project.id))
-            or any(s.parts() for s in self.db.sequences(self.project.id)))
+            or bool(self.db.transcribed(self.project.id)))
 
-    def paper_edit_changed(self) -> None:
-        self._offer_derush()
-        window = getattr(self, '_paper_window', None)
-        if window is not None and window.get_visible():
-            window.refresh()
+    def keep_sentence(self, media: Media, start: int, end: int) -> None:
+        """A sentence of a transcript (ms), kept in Derush."""
+        window = getattr(self, '_derush_window', None)
+        begin, stop = start / 1000, max(end, start + 1) / 1000
+        if window is not None and window.get_visible() and \
+                media.uuid in window.items:
+            window.keep(media.uuid, begin, stop)
+        else:
+            found = next((r for r in self.db.rushes(media.project_id)
+                          if r.media_uuid == media.uuid), None)
+            rush = rushes.parse(found.content, found.state) if found \
+                else rushes.Rush()
+            rush.passages = rushes.keep(rush.passages, begin, stop)
+            rush.state = rushes.KEPT
+            self.db.save_rush(MediaRush(
+                None, media.project_id, media.uuid, rush.state,
+                rushes.dump(rush)))
+        self.follow_wall()
 
     def open_light_table(self) -> None:
         """The light table, with the RAW photos shown (see table_items)."""
