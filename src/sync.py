@@ -49,7 +49,7 @@ from .db import (EVENT, EXPENSE, INCOME, LABELS, MEDIA_KINDS,
                  MediaFaces, MediaRush, MediaSound, MediaVideo,
                  NOTE_STATES, Note,
                  PersonalDocument, Pin, Project, Sequence, StoredFile,
-                 Transcript, Wall, transcript_uuid, faces_uuid,
+                 Story, Transcript, Wall, transcript_uuid, faces_uuid,
                  rush_uuid, sound_uuid, video_uuid,
                  Transaction, now_iso, observe_time, safe_filename)
 from .guards import clean_records, valid_id, valid_stamp
@@ -82,6 +82,7 @@ RECORDS = {
     'sound': (MediaSound, 'media_sounds'),
     'video': (MediaVideo, 'media_videos'),
     'rush': (MediaRush, 'media_rushes'),
+    'story': (Story, 'stories'),
 }
 # Fields that belong to this machine only, never sent.
 LOCAL_FIELDS = {'id', 'project_id', 'stored_name', 'parent_id', 'folder_id'}
@@ -312,6 +313,7 @@ def build_state(db: Database) -> tuple[dict, list, list]:
             'sound': db.sounds(project.id),
             'video': db.videos(project.id),
             'rush': db.rushes(project.id),
+            'story': db.stories(project.id),
         }
         for kind, records in lists.items():
             for record in records:
@@ -545,7 +547,7 @@ class _Merger:
         for kind in ('agenda', 'transaction', 'note', 'file', 'media',
                      'pin', 'transcript', 'document', 'sequence',
                      'fact_check', 'faces', 'wall', 'sound', 'video',
-                     'rush'):
+                     'rush', 'story'):
             for data in _dicts(records.get(kind)):
                 try:
                     self._record(kind, data)
@@ -833,7 +835,8 @@ class _Merger:
                 'wall': self.db.save_wall,
                 'sound': self.db.save_sound,
                 'video': self.db.save_video,
-                'rush': self.db.save_rush}.get(kind)
+                'rush': self.db.save_rush,
+                'story': self.db.save_story}.get(kind)
         if kind == 'media':
             if local is None or any(
                     getattr(local, name) != getattr(record, name)
@@ -928,6 +931,11 @@ class _Merger:
             return Wall(record_id, pid, _text(data.get('title')),
                         wall.dump(wall.parse(_text(data.get('content')))),
                         uuid, updated)
+        if kind == 'story':
+            from . import story
+            return Story(record_id, pid, _text(data.get('title')),
+                         story.dump(story.parse(_text(data.get('content')))),
+                         uuid, updated)
         if kind == 'faces':
             media_uuid = _text(data.get('media_uuid'))
             if uuid != faces_uuid(media_uuid) or \
@@ -1154,7 +1162,8 @@ class _Merger:
                       'wall': self.db.delete_wall,
                       'sound': self.db.delete_sound,
                       'video': self.db.delete_video,
-                      'rush': self.db.delete_rush}.get(kind)
+                      'rush': self.db.delete_rush,
+                      'story': self.db.delete_story}.get(kind)
             if kind == 'media':
                 self.db.forget_media([local.id], when)
             else:

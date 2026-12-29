@@ -51,11 +51,15 @@ class ResolveError(Exception):
 
 # -- the plan -----------------------------------------------------------------
 
-def plan(project, items: list[dict], timeline: list[dict] = ()) -> dict:
+def plan(project, items: list[dict], timeline: list[dict] = (),
+         title: str = '') -> dict:
     """What Resolve will hold: `items` are clips {path, day, kind,
     metadata, flag, markers}; the bins are the days. `timeline`: passages
     {path, start, end, video, sound, sound_start}, in seconds; `sound`:
-    the file of the recorder."""
+    the file of the recorder. Those of a story (`title`, the name of its
+    timeline) also have `over`: shots {path, after, start, end} seen above
+    it, `part`: the title that starts there, `alone`: a voice without a
+    picture, put with the recorder."""
     from .dates import format_date
     days: dict[str, list[dict]] = {}
     for item in items:
@@ -74,7 +78,7 @@ def plan(project, items: list[dict], timeline: list[dict] = ()) -> dict:
         bins.append({'name': name, 'clips': days[day]})
     return {'format': 'carnet-resolve', 'version': 1,
             'project': project.title, 'fields': list(FIELDS), 'bins': bins,
-            'timeline': list(timeline)}
+            'title': title or project.title, 'timeline': list(timeline)}
 
 
 def clip(media, path: Path, people: list[str], markers=(),
@@ -221,41 +225,55 @@ def apply_plan(resolve, data: dict, log: Callable[[str], None] = print,
     if parts:
         taken = {project.GetTimelineByIndex(i + 1).GetName()
                  for i in range(int(project.GetTimelineCount() or 0))}
-        name, again = data['project'], 2
+        name, again = data['title'], 2
         while name in taken:
-            name, again = f'{data["project"]} {again}', again + 1
+            name, again = f'{data["title"]} {again}', again + 1
         timeline = pool.CreateEmptyTimeline(name)
         if timeline is None:
             raise RuntimeError('no timeline could be made')
         project.SetCurrentTimeline(timeline)
-        if any(p['sound'] for p in parts):
-            while (timeline.GetTrackCount('audio') or 0) < 2:
-                if not timeline.AddTrack('audio', 'stereo'):
+        for kind, asked, more in (
+                ('audio', any(p['sound'] or p.get('alone') for p in parts),
+                 ('stereo',)),
+                ('video', any(p.get('over') for p in parts), ())):
+            while asked and (timeline.GetTrackCount(kind) or 0) < 2:
+                if not timeline.AddTrack(kind, *more):
                     break
-        at = int(timeline.GetStartFrame() or 0)
+        first = at = int(timeline.GetStartFrame() or 0)
 
-        def place(path, start, length, kind, track):
+        def place(path, start, length, kind, track, at):
             item = there.get(path)
             if item is None:
                 return False
             own = rate_of(item)
-            first = int(round(max(0.0, start) * own))
-            entry = {'mediaPoolItem': item, 'startFrame': first,
-                     'endFrame': first + max(1, int(round(length * own))) - 1,
+            begun = int(round(max(0.0, start) * own))
+            entry = {'mediaPoolItem': item, 'startFrame': begun,
+                     'endFrame': begun + max(1, int(round(length * own))) - 1,
                      'trackIndex': track, 'recordFrame': at}
             if kind:
                 entry['mediaType'] = kind
             return bool(pool.AppendToTimeline([entry]))
 
+        title = ''              # a part whose first piece was not taken
         for part in parts:
+            title = part.get('part') or title
             length = part['end'] - part['start']
             if not place(part['path'], part['start'], length,
-                         0 if part['video'] else 2, 1):
+                         0 if part['video'] else 2,
+                         2 if part.get('alone') else 1, at):
                 unplaced += 1
                 log(f'not placed: {part["path"]}')
                 continue
             if part['sound']:
-                place(part['sound'], part['sound_start'], length, 2, 2)
+                place(part['sound'], part['sound_start'], length, 2, 2, at)
+            for shot in part.get('over') or ():     # seen, not heard
+                if not place(shot['path'], shot['start'],
+                             shot['end'] - shot['start'], 1, 2,
+                             at + int(round(shot['after'] * usual))):
+                    unplaced += 1
+            if title:
+                timeline.AddMarker(at - first, 'Yellow', title, '', 1)
+                title = ''
             at += max(1, int(round(length * usual)))
     log(f'{count} clips in {data["project"]}')
     if refused:

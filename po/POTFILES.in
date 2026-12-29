@@ -62,6 +62,7 @@ src/opening.py
 src/panel_widgets.py
 src/derush_player.py
 src/derush_send.py
+src/derush_story.py
 src/derush_window.py
 src/resolve_rushes.py
 src/people_page.py

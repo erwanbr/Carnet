@@ -19,11 +19,12 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
-from . import derush_send, rushes
+from . import derush_send, rushes, story
 from .checks_window import Player, who
 from .dates import day_label
-from .db import AUDIO, VIDEO, MediaRush
+from .db import AUDIO, VIDEO, MediaRush, Story
 from .derush_player import InterviewPage
+from .derush_story import StoryPage
 from .derush_widgets import Strip, Words
 from .media import duration_text
 from .panel_widgets import small_picture
@@ -263,6 +264,8 @@ class ShotCard(Gtk.Box):
     def seek(self, seconds: float) -> None:
         passages = self.window.rush(self.uuid).passages
         self._past = bool(passages) and seconds >= passages[-1][1]
+        if self.strip is not None:      # I and O are there at once
+            self.strip.set_position(max(0.0, min(seconds, self.length)))
         if self.player is not None:
             self.player.play(seconds)
 
@@ -425,6 +428,7 @@ class DerushWindow(Adw.Window):
         self.interview: InterviewPage | None = None
         self._sending = False
         self._filling = False
+        self.transcribed: set[str] = set()
 
         self.heading = Adw.WindowTitle(title=_('Derush'))
         header = Adw.HeaderBar(title_widget=self.heading,
@@ -459,9 +463,22 @@ class DerushWindow(Adw.Window):
         # Never as wide as its widest: the window can then be made
         # narrower, and the shot played follows (see `_on_width`).
         self.scroll = Gtk.ScrolledWindow(vexpand=True, child=self.body)
+        self.story_button = Gtk.MenuButton(
+            visible=False, valign=Gtk.Align.START, margin_end=14,
+            tooltip_text=_('The stories'), always_show_arrow=True)
+        self.story_button.set_create_popup_func(
+            lambda button: button.set_menu_model(self.story.menu()))
+        self.days_bar.set_hexpand(True)
+        bar = Gtk.Box(spacing=10)
+        bar.append(self.days_bar)
+        bar.append(self.story_button)
+        self.story = StoryPage(self)
+        self.pages = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
+        self.pages.add_named(self.scroll, 'day')
+        self.pages.add_named(self.story, 'story')
         day = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        day.append(self.days_bar)
-        day.append(self.scroll)
+        day.append(bar)
+        day.append(self.pages)
         self.stack = Gtk.Stack(
             transition_type=Gtk.StackTransitionType.CROSSFADE,
             hhomogeneous=False)
@@ -480,10 +497,7 @@ class DerushWindow(Adw.Window):
         key.connect('key-pressed', self._on_key)
         self.add_controller(key)
         self.connect('close-request', self._on_close)
-        for change in ('notify::default-width', 'notify::fullscreened',
-                       'notify::maximized'):
-            self.connect(change, lambda *_a: GLib.timeout_add(
-                150, self._on_width))
+        self._wide = 0
         # The project's window closed: this one too.
         self._leaving = page.connect('unrealize', lambda _p: self.close())
         self.reload()
@@ -559,6 +573,14 @@ class DerushWindow(Adw.Window):
             self._said[uuid] = found
         return found
 
+    def people_of(self, uuid: str) -> str:
+        """Who is in a media; not someone who asked for anonymity."""
+        hidden = self.db.anonymous_people()
+        names = self.page.people_names()
+        return ', '.join(dict.fromkeys(
+            _('Anonymous') if p in hidden else names[p]
+            for p in self.items[uuid].media.people if p in names))
+
     def _transcribed_as(self, uuid: str) -> list[Said]:
         said = self.db.transcript(uuid)
         return [] if said is None else [
@@ -621,8 +643,39 @@ class DerushWindow(Adw.Window):
             days = sorted(self.moments, reverse=True)   # no date: last
             self._day = next((d for d in days if self._left(d)),
                              next(iter(days), None))
+        if self.telling and not self._can_tell():
+            self.show_story(False)
         self._fill_days()
         self._fill()
+        if self.telling:
+            self.story.reload()
+
+    # -- the story --------------------------------------------------------
+
+    @property
+    def telling(self) -> bool:
+        """Whether the story is seen, and not a day."""
+        return self.pages.get_visible_child_name() == 'story'
+
+    def _can_tell(self) -> bool:
+        return any(self.state(u) == KEPT for u in self.items) or \
+            bool(self.db.stories(self.page.project.id))
+
+    def show_story(self, on: bool) -> None:
+        self.choose('')
+        self.pages.set_visible_child_name('story' if on else 'day')
+        self.story_button.set_visible(on)
+        if on:
+            self.story.reload()
+            self.set_focus(None)
+        else:
+            self.story.stop()
+        self.story_changed()
+
+    def story_changed(self) -> None:
+        """Its name, its length."""
+        self.story_button.set_label(self.story.title)
+        self._say()
 
     def _uuids(self, day: str) -> list[str]:
         return [m.uuid for moment in self.moments.get(day, ())
@@ -646,15 +699,29 @@ class DerushWindow(Adw.Window):
                 day or None, self.page.project.start_date,
                 self.page.project.end_date))
             self.days.add(toggle)
-        if self._day is not None:
+        tell = self._can_tell()
+        if tell:
+            self.days.add(Adw.Toggle(name='story', label=_('Story')))
+        if self.telling:
+            self.days.set_active_name('story')
+        elif self._day is not None:
             self.days.set_active_name(self._day or 'none')
-        self.days_bar.set_visible(len(self.moments) > 1)
+        self.days_bar.set_visible(len(self.moments) > 1 or tell)
         self._filling = False
         self._say()
 
     def _on_day(self, name: str) -> None:
         day = '' if name == 'none' else name
-        if self._filling or day == self._day or day not in self.moments:
+        if self._filling:
+            return
+        if name == 'story':
+            self.show_story(True)
+            return
+        if day not in self.moments:
+            return
+        if self.telling:
+            self.show_story(False)
+        elif day == self._day:
             return
         self._day, self._current = day, ''
         self._fill()
@@ -663,7 +730,11 @@ class DerushWindow(Adw.Window):
 
     def _say(self) -> None:
         """What is left to see, and what can be sent."""
-        if self.interview is None and self._day is not None:
+        if self.interview is None and self.telling:
+            self.heading.set_title(_('Derush'))
+            self.heading.set_subtitle(
+                f'{self.story.title} · {duration_text(self.story.length)}')
+        elif self.interview is None and self._day is not None:
             left = self._left(self._day)
             length = sum(self.items[u].media.duration or 0 for u in left)
             self.heading.set_title(_('Derush'))
@@ -671,8 +742,9 @@ class DerushWindow(Adw.Window):
                 _('%(count)d to see · %(length)s') % {
                     'count': len(left), 'length': duration_text(length)}
                 if left else _('All seen'))
-        self.send.set_visible(self.interview is None and any(
-            self.state(u) == KEPT for u in self.items))
+        self.send.set_visible(self.interview is None and (any(
+            self.state(u) == KEPT for u in self.items)
+            or self.telling and self.story.length > 0))
 
     def _fill(self) -> None:
         place = self.scroll.get_vadjustment().get_value()
@@ -817,22 +889,62 @@ class DerushWindow(Adw.Window):
     # -- to Resolve -------------------------------------------------------
 
     def _ask_send(self) -> None:
-        hidden = sum(self.items[u].media.veiled for u in self.items
-                     if self.state(u) == KEPT)
+        """A story, or all that was kept."""
+        told = [one for one in self.db.stories(self.page.project.id)
+                if story.pieces(story.parse(one.content))]
+        if not told:
+            self._confirm_send(None)
+            return
+        dialog = Adw.AlertDialog(heading=_('Open in Resolve'))
+        now = self.story.record.uuid if self.telling and self.story.record \
+            else ''
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        choices: list[tuple[Gtk.CheckButton, Story | None]] = []
+        for one in [*told, None]:
+            seconds = story.length(story.parse(one.content)) if one else 0
+            button = Gtk.CheckButton(
+                label=f'{one.title or _("Story")} · '
+                f'{duration_text(seconds)}' if one
+                else _('All that was kept, by day'),
+                group=choices[0][0] if choices else None)
+            choices.append((button, one))
+            box.append(button)
+        next((b for b, one in choices if one and one.uuid == now),
+             choices[0 if self.telling else -1][0]).set_active(True)
+        dialog.set_extra_child(box)
+        dialog.add_response('cancel', _('Cancel'))
+        dialog.add_response('open', _('Open'))
+        dialog.set_response_appearance('open',
+                                       Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('open')
+        dialog.set_close_response('cancel')
+        dialog.connect('response', lambda _d, answer: self._confirm_send(
+            next(one for button, one in choices if button.get_active()))
+            if answer == 'open' else None)
+        dialog.present(self)
+
+    def _confirm_send(self, told: Story | None) -> None:
+        sent = {shot.media for piece in story.pieces(story.parse(
+            told.content)) for shot in (piece, *piece.over)} if told else {
+                u for u in self.items if self.state(u) == KEPT}
+        hidden = sum(self.items[u].media.veiled for u in sent
+                     if u in self.items)
         if hidden:
             confirm(self, ngettext('%d of them is hidden',
                                    '%d of them are hidden', hidden) % hidden,
                     _('Hidden only in Carnet: seen as they are in Resolve.'),
-                    _('Go on'), self._send)
+                    _('Go on'), lambda: self._send(told))
         else:
-            self._send()
+            self._send(told)
 
-    def _send(self) -> None:
+    def _send(self, told: Story | None) -> None:
         if self._sending:
             return
         self._sending = True
         self.send.set_sensitive(False)
-        gathered = derush_send.gather(self)
+        gathered = derush_send.gather(self) if told is None else \
+            derush_send.gather_story(self, told.title or _('Story'),
+                                     story.parse(told.content))
         task = self.app.activity.add(_('Opening in DaVinci Resolve'))
 
         def work() -> None:
@@ -862,12 +974,21 @@ class DerushWindow(Adw.Window):
         """How large the shot played is, in this window."""
         return next(s for s in LARGE if self.get_width() >= s[0])
 
+    def do_size_allocate(self, width: int, height: int,
+                         baseline: int) -> None:
+        Adw.Window.do_size_allocate(self, width, height, baseline)
+        if width != self._wide:
+            self._wide = width
+            GLib.idle_add(self._on_width)
+
     def _on_width(self) -> bool:
+        self.story.on_width()
         card = self._cards.get(self._current)
         if isinstance(card, ShotCard) and card.large and \
                 card.fits != self.sizes():
             card.stop()
             card.show_large()
+            GLib.timeout_add(60, self._show_card, self._current)
         return GLib.SOURCE_REMOVE
 
     def _toggle_fullscreen(self) -> None:
@@ -877,7 +998,13 @@ class DerushWindow(Adw.Window):
             self.fullscreen()
 
     def _on_key(self, _controller, keyval, _code, state) -> bool:
-        if isinstance(self.get_focus(), Gtk.Editable) or state & (
+        if isinstance(self.get_focus(), Gtk.Editable) or \
+                self.get_visible_dialog() is not None:
+            return Gdk.EVENT_PROPAGATE
+        if self.telling and self.interview is None and \
+                self.story.on_key(keyval, state):
+            return Gdk.EVENT_STOP
+        if state & (
                 Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
             return Gdk.EVENT_PROPAGATE
         if keyval in (Gdk.KEY_F11, Gdk.KEY_f, Gdk.KEY_F):
@@ -895,6 +1022,8 @@ class DerushWindow(Adw.Window):
             return Gdk.EVENT_STOP
         if self.interview is not None:
             return self.interview.on_key(keyval)
+        if self.telling:
+            return Gdk.EVENT_PROPAGATE
         card = self._cards.get(self._current)
         actions = {Gdk.KEY_Right: lambda: self.decide(KEPT),
                    Gdk.KEY_Left: lambda: self.decide(LEFT),
@@ -916,6 +1045,7 @@ class DerushWindow(Adw.Window):
         if self._leaving:
             self.page.disconnect(self._leaving)
             self._leaving = 0
+        self.story.stop()
         if self.interview is not None:
             self.interview.close()
         for card in self._cards.values():

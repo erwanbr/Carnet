@@ -116,7 +116,9 @@ class Player:
         self.stream.connect('notify::prepared', lambda *_a: self._seek())
         self.stream.connect(
             'notify::timestamp', lambda *_a: told(self.position)
-            if self._wanted is None and not self._gone else None)
+            if self._wanted is None and not self._gone
+            # Where it was, until it is where it was asked to go.
+            and not self.stream.is_seeking() else None)
         self.stream.connect('notify::playing', lambda *_a: changed()
                             if not self._gone else None)
 
@@ -132,6 +134,11 @@ class Player:
         if seconds is not None:
             self._wanted = max(0.0, seconds)
         self.stream.play()
+        self._seek()
+
+    def ready(self, seconds: float) -> None:
+        """Stopped there, to be played later."""
+        self._wanted = max(0.0, seconds)
         self._seek()
 
     def _seek(self) -> None:

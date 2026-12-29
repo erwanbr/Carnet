@@ -63,7 +63,7 @@ KINDS = {'agenda': 'agenda', 'transactions': 'transaction', 'notes': 'note',
          'fact_checks': 'fact_check',
          'media_faces': 'faces', 'walls': 'wall',
          'media_sounds': 'sound', 'media_videos': 'video',
-         'media_rushes': 'rush'}
+         'media_rushes': 'rush', 'stories': 'story'}
 
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
@@ -639,9 +639,23 @@ MIGRATIONS = [
     """
     DELETE FROM local_settings WHERE key LIKE 'quote!_signs:%' ESCAPE '!';
     """,
+    # The stories made in Derush with what was kept (JSON, see `story`).
+    # Synchronised.
+    """
+    CREATE TABLE stories (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        title TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX stories_project ON stories(project_id);
+    """,
 ]
 
-PHOTO_WALLS = len(MIGRATIONS)    # the step that erased the papers
+PHOTO_WALLS = 41            # the step that erased the papers of the walls
 
 
 def _json_dict(text: str) -> dict:
@@ -978,6 +992,18 @@ class Sequence:
 @dataclass
 class Wall:
     """A wall of prints: `content` is JSON, read by `wall.parse`."""
+
+    id: int | None
+    project_id: int
+    title: str = ''
+    content: str = '[]'
+    uuid: str = ''
+    updated_at: str = ''
+
+
+@dataclass
+class Story:
+    """A story of Derush: `content` is JSON, read by `story.parse`."""
 
     id: int | None
     project_id: int
@@ -2492,7 +2518,7 @@ class Database:
             tables = ['agenda', 'transactions', 'notes', 'files', 'folders',
                       'pins', 'transcripts', 'documents', 'sequences',
                       'fact_checks', 'media_faces', 'walls', 'media_sounds',
-                      'media_videos', 'media_rushes']
+                      'media_videos', 'media_rushes', 'stories']
             if with_media:
                 tables.append('media')
             for table in tables:
@@ -3195,6 +3221,21 @@ class Database:
     def rushes(self, project_id: int) -> list[MediaRush]:
         """What was chosen in the media of a project."""
         return self._records(MediaRush, 'media_rushes', project_id, 'id')
+
+    # -- the stories of Derush --------------------------------------------
+
+    def save_story(self, story: Story, touch: bool = True) -> Story:
+        story.title = story.title.strip()
+        with self.conn:
+            self._save_record('stories', story, touch)
+        return story
+
+    def delete_story(self, story_id: int,
+                     deleted_at: str | None = None) -> None:
+        self._delete_record('stories', story_id, deleted_at)
+
+    def stories(self, project_id: int) -> list[Story]:
+        return self._records(Story, 'stories', project_id, 'title, id')
 
     # -- transcripts ------------------------------------------------------
 

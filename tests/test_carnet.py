@@ -5836,7 +5836,7 @@ ok(_wlgot.note == _NOTE and _wlgot.note_read == _wlc.note_read and _wlo.media_by
 ok([(w.title, w.content) for w in _wlo.walls(_wlgp.id)] == [('The story', _wl.dump(_wl.parse(_wl.dump(_wlch))))], 'sync: walls follow')
 _wldb.save_wall(dataclasses.replace(_wlw, content=_wlold)); _wlsync.synchronize(_wldb, _wldir); _wlsync.synchronize(_wlo, _wldir)
 ok([_wl.only_photos(w.content) for w in _wlo.walls(_wlgp.id)] == [True], 'sync: the papers an older Carnet sends are not kept')
-_wldb.conn.execute("INSERT OR REPLACE INTO local_settings (key, value) VALUES ('quote_signs:p', 'x')"); _wldb.conn.execute(f'PRAGMA user_version = {dbm.PHOTO_WALLS - 1}'); _wldb.conn.commit(); _wlwas = _wldb.walls(_wlp.id)[0]
+_wldb.conn.execute("INSERT OR REPLACE INTO local_settings (key, value) VALUES ('quote_signs:p', 'x')"); _wldb.conn.execute('DROP TABLE stories'); _wldb.conn.execute(f'PRAGMA user_version = {dbm.PHOTO_WALLS - 1}'); _wldb.conn.commit(); _wlwas = _wldb.walls(_wlp.id)[0]
 ok('To do' in _wlwas.content, 'migration: a wall with papers, before'); _wldb.conn.close(); _wldb = Database(_wldb.path); _wlnow = _wldb.walls(_wlp.id)[0]
 ok(_wlnow.content == _wl.dump(_wl.parse(_wlold)) and _wlnow.updated_at > _wlwas.updated_at and not _wldb.get_setting('quote_signs:p') and b'To do' not in Path(_wldb.path).read_bytes(), 'migration: the papers and sentences of the walls erased, the photos kept')
 ok(_wlsync._marks({}, _wlb) == (True, '', '') and _wlsync._marks({}, None) == (False, '', '') and _wlsync._marks({'veiled': 1, 'note': 'x', 'note_read': 3}, _wlb) == (False, '', ''), 'sync: an older Carnet does not lift a veil; unknown values left out')
@@ -6595,6 +6595,30 @@ _ruother = Database(tmp / 'rush-b' / 'carnet.db'); _rudir = tmp / 'rush-share'; 
 for _db in (_rudb, _ruother): _rusync.synchronize(_db, _rudir)
 _ruthere = _ruother.rushes(_ruother.find_project_by_uuid(_rup.uuid).id)
 ok([(r.state, _ru.parse(r.content, 'kept')) for r in _ruthere] == [('left', _rur)], f'derush: synchronised ({_ruthere})')
+# the stories made from what was kept
+from carnet import story as _st
+from carnet.db import Story as _Story
+_stv = _st.Piece('v', 10.0, 18.0, over=[_st.Shot('s', 0.0, 3.0), _st.Shot('t', 1.0, 9.0)]); _stp = [_st.Part('One', [_stv, _st.Piece('w', 0.0, 4.0)])]
+_stv.end = 16.0
+ok(_st.parse(_st.dump(_stp)) == _stp and _stv.source == (10.0, 18.0) and _st.dump(_st.parse(_st.dump(_stp))) == _st.dump(_stp), 'story: kept and read again, with the passage it comes from')
+ok(_st.parse('[{"title": 3, "pieces": [{"media": "a", "start": 2, "end": 1}, {"media": "a", "start": 0, "end": NaN}, {"media": "", "start": 0, "end": 1}, 4, {"media": "a", "start": 0, "end": 2, "over": [{"media": 1}, 5], "from": "x"}]}, "no"]') == [_st.Part('', [_st.Piece('a', 0.0, 2.0)])] and _st.parse('{') == [] and _st.parse('{"a": 1}') == [], 'story: what is not well formed is left out')
+ok([(a, s.media, s.start, s.end) for a, s in _st.covers(_stv)] == [(0.0, 's', 0.0, 3.0), (3.0, 't', 1.0, 4.0)], 'story: the shots over a voice stop with it')
+ok([a for a, _p in _st.times(_stp)] == [0.0, 6.0] and _st.length(_stp) == 10.0, 'story: its length')
+ok(_st.used(_stp, 'v', 10.0, 18.0) and _st.used(_stp, 's', 0.0, 3.0) and not _st.used(_stp, 'v', 20.0, 25.0), 'story: a passage made shorter is still in the story')
+def _stt(parts): return [(p.title, ''.join(x.media for x in p.pieces)) for p in parts]
+_stq = []; [_st.add(_stq, _st.Piece(m, 0.0, 1.0)) for m in 'abcd']; _sta = _stq[0].pieces[0]
+_st.split(_stq, (0, 2), 'Two'); ok(_stt(_stq) == [('', 'ab'), ('Two', 'cd')], 'story: a part from a place')
+_st.move(_stq, _sta, (1, 1)); ok(_stt(_stq) == [('', 'b'), ('Two', 'cad')], 'story: a piece moved to another part')
+_st.move(_stq, _sta, (1, 3)); _sto = _stt(_stq); _st.move(_stq, _sta, (1, 2)); ok(_sto == [('', 'b'), ('Two', 'cda')] == _stt(_stq), f'story: moved down in its part, or dropped where it was ({_sto})')
+_st.move_part(_stq, _stq[1], 0); _stm = _stt(_stq); _st.move_part(_stq, _stq[0], 2); ok(_stm == [('Two', 'cda'), ('', 'b')] and _stt(_stq) == [('', 'b'), ('Two', 'cda')], 'story: a part moved with all it holds')
+_st.join(_stq, _stq[1]); ok(_stt(_stq) == [('', 'bcda')], 'story: without its title, a part follows the one before')
+_st.split(_stq, (0, 0), 'All'); ok(_stt(_stq) == [('All', 'bcda')] and _st.cleaned([_st.Part(), _st.Part('x')]) == [_st.Part('x')], 'story: no part without title nor piece')
+_stw = _rudb.save_story(_Story(None, _rup.id, ' For AFP ', _st.dump(_stp))); _rusync.synchronize(_rudb, _rudir); _rusync.synchronize(_ruother, _rudir)
+_stf = _ruother.stories(_ruother.find_project_by_uuid(_rup.uuid).id)
+ok([(s.title, _st.parse(s.content)) for s in _stf] == [('For AFP', _stp)], f'story: synchronised ({_stf})')
+_stz = tmp / 'story.zip'; _rubk.export_backup(_rudb, _stz); _str = Database(tmp / 'rush-c' / 'carnet.db'); _rubk.import_backup(_str, _stz)
+ok([(x.title, x.content, x.uuid) for x in _str.stories(_str.list_projects()[0].id)] == [('For AFP', _stw.content, _stw.uuid)], 'story: in the backups')
+_rudb.delete_story(_stw.id); _rusync.synchronize(_rudb, _rudir); _rusync.synchronize(_ruother, _rudir); ok(not _ruother.stories(_ruother.find_project_by_uuid(_rup.uuid).id), 'story: deleted everywhere')
 # a sentence of a transcript, kept: with the others
 from carnet.media_page import MediaPage as _RuPage
 _rupg = types.SimpleNamespace(db=_rudb, _seen_as=lambda *a: a); _rumb = _rudb.media_by_uuid('b' * 32)
@@ -6643,10 +6667,11 @@ class _RFolder:
     def GetSubFolderList(self): return self.subs
     def GetClipList(self): return self.clips
 class _RTimeline:
-    def __init__(self, name): self.name, self.audio, self.parts = name, 1, []
+    def __init__(self, name): self.name, self.tracks, self.parts, self.marks = name, {'audio': 1, 'video': 1}, [], []
     def GetName(self): return self.name
-    def GetTrackCount(self, _kind): return self.audio
-    def AddTrack(self, _kind, _sub): self.audio += 1; return True
+    def GetTrackCount(self, kind): return self.tracks[kind]
+    def AddTrack(self, kind, _sub=''): self.tracks[kind] += 1; return True
+    def AddMarker(self, frame, colour, name, note, length): self.marks.append((frame, name)); return True
     def GetStartFrame(self): return 90000
 class _RResolve:
     def __init__(self): self.root, self.folder, self.lines, self.now = _RFolder('Master'), None, [], None
@@ -6679,6 +6704,11 @@ ok([(f, m['color'], m['name'], m['note']) for f, m in sorted(_dsc.markers.items(
 _dsc.meta['Description'] = 'My own words'; _dsc.markers[7] = {'color': 'Red', 'name': 'Mine', 'note': '', 'duration': 1, 'customData': ''}; _dsr['1'].markers[0].name = 'Money'; _dsm[0].caption = 'Changed'; _dsg = _ds.gather(_dsw)
 _dssaid = _rr.apply_plan(_dsres, _rr.plan(_dsg.project, _dsg.clips, _dsg.timeline), lambda _l: None)
 ok(_dssaid['timeline'] == 'Agadez 2' and len(_dsres.root.subs[0].subs) == 1 and len(_dsres.root.subs[0].subs[0].clips) == 3 and _dsc.meta['Description'] == 'My own words' and sorted(m['name'] for m in _dsc.markers.values()) == ['Anonymous', 'Mine', 'Money'], f'resolve: sent again, nothing doubled, what was written there kept, a new timeline ({_dssaid}, {_dsc.markers})')
+# a story: its order, a shot over a voice, a voice alone, its parts
+_dsparts = [_st.Part('Gold', [_st.Piece('3', 1.0, 3.0), _st.Piece('1', 10.0, 13.0, over=[_st.Shot('3', 0.0, 1.0), _st.Shot('4', 0.0, 9.0)])]), _st.Part('Debt', [_st.Piece('2', 50.0, 52.0), _st.Piece('gone', 0.0, 2.0)])]
+_dsg = _ds.gather_story(_dsw, 'For AFP', _dsparts); _dsp = _rr.plan(_dsg.project, _dsg.clips, _dsg.timeline, _dsg.title); _dssaid = _rr.apply_plan(_dsres, _dsp, lambda _l: None); _dsl = _dsres.lines[-1]
+ok(_dssaid['timeline'] == 'For AFP' and _dssaid['unplaced'] == 0 and _dsg.away == 1 and _dsl.marks == [(0, 'Gold'), (125, 'Debt')] and _dsl.tracks == {'audio': 2, 'video': 2}, f'resolve: a story is a timeline of its own, its parts as markers ({_dssaid}, {_dsl.marks})')
+ok(_dsl.parts == [('C3.MOV', 0, 1, 50, 149, 90000), ('C1.MOV', 0, 1, 500, 649, 90050), ('Z.WAV', 2, 2, 375, 449, 90050), ('C3.MOV', 1, 2, 0, 49, 90050), ('C4.MOV', 1, 2, 0, 99, 90075), ('Z.WAV', 2, 2, 1250, 1299, 90125)], f'resolve: the shots over a voice above it, without their sound; a voice alone with the recorder ({_dsl.parts})')
 _dskeep = _rr.connect
 def _dsno(): raise _rr.ResolveError('Not running')
 _rr.connect = _dsno

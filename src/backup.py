@@ -40,7 +40,7 @@ from .db import (DEFAULT_NAMING_TEMPLATE, EVENT, EXPENSE, INCOME, LABELS,
                  Pin, Project, Sequence,
                  StoredFile,
                  Transaction,
-                 Transcript, Wall, faces_uuid, now_iso, rush_uuid,
+                 Story, Transcript, Wall, faces_uuid, now_iso, rush_uuid,
                  sound_uuid, video_uuid,
                  transcript_uuid,
                  valid_stamp)
@@ -63,7 +63,7 @@ FILES_DIR = 'files'
 CONTENT_KEYS = ('agenda', 'transactions', 'notes', 'folders', 'files',
                 'media', 'pins', 'transcripts', 'documents', 'sequences',
                 'fact_checks', 'faces', 'walls', 'sounds', 'videos',
-                'rushes')
+                'rushes', 'stories')
 COVER_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp')
 MAX_COVER_BYTES = 20 * 1024 * 1024
 
@@ -218,6 +218,10 @@ def _project_content(db: Database, project: Project,
                    'content': json.loads(w.content or '[]'),
                    'updated_at': w.updated_at}
                   for w in db.walls(project.id)],
+        'stories': [{'uuid': s.uuid, 'title': s.title,
+                     'content': json.loads(s.content or '[]'),
+                     'updated_at': s.updated_at}
+                    for s in db.stories(project.id)],
         'faces': [{'media_uuid': x.media_uuid,
                    'faces': json.loads(x.faces or '[]'), 'model': x.model,
                    'updated_at': x.updated_at}
@@ -714,6 +718,13 @@ def _import_content(db: Database, archive: zipfile.ZipFile,
             None, pid, _text(item.get('title')),
             wall.dump(wall.parse(json.dumps(item.get('content')))),
             uuid(item, 'walls'), when(item)), touch=False)
+
+    from . import story
+    for item in _entries(entry, 'stories'):
+        db.save_story(Story(
+            None, pid, _text(item.get('title')),
+            story.dump(story.parse(json.dumps(item.get('content')))),
+            uuid(item, 'stories'), when(item)), touch=False)
 
     from . import faces
     for item in _entries(entry, 'faces'):
