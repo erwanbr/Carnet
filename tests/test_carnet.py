@@ -5987,7 +5987,7 @@ if Gtk.init_check():
     _tdw = types.SimpleNamespace(chapters=[_wl.Chapter('A')], _unveiled=False, _texture=lambda _i: None, _show_later=lambda *_a: None, _exports=types.SimpleNamespace(selection=lambda: types.SimpleNamespace(wants=lambda _m: True, stars=3, labels=[])),
                                  page=types.SimpleNamespace(_items=_tdi, project=types.SimpleNamespace(start_date='2026-12-01', end_date='2026-12-09')))
     _tdsaid = []; _tdw._tray_says = _tdsaid.append; _tdw._offer_piece = lambda *_a: None; _tdw._choice_popover = Gtk.Popover
-    for _tdname in ('_build_tray', '_fill_photos', '_fill_tray_days', '_day_name', '_on_tray_day'):
+    for _tdname in ('_build_tray', '_fill_photos', '_fill_tray_days', '_day_name', '_on_tray_day', '_peek_off'):
         setattr(_tdw, _tdname, types.MethodType(getattr(_WfWall, _tdname), _tdw))
     def _tdrows():
         rows = []
@@ -6000,6 +6000,14 @@ if Gtk.init_check():
     _tdw.chapters[0].pieces = [_wl.Piece('photo', media=m) for m in 'bc']; _tdw._fill_photos()
     ok(not _tdw._thumbs and len(_tdsaid) == 1 and _tdrows()[-1] == ('2026-12-02', '0'), f'wall: a day all on the wall is said so, and stays chosen ({_tdrows()})')
     _tdw._on_tray_day(None, _tdw.tray_days.get_row_at_index(0)); ok(list(_tdw._thumbs) == ['n', 'a'], 'wall: every day again')
+    # under the pointer, a photo of the tray is seen larger
+    _tpseen = []
+    for _tpratio, _tpveiled, _tpcaption in ((2 / 3, False, 'Words'), (1.5, True, '')):
+        _tpw = types.SimpleNamespace(_ratio=lambda _i: _tpratio, _texture=lambda _i: None, _unveiled=False)
+        _tpbox = _WfWall._preview(_tpw, types.SimpleNamespace(media=types.SimpleNamespace(veiled=_tpveiled, caption=_tpcaption)))
+        _tppic = _tpbox.get_first_child().get_child(); _tpnext = _tpbox.get_first_child().get_next_sibling()
+        _tpseen.append((*_tppic.get_size_request(), _tppic.has_css_class('veiled'), _tpnext and _tpnext.get_label()))
+    ok(_tpseen == [(360, 240, False, 'Words'), (240, 360, True, None)], f'wall: a photo of the tray seen larger, a hidden one stays hidden ({_tpseen})')
     # Files: a file shown where it is kept, by the file manager
     from carnet import files_page as _sfp
     _sfsaid, _sfshown = [], []; _sfwhere = [Path(tempfile.mkdtemp()) / 'a.pdf']; _sfwhere[0].write_text('x')

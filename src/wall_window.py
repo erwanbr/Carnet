@@ -45,6 +45,8 @@ NEW_HEIGHT = 180        # of the photos, unless resized by hand
 MOVED = 4               # px, before a press is a move
 EDGE = 40               # px, from the border: the wall scrolls
 UNDO = 100
+PEEK = 150              # ms, before a photo of the tray is seen larger
+PREVIEW = 360           # px, of a photo of the tray under the pointer
 ZOOMS = (0.5, 0.65, 0.8, 1.0, 1.25, 1.5, 2.0)
 LOUPE_SIDE = 2560
 # The retouched photos shown on the wall: their size, how many are kept.
@@ -234,6 +236,7 @@ class WallWindow(Adw.Window):
         for binding in self._bindings:
             binding.unbind()
         self._bindings = []
+        self._peek_off()
         self.reading.stop()
         self._full.close()
         self._retouches.close()
@@ -1315,6 +1318,8 @@ class WallWindow(Adw.Window):
     def _build_tray(self) -> Gtk.Widget:
         """What could be pinned, at the foot of the wall."""
         self._tray_shown: tuple | None = None
+        self._peeked: Gtk.Popover | None = None
+        self._peek_wait = 0
         self._thumbs: dict[str, SquareThumb] = {}   # of its photos
         self.tray_title = Gtk.Label(xalign=0, css_classes=['heading'],
                                     label=_('Not on the wall'))
@@ -1400,6 +1405,7 @@ class WallWindow(Adw.Window):
         if now == self._tray_shown:
             return
         self._tray_shown = now
+        self._peek_off()
         clear_box(self.tray)
         self._thumbs = {}
         for item in kept:
@@ -1411,7 +1417,7 @@ class WallWindow(Adw.Window):
                             overflow=Gtk.Overflow.HIDDEN)
             frame.append(thumb)
             uuid = item.media.uuid
-            self._offer_piece(frame, f'{PRINT}:{uuid}', item.media.caption,
+            self._offer_piece(frame, f'{PRINT}:{uuid}', item,
                               lambda u=uuid: self._new_print(u))
             if thumb.paintable is None:
                 self._show_later(item, thumb)
@@ -1469,18 +1475,63 @@ class WallWindow(Adw.Window):
         self.tray.append(Gtk.Label(label=text, height_request=86,
                                    css_classes=['wall-count']))
 
-    def _offer_piece(self, widget: Gtk.Widget, value: str, tip: str,
+    def _preview(self, item) -> Gtk.Widget:
+        """A photo of the tray, larger, with its caption."""
+        ratio = self._ratio(item)
+        wide = round(PREVIEW / max(1, ratio))
+        picture = Gtk.Picture(paintable=self._texture(item))
+        picture.set_size_request(wide, round(wide * ratio))
+        veil(picture, item.media.veiled and not self._unveiled)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                      margin_top=4, margin_bottom=4)
+        box.append(Adw.Clamp(child=picture, maximum_size=wide,
+                             tightening_threshold=wide))
+        if item.media.caption:
+            box.append(Gtk.Label(label=item.media.caption, wrap=True,
+                                 lines=3, max_width_chars=1,
+                                 ellipsize=Pango.EllipsizeMode.END))
+        return box
+
+    def _peek(self, button: Gtk.Widget, item) -> None:
+        """Shown above a photo of the tray, once the pointer rests."""
+        self._peek_off()
+
+        def show() -> bool:
+            self._peek_wait = 0
+            if button.get_mapped():
+                self._peeked = Gtk.Popover(
+                    child=self._preview(item), autohide=False,
+                    has_arrow=False, can_target=False, can_focus=False,
+                    position=Gtk.PositionType.TOP)
+                self._peeked.set_parent(button)
+                self._peeked.popup()
+            return GLib.SOURCE_REMOVE
+        self._peek_wait = GLib.timeout_add(PEEK, show)
+
+    def _peek_off(self) -> None:
+        if self._peek_wait:
+            GLib.source_remove(self._peek_wait)
+            self._peek_wait = 0
+        if self._peeked is not None:
+            self._peeked.unparent()
+            self._peeked = None
+
+    def _offer_piece(self, widget: Gtk.Widget, value: str, item,
                      make) -> None:
         """Dragged to a place, or clicked: after the others in the
-        chapter in use."""
-        button = Gtk.Box(valign=Gtk.Align.CENTER,
-                         tooltip_text=tip or None)
+        chapter in use. Under the pointer, seen larger."""
+        button = Gtk.Box(valign=Gtk.Align.CENTER)
+        over = Gtk.EventControllerMotion()
+        over.connect('enter', lambda *_a: self._peek(button, item))
+        over.connect('leave', lambda *_a: self._peek_off())
+        button.add_controller(over)
         button.append(widget)
         source = Gtk.DragSource(actions=Gdk.DragAction.COPY)
         source.connect('prepare', lambda *_a: Gdk.ContentProvider.
                        new_for_value(value))
-        source.connect('drag-begin', lambda s, _d: s.set_icon(
-            Gtk.WidgetPaintable.new(widget), 36, 36))
+        source.connect('drag-begin', lambda s, _d: (
+            self._peek_off(), s.set_icon(
+                Gtk.WidgetPaintable.new(widget), 36, 36)))
         button.add_controller(source)
         click = Gtk.GestureClick()
         # Later: the tray, and this widget with it, is made again.
