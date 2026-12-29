@@ -105,7 +105,7 @@ def uses() -> list[Use]:
         lambda: '' if transcription.program() else 'whisper.cpp-tools')
     return [
         *([Use(_('Transcription'),
-               _('Cohere Nano · %d languages') % len(cohere.LANGUAGES),
+               _('Cohere Nano · %d languages · faster') % len(cohere.LANGUAGES),
                lambda _folder: cohere.parts(), cohere.missing,
                cohere.remove)] if cohere.available() else []),
         whisper,
