@@ -395,8 +395,7 @@ class MediaPage(Gtk.Stack):
         # Filters (the search of the window looks for words).
         self._needle = ''       # a place of the day report (dashboard)
         self.kind_filter = Gtk.DropDown.new_from_strings(
-            [_('All media'), _('Photos'), _('Videos'), _('Sounds'),
-             _('Notes')])
+            [_('All media'), _('Photos'), _('Videos'), _('Sounds')])
         self.kind_filter.connect('notify::selected',
                                  lambda *_a: self._refilter())
         self.camera_filter = Gtk.DropDown.new_from_strings(
@@ -1728,12 +1727,8 @@ class MediaPage(Gtk.Stack):
         media = item.media
         if self._day is not None and media.day != self._day:
             return False
-        kind = (None, PHOTO, VIDEO, AUDIO, NOTE)[
-            self.kind_filter.get_selected()]
-        if kind == NOTE:
-            if media.note not in (FOUND, NOTE):
-                return False
-        elif kind and media.kind != kind:
+        kind = (None, PHOTO, VIDEO, AUDIO)[self.kind_filter.get_selected()]
+        if kind and media.kind != kind:
             return False
         camera = self.camera_filter.get_selected()
         if 0 < camera <= len(self._cameras) and \
