@@ -5990,6 +5990,10 @@ if Gtk.init_check():
     ok([t for t, _c, _w in _mfbar.said()] == ['★ 3+', 'Red', 'Bo', 'Kalo · 50 km'] and _mfbar.badge.get_label() == '2' and _mfbar.chips.get_visible() and _mftold == ['filter'] * 4, f'filter bar: what is chosen is said ({[t for t, _c, _w in _mfbar.said()]})')
     [w() for _t, _c, w in _mfbar.said()]; _mfbar.changed(); ok(_mfbar.filters.kind == 'photo' and not _mfbar.said() and not _mfbar.chips.get_visible(), 'filter bar: each taken away; the kind stays')
     _mfbar.clear(); _mfbar.set_sort('rating', True); _mfbar.set_sort('rating', True); ok(_mfbar.kinds.get_active_name() == 'all' and _mftold[-1] == 'sort' and _mftold.count('sort') == 1 and _mfbar._sort_name.get_label() == 'Rating', 'filter bar: cleared; sorted once')
+    _mfrows = [_mb2._Option(k, v, n) for k, v, n in ((_mf.CATEGORY, 'street', 'Street'), (_mf.CATEGORY, '', 'No category'), (_mf.UNRATED, 0, 'Not rated'), (_mf.UNLABELLED, '', 'No label'))]
+    [_mb2.FilterMenu._header(r, b) for r, b in zip(_mfrows, [None, *_mfrows])]; ok([isinstance(r.get_header(), Gtk.Separator) for r in _mfrows] == [False, True, False, False], 'filter menu: a line before those without a category')
+    from carnet.media_page import thumb_size as _mpts
+    ok([_mpts(s) for s in ('', '168', 171.0, '90', 900)] == [168, 168, 168, 120, 336], 'media: the size of the thumbnails, within its limits')
     # how the photos were taken, read once and kept
     from carnet.exposure_service import ExposuresService as _ExS
     _exdb = Database(tmp / 'exposures' / 'carnet.db'); _exp = _exdb.save_project(Project(None, 'Shots')); _exm = _mfm('x'); _exm.project_id = _exp.id; _exdb.save_media(_exm)

@@ -1492,6 +1492,22 @@ button.pitch-choice:checked {
 .derush-flag.yellow { background-color: #997500; }
 
 /* The line of filters above the media. */
+.media-kinds > toggle {
+  min-height: 34px;
+  min-width: 30px;
+  padding: 0 14px;
+  font-size: 1.1em;
+  -gtk-icon-size: 20px;
+}
+
+.filter-without {
+  margin: 6px 12px;
+}
+
+scale.thumb-size {
+  padding: 0;
+}
+
 .filter-group {
   padding: 0 7px;
   border-radius: 9px;

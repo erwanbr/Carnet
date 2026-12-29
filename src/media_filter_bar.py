@@ -314,7 +314,11 @@ class FilterMenu(Gtk.Popover):
     @staticmethod
     def _header(row: _Option, before: _Option | None) -> None:
         group = row.group
-        if not group or (before is not None and before.group == group):
+        if row.value == mf.NOTHING and row.key != mf.UNLABELLED and \
+                before is not None and before.key == row.key:
+            row.set_header(Gtk.Separator(       # "No category", "Nobody"…
+                css_classes=['filter-without']))
+        elif not group or (before is not None and before.group == group):
             row.set_header(None)
         else:
             row.set_header(Gtk.Label(
@@ -454,7 +458,8 @@ class FilterBar(Adw.Bin):
         self._people: dict[int, str] = {}
         self._names: dict[tuple[str, str], str] = {}
 
-        self.kinds = Adw.ToggleGroup(valign=Gtk.Align.CENTER)
+        self.kinds = Adw.ToggleGroup(valign=Gtk.Align.CENTER,
+                                     css_classes=['media-kinds'])
         self.kinds.add(Adw.Toggle(name=ALL, label=_('All')))
         for kind, icon, name in (
                 (PHOTO, 'camera-photo-symbolic', _('Photos')),

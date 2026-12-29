@@ -71,6 +71,9 @@ from .xmp import written_for
 from .xmp import sidecar_paths as xmp_sidecars
 from . import geonames, integrity, photo_notes, rushes, xmp_watch
 
+THUMB = 168                     # how wide a thumbnail is
+THUMBS = (120, 336)             # the smallest, the biggest
+THUMB_STEP = 8
 KIND_ICONS = {PHOTO: 'camera-photo-symbolic', VIDEO: 'camera-video-symbolic',
               AUDIO: 'audio-x-generic-symbolic'}
 SAVE_DELAY_MS = 500
@@ -253,6 +256,15 @@ def taken_message(outside: list[xmp_watch.Outside]) -> str:
                               'count': count}
 
 
+def thumb_size(said: str | float) -> int:
+    """The width of the thumbnails, from the slider or the settings."""
+    try:
+        size = round(float(said) / THUMB_STEP) * THUMB_STEP
+    except ValueError:
+        return THUMB
+    return min(max(size, THUMBS[0]), THUMBS[1])
+
+
 class MediaPage(Gtk.Stack):
     """Days on the left, the grid of media, the selected media on the right.
     """
@@ -431,6 +443,18 @@ class MediaPage(Gtk.Stack):
                             margin_start=18, margin_end=18)
         title_bar.append(self.title)
         title_bar.append(self.count)
+        self._cells: set[Gtk.Box] = set()
+        self._thumb = thumb_size(self.db.get_setting('media_thumb_size'))
+        self.size = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, *THUMBS, THUMB_STEP)
+        self.size.set_value(self._thumb)
+        self.size.set_draw_value(False)
+        self.size.set_size_request(110, -1)
+        self.size.set_valign(Gtk.Align.CENTER)
+        self.size.set_tooltip_text(_('Thumbnail size'))
+        self.size.add_css_class('thumb-size')
+        self.size.connect('value-changed', self._on_size)
+        title_bar.append(self.size)
 
         # Grid.
         self.store = Gio.ListStore(item_type=MediaItem)
@@ -449,8 +473,10 @@ class MediaPage(Gtk.Stack):
         factory.connect('setup', self._setup_cell)
         factory.connect('bind', self._bind_cell)
         factory.connect('unbind', self._unbind_cell)
+        factory.connect('teardown', self._teardown_cell)
         self.grid = Gtk.GridView(model=self.selection, factory=factory,
-                                 max_columns=24, min_columns=2,
+                                 max_columns=24,
+                                 min_columns=self._least_columns(),
                                  enable_rubberband=True,
                                  css_classes=['media-grid'])
         self.grid.connect('activate', self._on_activate)
@@ -1779,7 +1805,6 @@ class MediaPage(Gtk.Stack):
                             css_classes=['media-missing'],
                             tooltip_text=_('Not on this computer'))
         overlay = Gtk.Overlay(child=picture, overflow=Gtk.Overflow.HIDDEN,
-                              width_request=168, height_request=120,
                               css_classes=['media-thumb'])
         # The colour label: a band over the bottom of the picture, seen
         # whatever its shape.
@@ -1817,6 +1842,8 @@ class MediaPage(Gtk.Stack):
         cell.note = note
         cell.sound = sound
         cell.handlers = []
+        self._cells.add(cell)
+        self._size_cell(cell)
         # A right click (or a long press): what can be done with it.
         click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
         click.connect('pressed', lambda _g, _n, x, y, c=cell:
@@ -1827,6 +1854,26 @@ class MediaPage(Gtk.Stack):
                       self._context_menu(c, x, y))
         cell.add_controller(press)
         list_item.set_child(cell)
+
+    def _teardown_cell(self, _factory, list_item: Gtk.ListItem) -> None:
+        self._cells.discard(list_item.get_child())
+
+    def _size_cell(self, cell: Gtk.Box) -> None:
+        cell.parts[-1].set_size_request(self._thumb, round(self._thumb / 1.4))
+
+    def _least_columns(self) -> int:
+        """Big thumbnails do not widen the window."""
+        return 2 if self._thumb <= THUMB else 1
+
+    def _on_size(self, scale: Gtk.Scale) -> None:
+        size = thumb_size(scale.get_value())
+        if size == self._thumb:
+            return
+        self._thumb = size
+        self.db.set_setting('media_thumb_size', str(size))
+        self.grid.set_min_columns(self._least_columns())
+        for cell in self._cells:
+            self._size_cell(cell)
 
     def _bind_cell(self, _factory, list_item: Gtk.ListItem) -> None:
         cell = list_item.get_child()
