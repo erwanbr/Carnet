@@ -37,7 +37,8 @@ def _tabs() -> list[tuple[str, str, tuple[str, ...]]]:
             ('place', _('Place'), (mf.PLACE,)),
             ('gear', _('Camera, lens'), (mf.CAMERA, mf.LENS)),
             (EXPOSURE, _('Exposure'), ()),
-            ('unsorted', _('Not sorted'), (mf.UNRATED, mf.UNLABELLED))]
+            ('unsorted', _('Not sorted'), (mf.UNRATED, mf.UNLABELLED,
+                                           mf.VEILED))]
 
 
 def _sorts() -> list[tuple[str, str, str, str, str]]:
@@ -559,6 +560,8 @@ class FilterBar(Adw.Bin):
             return _('Rejected') if value == REJECTED else _('Not rated')
         if key == mf.UNLABELLED:
             return _('No label')
+        if key == mf.VEILED:
+            return _('Hidden')
         return self._names.get((key, value), value) if value else (
             _('No place') if key == mf.PLACE else _('Unknown camera'))
 

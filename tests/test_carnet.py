@@ -5972,6 +5972,7 @@ if Gtk.init_check():
     _mfgot = []
     for _mfk, _mfv in ((_mf.PEOPLE, ''), (_mf.PLACE, ''), (_mf.CATEGORY, ''), (_mf.UNRATED, 0), (_mf.UNRATED, -1), (_mf.UNLABELLED, '')): _mff.clear(); _mff.toggle(_mfk, _mfv); _mfgot.append(_mfs())
     ok(_mfgot == ['cd', 'c', 'c', 'b', 'c', 'bcd'], f'filters: those without anyone, a place, a category, stars, a colour; the rejected ({_mfgot})')
+    _mff.clear(); _mfall[1].veiled = True; _mff.toggle(_mf.VEILED, True); ok(_mfs() == 'b' and _mff.counts(_mfall, _mf.VEILED) == {True: 1}, 'filters: the hidden ones'); _mfall[1].veiled = False
     _mff.clear(); _mff.toggle(_mf.UNRATED, 0); _mff.set_rating(3); _mfgot = [_mfs()]; _mff.toggle(_mf.UNRATED, 0); _mfgot.append((_mff.rating, _mfs()))
     ok(_mfgot == ['ad', (0, 'b')], 'filters: stars, or not rated, never both')
     _mff.clear(); _mfa = _mf.APERTURE; _mfat = _mfa.nearest

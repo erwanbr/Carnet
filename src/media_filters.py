@@ -27,8 +27,8 @@ from .textutils import fold
 
 CATEGORY, PEOPLE, PLACE = 'category', 'people', 'place'
 CAMERA, LENS = 'camera', 'lens'
-UNRATED, UNLABELLED = 'unrated', 'unlabelled'
-KEYS = (CATEGORY, PEOPLE, PLACE, CAMERA, LENS, UNRATED, UNLABELLED)
+UNRATED, UNLABELLED, VEILED = 'unrated', 'unlabelled', 'veiled'
+KEYS = (CATEGORY, PEOPLE, PLACE, CAMERA, LENS, UNRATED, UNLABELLED, VEILED)
 NOTHING = ''                    # no category, nobody, no place
 RADII = (0, 10, 50, 100)        # km around the places chosen
 
@@ -119,6 +119,7 @@ VALUES: dict[str, Callable[[Media], Iterable]] = {
     LENS: lambda m: (_lens(m),),
     UNRATED: lambda m: (m.rating,) if m.rating in (0, REJECTED) else (),
     UNLABELLED: lambda m: () if m.label else (NOTHING,),
+    VEILED: lambda m: (True,) if m.veiled else (),
 }
 
 
