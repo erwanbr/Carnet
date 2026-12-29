@@ -147,6 +147,7 @@ carnet_sources = [
   'sound_service.py',
   'sound_widgets.py',
   'speakers.py',
+  'speed_stream.py',
   'story.py',
   'subtitles.py',
   'sun.py',

@@ -6619,6 +6619,7 @@ ok([(s.title, _st.parse(s.content)) for s in _stf] == [('For AFP', _stp)], f'sto
 _stz = tmp / 'story.zip'; _rubk.export_backup(_rudb, _stz); _str = Database(tmp / 'rush-c' / 'carnet.db'); _rubk.import_backup(_str, _stz)
 ok([(x.title, x.content, x.uuid) for x in _str.stories(_str.list_projects()[0].id)] == [('For AFP', _stw.content, _stw.uuid)], 'story: in the backups')
 _rudb.delete_story(_stw.id); _rusync.synchronize(_rudb, _rudir); _rusync.synchronize(_ruother, _rudir); ok(not _ruother.stories(_ruother.find_project_by_uuid(_rup.uuid).id), 'story: deleted everywhere')
+ok(_ru.beside([_ru.Said(1.0, 2.0, 'Oui.', 'A', 'Yes.')], _ru.Shift(0.5), 10.0)[0].other == 'Yes.', 'derush: the translation follows its sentence')
 # a sentence of a transcript, kept: with the others
 from carnet.media_page import MediaPage as _RuPage
 _rupg = types.SimpleNamespace(db=_rudb, _seen_as=lambda *a: a); _rumb = _rudb.media_by_uuid('b' * 32)

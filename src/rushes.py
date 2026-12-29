@@ -224,6 +224,7 @@ class Said:
     end: float
     text: str
     who: str = ''
+    other: str = ''             # the same, in the reader's language
 
 
 def beside(said: list[Said], shift: Shift, length: float) -> list[Said]:
@@ -235,7 +236,7 @@ def beside(said: list[Said], shift: Shift, length: float) -> list[Said]:
                       for at in (one.start, one.end))
         if end > 0.05 and start < length - 0.05:
             found.append(Said(max(0.0, start), min(length, end), one.text,
-                              one.who))
+                              one.who, one.other))
     return found
 
 

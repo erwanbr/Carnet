@@ -281,6 +281,17 @@ class SentenceRow(Gtk.ListBoxRow):
         line.append(Gtk.Label(label=said.text, xalign=0, wrap=True,
                               hexpand=True,
                               wrap_mode=Pango.WrapMode.WORD_CHAR))
+        if said.other:
+            words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                            hexpand=True)
+            text = line.get_first_child()
+            line.remove(text)
+            words.append(text)
+            words.append(Gtk.Label(
+                label=said.other, xalign=0, wrap=True,
+                wrap_mode=Pango.WrapMode.WORD_CHAR,
+                css_classes=['derush-translated']))
+            line.append(words)
         self.number = Gtk.Label(valign=Gtk.Align.START, visible=False,
                                 css_classes=['derush-number'])
         line.append(self.number)

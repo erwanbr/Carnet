@@ -40,6 +40,7 @@ class Teller:
         self.playing = False
         self.offset = 0.0           # in the piece
         self.over = False           # it went to the end
+        self.speed = 1.0
         self._main: Player | None = None
         self._cover: tuple[int, Player | None, Shot] | None = None
         self._ready: dict[tuple[int, int], Player | None] = {}
@@ -96,6 +97,15 @@ class Teller:
         if was:
             self._changed()
 
+    def set_speed(self, speed: float) -> None:
+        """The files are opened again, where it is."""
+        self.speed = speed
+        pieces, playing = self.pieces, self.playing
+        if pieces and not self.over:
+            self.cue(pieces, self.index, self.offset)
+            if playing:
+                self.play()
+
     # -- the files --------------------------------------------------------
 
     def _shot(self, index: int, cover: int) -> Shot:
@@ -117,7 +127,7 @@ class Teller:
         if path is None:
             return None
         player = Player(path, lambda at: self._told(player, at),
-                        lambda: None)
+                        lambda: None, self.speed)
         player.stream.connect('invalidate-size', lambda _s: self._look())
         player.stream.connect('notify::ended', lambda s, _p: GLib.idle_add(
             self._ended, player) if s.get_ended() else None)
@@ -142,13 +152,13 @@ class Teller:
         left = piece.end - at
         if not self.playing:
             return
-        if left < SOON and self.index + 1 < len(self.pieces):
+        if left < SOON * self.speed and self.index + 1 < len(self.pieces):
             self._prepare(self.index + 1, -1)
             if covers(self.pieces[self.index + 1]):
                 self._prepare(self.index + 1, 0)
-        if left <= LAST and not self._ending:
-            self._ending = GLib.timeout_add(max(1, int(left * 1000)),
-                                            self._at_end)
+        if left <= LAST * self.speed and not self._ending:
+            self._ending = GLib.timeout_add(
+                max(1, int(left / self.speed * 1000)), self._at_end)
 
     def _ended(self, player: Player) -> bool:
         """The file is a little shorter than the piece."""

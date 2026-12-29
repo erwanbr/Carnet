@@ -141,10 +141,31 @@ class InterviewPage(Gtk.Box):
         self._open()
 
     def _open(self) -> None:
-        self.player = Player(self.path, self._at, self._changed)
+        self.player = Player(self.path, self._at, self._changed,
+                             self.window.speed)
         if self.media.kind == VIDEO:
             self.player.stream.connect(
                 'invalidate-size', lambda _s: self._show_picture())
+
+    def on_speed(self) -> None:
+        """Opened again at the speed asked, where it is."""
+        if self.player is None:
+            return
+        self._stop_excerpt()
+        at, playing = self.position(), self.player.playing
+        self.player.close()
+        self._open()
+        if playing:
+            self.player.play(at)
+        else:
+            self.player.ready(at)
+
+    def show_words(self) -> None:
+        """What is said, once it was translated."""
+        old = self.words
+        self.append(self._words())
+        self.remove(old)
+        self.refresh()
 
     def _show_picture(self, stream=None) -> None:
         stream = stream or (self.player and self.player.stream)

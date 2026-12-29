@@ -70,7 +70,9 @@ class _Gatherer:
             who = next((one.who for one in words if one.who), '')
             markers.append((
                 start, end - start, resolve_rushes.KEPT_COLOUR,
-                who or _('Kept'), ' '.join(one.text for one in words)))
+                who or _('Kept'), '\n'.join(filter(None, (
+                    ' '.join(one.text for one in words),
+                    ' '.join(one.other for one in words if one.other))))))
         self.found.clips.append(resolve_rushes.clip(
             media, path, self._people(media), markers,
             category_label(media.category) if media.category else '',

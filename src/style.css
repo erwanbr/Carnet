@@ -1339,6 +1339,16 @@ button.pitch-choice:checked {
   font-weight: 600;
 }
 
+.derush-fast {
+  color: #ffa348;
+}
+
+.derush-translated {
+  color: #f9d49a;
+  font-style: italic;
+  font-weight: normal;
+}
+
 /* The story: its lines, and what is not in it yet. A line shows where
    what is dragged would go, not a frame around it all. */
 .story-board:drop(active),

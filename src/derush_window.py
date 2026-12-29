@@ -19,10 +19,10 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
-from . import derush_send, rushes, story
+from . import derush_send, rushes, speed_stream, story
 from .checks_window import Player, who
 from .dates import day_label
-from .db import AUDIO, VIDEO, MediaRush, Story
+from .db import AUDIO, VIDEO, Media, MediaRush, Story
 from .derush_player import InterviewPage
 from .derush_story import StoryPage
 from .derush_widgets import Strip, Words
@@ -197,15 +197,38 @@ class ShotCard(Gtk.Box):
         else:
             self._soon = GLib.timeout_add(SOON, self._play_soon, path)
 
-    def _play_soon(self, path: Path) -> bool:
+    def _play_soon(self, path: Path, at: float | None = None) -> bool:
         self._soon = 0
-        self.player = Player(path, self._at, lambda: None)
+        self.player = Player(path, self._at, lambda: None,
+                             self.window.speed)
         if self.picture is not None:
             self.player.stream.connect(
                 'invalidate-size', lambda _s: self._show_picture())
         passages = self.window.rush(self.uuid).passages
-        self.player.play(passages[0][0] if passages else 0.0)
+        self.player.play(at if at is not None
+                         else passages[0][0] if passages else 0.0)
         return GLib.SOURCE_REMOVE
+
+    def on_speed(self) -> None:
+        """Opened again at the speed asked, where it is."""
+        if self.player is None:
+            return
+        at, playing = self.strip.position or 0.0, self.player.playing
+        self.player.close()
+        self._play_soon(self.window.path_of(self.uuid), at)
+        if not playing:
+            self.player.pause()
+            self.player.ready(at)
+
+    def show_words(self) -> None:
+        """What is said, once it was translated."""
+        said = self.window.said(self.uuid)
+        if self.words is not None:
+            self.beside.remove(self.words)
+        self.words = Words(said, self.seek) if said else None
+        if self.words is not None:
+            self.beside.append(self.words)
+        self._show_choice()
 
     def _show_picture(self) -> None:
         if self.player is not None and \
@@ -445,7 +468,17 @@ class DerushWindow(Adw.Window):
                                 tooltip_text=_('Full screen (F)'))
         fullscreen.connect('clicked', lambda _b: self._toggle_fullscreen())
         header.pack_end(fullscreen)
+        self.speed = 1.0
+        self.speed_button = Gtk.Button(
+            label='1×', tooltip_text=_('Speed (S)'), focus_on_click=False,
+            css_classes=['numeric'], visible=speed_stream.available())
+        self.speed_button.connect('clicked', lambda _b: self.next_speed())
+        header.pack_end(self.speed_button)
         header.pack_end(self.send)
+        self.translate = Gtk.Button(label=_('Translate'), visible=False,
+                                    focus_on_click=False)
+        self.translate.connect('clicked', lambda _b: self._translate())
+        header.pack_start(self.translate)
         self.done = Gtk.Button(label=_('Done'), visible=False,
                                css_classes=['suggested-action'])
         self.done.connect('clicked', lambda _b: self.finish_interview())
@@ -492,6 +525,11 @@ class DerushWindow(Adw.Window):
         self.set_content(view)
         if page.sounds is not None:
             follow(self, page.sounds, 'changed', lambda *_a: self.reload())
+        if self.app.transcriber is not None:
+            follow(self, self.app.transcriber, 'finished',
+                   lambda _s, _u, error: self._on_translated(error))
+            follow(self, self.app.transcriber, 'progress',
+                   lambda *_a: self._offer_translation())
         key = Gtk.EventControllerKey(
             propagation_phase=Gtk.PropagationPhase.CAPTURE)
         key.connect('key-pressed', self._on_key)
@@ -583,11 +621,93 @@ class DerushWindow(Adw.Window):
 
     def _transcribed_as(self, uuid: str) -> list[Said]:
         said = self.db.transcript(uuid)
-        return [] if said is None else [
+        if said is None:
+            return []
+        parts, version = said.parts(), said.translated()
+        others = version[1] if version is not None and \
+            version[0] == self._reader() != said.language \
+            else [''] * len(parts)
+        return [
             Said(start / 1000, max(end, start + 1) / 1000, text.strip(),
-                 who_says)
-            for (start, end, text), who_says in zip(
-                said.parts(), self.speaker_names(said)) if text.strip()]
+                 who_says, other.strip())
+            for (start, end, text), who_says, other in zip(
+                parts, self.speaker_names(said), others) if text.strip()]
+
+    # -- the translation, and the speed -----------------------------------
+
+    def _reader(self) -> str:
+        service = self.app.transcriber
+        return service.reader_language if service is not None else ''
+
+    def _untranslated(self) -> list[Media]:
+        """Heard in another language, among what is seen here."""
+        if self.app.transcriber is None:
+            return []
+        uuids = [self.interview.uuid] if self.interview is not None else \
+            [u for u in self.items if self.state(u) == KEPT] \
+            if self.telling else self._uuids(self._day or '')
+        reader, found = self._reader(), {}
+        for uuid in uuids:
+            if uuid not in self.transcribed:
+                continue
+            media, said = self.items[uuid].media, self.db.transcript(uuid)
+            mate = self.mate_of(uuid) if said is None else None
+            if mate is not None:
+                media, said = mate[0], self.db.transcript(mate[0].uuid)
+            if said is None or said.language in ('', reader):
+                continue
+            version = said.translated()
+            if version is None or version[0] != reader:
+                found[media.uuid] = media
+        return list(found.values())
+
+    def _offer_translation(self) -> None:
+        left = self._untranslated()
+        jobs = self.app.transcriber.jobs if left else {}
+        busy = [jobs[m.uuid] for m in left if m.uuid in jobs]
+        self.translate.set_visible(bool(left))
+        self.translate.set_sensitive(len(busy) < len(left))
+        self.translate.set_label(
+            _('Translating… %d%%') % round(
+                100 * sum(j.fraction for j in busy) / len(busy))
+            if busy else _('Translate'))
+
+    def _translate(self) -> None:
+        service = self.app.transcriber
+        missing = service.translation_ready()
+        if missing:
+            self.toast(missing)
+            return
+        for media in self._untranslated():
+            service.translate(media, self.db.transcript(media.uuid))
+        self._offer_translation()
+
+    def _on_translated(self, error: str) -> None:
+        """What is said is read again, what plays goes on."""
+        if error:
+            self.toast(error)
+        self._said = {}
+        card = self._cards.get(self._current)
+        if self.interview is not None:
+            self.interview.show_words()
+        elif self.telling:
+            self.story.rebuild()
+        elif isinstance(card, ShotCard) and card.large:
+            card.show_words()
+        self._offer_translation()
+
+    def next_speed(self) -> None:
+        speeds = speed_stream.SPEEDS
+        self.speed = speeds[(speeds.index(self.speed) + 1) % len(speeds)]
+        self.speed_button.set_label(f'{self.speed:g}×')
+        (self.speed_button.remove_css_class if self.speed == 1.0
+         else self.speed_button.add_css_class)('derush-fast')
+        self.story.teller.set_speed(self.speed)
+        card = self._cards.get(self._current)
+        if self.interview is not None:
+            self.interview.on_speed()
+        elif isinstance(card, ShotCard):
+            card.on_speed()
 
     def speaker_names(self, said) -> list[str]:
         """Who says each sentence; not someone who asked for
@@ -742,6 +862,7 @@ class DerushWindow(Adw.Window):
                 _('%(count)d to see · %(length)s') % {
                     'count': len(left), 'length': duration_text(length)}
                 if left else _('All seen'))
+        self._offer_translation()
         self.send.set_visible(self.interview is None and (any(
             self.state(u) == KEPT for u in self.items)
             or self.telling and self.story.length > 0))
@@ -1009,6 +1130,10 @@ class DerushWindow(Adw.Window):
             return Gdk.EVENT_PROPAGATE
         if keyval in (Gdk.KEY_F11, Gdk.KEY_f, Gdk.KEY_F):
             self._toggle_fullscreen()
+            return Gdk.EVENT_STOP
+        if keyval in (Gdk.KEY_s, Gdk.KEY_S) and \
+                self.speed_button.get_visible():
+            self.next_speed()
             return Gdk.EVENT_STOP
         if keyval == Gdk.KEY_Escape:
             if self.interview is not None:

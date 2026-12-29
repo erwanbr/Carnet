@@ -29,6 +29,7 @@ from .media import duration_text
 from .notes_dialog import open_notes
 from .panel_widgets import small_picture
 from .photo_notes import Read, parse
+from .speed_stream import SpeedStream
 from .sound_check import AGAIN, FINE, OTHER, Problem, Sound
 from .sound_service import Overview
 from .sound_widgets import ICONS, SoundWave, explain, listen_from
@@ -109,8 +110,9 @@ class Player:
     """Plays a file from a time; `told` hears where it is."""
 
     def __init__(self, path: Path, told: Callable[[float], None],
-                 changed: Callable[[], None]):
-        self.stream = Gtk.MediaFile.new_for_filename(str(path))
+                 changed: Callable[[], None], speed: float = 1.0):
+        self.stream = Gtk.MediaFile.new_for_filename(str(path)) \
+            if speed == 1.0 else SpeedStream(path, speed)
         self._wanted: float | None = None
         self._gone = False
         self.stream.connect('notify::prepared', lambda *_a: self._seek())

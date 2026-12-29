@@ -46,6 +46,14 @@ class Kept:
     voice: bool = False
     who: str = ''
     text: str = ''
+    other: str = ''             # translated
+
+
+def translation(text: str, lines: int) -> Gtk.Label:
+    return Gtk.Label(label=text, xalign=0, wrap=True, lines=lines,
+                     wrap_mode=Pango.WrapMode.WORD_CHAR,
+                     ellipsize=Pango.EllipsizeMode.END, tooltip_text=text,
+                     css_classes=['derush-translated'])
 
 
 class PieceRow(Gtk.Box):
@@ -60,13 +68,16 @@ class PieceRow(Gtk.Box):
                               css_classes=['dim-label']))
         self.append(page.thumb(piece, THUMB, piece))
         who, text = page.words_of(piece)
+        other = page.translated(piece)
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True,
                         valign=Gtk.Align.CENTER, spacing=2)
         words.append(Gtk.Label(
-            label=text or page.about(piece), xalign=0, wrap=True, lines=2,
-            wrap_mode=Pango.WrapMode.WORD_CHAR,
+            label=text or page.about(piece), xalign=0, wrap=not other,
+            lines=1 if other else 2, wrap_mode=Pango.WrapMode.WORD_CHAR,
             ellipsize=Pango.EllipsizeMode.END,
             css_classes=[] if text else ['dim-label']))
+        if other:
+            words.append(translation(other, 2))
         if who:
             words.append(Gtk.Label(
                 label=who, xalign=0, ellipsize=Pango.EllipsizeMode.END,
@@ -267,6 +278,7 @@ class StoryPage(Gtk.Paned):
                               wrap_mode=Pango.WrapMode.WORD_CHAR,
                               ellipsize=Pango.EllipsizeMode.END,
                               css_classes=['story-text'])
+        self.other = translation('', 6)
         self.cut = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.covers = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                               spacing=4)
@@ -283,8 +295,8 @@ class StoryPage(Gtk.Paned):
             line.append(widget)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
                       margin_bottom=8, margin_top=4)
-        for widget in (self.screen, line, self.who, self.text, self.cut,
-                       self.covers):
+        for widget in (self.screen, line, self.who, self.text, self.other,
+                       self.cut, self.covers):
             box.append(widget)
         self.side = Gtk.ScrolledWindow(
             child=box, hscrollbar_policy=Gtk.PolicyType.EXTERNAL,
@@ -370,11 +382,15 @@ class StoryPage(Gtk.Paned):
             line.append(Gtk.Label(label=length, css_classes=[
                 'caption', 'numeric', 'dim-label']))
             card.append(line)
-            card.append(Gtk.Label(
+            text = translation(kept.other, 2) if kept.other else Gtk.Label(
                 label=kept.text or _('Not transcribed'), xalign=0, wrap=True,
-                lines=2, max_width_chars=26, width_chars=20,
-                wrap_mode=Pango.WrapMode.WORD_CHAR,
-                ellipsize=Pango.EllipsizeMode.END))
+                lines=2, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                ellipsize=Pango.EllipsizeMode.END)
+            text.set_max_width_chars(26)
+            text.set_width_chars(20)
+            if kept.other:          # both, under the mouse
+                text.set_tooltip_text(f'{kept.text}\n{kept.other}')
+            card.append(text)
         else:
             card = Gtk.Overlay(child=self.thumb(kept.shot, CARD))
             if kept.number:
@@ -414,6 +430,14 @@ class StoryPage(Gtk.Paned):
         if not who and self.is_voice(shot.media):
             who = self.window.people_of(shot.media)
         return who, ' '.join(one.text for one in found)
+
+    def translated(self, shot: Shot) -> str:
+        """The same, in the reader's language; '' if it was not
+        translated."""
+        if shot.media not in self.window.items:
+            return ''
+        return ' '.join(one.other for one in rushes.text_of(
+            self.window.said(shot.media), shot.start, shot.end) if one.other)
 
     def about(self, shot: Shot) -> str:
         item = self.window.items.get(shot.media)
@@ -626,7 +650,7 @@ class StoryPage(Gtk.Paned):
                     heard[who] = heard.get(who, 0) + 1
                 self.kept.append(Kept(
                     shot, number if len(passages) > 1 else 0, voice, who,
-                    text))
+                    text, self.translated(shot) if voice else ''))
         for name in heard:              # a colour for each, that stays
             self.colour(name)
         self._heard = sorted(heard, key=lambda n: -heard[n])
@@ -742,7 +766,7 @@ class StoryPage(Gtk.Paned):
         clear_box(self.cut)
         clear_box(self.covers)
         piece = self.selected or (self._extra and self._extra.shot)
-        for widget in (self.who, self.text):
+        for widget in (self.who, self.text, self.other):
             widget.set_visible(False)
         self.strip = None
         if piece is None:
@@ -754,6 +778,9 @@ class StoryPage(Gtk.Paned):
         self.who.set_visible(True)
         self.text.set_markup(self._marked(piece))
         self.text.set_visible(bool(text))
+        other = self.translated(piece)
+        self.other.set_label(other)
+        self.other.set_visible(bool(other))
         line = Gtk.Box(spacing=8)
         if self.selected is None:
             button = Gtk.Button(label=_('Add'), focus_on_click=False,
