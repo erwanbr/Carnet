@@ -1504,6 +1504,37 @@ button.pitch-choice:checked {
   margin: 6px 12px;
 }
 
+/* What is beside the names in the Filter menu. */
+.filter-thumb {
+  border-radius: 8px;
+  background-color: alpha(currentColor, 0.08);
+}
+
+.filter-icon {
+  color: alpha(currentColor, 0.65);
+}
+
+button.map-bubble {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 9999px;
+  border: 2px solid white;
+  background-color: rgba(60, 60, 66, 0.85);
+  color: white;
+  font-size: 0.8em;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+
+button.map-bubble:hover {
+  background-color: rgba(30, 30, 34, 0.95);
+}
+
+button.map-bubble.chosen {
+  background-color: @accent_bg_color;
+  color: @accent_fg_color;
+}
+
 scale.thumb-size {
   padding: 0;
 }

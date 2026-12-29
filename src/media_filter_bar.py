@@ -18,8 +18,10 @@ from gi.repository import Adw, GLib, Gtk, Pango
 
 from . import media_filters as mf
 from .db import AUDIO, LABELS, PHOTO, REJECTED, VIDEO, Media
+from .filter_map import FilterMap
 from .gear import gear_name
 from .lighttable import label_name
+from .map_page import SquareThumb
 from .media import CATEGORIES, category_label
 from .media_filters import Filters, Scale
 from .textutils import fold
@@ -28,6 +30,33 @@ from .widgets import clear_box, wrap_box
 ALL = 'all'
 EXPOSURE = 'exposure'
 SEARCHED = 8                    # a search above lists longer than that
+
+
+TAB_ICONS = {'category': 'carnet-tag-symbolic',
+             'people': 'system-users-symbolic',
+             'place': 'mark-location-symbolic',
+             'gear': 'camera-photo-symbolic',
+             EXPOSURE: 'display-brightness-symbolic',
+             'unsorted': 'non-starred-symbolic'}
+PICTURE = 36                    # of a face or a photo, in the lists
+
+
+class Pictures:
+    """What the Filter menu shows beside the names (`MediaPage` has
+    them): nothing here."""
+
+    def maps(self) -> bool:
+        """May maps be loaded?"""
+        return False
+
+    def portrait(self, person_id: int, avatar: Adw.Avatar) -> None:
+        """Put a person's face in their avatar."""
+
+    def photo(self, media: Media, thumb: SquareThumb) -> None:
+        """Put a media in a thumbnail, once it is loaded."""
+
+    def forget(self) -> None:
+        """The thumbnails given are gone."""
 
 
 def _tabs() -> list[tuple[str, str, tuple[str, ...]]]:
@@ -103,10 +132,13 @@ def some_text(names: list[str]) -> str:
 class _Option(Gtk.ListBoxRow):
     """A value to choose, how many media have it."""
 
-    def __init__(self, key: str, value, name: str, group: str = ''):
+    def __init__(self, key: str, value, name: str, group: str = '',
+                 picture: Gtk.Widget | None = None):
         super().__init__()
         self.key, self.value, self.name, self.group = key, value, name, group
-        box = Gtk.Box(spacing=8)
+        box = Gtk.Box(spacing=10 if picture is not None else 8)
+        if picture is not None:
+            box.append(picture)
         # The country is said above.
         town = name.removesuffix(f', {group}')
         self.label = Gtk.Label(label=town, xalign=0, hexpand=True,
@@ -195,10 +227,11 @@ class FilterMenu(Gtk.Popover):
         self._rows: list[_Option] = []
         self._scales: list[_ScaleBox] = []
         self.tabs = Gtk.ListBox(css_classes=['navigation-sidebar'],
-                                width_request=160)
+                                width_request=176)
         self._tab_counts: dict[str, Gtk.Label] = {}
         for name, title, _keys in _tabs():
-            box = Gtk.Box(spacing=8)
+            box = Gtk.Box(spacing=10)
+            box.append(Gtk.Image(icon_name=TAB_ICONS[name]))
             box.append(Gtk.Label(label=title, xalign=0, hexpand=True))
             count = Gtk.Label(css_classes=['accent', 'numeric', 'caption'])
             box.append(count)
@@ -233,7 +266,10 @@ class FilterMenu(Gtk.Popover):
         self.around.set_tooltip_text(_('Around the places chosen'))
         self.around.connect('notify::active-name', self._on_radius)
         lists = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        for widget in (self.search, self.scroll, self.around):
+        # The places, when the maps may be loaded.
+        self.map_place = Adw.Bin(visible=False)
+        for widget in (self.map_place, self.search, self.scroll,
+                       self.around):
             lists.append(widget)
         self.exposure = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                                 spacing=8, margin_top=10, margin_bottom=8,
@@ -241,7 +277,7 @@ class FilterMenu(Gtk.Popover):
         self.stack = Gtk.Stack(hexpand=True, hhomogeneous=True)
         self.stack.add_named(lists, 'lists')
         self.stack.add_named(self.exposure, EXPOSURE)
-        box = Gtk.Box(width_request=560, height_request=376)
+        box = Gtk.Box(width_request=600, height_request=460)
         box.append(self.tabs)
         box.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
         box.append(self.stack)
@@ -276,12 +312,15 @@ class FilterMenu(Gtk.Popover):
             self._fill_exposure()
             return
         keys = next(k for name, _title, k in _tabs() if name == self.tab)
+        self.bar.pictures.forget()
         rows = []
         for key in keys:
             counts = self.filters.counts(self.bar.media, key)
             chosen = self.filters.chosen.get(key, set())
+            examples = self._examples() if key == mf.CATEGORY else {}
             options = [_Option(key, value, self.bar.name_of(key, value),
-                               self._group(key, value))
+                               self._group(key, value),
+                               self._picture(key, value, examples))
                        for value in {*counts, *chosen}
                        if key != mf.LENS or value != mf.NOTHING]
             options.sort(key=lambda o: (-counts[o.value], fold(o.name)))
@@ -302,8 +341,70 @@ class FilterMenu(Gtk.Popover):
         self.search.set_text('')
         self.search.set_visible(len(rows) > SEARCHED)
         self.scroll.get_vadjustment().set_value(0)
+        self._fill_map()
         self.stack.set_visible_child_name('lists')
         self.show_chosen()
+
+    def _examples(self) -> dict[str, Media]:
+        """The best photo of each category, to recognise it."""
+        found: dict[str, Media] = {}
+        for one in self.bar.media:
+            if one.kind == AUDIO or one.veiled or one.rating == REJECTED \
+                    or not self.filters.matches(one, mf.CATEGORY):
+                continue
+            best = found.get(one.category)
+            if best is None or one.rating > best.rating:
+                found[one.category] = one
+        return found
+
+    def _picture(self, key: str, value,
+                 examples: dict[str, Media]) -> Gtk.Widget | None:
+        pictures = self.bar.pictures
+        if key == mf.PEOPLE and value != mf.NOTHING:
+            avatar = Adw.Avatar(size=PICTURE, show_initials=True,
+                                text=self.bar.name_of(key, value))
+            pictures.portrait(value, avatar)
+            return avatar
+        if key == mf.CATEGORY and value in examples:
+            thumb = SquareThumb(PICTURE)
+            thumb.add_css_class('filter-thumb')
+            pictures.photo(examples[value], thumb)
+            return thumb
+        icon = {mf.PEOPLE: 'avatar-default-symbolic',
+                mf.CATEGORY: 'carnet-tag-symbolic',
+                mf.PLACE: 'mark-location-symbolic',
+                mf.CAMERA: 'camera-photo-symbolic',
+                mf.LENS: 'carnet-lens-symbolic',
+                mf.UNRATED: 'window-close-symbolic' if value == REJECTED
+                else 'non-starred-symbolic',
+                mf.UNLABELLED: 'carnet-tag-symbolic',
+                mf.VEILED: 'eye-not-looking-symbolic'}[key]
+        big = key in (mf.PEOPLE, mf.CATEGORY)
+        return Gtk.Image(icon_name=icon, css_classes=[
+            'filter-icon', *(['filter-thumb'] if big else [])],
+            width_request=PICTURE if big else 20,
+            height_request=PICTURE if big else 20)
+
+    def _fill_map(self) -> None:
+        shown = self.tab == 'place' and self.bar.pictures.maps()
+        places = [(row.value, row.name, self.filters.centres[row.value],
+                   counted) for row, counted in self._counted()
+                  if row.value in self.filters.centres] if shown else []
+        self.map_place.set_visible(bool(places))
+        if not places:
+            return
+        if self.map_place.get_child() is None:
+            self.map_place.set_child(FilterMap(self._on_bubble))
+        self.map_place.get_child().fill(places)
+
+    def _counted(self) -> list[tuple[_Option, int]]:
+        counts = {key: self.filters.counts(self.bar.media, key)
+                  for key in {row.key for row in self._rows}}
+        return [(row, counts[row.key][row.value]) for row in self._rows]
+
+    def _on_bubble(self, place: str) -> None:
+        self.filters.toggle(mf.PLACE, place)
+        self.bar.changed()
 
     def _group(self, key: str, value) -> str:
         if key == mf.PLACE:
@@ -362,11 +463,11 @@ class FilterMenu(Gtk.Popover):
                 box.show(filters.stop_counts(self.bar.media, box.scale),
                          filters.ranges.get(box.scale.name))
             return
-        counts = {key: filters.counts(self.bar.media, key)
-                  for key in {row.key for row in self._rows}}
-        for row in self._rows:
-            row.show(row.value in filters.chosen.get(row.key, ()),
-                     counts[row.key][row.value])
+        for row, count in self._counted():
+            row.show(row.value in filters.chosen.get(row.key, ()), count)
+        if self.map_place.get_visible():
+            self.map_place.get_child().show_chosen(
+                filters.chosen.get(mf.PLACE, set()), filters.radius)
         self.around.set_visible(self.tab == 'place' and any(
             place in filters.centres
             for place in filters.chosen.get(mf.PLACE, ())))
@@ -449,14 +550,17 @@ class FilterBar(Adw.Bin):
 
     def __init__(self, changed: Callable[[], None],
                  sorted_: Callable[[], None],
-                 reading: Callable[[], bool] = lambda: False):
+                 reading: Callable[[], bool] = lambda: False,
+                 pictures: Pictures | None = None):
         super().__init__()
+        self.pictures = pictures or Pictures()
         self.filters = Filters()
         self.sort, self.backwards = mf.TAKEN, False
         self.media: list[Media] = []    # of the project, or its day
         self.reading = reading          # are the exposures still read?
         self._changed, self._sorted = changed, sorted_
         self._people: dict[int, str] = {}
+        self._learnt = False
         self._names: dict[tuple[str, str], str] = {}
 
         self.kinds = Adw.ToggleGroup(valign=Gtk.Align.CENTER,
@@ -534,6 +638,7 @@ class FilterBar(Adw.Bin):
         """The media of the project, the names of its people (id ->
         name), how the photos were taken."""
         self._people = people
+        self._learnt = True
         self._names = {}
         for one in media:
             for key, name in ((mf.PLACE, one.place.strip()),
@@ -548,8 +653,12 @@ class FilterBar(Adw.Bin):
 
     def look_at(self, media: list[Media]) -> None:
         """The media filtered now: those of the day."""
+        same = [id(one) for one in media] == [id(one) for one in self.media]
         self.media = media
-        self.menu.reload()
+        # A choice leaves the list as it is: its search, what is in view.
+        if not same or self.menu.tab == EXPOSURE and self._learnt:
+            self.menu.reload()
+        self._learnt = False
 
     def name_of(self, key: str, value) -> str:
         if key == mf.CATEGORY:

@@ -112,6 +112,7 @@ carnet_sources = [
   'map_page.py',
   'meaning.py',
   'media.py',
+  'filter_map.py',
   'media_filter_bar.py',
   'media_filters.py',
   'media_page.py',

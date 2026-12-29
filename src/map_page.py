@@ -80,13 +80,25 @@ class SquareThumb(Gtk.Widget):
         snapshot.restore()
 
 
+_source = None
+
+
+def osm_source() -> Shumate.MapSource:
+    """The same for all the small maps: its tiles are kept."""
+    global _source
+    if _source is None:
+        Shumate.set_user_agent(USER_AGENT)
+        _source = Shumate.MapSourceRegistry.new_with_defaults().get_by_id(
+            Shumate.MAP_SOURCE_OSM_MAPNIK)
+    return _source
+
+
 class SmallMap(Gtk.Overlay):
     """Where media were taken, at a glance (the panel of Media). It
     stays still, so that the panel scrolls over it: a click is for
     `opened`. Nothing is asked of the network before it is seen."""
 
     __gtype_name__ = 'CarnetSmallMap'
-    _source = None      # the same for all: its tiles are kept
 
     def __init__(self, places: Iterable[tuple[float, float]],
                  opened: Callable[[], None]):
@@ -106,16 +118,12 @@ class SmallMap(Gtk.Overlay):
     def _fill(self) -> None:
         if self.map is not None:
             return
-        if SmallMap._source is None:
-            Shumate.set_user_agent(USER_AGENT)
-            SmallMap._source = Shumate.MapSourceRegistry \
-                .new_with_defaults().get_by_id(Shumate.MAP_SOURCE_OSM_MAPNIK)
         self.map = Shumate.SimpleMap(show_zoom_buttons=False,
                                      can_target=False, can_focus=False)
         self.map.get_scale().set_visible(False)
         self.map.get_compass().set_visible(False)
         self.map.get_license().set_visible(False)   # too long for here
-        self.map.set_map_source(SmallMap._source)
+        self.map.set_map_source(osm_source())
         viewport = self.map.get_viewport()
         layer = Shumate.MarkerLayer.new(viewport)
         for lat, lon in self.places:

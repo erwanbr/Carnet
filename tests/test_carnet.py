@@ -6023,6 +6023,15 @@ if Gtk.init_check():
     from carnet.media_page import thumb_size as _mpts, count_text as _mpct
     ok([_mpct(k, n) for k, n in ((None, 4), ('photo', 1), ('video', 4), ('audio', 0))] == ['4 media', '1 photo', '4 videos', '0 sounds'], 'media: the count says what is looked at')
     ok([_mpts(s) for s in ('', '168', 171.0, '90', 900)] == [168, 168, 168, 120, 336], 'media: the size of the thumbnails, within its limits')
+    # the map of the places; a choice leaves the list as it is
+    from carnet import filter_map as _fmap; from carnet.geonames import distance_km as _fmkm
+    ok(all(abs(_fmkm(17.0, 8.0, *p) - 50) < 1 for p in _fmap.ring(17.0, 8.0, 50)) and [_fmap.bubble_size(n, 100) for n in (1, 25, 100)] == [24, 30, 38], 'filter map: a circle of so many km; bubbles as big as their media are many')
+    ok(abs(_fmap.zoom_level((-1, -90, 1, 90), 256, 256) - 1) < .01 and _fmap.zoom_level((17, 8, 17, 8), 300, 200) == 12, 'filter map: as close as shows all the places')
+    _fmgot = []; _fmm = _fmap.FilterMap(_fmgot.append); _fmm.fill([('kalo', 'Kalo, Niger', (17.0, 8.0), 9), ('bani', 'Bani, Niger', (17.3, 8.0), 2)]); _fmm.bubbles['bani'].emit('clicked'); _fmm.show_chosen({'bani', 'nowhere'}, 50)
+    ok(_fmgot == ['bani'] and _fmm.bubbles['bani'].has_css_class('chosen') and not _fmm.bubbles['kalo'].has_css_class('chosen') and len(_fmm._rings) == 1 and _fmm.map.get_map_source() is None, 'filter map: a click chooses a place; its circle; nothing asked of the network before it is seen')
+    _fmm.show_chosen(set(), 0); ok(not _fmm._rings, 'filter map: no more circle')
+    _fmre = []; _mfbar.menu.reload = lambda: _fmre.append(1); _mfbar.look_at(list(_mfall)); _mfbar.look_at(_mfall[:2]); ok(len(_fmre) == 1, 'filter menu: filled again for other media only, not at each choice')
+    ok(sorted((c, m.uuid) for c, m in (_mfbar.look_at(_mfall), _mfbar.menu._examples())[1].items()) == [('portrait', 'b'), ('street', 'd')], 'filter menu: the best photo of each category as its picture, never a rejected one')
     # how the photos were taken, read once and kept
     from carnet.exposure_service import ExposuresService as _ExS
     _exdb = Database(tmp / 'exposures' / 'carnet.db'); _exp = _exdb.save_project(Project(None, 'Shots')); _exm = _mfm('x'); _exm.project_id = _exp.id; _exdb.save_media(_exm)

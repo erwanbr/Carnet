@@ -61,7 +61,7 @@ from .video_check import Video
 from .video_service import enabled as videos_enabled
 from .video_service import look_name, problem_name as video_problem
 from .lighttable import LightTable, table_items
-from .media_filter_bar import FilterBar
+from .media_filter_bar import FilterBar, Pictures
 from .media_filters import PEOPLE, TAKEN, ranks
 from .media_panel import MediaPanel, is_upright
 from .panel_widgets import WidthHandle
@@ -255,6 +255,56 @@ def taken_message(outside: list[xmp_watch.Outside]) -> str:
                               'count': count}
 
 
+class PagePictures(Pictures):
+    """The faces and the photos of the Filter menu."""
+
+    def __init__(self, page: MediaPage):
+        self.page = page
+        self._given: list[tuple[MediaItem, int]] = []
+        self._people: dict[int, str] | None = None
+        self._rows: dict = {}
+        self._faces: dict[int, Adw.Avatar] = {}
+
+    def maps(self) -> bool:
+        return self.page.db.get_setting('map_tiles', '1') == '1'
+
+    def portrait(self, person_id: int, avatar: Adw.Avatar) -> None:
+        page = self.page
+        if self._people is not page._people:    # read again since
+            self._people, self._faces = page._people, {}
+            self._rows = {row['id']: row for row
+                          in page.db.project_people(page.project.id)}
+        face = self._faces.get(person_id)
+        if face is None and person_id in self._rows:
+            # Looked for once, after the menu is shown: all the faces
+            # known are read for each.
+            face = self._faces[person_id] = Adw.Avatar(size=avatar.get_size())
+            GLib.idle_add(self._look_for, face, self._rows[person_id])
+        if face is not None:
+            face.bind_property('custom-image', avatar, 'custom-image',
+                               GObject.BindingFlags.SYNC_CREATE)
+
+    def _look_for(self, face: Adw.Avatar, person) -> bool:
+        from .people_page import show_avatar
+        show_avatar(self.page.window, face, person)
+        return GLib.SOURCE_REMOVE
+
+    def photo(self, media: Media, thumb) -> None:
+        item = next((i for i in self.page._items if i.media is media), None)
+        if item is None:
+            return
+        thumb.set_paintable(item.texture)
+        self._given.append((item, item.connect(
+            'notify::texture',
+            lambda i, _p: thumb.set_paintable(i.texture))))
+        self.page.loader.request(item)
+
+    def forget(self) -> None:
+        for item, handler in self._given:
+            item.disconnect(handler)
+        self._given = []
+
+
 def count_text(kind: str | None, count: int) -> str:
     """'4 videos', or '4 media' when all kinds are shown."""
     if kind == PHOTO:
@@ -417,7 +467,8 @@ class MediaPage(Gtk.Stack):
         sidebar.append(self.link_button)
 
         # Filters (the search of the window looks for words).
-        self.bar = FilterBar(self._refilter, self._resort, self._reading)
+        self.bar = FilterBar(self._refilter, self._resort, self._reading,
+                             PagePictures(self))
         self.filters = self.bar.filters
         menu = Gio.Menu()
         # Written as the media are described (Preferences › Author); by
