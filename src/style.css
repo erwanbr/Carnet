@@ -1242,6 +1242,11 @@ button.pitch-choice:checked {
   margin-right: 3px;
 }
 
+.derush-window headerbar.lighttable-header windowcontrols.end {
+  margin-left: 3px;
+  margin-right: 3px;
+}
+
 .derush-over-keys toast {
   margin-bottom: 92px;
 }

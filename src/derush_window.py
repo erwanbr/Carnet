@@ -89,6 +89,8 @@ class ShotCard(Gtk.Box):
         self.stop()
         self.large = False
         self.remove_css_class('large')
+        self.set_hexpand(False)
+        self.set_halign(Gtk.Align.FILL)
         clear_box(self)
         upright = self.window.upright(self.uuid)
         width, height = UPRIGHT if upright else SMALL
@@ -280,9 +282,9 @@ class ShotCard(Gtk.Box):
             self.listed.append(line)
         self.beside.set_visible(bool(passages) or self.words is not None)
         # Without a text, an upright one takes no more than it needs.
-        self.set_halign(
-            Gtk.Align.START if self.words is None
-            and self.window.upright(self.uuid) else Gtk.Align.FILL)
+        short = self.words is None and self.window.upright(self.uuid)
+        self.set_halign(Gtk.Align.START if short else Gtk.Align.FILL)
+        self.set_hexpand(not short)
         kept = sum(b - a for a, b in passages)
         self.keep.set_label(_('Keep %s') % duration_text(kept)
                             if kept else _('Keep'))

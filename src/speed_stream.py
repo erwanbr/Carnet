@@ -25,8 +25,12 @@ SPEEDS = (1.0, 1.5, 2.0)
 LARGEST = 1280              # pixels of a picture's longer side
 TICK = 40                   # ms between two times told
 SECOND = 1_000_000          # GTK counts in microseconds, Gst in nano
+_not_by_chip: set[Path] = set()     # those it could not read
 NEEDED = ('playbin', 'scaletempo', 'appsink', 'videoconvertscale')
-PICTURE = ('videoconvertscale name=first n-threads=4 ! videoflip video-direction=auto '
+# The graphics chip makes the picture smaller, for a tenth of the work.
+CHIP = 'vapostproc'
+SMALLER = 'videoconvertscale n-threads=4'
+PICTURE = ('{smaller} ! videoflip video-direction=auto '
            f'! capsfilter caps="video/x-raw,format=BGRx,'
            f'width=[1,{LARGEST}],height=[1,{LARGEST}],'
            'pixel-aspect-ratio=1/1" ! appsink name=seen max-buffers=1 '
@@ -62,18 +66,27 @@ class SpeedStream(Gtk.MediaStream, Gdk.Paintable):
 
     def __init__(self, path: Path, speed: float):
         super().__init__()
-        self._speed = speed
+        self._path, self._speed = Path(path).absolute(), speed
+        self._going, self._sound = False, (False, 1.0)
         self._texture: Gdk.Texture | None = None
         self._size = (0, 0)
         self._rated = False         # the speed is set by the first seek
         self._looking = False       # for a place GTK asked
         self._timer = 0
         available()
+        self._open()
+
+    # -- GStreamer --------------------------------------------------------
+
+    def _open(self) -> None:
+        self._chip = self._path not in _not_by_chip and \
+            Gst.ElementFactory.find(CHIP) is not None
         self._play = Gst.ElementFactory.make('playbin')
-        self._play.set_property('uri', Path(path).absolute().as_uri())
+        self._play.set_property('uri', self._path.as_uri())
         self._play.set_property('audio-filter',
                                 Gst.ElementFactory.make('scaletempo'))
-        seen = Gst.parse_bin_from_description(PICTURE, True)
+        seen = Gst.parse_bin_from_description(PICTURE.format(
+            smaller=CHIP if self._chip else SMALLER), True)
         sink = seen.get_by_name('seen')
         sink.connect('new-sample', self._on_picture, 'pull-sample')
         sink.connect('new-preroll', self._on_picture, 'pull-preroll')
@@ -81,9 +94,18 @@ class SpeedStream(Gtk.MediaStream, Gdk.Paintable):
         bus = self._play.get_bus()
         bus.add_signal_watch()
         self._heard = bus.connect('message', self._on_message)
-        self._play.set_state(Gst.State.PAUSED)
+        self._play.set_property('mute', self._sound[0])
+        self._play.set_property('volume', self._sound[1])
+        self._play.set_state(Gst.State.PLAYING if self._going
+                             else Gst.State.PAUSED)
 
-    # -- GStreamer --------------------------------------------------------
+    def _shut(self) -> None:
+        play, self._play = self._play, None
+        if play is not None:
+            bus = play.get_bus()
+            bus.disconnect(self._heard)
+            bus.remove_signal_watch()
+            play.set_state(Gst.State.NULL)
 
     def _on_picture(self, sink, pull: str) -> Gst.FlowReturn:
         """In GStreamer's thread: one picture, as a texture."""
@@ -133,6 +155,13 @@ class SpeedStream(Gtk.MediaStream, Gdk.Paintable):
             self._stop_telling()
             if not self.get_ended():
                 self.stream_ended()
+        elif message.type == Gst.MessageType.ERROR and self._chip and \
+                not self.is_prepared():
+            # What the processor decodes, the chip may refuse.
+            _not_by_chip.add(self._path)
+            self._shut()
+            self._rated = False
+            self._open()
         elif message.type == Gst.MessageType.ERROR:
             self._stop_telling()
             self._play.set_state(Gst.State.NULL)
@@ -161,12 +190,14 @@ class SpeedStream(Gtk.MediaStream, Gdk.Paintable):
     def do_play(self) -> bool:
         if self._play is None:
             return False
+        self._going = True
         self._play.set_state(Gst.State.PLAYING)
         if not self._timer:
             self._timer = GLib.timeout_add(TICK, self._tell)
         return True
 
     def do_pause(self) -> None:
+        self._going = False
         self._stop_telling()
         if self._play is not None:
             self._play.set_state(Gst.State.PAUSED)
@@ -178,6 +209,7 @@ class SpeedStream(Gtk.MediaStream, Gdk.Paintable):
             self.seek_failed()
 
     def do_update_audio(self, muted: bool, volume: float) -> None:
+        self._sound = muted, volume
         if self._play is not None:
             self._play.set_property('mute', muted)
             self._play.set_property('volume', volume)
@@ -185,12 +217,7 @@ class SpeedStream(Gtk.MediaStream, Gdk.Paintable):
     def clear(self) -> None:
         """The file is let go (as that of `Gtk.MediaFile`)."""
         self._stop_telling()
-        play, self._play = self._play, None
-        if play is not None:
-            bus = play.get_bus()
-            bus.disconnect(self._heard)
-            bus.remove_signal_watch()
-            play.set_state(Gst.State.NULL)
+        self._shut()
 
     # -- seen -------------------------------------------------------------
 
