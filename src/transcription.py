@@ -293,9 +293,9 @@ def parse_output(data: dict) -> tuple[str, list[tuple[int, int, str]]]:
 def from_the_voice(parts: list[tuple[int, int, str]],
                    voices: list[tuple[int, int]],
                    ) -> list[tuple[int, int, str]]:
-    """The segments, each from where someone speaks: once the silences
-    are skipped, whisper.cpp often starts one with the last sound before
-    a blank, which may be long. `voices`: (start, end) in ms, in order."""
+    """The segments, each from where someone speaks to where they stop:
+    once the silences are skipped, whisper.cpp often starts one with the
+    last sound before a blank, which may be long, or ends it after. `voices`: (start, end) in ms, in order."""
     found = []
     for start, end, text in parts:
         here = [(a, b) for a, b in voices if b > start and a < end]
@@ -303,7 +303,12 @@ def from_the_voice(parts: list[tuple[int, int, str]],
                 here[0][1] - start <= END_OF_WORD and \
                 here[1][0] - here[0][1] >= BLANK // 2:
             del here[0]         # the end of what was said before
-        found.append((max(start, here[0][0]) if here else start, end, text))
+        if len(here) > 1 and end - here[-1][0] <= END_OF_WORD and \
+                here[-1][0] - here[-2][1] >= BLANK // 2:
+            del here[-1]        # the start of what is said next
+        if here:
+            start, end = max(start, here[0][0]), min(end, here[-1][1])
+        found.append((start, end, text))
     return found
 
 
