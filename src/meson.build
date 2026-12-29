@@ -104,6 +104,8 @@ carnet_sources = [
   'interpreter_window.py',
   'languages.py',
   'lighttable.py',
+  'listener.py',
+  'listener_run.py',
   'locator_map.py',
   'lock.py',
   'lock_window.py',

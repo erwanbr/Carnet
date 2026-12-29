@@ -66,7 +66,8 @@ images.
   are flagged everywhere and left out of deliveries.
 - **Interpreter**: an offline conversation with someone who speaks another
   language, each sentence transcribed (Cohere Nano or Whisper) and
-  translated (Gemma) on the computer; it can be kept in the day's notes.
+  translated (Gemma) on the computer. Started once, it listens to both and
+  finds who speaks by the language; it can be kept in the day's notes.
 - **Border mode**: a project can be sealed in an encrypted vault and removed
   from the computer before a checkpoint, optionally with a decoy opened by a
   second passphrase.

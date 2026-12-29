@@ -44,6 +44,7 @@ src/import_report.py
 src/importer.py
 src/interpreter.py
 src/interpreter_window.py
+src/listener.py
 src/languages.py
 src/lighttable.py
 src/lock_window.py

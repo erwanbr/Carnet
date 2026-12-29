@@ -4,30 +4,44 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The pocket interpreter (see `interpreter`): two buttons, one for each
-person, and the translation in large letters, to turn the screen
-towards the other."""
+"""The pocket interpreter (see `interpreter`): a button that listens to
+the whole conversation, two others, one for each person, where it is
+noisy, and the translation in large letters, to turn the screen towards
+the other."""
 
 from __future__ import annotations
 
 import shutil
 import tempfile
 import threading
+from dataclasses import dataclass
 from datetime import date, datetime
 from gettext import gettext as _
 from pathlib import Path
 
 from gi.repository import Adw, GLib, Gtk, Pango
 
-from . import interpreter, roles, translation, voice_memo
+from . import cohere, interpreter, roles, translation, voice_memo
 from .db import Note
 from .interpreter import ME, THEM, Turn, first_name
+from .listener import Listener, wav
 from .media import author_name
 from .richtext import MARKDOWN
 from .transcript_window import language_name
 from .transcription import TranscriptionError, transcribe
 
 LANGUAGES = tuple(translation.NAMES)
+SOUNDS = 10         # the last sentences, which may be heard again
+
+
+@dataclass
+class Sentence:
+    """One of the conversation, waiting for its translation."""
+
+    who: str
+    text: str | None            # None: not written down yet
+    sound: bytes
+    instead: Turn | None = None     # heard in the wrong language
 
 
 class InterpreterWindow(Adw.Window):
@@ -51,6 +65,10 @@ class InterpreterWindow(Adw.Window):
         self._kept = 0                  # turns already in the notes
         self.server: interpreter.Server | None = None
         self.recorder: voice_memo.Recorder | None = None
+        self.listener: Listener | None = None   # a conversation
+        self._stopping = False                  # its last sentence
+        self._waiting_sentences: list[Sentence] = []
+        self._awake = 0                         # the screen stays on
         self._who = ME
         self._busy = False
         self._closing = False
@@ -99,12 +117,16 @@ class InterpreterWindow(Adw.Window):
         self.said = Gtk.Label(wrap=True, selectable=True, focusable=False,
                               justify=Gtk.Justification.CENTER,
                               css_classes=['interpreter-said', 'dim-label'])
+        self.other = Gtk.Button(halign=Gtk.Align.CENTER, visible=False,
+                                css_classes=['pill'])
+        self.other.connect('clicked', lambda _b: self._hear_again(
+            self.turns[-1]) if self.turns else None)
         self.spinner = Adw.Spinner(visible=False, width_request=32,
                                    height_request=32)
         stage = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
                         valign=Gtk.Align.CENTER, vexpand=True,
                         margin_start=36, margin_end=36)
-        for widget in (self.spinner, self.big, self.said):
+        for widget in (self.spinner, self.big, self.said, self.other):
             stage.append(widget)
 
         # what was said before
@@ -118,7 +140,12 @@ class InterpreterWindow(Adw.Window):
         self.scroller = scroller
         scroller.set_visible(False)
 
-        # the two voices, and typing
+        # the whole conversation; the two voices, and typing
+        self.talk_content = Adw.ButtonContent()
+        self.talk = Gtk.Button(child=self.talk_content, sensitive=False,
+                               margin_start=24, margin_end=24,
+                               css_classes=['pill', 'interpreter-voice'])
+        self.talk.connect('clicked', lambda _b: self._talk())
         self.buttons = {}
         voices = Gtk.Box(spacing=12, homogeneous=True, margin_start=24,
                          margin_end=24)
@@ -140,7 +167,8 @@ class InterpreterWindow(Adw.Window):
         typing.append(self.typed)
 
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        for widget in (self.banner, stage, scroller, voices, typing):
+        for widget in (self.banner, stage, scroller, self.talk, voices,
+                       typing):
             body.append(widget)
         view = Adw.ToolbarView(content=body)
         view.add_top_bar(bar)
@@ -149,6 +177,8 @@ class InterpreterWindow(Adw.Window):
         keys.connect('key-pressed', self._on_key)
         self.add_controller(keys)
         self.connect('close-request', self._on_close)
+        # Hidden when Carnet is locked: nobody is listened to then.
+        self.connect('notify::visible', self._on_visible)
         self._labels()
         self._show_last()
         self._start()
@@ -168,6 +198,7 @@ class InterpreterWindow(Adw.Window):
         return 'en' if self.mine != 'en' else 'fr'
 
     def _on_language(self, dropdown, _param) -> None:
+        self._stop_talk(now=True)
         self.theirs = LANGUAGES[dropdown.get_selected()]
         self.window.db.set_setting(
             f'interpreter_language:{self.window.project.uuid}', self.theirs)
@@ -192,6 +223,7 @@ class InterpreterWindow(Adw.Window):
     def set_person(self, person) -> None:
         """Talk with someone else, the model still loaded (what was said
         before is kept or lost first: see `open_interpreter`)."""
+        self._stop_talk(now=True)
         self.person = person
         self.them = first_name(person['name']) if person is not None \
             else ''
@@ -211,6 +243,22 @@ class InterpreterWindow(Adw.Window):
         self._prepare()
 
     def _labels(self) -> None:
+        if self.listener is None:
+            self.talk_content.set_icon_name(
+                'microphone-sensitivity-high-symbolic')
+            self.talk_content.set_label(_('Conversation'))
+            self.talk.set_tooltip_text(
+                _('Listens to both of you until you stop it')
+                if not cohere.missing(self.service.models_folder) else
+                _('Download Cohere Nano in Preferences › AI models.'))
+        else:
+            self.talk_content.set_icon_name('media-playback-stop-symbolic')
+            self.talk_content.set_label(
+                _('Stop') + ' · ' + _('the microphone is open')
+                if not self._stopping else _('The last sentence…'))
+            self.talk.set_tooltip_text(None)
+        self._classes(self.talk, ['destructive-action']
+                      if self.listener is not None else [])
         for who, code in ((ME, self.mine), (THEM, self.theirs)):
             button, content = self.buttons[who]
             if self.recorder is not None and who == self._who:
@@ -250,9 +298,7 @@ class InterpreterWindow(Adw.Window):
             self._problem(problem)
             self._sensitive(False)
             return
-        if self.service.ready():
-            self.buttons[ME][0].set_sensitive(False)
-            self.buttons[THEM][0].set_sensitive(False)
+        self._sensitive(True)
         self._busy = True
         self._waiting(_('Loading the translation model…'))
 
@@ -281,6 +327,7 @@ class InterpreterWindow(Adw.Window):
             self.server = server
             self._busy = False
             self._done_waiting()
+            self._sensitive(True)
             self._prepare()
             problem = self.service.ready()
             if problem:
@@ -314,12 +361,19 @@ class InterpreterWindow(Adw.Window):
         self.banner.set_revealed(True)
 
     def _sensitive(self, value: bool) -> None:
+        voice = value and self.listener is None and \
+            not self.service.ready()
         for button, _content in self.buttons.values():
-            button.set_sensitive(value)
+            button.set_sensitive(voice)
         self.typed.set_sensitive(value)
+        self.talk.set_sensitive(
+            not self._stopping if self.listener is not None else
+            voice and self.server is not None and
+            not cohere.missing(self.service.models_folder))
 
     def _waiting(self, text: str) -> None:
         self.spinner.set_visible(True)
+        self.other.set_visible(False)
         self.big.set_label('')
         self.said.set_label(text)
 
@@ -348,6 +402,8 @@ class InterpreterWindow(Adw.Window):
         self._target = target
         other = THEM if who == ME else ME
         self.buttons[other][0].set_sensitive(False)
+        self.talk.set_sensitive(False)
+        self.other.set_visible(False)
         self.said.set_label(_('Listening…'))
         self.big.set_label('')
         self._tick = GLib.timeout_add(250, self._show_time)
@@ -372,44 +428,148 @@ class InterpreterWindow(Adw.Window):
             GLib.source_remove(self._tick)
             self._tick = 0
         self._labels()
-        for button, _content in self.buttons.values():
+        for button in (*(b for b, _c in self.buttons.values()), self.talk):
             button.set_sensitive(False)
         self._busy = True
         self._waiting(_('Writing down…'))
-        model = self.service.model()
-        language = self.mine if who == ME else self.theirs
 
         def finished(error: str) -> None:
             if error:
                 self._finish(None, error)
                 return
-            work_dir = self.folder
+            self._write_down(target, who)
 
-            def work() -> None:
-                text, failure = '', ''
-                try:
-                    _found, parts = transcribe(target, model, language,
-                                               work_dir=work_dir,
-                                               short=True)
-                    text = interpreter.heard(parts)
-                except TranscriptionError as problem:
-                    failure = str(problem)
-                except Exception as problem:  # noqa: BLE001 - keep going
-                    failure = str(problem)
-                finally:
-                    target.unlink(missing_ok=True)
-                GLib.idle_add(heard, text, failure)
+        recorder.stop(finished)
 
-            threading.Thread(target=work, daemon=True).start()
+    def _write_down(self, target: Path, who: str, sound: bytes = b'',
+                    instead: Turn | None = None) -> None:
+        """The sentence recorded in `target`, which is removed, written
+        down then translated."""
+        model, work_dir = self.service.model(), self.folder
+        language = self.mine if who == ME else self.theirs
+
+        def work() -> None:
+            text, failure = '', ''
+            try:
+                if sound:
+                    target.write_bytes(wav(sound))
+                _found, parts = transcribe(target, model, language,
+                                           work_dir=work_dir, short=True)
+                text = interpreter.heard(parts)
+            except TranscriptionError as problem:
+                failure = str(problem)
+            except Exception as problem:  # noqa: BLE001 - keep going
+                failure = str(problem)
+            finally:
+                target.unlink(missing_ok=True)
+            GLib.idle_add(heard, text, failure)
 
         def heard(text: str, failure: str) -> bool:
+            if self._closing:
+                return GLib.SOURCE_REMOVE
             if failure or not text:
                 self._finish(None, failure or _('Nothing was heard'))
             else:
-                self._translate(text, who)
+                self._translate(text, who, sound, instead)
             return GLib.SOURCE_REMOVE
 
-        recorder.stop(finished)
+        threading.Thread(target=work, daemon=True).start()
+
+    # -- the whole conversation -------------------------------------------
+
+    def _talk(self) -> None:
+        if self.listener is not None:
+            self._stop_talk()
+            return
+        if self._busy or self.server is None or self.recorder is not None:
+            return
+        try:
+            self.listener = Listener(
+                self.service.models_folder, self.mine, self.theirs,
+                self._on_heard, self._on_ended)
+        except TranscriptionError as error:
+            self._problem(str(error))
+            return
+        self.banner.set_revealed(False)
+        # Nobody touches the computer while they talk.
+        self._awake = self.get_application().inhibit(
+            self, Gtk.ApplicationInhibitFlags.IDLE |
+            Gtk.ApplicationInhibitFlags.SUSPEND, _('Conversation'))
+        self._sensitive(True)
+        self._labels()
+        self._show_last()
+
+    def _stop_talk(self, now: bool = False) -> None:
+        """The microphone closed; what was being said is still
+        translated, unless `now`."""
+        if now:
+            self._waiting_sentences.clear()
+        if self.listener is None:
+            return
+        if now:
+            self.listener.cancel()
+            self._on_ended('')
+        elif not self._stopping:
+            self._stopping = True
+            self.listener.stop()
+            self._sensitive(not self._busy)
+            self._labels()
+
+    def _on_ended(self, error: str) -> None:
+        self.listener = None
+        self._stopping = False
+        if self._awake:
+            self.get_application().uninhibit(self._awake)
+            self._awake = 0
+        self._sensitive(not self._busy and self.server is not None)
+        self._labels()
+        if not self._busy:
+            self._show_last()
+        if error:
+            self._problem(error)
+
+    def _on_heard(self, what: dict) -> None:
+        if 'language' in what:
+            who = ME if what['language'] == self.mine else THEM
+            self._waiting_sentences.append(
+                Sentence(who, what['text'], what['sound']))
+            self._next()
+        elif 'problem' in what:
+            self._problem(what['problem'])
+        elif 'voice' in what and not self._busy:
+            if what['voice']:
+                self.said.set_label(_('Listening…'))
+            else:
+                self._show_last()
+
+    def _next(self) -> None:
+        """The next sentence, once the one before is translated."""
+        if self._busy or self.server is None or \
+                not self._waiting_sentences:
+            return
+        sentence = self._waiting_sentences.pop(0)
+        self._busy = True
+        self._sensitive(False)
+        if sentence.text is not None:
+            self._translate(sentence.text, sentence.who, sentence.sound,
+                            sentence.instead)
+            return
+        self._waiting(_('Writing down…'))
+        self._write_down(self.folder / f'{datetime.now():%H%M%S%f}.wav',
+                         sentence.who, sentence.sound, sentence.instead)
+
+    def _hear_again(self, turn: Turn) -> None:
+        """It was the other one who spoke, in the other language."""
+        if not turn.sound or any(s.instead is turn
+                                 for s in self._waiting_sentences):
+            return
+        self._waiting_sentences.insert(0, Sentence(
+            THEM if turn.who == ME else ME, None, turn.sound, turn))
+        self._next()
+
+    def _on_visible(self, _window, _param) -> None:
+        if not self.get_visible():
+            self._stop_talk(now=True)
 
     def _typed(self) -> None:
         text = ' '.join(self.typed.get_text().split())
@@ -421,7 +581,8 @@ class InterpreterWindow(Adw.Window):
         self._translate(text, ME if self.writer.get_selected() == 0
                         else THEM)
 
-    def _translate(self, text: str, who: str) -> None:
+    def _translate(self, text: str, who: str, sound: bytes = b'',
+                   instead: Turn | None = None) -> None:
         source, target = ((self.mine, self.theirs) if who == ME
                           else (self.theirs, self.mine))
         self._waiting(_('Translating…'))
@@ -441,44 +602,69 @@ class InterpreterWindow(Adw.Window):
                     lambda so_far: GLib.idle_add(written, so_far))
                 GLib.idle_add(self._finish, Turn(
                     who, text, source, answer or '…', target,
-                    datetime.now()), '')
+                    instead.at if instead else datetime.now(), sound), '',
+                    instead)
             except interpreter.InterpreterError as error:
                 GLib.idle_add(self._finish, None, str(error))
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _finish(self, turn: Turn | None, error: str) -> bool:
+    def _finish(self, turn: Turn | None, error: str,
+                instead: Turn | None = None) -> bool:
         if self._closing:
             return GLib.SOURCE_REMOVE
         self._busy = False
         self.spinner.set_visible(False)
         self._sensitive(True)
-        if self.service.ready():
-            for button, _content in self.buttons.values():
-                button.set_sensitive(False)
+        place = next((n for n, t in enumerate(self.turns)
+                      if t is instead), None)
+        if instead is not None and not instead.sound:
+            turn = None                 # kept in the notes meanwhile
         if turn is not None:
-            self.turns.append(turn)
-            self._add_row(turn)
+            if place is None:
+                self.turns.append(turn)
+            else:
+                self.turns[place] = turn
+            for old in self.turns[:-SOUNDS]:
+                old.sound = b''
+            self._show_history()
             self.banner.set_revealed(False)
             self._learn()
         elif error:
             self._problem(error)
         self.keep.set_sensitive(len(self.turns) > self._kept)
         self._show_last()
+        self._next()
         return GLib.SOURCE_REMOVE
 
     # -- what is shown --------------------------------------------------
 
     def _show_last(self) -> None:
-        if not self.turns:
+        last = self.turns[-1] if self.turns else None
+        self.other.set_visible(last is not None and bool(last.sound))
+        if last is None and self.listener is not None:
+            self.big.set_label(_('Speak, each in turn'))
+            self.said.set_label(_('The translation comes after a second '
+                                  'of silence.'))
+            return
+        if last is None:
             self.big.set_label(_('Press a button and speak'))
             self.said.set_label(_('Press it again when the sentence is '
                                   'over: its translation shows here, '
                                   'large, for the other person.'))
             return
-        last = self.turns[-1]
         self.big.set_label(last.translated)
         self.said.set_label(last.said)
+        self.other.set_label(self._it_was(last))
+
+    @staticmethod
+    def _it_was(turn: Turn) -> str:
+        return _('It was in %s') % language_name(turn.target)
+
+    def _show_history(self) -> None:
+        self.history.remove_all()
+        for turn in self.turns:
+            self._add_row(turn)
 
     def _add_row(self, turn: Turn) -> None:
         who = _('Me') if turn.who == ME else self.them or _('Them')
@@ -489,6 +675,13 @@ class InterpreterWindow(Adw.Window):
                                  max_width_chars=10, xalign=0,
                                  ellipsize=Pango.EllipsizeMode.END,
                                  css_classes=['caption-heading']))
+        if turn.sound:
+            again = Gtk.Button(icon_name='view-refresh-symbolic',
+                               valign=Gtk.Align.CENTER,
+                               tooltip_text=self._it_was(turn),
+                               css_classes=['flat'])
+            again.connect('clicked', lambda _b: self._hear_again(turn))
+            row.add_suffix(again)
         row.add_suffix(Gtk.Label(label=turn.at.strftime('%H:%M'),
                                  css_classes=['dim-label', 'numeric']))
         self.history.prepend(row)
@@ -516,6 +709,11 @@ class InterpreterWindow(Adw.Window):
             note.body = interpreter.add_to_body(note.body, text)
         note = db.save_note(note)
         self._kept = len(self.turns)
+        for turn in self.turns:
+            turn.sound = b''        # written in the notes as they are
+        self._show_history()
+        if not self._busy:
+            self._show_last()
         self.keep.set_sensitive(False)
         window.notes.refresh(select_id=note.id)
         toast = Adw.Toast(title=_('Conversation kept in the notes'))
@@ -534,6 +732,7 @@ class InterpreterWindow(Adw.Window):
         return False
 
     def _on_close(self, _window) -> bool:
+        self._stop_talk(now=True)
         if len(self.turns) > self._kept and not self._closing:
             dialog = Adw.AlertDialog(
                 heading=_('Keep the conversation?'),
@@ -562,6 +761,7 @@ class InterpreterWindow(Adw.Window):
         self.close()
 
     def _quit(self) -> None:
+        self._stop_talk(now=True)
         self._closing = True
         if self._tick:
             GLib.source_remove(self._tick)
@@ -584,7 +784,8 @@ def open_interpreter(window, person=None) -> None:
         def who(row):
             return None if row is None else row['id']
         if who(current.person) != who(person) and \
-                len(current.turns) <= current._kept:
+                len(current.turns) <= current._kept and \
+                current.listener is None and not current._busy:
             current.set_person(person)
         current.present()
         return

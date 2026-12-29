@@ -9,7 +9,8 @@
 The reporter speaks (or types) in their language, the screen shows it in
 the other person's language, in large letters; the other person answers,
 the reporter reads it in theirs. Each turn is recorded from the
-microphone, written down by Cohere, or by Whisper for the languages it
+microphone, or found in a conversation listened to without a break (see
+`listener`), written down by Cohere, or by Whisper for the languages it
 does not know (the language given, not guessed: a short sentence is
 easily mistaken), and translated by Gemma,
 which llama.cpp's server keeps loaded for the time of the conversation,
@@ -48,6 +49,7 @@ class Turn:
     translated: str
     target: str
     at: datetime
+    sound: bytes = b''      # of a conversation, until it is kept
 
 
 # -- the model's request ------------------------------------------------------

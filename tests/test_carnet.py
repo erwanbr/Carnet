@@ -3862,6 +3862,20 @@ en_ = _ip.entry([t1_, t2_], {_ip.ME: 'Awa', _ip.THEM: 'Amadou'})
 ok(en_.startswith('**10:05** · conversation through the interpreter (French – English)') and '**Awa:** Combien coûte le mil ?\n> How much is millet?' in en_ and '**Amadou:** A third more' in en_ and _ip.entry([]) == '', "interpreter: the conversation for the day's note")
 ok(_ip.add_to_body('', 'b') == 'b' and _ip.add_to_body('a\n', 'b') == 'a\n\nb', 'interpreter: added after the note')
 ok(_ip.heard([(0, 900, ' Et le  riz'), (900, 1500, ' ?'), (1500, 1600, '  ')]) == 'Et le riz ?', 'interpreter: what whisper heard, in one line')
+# a conversation listened to: where a sentence ends, whose language it is
+from carnet import listener as _ls, listener_run as _lsr
+ok([_lsr.sentence(v, n) for v, n in (([], 900), ([(200, 1500)], 1900), ([(200, 1500)], 2400), ([(200, 1500), (1900, 3000)], 3100), ([(200, 1500), (2300, 3000)], 3100))] == [None, None, (200, 1500), None, (200, 1500)] and _lsr.sentence([(200, 1500)], 1600, True) == (200, 1500), 'conversation: a sentence ends after a second of silence, or with the conversation')
+ok(_lsr.sentence([(0, 8000), (8600, 15_000), (15_200, 20_500)], 20_600) == (0, 8000) and _lsr.sentence([(100, 20_500)], 20_600) == (100, 20_600), 'conversation: a sentence without end is cut, where the blank is the widest')
+ok([_lsr.chosen(g, 'fr', 'he', l) for g, l in (([('ru', .6), ('iw', .3), ('fr', .01)], 'he'), ([('fr', .9)], 'fr'), ([('fr', .4), ('iw', .3)], 'fr'), ([], 'he'), ([], ''))] == ['he', 'fr', 'he', 'fr', 'fr'], 'conversation: one of the two languages; not clear, the one who did not speak last')
+import io as _lsio, wave as _lsw
+with _lsw.open(_lsio.BytesIO(_ls.wav(b'\x01\x00' * 160))) as _lsh:
+    ok((_lsh.getframerate(), _lsh.getnchannels(), _lsh.getnframes()) == (16000, 1, 160), 'conversation: a sentence as a sound file, to hear it again')
+_lsp = subprocess.run([sys.executable, '-I', str(_ls.SCRIPT), '/dev/stdin'], input=json.dumps({'library': '/nowhere'}), capture_output=True, text=True)
+ok(_lsp.returncode == 1 and 'libtranscribe.so' in json.loads(_lsp.stdout)['error'] and not _lsp.stderr, 'conversation: what fails is told on one line')
+try:
+    _ls.Listener(tmp / 'no-models', 'fr', 'en', print, print); ok(False, 'conversation: no model')
+except _ls.TranscriptionError:
+    ok(True, 'conversation: without its models, the microphone is not opened')
 fake_srv = tmp / 'fake-llama-server'
 fake_srv.write_text("""#!/usr/bin/env python3
 import json, os, sys, socketserver
