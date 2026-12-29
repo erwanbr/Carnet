@@ -17,7 +17,7 @@ from gettext import gettext as _
 
 from . import integrity, video_check
 from .dates import upper_first
-from .db import FOUND, NOTE, PHOTO, VIDEO, Media
+from .db import FOUND, NOT_NOTE, NOTE, PHOTO, VIDEO, Media
 from .photo_notes import parse
 from .sound_check import Problem
 from .sound_service import Overview
@@ -141,13 +141,13 @@ class Checks:
              *(u for u in self.differs if self.odd(u)), *self.notes]))
 
     def settled(self) -> list[str]:
-        """What was to check and is decided, the notes read included, in
-        the order they were taken."""
+        """What was to check and is decided, in the order they were
+        taken; the notes read, and the photos that are not notes, too."""
         waiting = set(self.waiting())
         return sorted(
             (u for u, m in self.media.items() if u not in waiting and (
                 u in self.accepted
-                or (m.note == NOTE and u in self._shown)
+                or (m.note in (NOTE, NOT_NOTE) and u in self._shown)
                 or (self.sounds.state(u) and self.sounds.problems(u))
                 or (self.fine(u) and (self.damaged(u) is not None
                                       or u in self.differs

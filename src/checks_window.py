@@ -29,7 +29,7 @@ from .db import (AUDIO, EVENT, FOUND, NOTE, NOT_NOTE, PHOTO, VIDEO, AgendaItem,
 from .media import duration_text
 from .notes_dialog import open_notes
 from .panel_widgets import small_picture
-from .photo_notes import Read, parse
+from .photo_notes import parse
 from .speed_stream import SpeedStream
 from .sound_check import AGAIN, FINE, OTHER, Problem, Sound
 from .sound_service import Overview
@@ -516,6 +516,8 @@ class CheckRow(Gtk.ListBoxRow):
         if self.media.note == NOTE:
             said.append((DONE, _('Note'), ', '.join(checks.names(uuid)),
                          'settled'))
+        elif self.media.note == NOT_NOTE:
+            said.append((DONE, _('Not a note'), '', 'settled'))
         if uuid not in self.window.waiting and checks.decided(uuid):
             told = {OTHER: _('Another recording is enough'),
                     AGAIN: _('To record again')}.get(
@@ -630,14 +632,21 @@ class CheckRow(Gtk.ListBoxRow):
         self.actions.append(show)
         self.set_narrow(window.narrow)
 
+    def _again(self) -> None:
+        if self.media.note == NOT_NOTE:
+            self.page.set_note(self.item, FOUND,
+                               parse(self.media.note_read))
+        if self.checks.decided(self.uuid):
+            self.window.decide(self.uuid, '')
+
     def _decisions(self, add: Callable) -> None:
         checks, uuid, window = self.checks, self.uuid, self.window
         if self.media.veiled and self.media.kind == VIDEO and \
                 uuid not in window.unveiled:
             add(_('Show it'), lambda: window.unveil(uuid))
         if uuid not in window.waiting:
-            if checks.decided(uuid):
-                add(_('Check it again'), lambda: window.decide(uuid, ''))
+            if checks.decided(uuid) or self.media.note == NOT_NOTE:
+                add(_('Check it again'), self._again)
             if self.media.note == NOTE:
                 add(_('Check the names…'), lambda: open_notes(
                     self.page, [self.item], window))
@@ -1048,7 +1057,7 @@ class ChecksWindow(Adw.Window):
 
     def refuse_note(self, item) -> None:
         read = parse(item.media.note_read)
-        self.page.set_note(item, NOT_NOTE, Read())
+        self.page.set_note(item, NOT_NOTE, read)    # if checked again
         toast = Adw.Toast(title=_('Not a note'), button_label=_('Undo'))
         toast.connect('button-clicked', lambda _t: self.page.set_note(
             item, FOUND, read))

@@ -522,8 +522,8 @@ class NotesDialog(Adw.Dialog):
         """Not a note: a photo like the others, never proposed again."""
         media = self.item.media
         if media.note:
-            self.page.set_note(self.item, NOT_NOTE if media.note == FOUND
-                               else '', photo_notes.Read())
+            self.page.set_note(self.item, NOT_NOTE,     # if checked again
+                               photo_notes.parse(media.note_read))
         self._next()
 
     def _accept(self) -> None:

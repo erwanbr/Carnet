@@ -6497,6 +6497,8 @@ ok('cut.nef' in _pcfive.settled() and 'cut.nef' not in _pcfive.waiting(), 'check
 _pcig.note_accepted(_pcdb, _pcp.uuid, 'cut.nef', None); _pcv.decide(_pcp, 'cut.nef', True)
 _pcig.note_accepted(_pcdb, _pcp.uuid, 'disk.jpg', None)
 ok(_pctwo.settled() == ['cut.nef', 'page.jpg'] and _pcone.settled() == ['page.jpg'], f'checks: already checked, with the notes read ({_pctwo.settled()}, {_pcone.settled()})')
+_pcm[2].note = 'no'; _pcno = _ck.Checks(_pcpage, _PcView()); _pcrefused = _pcno.settled(), _pcno.waiting(); _pcm[2].note = 'found'; _pcagain = _ck.Checks(_pcpage, _PcView())
+ok('card.jpg' in _pcrefused[0] and 'card.jpg' not in _pcrefused[1] and 'fine.jpg' not in _pcrefused[0] and 'card.jpg' in _pcagain.waiting() and _pcagain.names('card.jpg') == ['Awa'], f'checks: a photo said not to be a note is already checked, until it is checked again ({_pcrefused[0]}, {_pcrefused[1]})')
 ok(_pctwo.waiting() == ['disk.jpg', 'card.jpg'] and _pctwo.decided('cut.nef') and [(r.media_uuid, r.damage) for r in _pcdb.videos(_pcp.id)] == [('cut.nef', 'cut')], 'checks: a photo said to be fine, for every computer')
 # the panel of Media: how a photo was taken, a caption as it is delivered
 from carnet import exif as _pnex, delivery as _pndl, media_panel as _pnm
