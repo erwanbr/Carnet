@@ -33,7 +33,7 @@ from .db import (AUDIO, EVENT, PHOTO, TASK, VIDEO, AgendaItem, Media,
 from .documents_ui import DocumentsCard
 from .media import one_each
 from .widgets import (RecordDialog, SplitColumns, clear_box, follow,
-                      heading, plain_row, status_badge, wrap_box)
+                      heading, plain_row, status_badge, when_closed, wrap_box)
 
 SAVE_DELAY_MS = 600     # wait for a pause in typing before saving
 EVENING_HOUR = 18       # from then the end of the day is put forward
@@ -128,6 +128,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         if backup is not None:
             for signal in ('changed', 'progress'):
                 follow(window, backup, signal, self._copying)
+            when_closed(window, lambda: backup.let_go(window))
         calendar_card = Gtk.Box(css_classes=['card'])
         calendar_card.append(self.calendar)
 

@@ -5324,6 +5324,86 @@ print('LEFT')
        f"closed window: a sending or a disk no longer tells it anything {(_w.stdout + _w.stderr)[-3000:]}")
 else:
     print('SKIP closed window (no display)')
+# a window closed while its media wait to be copied onto a backup disk: the
+# copy under way ends, those of the other window follow
+if Gtk.init_check():
+    _zhome = tmp / 'closed_backup'; _zhome.mkdir()
+    _zcode = """
+import sys, threading, time, traceback
+import gi
+gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1')
+from gi.repository import Gio, GLib
+from pathlib import Path
+import carnet
+Gio.resources_register(Gio.Resource.load(str(Path(carnet.__file__).parent.parent / 'carnet.gresource')))
+from carnet import backup_service, copies
+from carnet.application import CarnetApplication
+from carnet.db import Media, Project
+from carnet.window import CarnetWindow
+
+backup_service.DELAY = 1
+home = Path.home()
+
+def spin(seconds, until=lambda: False):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not until():
+        GLib.MainContext.default().iteration(False); time.sleep(0.002)
+
+class App(CarnetApplication):
+    def do_command_line(self, _line):
+        try:
+            self.check()
+        except Exception:
+            traceback.print_exc()
+        self.quit()
+        return 0
+
+    def shown(self, name):
+        project = self.db.save_project(Project(None, name))
+        file = home / f'{name}.NEF'; file.write_bytes(b'photo')
+        self.db.save_media([Media(None, project.id, 'photo', file.name, file.name, 5, name, '', '2026-12-01T10:00:00', uuid=name)])
+        self.db.set_media_paths({name: str(file)})
+        window = CarnetWindow(application=self, project=project); window.present()
+        return window
+
+    def check(self):
+        (home / 'disk').mkdir()
+        disk = copies.new_disk(str(home / 'disk')); copies.save_disks(self.db, [disk])
+        there = lambda window: (disk.folder(window.project) / f'{window.project.title}.NEF').is_file()
+        gate, begun, real = threading.Event(), threading.Event(), copies.copy_verified
+        def slow(*args, **kwargs):
+            begun.set(); gate.wait(20)
+            return real(*args, **kwargs)
+        copies.copy_verified = slow
+        first = self.shown('First'); spin(10, begun.is_set)
+        self.backup.soon(first)         # changed while it copies
+        other = self.shown('Other'); spin(0.5); self.backup.soon(other)
+        print('WAITING', list(self.backup._windows) == [first.project.uuid, other.project.uuid])
+        first.close(); spin(0.3)
+        print('CLOSED', first.get_application())
+        print('HELD', first in self.backup._windows.values())
+        gate.set(); spin(10, lambda: there(first) and there(other))
+        print('COPIED', there(first), there(other))
+        spin(10, lambda: not self.backup._jobs and not self.backup._timer)
+        # closed before its copy began, then named again
+        self.backup.soon(other); other.close(); spin(0.3)
+        self.backup.soon(other)
+        print('LEFT ALONE', not self.backup._windows)
+        spin(1.5)
+        print('IDLE', not self.backup._jobs and not self.backup._timer)
+
+app = App()
+app.set_flags(Gio.ApplicationFlags.NON_UNIQUE | Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+app.run(['carnet'])
+"""
+    _zenv = {**os.environ, 'HOME': str(_zhome), 'PYTHONPATH': os.pathsep.join(p for p in sys.path if p),
+             **{f'XDG_{k}_HOME': str(_zhome / k.lower()) for k in ('DATA', 'CACHE', 'CONFIG')}}
+    _zenv.pop('CARNET_DB', None)        # never the real one
+    _z = subprocess.run([sys.executable, '-c', _zcode], env=_zenv, capture_output=True, text=True, timeout=90)
+    ok(all(x in _z.stdout for x in ('WAITING True', 'CLOSED None', 'HELD False', 'COPIED True True', 'LEFT ALONE True', 'IDLE True')) and 'Traceback' not in _z.stderr,
+       f"closed window: the backup lets go of it, the other copies go on {(_z.stdout + _z.stderr)[-3000:]}")
+else:
+    print('SKIP closed window, backup (no display)')
 # quitting: a server that does not answer is not waited for without end
 from carnet import sync_service as _lss
 _ldb = dbm.Database(tmp / 'lastsync.db'); _lx = Path(tempfile.mkdtemp())

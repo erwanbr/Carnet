@@ -78,11 +78,18 @@ class BackupService(GObject.Object):
 
     def soon(self, window) -> None:
         """The media or the disks changed: copy what lacks in a moment."""
-        if self._closed:
-            return
+        if self._closed or window.get_application() is None:
+            return              # Carnet quits, or the window was closed
         self._windows[window.project.uuid] = window
         if not self._timer and not self._jobs:
             self._timer = GLib.timeout_add_seconds(DELAY, self._start)
+
+    def let_go(self, window) -> None:
+        """A window was closed: its media are looked at again when the
+        project opens. The copy under way goes on, and so does the timer:
+        it is for the other windows, and sees the disks unplugged."""
+        self._windows = {uuid: other for uuid, other
+                         in self._windows.items() if other is not window}
 
     def written(self) -> None:
         """XMP files were written: those of the disks follow."""
