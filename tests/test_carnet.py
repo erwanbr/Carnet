@@ -1513,6 +1513,8 @@ lang_, parts_ = tr.parse_output({'result': {'language': 'fr'}, 'transcription': 
     {'offsets': {}, 'text': 'broken'}]})
 ok(lang_ == 'fr' and parts_ == [(0, 2500, 'Bonjour, merci de me recevoir.'), (5000, 9000, "C'est la première fois.")], 'transcription: segments read, silence markers dropped')
 ok(tr.parse_output({'transcription': [{'offsets': {'from': n, 'to': n + 1}, 'text': t_} for n, t_ in enumerate((' Sous-titrage Société Radio-Canada', " Sous-titrage ST' 501", ' Sous-titres réalisés par la communauté d\'Amara.org', ' Le sous-titrage de mon film a pris un an.', ' Subtitles by the Amara.org community', ' Je travaille à Radio-Canada.'))]})[1] == [(3, 4, 'Le sous-titrage de mon film a pris un an.'), (5, 6, 'Je travaille à Radio-Canada.')], 'transcription: the credits Whisper makes up are dropped, not what is said of them')
+_vo = [(100_000, 118_600), (165_180, 172_040), (173_500, 180_000)]
+ok(tr.from_the_voice([(118_150, 171_900, 'a'), (130_000, 172_000, 'b'), (101_000, 118_000, 'c'), (117_000, 170_000, 'd'), (165_300, 179_000, 'e'), (120_000, 125_000, 'f')], _vo) == [(165_180, 171_900, 'a'), (165_180, 172_000, 'b'), (101_000, 118_000, 'c'), (117_000, 170_000, 'd'), (165_300, 179_000, 'e'), (120_000, 125_000, 'f')] and tr.from_the_voice([(5, 9, 'a')], []) == [(5, 9, 'a')], 'transcription: a sentence starts with the voice, not with the blank before it')
 ok(tr.timestamp(3_723_000) == '1:02:03' and tr.timestamp(65_000) == '1:05', 'transcription: timestamps')
 wdir = Path(tempfile.mkdtemp())
 fake = wdir / 'fake-whisper'
@@ -1541,9 +1543,9 @@ twice.write_text('#!/usr/bin/env python3\nimport json, sys\nargs = sys.argv\ntex
 twice.chmod(0o755); os.environ['CARNET_WHISPER'] = str(twice)
 ok(tr.transcribe(_silence(2), tr.model_path(model_dir / 'models'), 'en', work_dir=wdir, short=True)[1] == [(0, 1000, 'We live here now.')], 'transcription: written twice, listened to again in full')
 voices_ = wdir / 'voices-whisper'
-voices_.write_text('#!/usr/bin/env python3\nimport json, sys\nargs = sys.argv\nif "-h" in args:\n    print("-vm --vad-model FNAME", file=sys.stderr); sys.exit()\nassert open(args[args.index("-vm") + 1], "rb").read(4) == b"lmgg"\njson.dump({"transcription": [{"offsets": {"from": 0, "to": 9}, "text": args[args.index("-vsd") + 1]}]}, open(args[args.index("-of") + 1] + ".json", "w"))\n')
+voices_.write_text('#!/usr/bin/env python3\nimport json, sys\nargs = sys.argv\nif "-h" in args:\n    print("-vm --vad-model FNAME", file=sys.stderr); sys.exit()\nassert open(args[args.index("-vm") + 1], "rb").read(4) == b"lmgg"\nprint("whisper_vad: Including segment 0: 0.00 - 0.01 (duration: 0.01)\\nwhisper_vad: Including segment 1: 2.50 - 4.00 (duration: 1.50)", file=sys.stderr)\njson.dump({"transcription": [{"offsets": {"from": 0, "to": 3900}, "text": args[args.index("-vsd") + 1]}]}, open(args[args.index("-of") + 1] + ".json", "w"))\n')
 voices_.chmod(0o755); os.environ['CARNET_WHISPER'] = str(voices_)
-ok(tr.transcribe(sound, tr.model_path(model_dir / 'models'), 'fr', work_dir=wdir)[1] == [(0, 9, '1000')] and tr.without_silences(str(fake)) == [], 'transcription: the silences are skipped, when whisper.cpp can')
+ok(tr.transcribe(sound, tr.model_path(model_dir / 'models'), 'fr', work_dir=wdir)[1] == [(2500, 3900, '1000')] and tr.without_silences(str(fake)) == [], 'transcription: the silences are skipped, when whisper.cpp can')
 os.environ['CARNET_WHISPER'] = str(fake)
 ok(not list(wdir.glob('.transcribe-*')), 'transcription: the converted sound is removed')
 import threading as _th

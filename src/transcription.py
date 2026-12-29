@@ -9,8 +9,8 @@
 Nothing leaves the computer: the sound (of a recording or of a video) is
 converted to 16 kHz mono WAV (ffmpeg, or GStreamer), then read by
 whisper.cpp's command line program with a model downloaded once into
-Carnet's data folder. The silences are skipped (see `without_silences`). The result is a list of timed segments (see
-`db.Transcript`). This module does not import GTK.
+Carnet's data folder. The silences are skipped (see `without_silences`). The result is
+a list of timed segments (see `db.Transcript`). This module does not import GTK.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ WINDOW_MARGIN = 2           # seconds
 VOICE = Path(__file__).with_name('silero-v6.2.0.ggml')
 BLANK = 1000                # ms: a shorter silence is a breath, and kept
 AROUND = 200                # ms kept around the voices
+END_OF_WORD = 700           # ms: how far off whisper.cpp may be
 LANGUAGES = ('auto', 'fr', 'en', 'es', 'de', 'it', 'pt', 'ar', 'uk', 'ru')
 
 
@@ -256,6 +257,7 @@ def extract_audio(source: Path, target: Path,
 
 
 _PROGRESS = re.compile(r'progress\s*=\s*(\d+)\s*%')
+_HEARD = re.compile(r'Including segment \d+: ([\d.]+) - ([\d.]+)')
 _NOISE = re.compile(r'^\s*[\[(*♪][^\])]*[\])*♪]?\s*$')
 # What Whisper read at the end of films, and says when nobody speaks.
 _CREDITS = re.compile(
@@ -284,6 +286,23 @@ def parse_output(data: dict) -> tuple[str, list[tuple[int, int, str]]]:
             continue        # silence: [Music], (applause), ♪…
         parts.append((start, max(start, end), text))
     return language, parts
+
+
+def from_the_voice(parts: list[tuple[int, int, str]],
+                   voices: list[tuple[int, int]],
+                   ) -> list[tuple[int, int, str]]:
+    """The segments, each from where someone speaks: once the silences
+    are skipped, whisper.cpp often starts one with the last sound before
+    a blank, which may be long. `voices`: (start, end) in ms, in order."""
+    found = []
+    for start, end, text in parts:
+        here = [(a, b) for a, b in voices if b > start and a < end]
+        if here and start >= here[0][0] and len(here) > 1 and \
+                here[0][1] - start <= END_OF_WORD and \
+                here[1][0] - here[0][1] >= BLANK // 2:
+            del here[0]         # the end of what was said before
+        found.append((max(start, here[0][0]) if here else start, end, text))
+    return found
 
 
 def window(sound: Path) -> int:
@@ -337,12 +356,19 @@ def transcribe(source: Path, model: Path, language: str = 'auto',
         base = Path(folder) / 'out'
         threads = max(1, min(8, (os.cpu_count() or 2) - 1))
 
+        voices: list[tuple[int, int]] = []
+
         def line(text: str) -> None:
+            heard = _HEARD.search(text)
+            if heard:
+                voices.append((round(float(heard[1]) * 1000),
+                               round(float(heard[2]) * 1000)))
             match = _PROGRESS.search(text)
             if match:
                 progress(0.05 + 0.95 * min(100, int(match.group(1))) / 100)
 
         def listen(size: int) -> tuple[str, list[tuple[int, int, str]]]:
+            voices.clear()
             _run([whisper, '-m', str(model), '-f', str(sound), '-l',
                   language, '-t', str(threads), '-pp', '-oj', '-of',
                   str(base)] + (['-ac', str(size)] if size else [])
@@ -354,7 +380,8 @@ def transcribe(source: Path, model: Path, language: str = 'auto',
             except (OSError, ValueError) as error:
                 raise TranscriptionError(
                     f'whisper.cpp gave no result: {error}') from error
-            return parse_output(data)
+            spoken, parts = parse_output(data)
+            return spoken, from_the_voice(parts, voices)
 
         size = window(sound) if short else 0
         found, parts = listen(size)
