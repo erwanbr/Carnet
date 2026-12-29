@@ -121,12 +121,6 @@ class TranscriptionService(GObject.Object):
                 else self.models_folder / self.model_name
         return model_path(self.models_folder, self.model_name)
 
-    def quick_model(self) -> Path | None:
-        """For the short sentences of the interpreter, in any language:
-        Whisper, if it is there."""
-        return (self.by_cohere and program() is not None and
-                cohere.whisper(self.models_folder)) or self.model()
-
     def ready(self) -> str:
         """'' when transcribing is possible, else what is missing."""
         if not self.by_cohere and program() is None:

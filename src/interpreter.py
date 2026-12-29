@@ -9,8 +9,9 @@
 The reporter speaks (or types) in their language, the screen shows it in
 the other person's language, in large letters; the other person answers,
 the reporter reads it in theirs. Each turn is recorded from the
-microphone, written down by whisper.cpp (the language given, not
-guessed: a short sentence is easily mistaken) and translated by Gemma,
+microphone, written down by Cohere, or by Whisper for the languages it
+does not know (the language given, not guessed: a short sentence is
+easily mistaken), and translated by Gemma,
 which llama.cpp's server keeps loaded for the time of the conversation,
 on a socket of this computer only (see `meaning`). The conversation can
 be kept in the day's note. The recordings are not kept. This module
@@ -151,6 +152,6 @@ class Server(gemma.Server):
 
 
 def heard(parts: list[tuple[int, int, str]]) -> str:
-    """The sentence whisper.cpp heard, in one line."""
+    """The sentence heard, in one line."""
     return ' '.join(' '.join(text.split()) for _s, _e, text in parts
                     if text.strip())
