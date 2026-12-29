@@ -24,17 +24,18 @@ from .checks_window import Player, who
 from .dates import day_label
 from .db import AUDIO, VIDEO, MediaRush
 from .derush_player import InterviewPage
-from .derush_widgets import Strip
+from .derush_widgets import Strip, Words
 from .media import duration_text
 from .panel_widgets import small_picture
-from .rushes import KEPT, LEFT, Moment, Rush
+from .rushes import KEPT, LEFT, Moment, Rush, Said, Shift
 from .sound_service import Overview
 from .textutils import fold
-from .widgets import clear_box, confirm, follow, remember_size, wrap_box
+from .widgets import clear_box, confirm, follow, wrap_box
 
 SMALL = (142, 84)
-LARGE = (320, 180)
-WIDTH, LEAST = 1180, 760
+# The shot played, by the width of the window, and what is beside it.
+LARGE = ((1300, 640, 360, 320), (1000, 480, 270, 280), (0, 320, 180, 150))
+LEAST = 760
 SOON = 180                  # ms before a shot plays: none is opened when
 #                             one only goes past it
 
@@ -45,14 +46,17 @@ class ShotCard(Gtk.Box):
     __gtype_name__ = 'CarnetShotCard'
 
     def __init__(self, window: DerushWindow, uuid: str):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL,
-                         valign=Gtk.Align.CENTER, css_classes=['derush-shot'])
+        super().__init__(valign=Gtk.Align.CENTER,
+                         css_classes=['derush-shot'])
         self.window, self.uuid = window, uuid
         self.item = window.items[uuid]
         self.media = self.item.media
         self.player: Player | None = None
         self.strip: Strip | None = None
+        self.words: Words | None = None
+        self._begun: float | None = None    # an I without its O
         self.large = False
+        self.fits = LARGE[0]
         self._soon = 0
         window.page.loader.request(self.item)
         self.show_small()
@@ -99,6 +103,17 @@ class ShotCard(Gtk.Box):
                 css_classes=['derush-kept']))
         rush = self.window.rush(self.uuid)
         length = sum(b - a for a, b in rush.passages) or self.length
+        if len(rush.passages) > 1:
+            frame.add_overlay(Gtk.Label(
+                label=str(len(rush.passages)), halign=Gtk.Align.END,
+                valign=Gtk.Align.START, margin_end=5, margin_top=5,
+                css_classes=['derush-number']))
+        if self.media.kind == VIDEO:
+            frame.add_overlay(Gtk.Image(
+                icon_name='media-playback-start-symbolic', pixel_size=12,
+                halign=Gtk.Align.START, valign=Gtk.Align.END,
+                margin_start=5, margin_bottom=5,
+                css_classes=['derush-time']))
         frame.add_overlay(Gtk.Label(
             label=duration_text(length), halign=Gtk.Align.END,
             valign=Gtk.Align.END, margin_end=5, margin_bottom=5,
@@ -116,7 +131,9 @@ class ShotCard(Gtk.Box):
         self.large = True
         self.add_css_class('large')
         clear_box(self)
-        width, height = LARGE
+        _least, width, height, beside = self.fits = self.window.sizes()
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.append(left)
         self.frame = Gtk.Overlay(css_classes=['derush-screen'],
                                  overflow=Gtk.Overflow.HIDDEN)
         self.picture = None
@@ -127,11 +144,12 @@ class ShotCard(Gtk.Box):
                 content_fit=Gtk.ContentFit.CONTAIN, visible=False,
                 can_target=False, css_classes=['media-preview', 'letterbox'])
             self.frame.add_overlay(self.picture)
-        self.append(self.frame)
-        self.strip = self._wave(34 if self.media.kind == VIDEO else 90,
-                                seek=self.seek, trimmed=self._trimmed)
+        left.append(self.frame)
+        self.strip = self._wave(40 if self.media.kind == VIDEO else 90,
+                                seek=self.seek, trimmed=self._trimmed,
+                                whole=True)
         self.strip.set_size_request(width, -1)
-        self.append(self.strip)
+        left.append(self.strip)
         line = Gtk.Box(spacing=6, margin_top=6, margin_bottom=6,
                        margin_start=6, margin_end=6)
         leave = Gtk.Button(label=_('Leave'), focus_on_click=False,
@@ -144,11 +162,29 @@ class ShotCard(Gtk.Box):
                                css_classes=['derush-keep'])
         self.keep.connect('clicked', lambda _b: self.window.decide(KEPT))
         line.append(leave)
+        for key, tip, last in (('I', _('A passage starts here (I)'), False),
+                               ('O', _('It ends here (O)'), True)):
+            button = Gtk.Button(label=key, tooltip_text=tip,
+                                focus_on_click=False)
+            button.connect('clicked', lambda _b, end=last: self.set_end(end))
+            line.append(button)
         line.append(self.said)
         line.append(self.keep)
-        self.append(line)
+        left.append(line)
+        self.beside = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=6,
+            width_request=beside, margin_top=10, margin_bottom=10,
+            margin_start=10, margin_end=10)
+        self.listed = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                              spacing=2)
+        self.beside.append(self.listed)
+        said = self.window.said(self.uuid)
+        self.words = Words(said, self.seek) if said else None
+        if self.words is not None:
+            self.beside.append(self.words)
+        self.append(self.beside)
         self._mark()
-        self._show_length()
+        self._show_choice()
         if path is None:
             self.said.set_label(_('Not on this computer'))
         elif self.media.veiled and self.uuid not in self.window.unveiled:
@@ -176,8 +212,34 @@ class ShotCard(Gtk.Box):
             self.picture.set_paintable(self.player.stream)
             self.picture.set_visible(True)
 
-    def _show_length(self) -> None:
+    def _show_choice(self) -> None:
+        """The passages: on the strip, in a list, in the text."""
         passages = self.window.rush(self.uuid).passages
+        self.strip.show_choice(passages, begun=self._begun)
+        if self.words is not None:
+            self.words.show_choice(passages)
+        clear_box(self.listed)
+        for index, (start, end) in enumerate(passages):
+            line = Gtk.Box(spacing=8)
+            line.append(Gtk.Label(label=str(index + 1),
+                                  valign=Gtk.Align.CENTER,
+                                  css_classes=['derush-number']))
+            times = Gtk.Button(
+                label=f'{duration_text(start)} – {duration_text(end)}',
+                css_classes=['flat', 'numeric'], hexpand=True,
+                focus_on_click=False, tooltip_text=_('Play it'))
+            times.get_child().set_xalign(0)
+            times.connect('clicked', lambda _b, at=start: self.seek(at))
+            line.append(times)
+            remove = Gtk.Button(icon_name='window-close-symbolic',
+                                css_classes=['flat', 'circular'],
+                                valign=Gtk.Align.CENTER,
+                                focus_on_click=False,
+                                tooltip_text=_('Remove'))
+            remove.connect('clicked', lambda _b, i=index: self._drop(i))
+            line.append(remove)
+            self.listed.append(line)
+        self.beside.set_visible(bool(passages) or self.words is not None)
         kept = sum(b - a for a, b in passages)
         self.keep.set_label(_('Keep %s') % duration_text(kept)
                             if kept else _('Keep'))
@@ -187,9 +249,12 @@ class ShotCard(Gtk.Box):
             return
         self.strip.set_position(seconds)
         self.said.set_label(duration_text(seconds))
+        if self.words is not None:
+            self.words.follow(seconds)
         passages = self.window.rush(self.uuid).passages
-        if passages and seconds >= passages[-1][1] and self.player and \
-                self.player.playing and not self._past:
+        if passages and self._begun is None and self.player and \
+                seconds >= passages[-1][1] and self.player.playing and \
+                not self._past:
             self._past = True
             self.player.pause()
 
@@ -212,29 +277,52 @@ class ShotCard(Gtk.Box):
         else:
             self.player.play()
 
-    def _trimmed(self, start: float, end: float) -> None:
-        whole = start <= 0.05 and end >= self.length - 0.05
-        self.window.rush(self.uuid).passages = [] if whole \
-            else [(start, end)]
+    def _choose(self, passages: list[tuple[float, float]]) -> None:
+        self.window.rush(self.uuid).passages = passages
         self.window.save(self.uuid)
-        self.strip.show_choice(self.window.rush(self.uuid).passages)
-        self._show_length()
-        self._past = False
+        self._show_choice()
+        # Past the last one, what was chosen here does not stop it.
+        self._past = bool(passages) and \
+            (self.strip.position or 0.0) >= passages[-1][1]
+
+    def _trimmed(self, index: int, start: float, end: float) -> None:
+        passages = self.window.rush(self.uuid).passages
+        whole = len(passages) < 2 and start <= 0.05 and \
+            end >= self.length - 0.05
+        self._choose([] if whole else rushes.replaced(
+            passages, index, start, end))
+
+    def _drop(self, index: int) -> None:
+        self._choose([p for i, p in enumerate(
+            self.window.rush(self.uuid).passages) if i != index])
 
     def set_end(self, last: bool) -> None:
-        """I and O: it starts, or ends, here."""
+        """I and O: a passage starts, or ends, here."""
         now = self.strip.position if self.strip is not None else None
         if now is None:
             return
-        passages = self.window.rush(self.uuid).passages
-        start, end = passages[0] if passages else (0.0, self.length)
-        start, end = (start, now) if last else (now, end)
-        if not last and end <= now:
-            end = self.length
-        if last and start >= now:
-            start = 0.0
-        if end - start >= rushes.SHORTEST:
-            self._trimmed(start, end)
+        passages, self._begun = rushes.set_end(
+            self.window.rush(self.uuid).passages, self._begun, now, last)
+        self._choose(passages)
+
+    def take_away(self) -> None:
+        """The passage begun, or the one that is here."""
+        if self.strip is None:
+            return
+        index = rushes.here(self.window.rush(self.uuid).passages,
+                            self.strip.position or 0.0)
+        if self._begun is not None:
+            self._begun = None
+            self._show_choice()
+        elif index >= 0:
+            self._drop(index)
+
+    def finish(self) -> None:
+        """Kept: a passage that has only begun goes to the end."""
+        if self._begun is not None:
+            begun, self._begun = self._begun, None
+            self._choose(rushes.keep(self.window.rush(self.uuid).passages,
+                                     begun, self.length))
 
     def stop(self) -> None:
         if self._soon:
@@ -246,7 +334,8 @@ class ShotCard(Gtk.Box):
         if self.player is not None:
             self.player.close()
             self.player = None
-        self.strip = None
+        self.strip = self.words = None
+        self._begun = None
 
 
 class InterviewCard(Gtk.Button):
@@ -316,17 +405,19 @@ class DerushWindow(Adw.Window):
     __gtype_name__ = 'CarnetDerushWindow'
 
     def __init__(self, page):
-        super().__init__(transient_for=page.window, modal=False,
+        # A window of its own, as the Story wall.
+        super().__init__(title=_('Derush'), default_width=1400,
+                         default_height=900,
                          application=page.window.get_application(),
-                         title=_('Derush'))
+                         css_classes=['lighttable-window', 'derush-window'])
         self.page, self.db = page, page.db
         self.app = page.window.get_application()
         self.app.guard.watch(self)
-        remember_size(self, page.db, 'derush_window', first_width=WIDTH)
         self.set_size_request(LEAST, 420)
         self.items: dict = {}
         self.unveiled: set[str] = set()
         self._rushes: dict[str, Rush] = {}
+        self._said: dict[str, list[Said]] = {}  # read once
         self._cards: dict[str, ShotCard | InterviewCard] = {}
         self._order: list[str] = []         # of the day, as shown
         self._day: str | None = None
@@ -336,7 +427,8 @@ class DerushWindow(Adw.Window):
         self._filling = False
 
         self.heading = Adw.WindowTitle(title=_('Derush'))
-        header = Adw.HeaderBar(title_widget=self.heading)
+        header = Adw.HeaderBar(title_widget=self.heading,
+                               css_classes=['lighttable-header'])
         self.back = Gtk.Button(icon_name='go-previous-symbolic',
                                tooltip_text=_('Back to the day'),
                                visible=False)
@@ -345,6 +437,10 @@ class DerushWindow(Adw.Window):
         self.send = Gtk.Button(label=_('Open in Resolve'),
                                css_classes=['suggested-action'])
         self.send.connect('clicked', lambda _b: self._ask_send())
+        fullscreen = Gtk.Button(icon_name='view-fullscreen-symbolic',
+                                tooltip_text=_('Full screen (F)'))
+        fullscreen.connect('clicked', lambda _b: self._toggle_fullscreen())
+        header.pack_end(fullscreen)
         header.pack_end(self.send)
         self.done = Gtk.Button(label=_('Done'), visible=False,
                                css_classes=['suggested-action'])
@@ -360,9 +456,9 @@ class DerushWindow(Adw.Window):
             margin_bottom=8)
         self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
                             margin_start=14, margin_end=14, margin_bottom=18)
-        self.scroll = Gtk.ScrolledWindow(
-            hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True,
-            child=self.body)
+        # Never as wide as its widest: the window can then be made
+        # narrower, and the shot played follows (see `_on_width`).
+        self.scroll = Gtk.ScrolledWindow(vexpand=True, child=self.body)
         day = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         day.append(self.days_bar)
         day.append(self.scroll)
@@ -384,6 +480,12 @@ class DerushWindow(Adw.Window):
         key.connect('key-pressed', self._on_key)
         self.add_controller(key)
         self.connect('close-request', self._on_close)
+        for change in ('notify::default-width', 'notify::fullscreened',
+                       'notify::maximized'):
+            self.connect(change, lambda *_a: GLib.timeout_add(
+                150, self._on_width))
+        # The project's window closed: this one too.
+        self._leaving = page.connect('unrealize', lambda _p: self.close())
         self.reload()
 
     # -- what is chosen ---------------------------------------------------
@@ -440,6 +542,31 @@ class DerushWindow(Adw.Window):
                      in self.view.others(uuid) if other.kind == AUDIO
                      and other.uuid in self.items), None)
 
+    def said(self, uuid: str) -> list[Said]:
+        """What is said in a media, at its own times: from its transcript,
+        else from that of the recorder that heard the same."""
+        found = self._said.get(uuid)
+        if found is None:
+            found = self._transcribed_as(uuid)
+            mate = None if found else self.mate_of(uuid)
+            if mate is not None:
+                other, offset = mate
+                found = rushes.beside(
+                    self._transcribed_as(other.uuid),
+                    self.rush(uuid).shifts.get(other.uuid)
+                    or Shift(offset),
+                    self.items[uuid].media.duration or 0.0)
+            self._said[uuid] = found
+        return found
+
+    def _transcribed_as(self, uuid: str) -> list[Said]:
+        said = self.db.transcript(uuid)
+        return [] if said is None else [
+            Said(start / 1000, max(end, start + 1) / 1000, text.strip(),
+                 who_says)
+            for (start, end, text), who_says in zip(
+                said.parts(), self.speaker_names(said)) if text.strip()]
+
     def speaker_names(self, said) -> list[str]:
         """Who says each sentence; not someone who asked for
         anonymity."""
@@ -467,8 +594,13 @@ class DerushWindow(Adw.Window):
             else:                   # what is open here goes on
                 mine = self.interview.rush
                 fresh[self.interview.uuid] = mine
-        self._rushes = fresh
+        self._rushes, self._said = fresh, {}
         self.transcribed = self.db.transcribed(project.id)
+        # A video is, when the recorder beside it was.
+        self.transcribed |= {
+            uuid for uuid in self.items if uuid not in self.transcribed
+            and (mate := self.mate_of(uuid)) is not None
+            and mate[0].uuid in self.transcribed}
         self.moments: dict[str, list[Moment]] = {}
         by_day: dict[str, list] = {}
         for item in self.items.values():
@@ -572,7 +704,7 @@ class DerushWindow(Adw.Window):
             sounds = sum(m.kind == AUDIO for m in moment.media)
             shots = len(moment.media) - sounds
             kind = ', '.join(filter(None, (
-                ngettext('%d shot', '%d shots', shots) % shots
+                ngettext('%d video', '%d videos', shots) % shots
                 if shots else '',
                 ngettext('%d sound', '%d sounds', sounds) % sounds
                 if sounds else '')))
@@ -625,6 +757,8 @@ class DerushWindow(Adw.Window):
         if not uuid:
             self._go_on('')
             return
+        if state == KEPT:
+            self._cards[uuid].finish()
         self.rush(uuid).state = state
         self.save(uuid)
         self._fill_days()
@@ -724,15 +858,38 @@ class DerushWindow(Adw.Window):
     def toast(self, text: str) -> None:
         self.toasts.add_toast(Adw.Toast(title=text, use_markup=False))
 
+    def sizes(self) -> tuple[int, int, int, int]:
+        """How large the shot played is, in this window."""
+        return next(s for s in LARGE if self.get_width() >= s[0])
+
+    def _on_width(self) -> bool:
+        card = self._cards.get(self._current)
+        if isinstance(card, ShotCard) and card.large and \
+                card.fits != self.sizes():
+            card.stop()
+            card.show_large()
+        return GLib.SOURCE_REMOVE
+
+    def _toggle_fullscreen(self) -> None:
+        if self.is_fullscreen():
+            self.unfullscreen()
+        else:
+            self.fullscreen()
+
     def _on_key(self, _controller, keyval, _code, state) -> bool:
         if isinstance(self.get_focus(), Gtk.Editable) or state & (
                 Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
             return Gdk.EVENT_PROPAGATE
+        if keyval in (Gdk.KEY_F11, Gdk.KEY_f, Gdk.KEY_F):
+            self._toggle_fullscreen()
+            return Gdk.EVENT_STOP
         if keyval == Gdk.KEY_Escape:
             if self.interview is not None:
                 self.leave_interview()
             elif self._current:
                 self.choose('')
+            elif self.is_fullscreen():
+                self.unfullscreen()
             else:
                 self.close()
             return Gdk.EVENT_STOP
@@ -746,7 +903,9 @@ class DerushWindow(Adw.Window):
         if isinstance(card, ShotCard):
             actions |= {Gdk.KEY_space: card.toggle,
                         Gdk.KEY_i: lambda: card.set_end(False),
-                        Gdk.KEY_o: lambda: card.set_end(True)}
+                        Gdk.KEY_o: lambda: card.set_end(True),
+                        Gdk.KEY_BackSpace: card.take_away,
+                        Gdk.KEY_Delete: card.take_away}
         action = actions.get(Gdk.keyval_to_lower(keyval))
         if action is None:
             return Gdk.EVENT_PROPAGATE
@@ -754,6 +913,9 @@ class DerushWindow(Adw.Window):
         return Gdk.EVENT_STOP
 
     def _on_close(self, _window) -> bool:
+        if self._leaving:
+            self.page.disconnect(self._leaving)
+            self._leaving = 0
         if self.interview is not None:
             self.interview.close()
         for card in self._cards.values():

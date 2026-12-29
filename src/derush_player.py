@@ -17,12 +17,12 @@ from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
-from gi.repository import Gdk, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from . import rushes
 from .checks_window import Player, who
 from .db import AUDIO, VIDEO
-from .derush_widgets import Strip
+from .derush_widgets import SentenceRow, Strip, Words
 from .media import duration_text
 from .panel_widgets import small_picture
 from .rushes import KEPT, LEFT, Marker, Shift
@@ -36,29 +36,9 @@ def key_button(key: str, label: str, *classes: str) -> Gtk.Button:
     """A button that shows its key."""
     box = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
     box.append(Gtk.Label(label=key, css_classes=['derush-key']))
-    box.append(Gtk.Label(label=label, ellipsize=Pango.EllipsizeMode.END))
+    box.append(Gtk.Label(label=label))
     return Gtk.Button(child=box, hexpand=True, focus_on_click=False,
                       css_classes=['derush-action', *classes])
-
-
-class SentenceRow(Gtk.ListBoxRow):
-    __gtype_name__ = 'CarnetSentenceRow'
-
-    def __init__(self, start: float, end: float, text: str, speaker: str):
-        super().__init__(css_classes=['derush-sentence'])
-        self.start, self.end = start, end
-        self.text = text
-        self.flags = wrap_box(4, 4)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
-                      margin_top=6, margin_bottom=6, margin_start=10,
-                      margin_end=10)
-        if speaker:
-            box.append(Gtk.Label(label=speaker, xalign=0, css_classes=[
-                'caption', 'dim-label']))
-        box.append(self.flags)
-        box.append(Gtk.Label(label=text, xalign=0, wrap=True,
-                             wrap_mode=Pango.WrapMode.WORD_CHAR))
-        self.set_child(box)
 
 
 class InterviewPage(Gtk.Box):
@@ -75,7 +55,7 @@ class InterviewPage(Gtk.Box):
         self.rush = window.rush(uuid)
         self.path = window.path_of(uuid)
         self.player: Player | None = None
-        self._current: SentenceRow | None = None
+        self._begun: float | None = None    # an I without its O
         self._closed = False
         self._playing_excerpt: Gtk.MediaFile | None = None
         self._folder = ''           # of the excerpts, removed at the end
@@ -89,7 +69,7 @@ class InterviewPage(Gtk.Box):
         left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
                        hexpand=True)
         left.append(self._picture())
-        self.strip = Strip(34, True, self.seek)
+        self.strip = Strip(34, True, self.seek, self._trimmed)
         left.append(self.strip)
         self.clock = Gtk.Label(css_classes=['numeric', 'dim-label'],
                                xalign=0)
@@ -100,12 +80,14 @@ class InterviewPage(Gtk.Box):
         self.sync.set_halign(Gtk.Align.END)
         line.append(self.sync)
         left.append(line)
-        keys = Gtk.Box(spacing=8, homogeneous=True)
+        keys = wrap_box(8, 8, justify=Adw.JustifyMode.FILL)
         self.play_button = key_button('␣', _('Play'))
         self.marker_button = key_button('M', _('Marker'), 'marker')
         for button, action in (
                 (key_button('←', _('Leave')), self.leave),
                 (self.play_button, self.toggle),
+                (key_button('I', _('Start')), lambda: self.set_end(False)),
+                (key_button('O', _('End')), lambda: self.set_end(True)),
                 (self.marker_button, self.mark),
                 (key_button('→', _('Keep'), 'keep'), self.keep)):
             button.connect('clicked', lambda _b, a=action: a())
@@ -176,13 +158,7 @@ class InterviewPage(Gtk.Box):
         self.strip.set_position(seconds)
         self.clock.set_label(
             f'{duration_text(seconds)} / {duration_text(self.length)}')
-        if self._current is not None and \
-                self._current.start <= seconds < self._current.end:
-            return
-        row = next((r for r in self.rows
-                    if r.start - 0.05 <= seconds < r.end), None)
-        if row is not None and row is not self._current:
-            self._select(row)
+        self.words.follow(seconds)
 
     def _changed(self) -> None:
         self.play_button.get_child().get_last_child().set_label(
@@ -212,39 +188,14 @@ class InterviewPage(Gtk.Box):
     # -- the sentences ----------------------------------------------------
 
     def _words(self) -> Gtk.Widget:
-        self.rows: list[SentenceRow] = []
-        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
-                                css_classes=['derush-words'])
-        self.list.connect('row-activated',
-                          lambda _l, row: self.seek(row.start)
-                          if isinstance(row, SentenceRow) else None)
-        said = self.window.db.transcript(self.uuid)
-        names = self.window.speaker_names(said) if said is not None else []
-        before = ''
-        for (start, end, text), name in zip(said.parts() if said else (),
-                                            names):
-            row = SentenceRow(start / 1000, max(end, start + 1) / 1000,
-                              text.strip(), name if name != before else '')
-            before = name
-            self.rows.append(row)
-            self.list.append(row)
-        self.scroll = Gtk.ScrolledWindow(
-            hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True,
-            child=self.list, css_classes=['card'], width_request=300)
-        return self.scroll
+        self.words = Words(self.window.said(self.uuid), self.seek,
+                           width_request=300)
+        self.rows, self.list = self.words.rows, self.words.list
+        return self.words
 
-    def _select(self, row: SentenceRow) -> None:
-        if self._current is not None:
-            self._current.remove_css_class('now')
-        self._current = row
-        row.add_css_class('now')
-        found, area = row.compute_bounds(self.list)
-        if found:
-            place = self.scroll.get_vadjustment()
-            top, page = place.get_value(), place.get_page_size()
-            if area.get_y() < top or \
-                    area.get_y() + area.get_height() > top + page:
-                place.set_value(area.get_y() - page / 3)
+    @property
+    def _current(self) -> SentenceRow | None:
+        return self.words.current
 
     def _step(self, by: int) -> None:
         """The next or the previous sentence."""
@@ -256,18 +207,17 @@ class InterviewPage(Gtk.Box):
             (i for i, r in enumerate(self.rows) if r.start > now),
             len(self.rows)) - (by > 0)
         if 0 <= index + by < len(self.rows):
-            self._select(self.rows[index + by])
+            self.words.select(self.rows[index + by])
             self.seek(self.rows[index + by].start)
 
     def refresh(self) -> None:
         """What is chosen, as it is now."""
         rush = self.rush
         names = self.window.marker_names()
-        self.strip.show_choice(rush.passages, rush.markers, names)
+        self.strip.show_choice(rush.passages, rush.markers, names,
+                               self._begun)
+        self.words.show_choice(rush.passages)
         for row in self.rows:
-            for name, on in (('kept', rushes.holds(rush.passages, row.start,
-                                                   row.end)),):
-                (row.add_css_class if on else row.remove_css_class)(name)
             clear_box(row.flags)
         for index, marker in enumerate(rush.markers):
             row = next((r for i, r in enumerate(self.rows)
@@ -338,18 +288,26 @@ class InterviewPage(Gtk.Box):
         self._step(1)
 
     def set_end(self, last: bool) -> None:
-        """I and O: a passage from here, then to here."""
-        now = self.position()
-        if not last:
-            self._begin = now
-            self.window.toast(_('From %s') % duration_text(now))
+        """I and O: a passage from here, then to here, as many times as
+        wanted."""
+        self.rush.passages, self._begun = rushes.set_end(
+            self.rush.passages, self._begun, self.position(), last)
+        self._choose(self.rush.passages)
+
+    def _trimmed(self, index: int, start: float, end: float) -> None:
+        self._choose(rushes.replaced(self.rush.passages, index, start, end))
+
+    def take_away(self) -> None:
+        """The passage begun, or the one that is here."""
+        index = rushes.here(self.rush.passages, self.position())
+        if self._begun is not None:
+            self._begun = None
+        elif index >= 0:
+            self.rush.passages = [p for i, p in enumerate(
+                self.rush.passages) if i != index]
+        else:
             return
-        begin = getattr(self, '_begin', None)
-        if begin is None or begin >= now:
-            self.window.toast(_('I first: where it starts'))
-            return
-        self._begin = None
-        self._choose(rushes.keep(self.rush.passages, begin, now))
+        self._choose(self.rush.passages)
 
     def done(self) -> str:
         """What the interview becomes once seen."""
@@ -601,6 +559,8 @@ class InterviewPage(Gtk.Box):
             Gdk.KEY_Down: lambda: self._step(1),
             Gdk.KEY_Up: lambda: self._step(-1),
             Gdk.KEY_m: self.mark,
+            Gdk.KEY_BackSpace: self.take_away,
+            Gdk.KEY_Delete: self.take_away,
             Gdk.KEY_i: lambda: self.set_end(False),
             Gdk.KEY_o: lambda: self.set_end(True),
             Gdk.KEY_j: lambda: self.seek(self.position() - BACK),

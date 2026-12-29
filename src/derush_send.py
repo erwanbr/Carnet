@@ -56,19 +56,16 @@ def gather(window) -> Gathered:
             found.away += 1
             continue
         rush = window.rush(media.uuid)
-        said = db.transcript(media.uuid)
-        speakers = window.speaker_names(said) if said is not None else []
-        parts = list(zip(said.parts(), speakers)) if said is not None else []
+        said = window.said(media.uuid)
         passages = rush.passages or [(0.0, media.duration or 0.0)]
         markers = [(m.at, 0.0, resolve_rushes.MARKER_COLOURS[
             colour_of(m.name, markers_known)], m.name or _('Marker'), '')
             for m in rush.markers]
         for start, end in rush.passages:
-            words = [(text.strip(), who) for (a, b, text), who in parts
-                     if rushes.holds([(start, end)], a / 1000, b / 1000)]
-            who = next((w for _t, w in words if w), '')
+            words = rushes.text_of(said, start, end)
+            who = next((one.who for one in words if one.who), '')
             markers.append((start, end - start, resolve_rushes.KEPT_COLOUR,
-                            who or _('Kept'), ' '.join(t for t, _w in words)))
+                            who or _('Kept'), ' '.join(one.text for one in words)))
         found.clips.append(resolve_rushes.clip(
             media, path, [names[p] for p in media.people if p in names],
             markers, category_label(media.category) if media.category

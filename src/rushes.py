@@ -35,6 +35,7 @@ COLOURS = ('orange', 'purple', 'blue', 'pink', 'cyan', 'yellow')
 SAME_PLACE = timedelta(minutes=45)      # no longer apart: one moment
 MOST = 2000                 # passages or markers of a media
 SHORTEST = 0.2              # seconds of a passage
+TOUCH = 0.02                # seconds: no more in common, they only touch
 LONG = 180.0                # seconds: seen in the player, with markers
 
 # Placing a sound to the millisecond.
@@ -135,16 +136,52 @@ def parse(text: str, state: str = '') -> Rush:
 
 def keep(passages: list[tuple[float, float]], start: float, end: float
          ) -> list[tuple[float, float]]:
-    """With one more passage; those it touches become one."""
+    """With one more passage; those it covers in part become one. Two
+    that only follow each other stay two: each has its place in a
+    story."""
     if end - start < SHORTEST:
         return passages
     found = []
     for one in sorted([*passages, (start, end)]):
-        if found and one[0] <= found[-1][1] + 0.02:
+        if found and one[0] < found[-1][1] - TOUCH:
             found[-1] = (found[-1][0], max(found[-1][1], one[1]))
         else:
             found.append(one)
     return found
+
+
+def replaced(passages: list[tuple[float, float]], index: int,
+             start: float, end: float) -> list[tuple[float, float]]:
+    """With other ends for one of them."""
+    return keep([p for i, p in enumerate(passages) if i != index],
+                start, end)
+
+
+def here(passages: list[tuple[float, float]], at: float) -> int:
+    """The passage a moment is in (-1: none)."""
+    return next((i for i, (a, b) in enumerate(passages) if a <= at <= b),
+                -1)
+
+
+def set_end(passages: list[tuple[float, float]], begun: float | None,
+            now: float, last: bool
+            ) -> tuple[list[tuple[float, float]], float | None]:
+    """I (or O, `last`) at a moment: (the passages, where one has begun
+    and waits for its end). I then O make a passage, as many times as
+    wanted; inside one, they move its start or its end. An O alone before
+    any passage takes all from the start."""
+    index = here(passages, now)
+    if not last:
+        if index >= 0 and passages[index][1] - now >= SHORTEST:
+            return replaced(passages, index, now, passages[index][1]), None
+        return passages, now
+    if begun is not None and now - begun >= SHORTEST:
+        return keep(passages, begun, now), None
+    if index >= 0 and now - passages[index][0] >= SHORTEST:
+        return replaced(passages, index, passages[index][0], now), None
+    if begun is None and not any(a < now for a, _b in passages):
+        return keep(passages, 0.0, now), None
+    return passages, begun
 
 
 def drop(passages: list[tuple[float, float]], start: float, end: float
@@ -177,6 +214,42 @@ def said_in(said: Transcript, passages: list[tuple[float, float]],
             found.append(Clip(said.media_uuid, start, end, text.strip(),
                               '' if fold(name) in hidden else name))
     return found
+
+
+@dataclass
+class Said:
+    """A sentence, in seconds of the media it is read beside."""
+
+    start: float
+    end: float
+    text: str
+    who: str = ''
+
+
+def beside(said: list[Said], shift: Shift, length: float) -> list[Said]:
+    """The sentences heard by another recording, at their times in this
+    one; those said before its start or after its end are left out."""
+    found = []
+    for one in said:
+        start, end = (at + shift.at(at + shift.offset)
+                      for at in (one.start, one.end))
+        if end > 0.05 and start < length - 0.05:
+            found.append(Said(max(0.0, start), min(length, end), one.text,
+                              one.who))
+    return found
+
+
+def text_of(said: list[Said], start: float, end: float) -> list[Said]:
+    """What is said in a passage: the sentences mostly in it, else the
+    one it is a part of."""
+    inside = [one for one in said if holds([(start, end)], one.start,
+                                           one.end)]
+    if inside:
+        return inside
+    most = max(said, key=lambda one: min(one.end, end)
+               - max(one.start, start), default=None)
+    return [most] if most is not None and min(most.end, end) - max(
+        most.start, start) > 0.3 * (end - start) else []
 
 
 def colour_of(name: str, names: Iterable[str]) -> str:

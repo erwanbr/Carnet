@@ -1201,7 +1201,37 @@ button.pitch-choice:checked {
   margin-bottom: 9px;
 }
 
-/* Derush. */
+/* Derush: a dark room of its own, as the light table and the wall. */
+.derush-window {
+  --window-bg-color: #1b1b1b;
+  --window-fg-color: #f2f2f2;
+  --view-bg-color: #1b1b1b;
+  --view-fg-color: #f2f2f2;
+  --card-bg-color: #29292b;
+  --card-fg-color: #f2f2f2;
+  --card-shade-color: rgba(0, 0, 0, 0.36);
+  --popover-bg-color: #38383b;
+  --popover-fg-color: #f2f2f2;
+  --dialog-bg-color: #2e2e31;
+  --dialog-fg-color: #f2f2f2;
+  --headerbar-bg-color: #161616;
+  --headerbar-fg-color: #f2f2f2;
+  --active-toggle-bg-color: #4c4c50;
+  --active-toggle-fg-color: #ffffff;
+  --success-color: #57e389;
+  --warning-color: #f8e45c;
+  background-color: #1b1b1b;
+  color: #f2f2f2;
+}
+.derush-window .media-thumb.letterbox,
+.derush-window picture.media-preview.letterbox {
+  background-color: black;
+  outline: none;
+}
+.derush-window .lighttable-header,
+.derush-bar {
+  background-color: #161616;
+}
 .derush-moment {
   padding: 12px 14px;
 }
@@ -1216,7 +1246,7 @@ button.pitch-choice:checked {
 }
 
 .derush-shot.large {
-  background-color: @card_bg_color;
+  background-color: #232325;
   box-shadow: 0 0 0 3px @accent_bg_color;
 }
 
@@ -1293,6 +1323,17 @@ button.pitch-choice:checked {
   background-color: alpha(#26a269, 0.22);
 }
 
+.derush-sentence.partly:not(.kept) {
+  box-shadow: inset 3px 0 0 #26a269;
+}
+.derush-number {
+  padding: 0 7px;
+  border-radius: 5px;
+  background-color: #26a269;
+  color: white;
+  font-size: 0.8em;
+  font-weight: 800;
+}
 .derush-sentence.now {
   box-shadow: inset 3px 0 0 @accent_bg_color;
   font-weight: 600;

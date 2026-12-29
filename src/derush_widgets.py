@@ -5,8 +5,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """The strip of Derush: the wave of a video or a sound, that of the
-recorder under it, the passages kept and the markers. A click plays from
-there; the ends of the passage of a shot are drawn with the mouse."""
+recorder under it, the passages kept, numbered, and the markers. A click
+plays from there; the ends of the passages are drawn with the mouse. And
+the sentences, that follow what plays."""
 
 from __future__ import annotations
 
@@ -14,8 +15,9 @@ from collections.abc import Callable
 
 from gi.repository import Gtk, Pango, PangoCairo
 
-from .rushes import COLOURS, SHORTEST, Marker, colour_of
+from .rushes import COLOURS, SHORTEST, Marker, Said, colour_of, holds
 from .sound_check import RATE
+from .widgets import wrap_box
 
 FLAGS = 18                  # the height of the names of the markers
 GAP = 4
@@ -25,20 +27,24 @@ PAINT = dict(zip(COLOURS, (
     (0.80, 0.38, 0.0), (0.57, 0.25, 0.67), (0.11, 0.44, 0.85),
     (0.80, 0.24, 0.50), (0.0, 0.52, 0.56), (0.60, 0.46, 0.0))))
 GREEN = (0.15, 0.64, 0.41)
+ORANGE = (0.90, 0.38, 0.0)      # a passage that has only begun
 
 
 class Strip(Gtk.DrawingArea):
-    """`seek`: called with the seconds clicked; `trimmed`: with (start,
-    end) of the only passage once drawn (None: cannot be)."""
+    """`seek`: called with the seconds clicked; `trimmed`: with (which
+    passage, start, end) once drawn; `whole`: without any passage, the
+    ends of the media can be drawn (it is then the passage 0)."""
 
     __gtype_name__ = 'CarnetRushStrip'
 
     def __init__(self, lane: int = 30, flags: bool = False,
                  seek: Callable[[float], None] | None = None,
-                 trimmed: Callable[[float, float], None] | None = None):
+                 trimmed: Callable[[int, float, float], None] | None = None,
+                 whole: bool = False):
         super().__init__(hexpand=True)
         self._lane, self._flags = lane, flags
-        self._seek, self._trimmed = seek, trimmed
+        self._seek, self._trimmed, self._whole = seek, trimmed, whole
+        self.begun: float | None = None     # an I without its O
         self._lanes: list[tuple[bytes, float]] = []
         self.length = 0.0
         self.passages: list[tuple[float, float]] = []
@@ -46,7 +52,7 @@ class Strip(Gtk.DrawingArea):
         self._names: list[str] = []
         self.position: float | None = None
         self._bars: dict[tuple[int, int], list[float]] = {}
-        self._held = -1             # the end being drawn: 0 or 1
+        self._held: tuple[int, int] | None = None   # (passage, end) drawn
         self.set_draw_func(self._draw)
         if seek is not None:
             drag = Gtk.GestureDrag()
@@ -68,7 +74,9 @@ class Strip(Gtk.DrawingArea):
 
     def show_choice(self, passages: list[tuple[float, float]],
                     markers: list[Marker] = (),
-                    names: list[str] = ()) -> None:
+                    names: list[str] = (),
+                    begun: float | None = None) -> None:
+        self.begun = begun
         self.passages, self.markers = list(passages), list(markers)
         self._names = list(names)
         self.queue_draw()
@@ -83,35 +91,51 @@ class Strip(Gtk.DrawingArea):
     def _seconds(self, x: float) -> float:
         return max(0.0, min(1.0, x / max(1, self.get_width()))) * self.length
 
-    def _ends(self) -> tuple[float, float]:
-        return self.passages[0] if self.passages else (0.0, self.length)
+    def _ends(self) -> list[tuple[float, float]]:
+        return self.passages or ([(0.0, self.length)] if self._whole
+                                 else [])
 
     def _on_begin(self, _gesture, x: float, _y: float) -> None:
-        self._held, self._from = -1, x
-        if self._trimmed is not None and len(self.passages) <= 1:
-            near = [abs(end / self.length * self.get_width() - x)
-                    for end in self._ends()]
-            if min(near) <= EDGE:
-                self._held = near.index(min(near))
-        if self._held < 0:
+        self._held, self._from = None, x
+        if self._trimmed is not None:
+            near = [(abs(end / self.length * self.get_width() - x),
+                     index, side)
+                    for index, ends in enumerate(self._ends())
+                    for side, end in enumerate(ends)]
+            if near and min(near)[0] <= EDGE:
+                self._held = min(near)[1:]
+        if self._held is None:
             self._seek(self._seconds(x))
 
     def _on_move(self, _gesture, dx: float, _dy: float) -> None:
         now = self._seconds(self._from + dx)
-        if self._held < 0:
+        if self._held is None:
             if abs(dx) > 4:
                 self._seek(now)
             return
-        ends = list(self._ends())
-        ends[self._held] = min(now, ends[1] - SHORTEST) \
-            if self._held == 0 else max(now, ends[0] + SHORTEST)
-        self.passages = [(max(0.0, ends[0]), min(self.length, ends[1]))]
+        index, side = self._held
+        passages = self._ends()
+        # Never over the one before nor the one after.
+        low = passages[index - 1][1] if index else 0.0
+        high = passages[index + 1][0] if index + 1 < len(passages) \
+            else self.length
+        start, end = passages[index]
+        if side == 0:
+            start = max(low, min(now, end - SHORTEST))
+        else:
+            end = min(high, max(now, start + SHORTEST))
+        self.passages = [*passages[:index], (start, end),
+                         *passages[index + 1:]]
         self.queue_draw()
 
     def _on_end(self, _gesture, dx: float, _dy: float) -> None:
-        if self._held >= 0 and abs(dx) > 1:
-            self._trimmed(*self._ends())
-        self._held = -1
+        held, self._held = self._held, None
+        if held is None:
+            return
+        if abs(dx) > 1:
+            self._trimmed(held[0], *self._ends()[held[0]])
+        else:
+            self._seek(self._seconds(self._from))
 
     # -- drawing ----------------------------------------------------------
 
@@ -167,16 +191,46 @@ class Strip(Gtk.DrawingArea):
             cr.stroke()
         if self._trimmed is not None:
             cr.set_source_rgb(*GREEN)
-            for end in self._ends():
+            for end in (end for ends in self._ends() for end in ends):
                 x = min(width - 5, max(0, end / self.length * width - 2.5))
                 cr.rectangle(x, top, 5, height - top)
                 cr.fill()
+        if self.begun is not None:
+            x = self.begun / self.length * width
+            until = max(self.begun, self.position or 0) / self.length * width
+            cr.set_source_rgba(*ORANGE, 0.35)
+            cr.rectangle(x, top, until - x, height - top)
+            cr.fill()
+            cr.set_source_rgb(*ORANGE)
+            cr.rectangle(x, top, 4, height - top)
+            cr.fill()
+        if len(self.passages) > 1:
+            self._draw_numbers(cr, width, top)
         self._draw_flags(cr, width, height)
         if self.position is not None:
             cr.set_source_rgba(style.red, style.green, style.blue, 1)
             cr.rectangle(min(self.position / self.length, 1) * width - 1,
                          max(0, top - 4), 2, height)
             cr.fill()
+
+    def _draw_numbers(self, cr, width: int, top: int) -> None:
+        layout = self.create_pango_layout('')
+        font = self.get_pango_context().get_font_description().copy()
+        font.set_size(round(font.get_size() * 0.75))
+        font.set_weight(Pango.Weight.BOLD)
+        layout.set_font_description(font)
+        for index, (start, end) in enumerate(self.passages):
+            layout.set_text(str(index + 1), -1)
+            wide, tall = layout.get_pixel_size()
+            x = start / self.length * width + 5
+            if (end - start) / self.length * width < wide + 16:
+                continue
+            cr.set_source_rgb(*GREEN)
+            cr.rectangle(x, top, wide + 8, tall)
+            cr.fill()
+            cr.set_source_rgb(1, 1, 1)
+            cr.move_to(x + 4, top)
+            PangoCairo.show_layout(cr, layout)
 
     def _draw_flags(self, cr, width: int, height: int) -> None:
         """A name is shown while there is room for it."""
@@ -206,3 +260,95 @@ class Strip(Gtk.DrawingArea):
             cr.set_source_rgb(1, 1, 1)
             cr.move_to(x + 6, (FLAGS - 2 - layout.get_pixel_size()[1]) / 2)
             PangoCairo.show_layout(cr, layout)
+
+
+class SentenceRow(Gtk.ListBoxRow):
+    __gtype_name__ = 'CarnetSentenceRow'
+
+    def __init__(self, said: Said, speaker: str):
+        super().__init__(css_classes=['derush-sentence'])
+        self.start, self.end, self.text = said.start, said.end, said.text
+        self.flags = wrap_box(4, 4)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                      margin_top=6, margin_bottom=6, margin_start=10,
+                      margin_end=10)
+        if speaker:
+            box.append(Gtk.Label(label=speaker, xalign=0, css_classes=[
+                'caption', 'dim-label'],
+                ellipsize=Pango.EllipsizeMode.END))
+        box.append(self.flags)
+        line = Gtk.Box(spacing=8)
+        line.append(Gtk.Label(label=said.text, xalign=0, wrap=True,
+                              hexpand=True,
+                              wrap_mode=Pango.WrapMode.WORD_CHAR))
+        self.number = Gtk.Label(valign=Gtk.Align.START, visible=False,
+                                css_classes=['derush-number'])
+        line.append(self.number)
+        box.append(line)
+        self.set_child(box)
+
+
+class Words(Gtk.ScrolledWindow):
+    """What is said, beside what plays: the sentence heard is lit, those
+    kept are green with the number of their passage. A click plays it."""
+
+    __gtype_name__ = 'CarnetRushWords'
+
+    def __init__(self, said: list[Said], seek: Callable[[float], None],
+                 **properties):
+        super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                         vexpand=True, css_classes=['card'], **properties)
+        self.rows: list[SentenceRow] = []
+        self.current: SentenceRow | None = None
+        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
+                                css_classes=['derush-words'])
+        self.list.connect('row-activated',
+                          lambda _l, row: seek(row.start)
+                          if isinstance(row, SentenceRow) else None)
+        before = ''
+        for one in said:
+            row = SentenceRow(one, one.who if one.who != before else '')
+            before = one.who
+            self.rows.append(row)
+            self.list.append(row)
+        self.set_child(self.list)
+
+    def follow(self, seconds: float) -> None:
+        """Light the sentence heard now."""
+        if self.current is not None and \
+                self.current.start <= seconds < self.current.end:
+            return
+        row = next((r for r in self.rows
+                    if r.start - 0.05 <= seconds < r.end), None)
+        if row is not None and row is not self.current:
+            self.select(row)
+
+    def select(self, row: SentenceRow) -> None:
+        if self.current is not None:
+            self.current.remove_css_class('now')
+        self.current = row
+        row.add_css_class('now')
+        found, area = row.compute_bounds(self.list)
+        if found:
+            place = self.get_vadjustment()
+            top, page = place.get_value(), place.get_page_size()
+            if area.get_y() < top or \
+                    area.get_y() + area.get_height() > top + page:
+                place.set_value(area.get_y() - page / 3)
+
+    def show_choice(self, passages: list[tuple[float, float]]) -> None:
+        for row in self.rows:
+            for name, on in (
+                    ('kept', holds(passages, row.start, row.end)),
+                    ('partly', any(min(b, row.end) - max(a, row.start) > 0.2
+                                   for a, b in passages))):
+                (row.add_css_class if on else row.remove_css_class)(name)
+            row.number.set_visible(False)
+        for index, (start, end) in enumerate(passages):
+            row = next((r for r in self.rows if min(end, r.end)
+                        - max(start, r.start) > 0.2), None)
+            if row is not None and len(passages) > 1:
+                row.number.set_label(
+                    f'{row.number.get_label()}, {index + 1}'
+                    if row.number.get_visible() else str(index + 1))
+                row.number.set_visible(True)

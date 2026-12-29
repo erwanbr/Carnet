@@ -2540,6 +2540,7 @@ class MediaPage(Gtk.Stack):
         window = getattr(self, '_derush_window', None)
         if window is None or not window.get_visible():
             window = self._derush_window = DerushWindow(self)
+            window.fullscreen()     # as the Story wall
         window.present()
 
     def _follow_derush(self) -> None:
@@ -2558,6 +2559,7 @@ class MediaPage(Gtk.Stack):
         """A sentence of a transcript (ms), kept in Derush."""
         window = getattr(self, '_derush_window', None)
         begin, stop = start / 1000, max(end, start + 1) / 1000
+        media, begin, stop = self._seen_as(media, begin, stop)
         if window is not None and window.get_visible() and \
                 media.uuid in window.items:
             window.keep(media.uuid, begin, stop)
@@ -2571,6 +2573,30 @@ class MediaPage(Gtk.Stack):
             self.db.save_rush(MediaRush(
                 None, media.project_id, media.uuid, rush.state,
                 rushes.dump(rush)))
+
+    def _seen_as(self, media: Media, begin: float, stop: float
+                 ) -> tuple[Media, float, float]:
+        """The same moment in the video shown in Derush, for the recorder
+        that is heard beside it."""
+        if media.kind != AUDIO:
+            return media, begin, stop
+        view = Overview(self.db, media.project_id,
+                        self.db.media(media.project_id))
+        for video, _offset, _good in view.others(media.uuid):
+            mate = next((m for m in view.others(video.uuid)
+                         if m[0].kind == AUDIO), None) \
+                if video.kind == VIDEO else None
+            if mate is None or mate[0].uuid != media.uuid:
+                continue
+            kept = next((r for r in self.db.rushes(media.project_id)
+                         if r.media_uuid == video.uuid), None)
+            shift = (rushes.parse(kept.content).shifts.get(media.uuid)
+                     if kept else None) or rushes.Shift(mate[1])
+            there = rushes.beside([rushes.Said(begin, stop, '')], shift,
+                                  video.duration or 0.0)
+            if there:
+                return video, there[0].start, there[0].end
+        return media, begin, stop
 
     def open_light_table(self) -> None:
         """The light table, with the RAW photos shown (see table_items)."""

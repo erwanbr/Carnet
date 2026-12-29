@@ -6564,7 +6564,18 @@ ok(_nbfirst and _nbboth and _nbquiet == [True, True], 'photographed notes: a pho
 from carnet import rushes as _ru
 from carnet.db import MediaRush as _MediaRush
 _ruk = _ru.keep(_ru.keep([], 5, 8), 8, 10); _ruk = _ru.keep(_ruk, 20, 25)
-ok(_ruk == [(5, 10), (20, 25)] and _ru.drop(_ruk, 6, 21) == [(5, 6), (21, 25)] and _ru.keep(_ruk, 30, 30.1) == _ruk, f'derush: sentences that follow are one passage, one left cuts it ({_ruk})')
+ok(_ruk == [(5, 8), (8, 10), (20, 25)] and _ru.keep(_ruk, 7, 9) == [(5, 10), (20, 25)] and _ru.keep(_ruk, 5, 8) == _ruk and _ru.drop(_ruk, 6, 21) == [(5, 6), (21, 25)] and _ru.keep(_ruk, 30, 30.1) == _ruk, f'derush: sentences that follow stay two passages, one over them makes one ({_ruk})')
+def _ruio(*keys):
+    found, begun = [], None
+    for at, last in keys: found, begun = _ru.set_end(found, begun, at, last)
+    return found, begun
+ok(_ruio((1, False), (3, True), (6, False), (8, True)) == ([(1, 3), (6, 8)], None) and _ruio((1, False), (3, True), (6, False)) == ([(1, 3)], 6), 'derush: I and O as many times as wanted')
+ok(_ruio((4, True)) == ([(0.0, 4)], None) and _ruio((1, False), (5, True), (2, False), (4, True)) == ([(2, 4)], None) and _ruio((1, False), (3, True), (7, True)) == ([(1, 3)], None), 'derush: inside a passage, I and O move its ends; O alone takes from the start')
+ok(_ru.replaced([(1, 3), (6, 8)], 1, 5, 7) == [(1, 3), (5, 7)] and _ru.here([(1, 3), (6, 8)], 7) == 1 and _ru.here([(1, 3)], 4) == -1, 'derush: one passage drawn, the others stay')
+_rusd = [_ru.Said(0, 4, 'Early.'), _ru.Said(10, 14, 'One.', 'Awa'), _ru.Said(14, 20, 'Two.'), _ru.Said(95, 99, 'Late.')]
+_rubd = _ru.beside(_rusd, _ru.Shift(-5.0, 0.001, True), 60.0)
+ok([(round(o.start, 3), round(o.end, 3), o.text) for o in _rubd] == [(5.005, 9.009, 'One.'), (9.009, 15.015, 'Two.')], f'derush: what the recorder heard, at the times of the video ({_rubd})')
+ok([o.text for o in _ru.text_of(_rusd, 9.8, 20.1)] == ['One.', 'Two.'] and [o.text for o in _ru.text_of(_rusd, 15, 16)] == ['Two.'] and _ru.text_of(_rusd, 30, 40) == [], 'derush: the text of a passage')
 ok(_ru.holds(_ruk, 5, 8) and not _ru.holds(_ruk, 9, 15), 'derush: a sentence is kept when most of it is')
 _rur = _ru.Rush('kept', [(1.5, 4.25)], [_ru.Marker(2.0, 'The debt')], {'m2': _ru.Shift(-8.1234, 1.5e-5, True)})
 ok(_ru.parse(_ru.dump(_rur), 'kept') == _rur and _ru.Rush().empty and not _rur.empty, 'derush: kept and read again')
@@ -6586,10 +6597,10 @@ _ruthere = _ruother.rushes(_ruother.find_project_by_uuid(_rup.uuid).id)
 ok([(r.state, _ru.parse(r.content, 'kept')) for r in _ruthere] == [('left', _rur)], f'derush: synchronised ({_ruthere})')
 # a sentence of a transcript, kept: with the others
 from carnet.media_page import MediaPage as _RuPage
-_rupg = types.SimpleNamespace(db=_rudb); _rumb = _rudb.media_by_uuid('b' * 32)
+_rupg = types.SimpleNamespace(db=_rudb, _seen_as=lambda *a: a); _rumb = _rudb.media_by_uuid('b' * 32)
 _RuPage.keep_sentence(_rupg, _rumb, 1000, 2000); _RuPage.keep_sentence(_rupg, _rumb, 2000, 3000); _RuPage.keep_sentence(_rupg, _rumb, 9000, 9500)
 _rubs = next(r for r in _rudb.rushes(_rup.id) if r.media_uuid == 'b' * 32); _rubr = _ru.parse(_rubs.content, _rubs.state)
-ok(_rubr.state == 'kept' and _rubr.passages == [(1.0, 3.0), (9.0, 9.5)], f'derush: sentences kept from the transcript ({_rubr})')
+ok(_rubr.state == 'kept' and _rubr.passages == [(1.0, 2.0), (2.0, 3.0), (9.0, 9.5)], f'derush: sentences kept from the transcript ({_rubr})')
 from carnet.db import Transcript as _RuTr
 _rutr = _RuTr(None, _rup.id, 'b' * 32); _rutr.set_parts([(0, 1000, 'No.'), (1000, 2000, 'One.'), (2000, 3000, 'Two.'), (9000, 9500, 'Three.')]); _rutr.set_speakers([0, 1, 0, 1], {0: 'Fatima', 1: 'Awa'})
 ok([(c.text, c.who, c.start) for c in _ru.said_in(_rutr, _rubr.passages, ['awa'])] == [('One.', '', 1000), ('Two.', 'Fatima', 2000), ('Three.', '', 9000)], 'derush: the sentences kept, no name of who asked for anonymity')
@@ -6655,11 +6666,10 @@ class _RResolve:
 _dsm = [_rum('1', '10:00:00', category='interview', people=[1, 2], duration=100.0), _rum('2', '10:00:00', 'audio', duration=200.0), _rum('3', '12:00:00', duration=4.0), _rum('4', '12:01:00')]
 _dsf = {m.uuid: Path('/m') / n for m, n in zip(_dsm, ('C1.MOV', 'Z.WAV', 'C3.MOV', 'C4.MOV'))}
 _dsr = {'1': _ru.Rush('kept', [(10.0, 14.0)], [_ru.Marker(11.0, 'The debt')], {'2': _ru.Shift(-5.0, 0.0, True)}), '3': _ru.Rush('kept'), '4': _ru.Rush('left')}
-_dst = types.SimpleNamespace(parts=lambda: [(9000, 9900, 'Before.'), (10000, 13900, 'I owe him.')])
-_dsw = types.SimpleNamespace(db=types.SimpleNamespace(anonymous_people=lambda: {2}, transcript=lambda u: _dst if u == '1' else None),
+_dsw = types.SimpleNamespace(db=types.SimpleNamespace(anonymous_people=lambda: {2}),
     page=types.SimpleNamespace(project=Project(None, 'Agadez', '2026-12-27', ''), people_names=lambda: {1: 'Awa', 2: 'Secret'}),
     items={m.uuid: types.SimpleNamespace(media=m) for m in _dsm}, state=lambda u: _ru.state_of(None, _dsr[u]) if u in _dsr else '', rush=lambda u: _dsr.get(u, _ru.Rush()),
-    path_of=_dsf.get, marker_names=lambda: ['The debt'], mate_of=lambda u: (_dsm[1], -5.0) if u == '1' else None, speaker_names=lambda _s: ['Me', 'Anonymous'])
+    path_of=_dsf.get, marker_names=lambda: ['The debt'], mate_of=lambda u: (_dsm[1], -5.0) if u == '1' else None, said=lambda u: [_ru.Said(9.0, 9.9, 'Before.', 'Me'), _ru.Said(10.0, 13.9, 'I owe him.', 'Anonymous')] if u == '1' else [])
 _dsg = _ds.gather(_dsw); _dsp = _rr.plan(_dsg.project, _dsg.clips, _dsg.timeline)
 ok([b['name'][:6] for b in _dsp['bins']] == ['Day 02'] and [Path(c['path']).name for c in _dsp['bins'][0]['clips']] == ['C1.MOV', 'Z.WAV', 'C3.MOV'] and 'Secret' not in json.dumps(_dsp), 'resolve: what was kept and its recorder, no name of who asked for anonymity')
 _dsres = _RResolve(); _dssaid = _rr.apply_plan(_dsres, _dsp, lambda _l: None)
