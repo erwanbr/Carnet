@@ -44,21 +44,29 @@ def available() -> bool:
 
 
 @lru_cache(maxsize=2000)
+def _colours(path: Path) -> tuple[bool, bool]:
+    """Of a video: (more than 8 bits a colour, from 0 to 255 and not from
+    16 to 235)."""
+    if shutil.which('ffprobe') is None:
+        return False, False
+    try:
+        said = subprocess.run(
+            ['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+             '-show_entries', 'stream=pix_fmt,color_range', '-of',
+             'default=nw=1:nk=1', str(path)], stdin=subprocess.DEVNULL,
+            capture_output=True, timeout=5, check=False).stdout.split()
+    except (OSError, subprocess.TimeoutExpired):
+        return False, False
+    return (any(depth in said[0] for depth in (b'10', b'12', b'14', b'16'))
+            if said else False,
+            b'pc' in said or any(b'yuvj' in word for word in said))
+
+
 def is_deep(path: Path) -> bool:
     """Whether a video has more than 8 bits a colour. GTK (4.24) stops the
     whole program when its own player shows one where one of 8 bits was
     seen: such a video is played here, at any speed."""
-    if shutil.which('ffprobe') is None:
-        return False
-    try:
-        said = subprocess.run(
-            ['ffprobe', '-v', 'error', '-select_streams', 'v:0',
-             '-show_entries', 'stream=pix_fmt', '-of', 'csv=p=0',
-             str(path)], stdin=subprocess.DEVNULL, capture_output=True,
-            timeout=5, check=False).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return any(depth in said for depth in (b'10', b'12', b'14', b'16'))
+    return _colours(path)[0]
 
 
 class SpeedStream(Gtk.MediaStream, Gdk.Paintable):
@@ -79,8 +87,10 @@ class SpeedStream(Gtk.MediaStream, Gdk.Paintable):
     # -- GStreamer --------------------------------------------------------
 
     def _open(self) -> None:
+        # The chip takes every colour for one from 16 to 235.
         self._chip = self._path not in _not_by_chip and \
-            Gst.ElementFactory.find(CHIP) is not None
+            Gst.ElementFactory.find(CHIP) is not None and \
+            not _colours(self._path)[1]
         self._play = Gst.ElementFactory.make('playbin')
         self._play.set_property('uri', self._path.as_uri())
         self._play.set_property('audio-filter',
