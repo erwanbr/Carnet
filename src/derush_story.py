@@ -29,6 +29,7 @@ from .widgets import ask_name, clear_box, confirm, wrap_box
 
 THUMB = (112, 62)
 CARD = (122, 74)
+UPRIGHT = (60, 74)
 SENTENCE = 236
 SIDES = ((1200, 400), (900, 320), (0, 236))     # by the window's width
 PEOPLE = 4                  # in the filter, those heard the most
@@ -215,7 +216,8 @@ class StoryPage(Gtk.Paned):
 
         self.teller = Teller(window.path_of, self._on_tick, self._on_seen,
                              self._on_playing)
-        top = Gtk.Box(spacing=14, margin_start=14, margin_end=14)
+        top = Gtk.Box(spacing=20, margin_start=16, margin_end=20,
+                      margin_top=14)
         top.append(self._story_list())
         top.append(self._viewer())
         self.set_start_child(top)
@@ -227,7 +229,7 @@ class StoryPage(Gtk.Paned):
 
     def _story_list(self) -> Gtk.Widget:
         self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                            margin_top=4, margin_bottom=8, margin_start=4,
+                            margin_top=4, margin_bottom=14, margin_start=4,
                             margin_end=4)
         self.line = Gtk.Box(valign=Gtk.Align.START, visible=False,
                             can_target=False, css_classes=['story-line'])
@@ -293,8 +295,8 @@ class StoryPage(Gtk.Paned):
         line = Gtk.Box(spacing=10)
         for widget in (self.play_button, self.clock, self.map):
             line.append(widget)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                      margin_bottom=8, margin_top=4)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                      margin_bottom=14, margin_top=4)
         for widget in (self.screen, line, self.who, self.text, self.other,
                        self.cut, self.covers):
             box.append(widget)
@@ -316,7 +318,7 @@ class StoryPage(Gtk.Paned):
         head.append(self.filters)
         self.cards = wrap_box(8, 8, margin_top=4, margin_start=4,
                               margin_end=4, valign=Gtk.Align.START)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
                       css_classes=['derush-bar', 'story-tray'])
         box.append(head)
         box.append(Gtk.ScrolledWindow(
@@ -341,7 +343,9 @@ class StoryPage(Gtk.Paned):
         item = self.window.items.get(seen.media)
         if item is not None and item.media.kind == VIDEO:
             self.window.page.loader.request(item)
-            shown = small_picture(item, *size)
+            # Upright, it is cut to a line, but seen whole when large.
+            shown = small_picture(item, *size, size[0] > CARD[0]
+                                  and self.window.upright(seen.media))
         else:
             who = self.words_of(shot)[0]
             shown = Gtk.Box(width_request=size[0], height_request=size[1],
@@ -392,7 +396,9 @@ class StoryPage(Gtk.Paned):
                 text.set_tooltip_text(f'{kept.text}\n{kept.other}')
             card.append(text)
         else:
-            card = Gtk.Overlay(child=self.thumb(kept.shot, CARD))
+            card = Gtk.Overlay(child=self.thumb(
+                kept.shot, UPRIGHT if self.window.upright(kept.shot.media)
+                else CARD))
             if kept.number:
                 card.add_overlay(Gtk.Label(
                     label=str(kept.number), halign=Gtk.Align.END,
@@ -698,7 +704,7 @@ class StoryPage(Gtk.Paned):
         height = self.get_height()
         if height > 0:
             self.set_position(int(height * 0.45) if self._empty else
-                              height - CARD[1] - 74)
+                              height - CARD[1] - 82)
         return GLib.SOURCE_REMOVE
 
     def do_map(self) -> None:

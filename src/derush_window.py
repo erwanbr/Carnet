@@ -27,6 +27,7 @@ from .derush_player import InterviewPage
 from .derush_story import StoryPage
 from .derush_widgets import Strip, Words
 from .media import duration_text
+from .media_panel import is_upright
 from .panel_widgets import small_picture
 from .rushes import KEPT, LEFT, Moment, Rush, Said, Shift
 from .sound_service import Overview
@@ -35,7 +36,10 @@ from .widgets import clear_box, confirm, follow, wrap_box
 
 SMALL = (142, 84)
 # The shot played, by the width of the window, and what is beside it.
-LARGE = ((1300, 640, 360, 320), (1000, 480, 270, 280), (0, 320, 180, 150))
+LARGE = ((1300, 640, 360, 320), (1000, 480, 270, 280), (0, 320, 180, 130))
+UPRIGHT = (72, 84)
+# One filmed upright: (its room, its height), by the height of the others.
+UPRIGHT_LARGE = {360: (330, 360), 270: (330, 320), 180: (320, 250)}
 LEAST = 760
 SOON = 180                  # ms before a shot plays: none is opened when
 #                             one only goes past it
@@ -85,7 +89,8 @@ class ShotCard(Gtk.Box):
         self.large = False
         self.remove_css_class('large')
         clear_box(self)
-        width, height = SMALL
+        upright = self.window.upright(self.uuid)
+        width, height = UPRIGHT if upright else SMALL
         if self.media.kind == AUDIO:
             strip = self._wave(height - 24)
             strip.set_size_request(width * 2, -1)
@@ -109,7 +114,7 @@ class ShotCard(Gtk.Box):
                 label=str(len(rush.passages)), halign=Gtk.Align.END,
                 valign=Gtk.Align.START, margin_end=5, margin_top=5,
                 css_classes=['derush-number']))
-        if self.media.kind == VIDEO:
+        if self.media.kind == VIDEO and not upright:    # no room
             frame.add_overlay(Gtk.Image(
                 icon_name='media-playback-start-symbolic', pixel_size=12,
                 halign=Gtk.Align.START, valign=Gtk.Align.END,
@@ -133,6 +138,9 @@ class ShotCard(Gtk.Box):
         self.add_css_class('large')
         clear_box(self)
         _least, width, height, beside = self.fits = self.window.sizes()
+        upright = self.window.upright(self.uuid)
+        if upright:
+            width, height = UPRIGHT_LARGE[height]
         left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.append(left)
         self.frame = Gtk.Overlay(css_classes=['derush-screen'],
@@ -140,7 +148,8 @@ class ShotCard(Gtk.Box):
         self.picture = None
         path = self.window.path_of(self.uuid)
         if self.media.kind == VIDEO:
-            self.frame.set_child(small_picture(self.item, width, height))
+            self.frame.set_child(small_picture(self.item, width, height,
+                                               upright))
             self.picture = Gtk.Picture(
                 content_fit=Gtk.ContentFit.CONTAIN, visible=False,
                 can_target=False, css_classes=['media-preview', 'letterbox'])
@@ -151,8 +160,8 @@ class ShotCard(Gtk.Box):
                                 whole=True)
         self.strip.set_size_request(width, -1)
         left.append(self.strip)
-        line = Gtk.Box(spacing=6, margin_top=6, margin_bottom=6,
-                       margin_start=6, margin_end=6)
+        line = Gtk.Box(spacing=6, margin_top=10, margin_bottom=10,
+                       margin_start=8, margin_end=8)
         leave = Gtk.Button(label=_('Leave'), focus_on_click=False,
                            tooltip_text='←')
         leave.connect('clicked', lambda _b: self.window.decide(LEFT))
@@ -175,7 +184,7 @@ class ShotCard(Gtk.Box):
         self.beside = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=6,
             width_request=beside, margin_top=10, margin_bottom=10,
-            margin_start=10, margin_end=10)
+            margin_start=8, margin_end=4)
         self.listed = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                               spacing=2)
         self.beside.append(self.listed)
@@ -377,7 +386,8 @@ class InterviewCard(Gtk.Button):
         rush, mate = window.rush(uuid), window.mate_of(uuid)
         window.page.loader.request(item)
         box = Gtk.Box(spacing=14)
-        box.append(small_picture(item, *SMALL))
+        box.append(small_picture(item, *(
+            UPRIGHT if window.upright(uuid) else SMALL)))
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                         hexpand=True, valign=Gtk.Align.CENTER)
         state = window.state(uuid)
@@ -484,25 +494,24 @@ class DerushWindow(Adw.Window):
         self.done.connect('clicked', lambda _b: self.finish_interview())
         header.pack_end(self.done)
 
-        self.days = Adw.ToggleGroup(margin_start=14, margin_end=14,
-                                    halign=Gtk.Align.START)
+        self.days = Adw.ToggleGroup(halign=Gtk.Align.START)
         self.days.connect('notify::active-name', lambda group, _p:
                           self._on_day(group.get_active_name()))
         self.days_bar = Gtk.ScrolledWindow(
-            vscrollbar_policy=Gtk.PolicyType.NEVER, child=self.days,
-            margin_bottom=8)
-        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                            margin_start=14, margin_end=14, margin_bottom=18)
+            vscrollbar_policy=Gtk.PolicyType.NEVER, child=self.days)
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
+                            margin_start=20, margin_end=20, margin_top=18,
+                            margin_bottom=24)
         # Never as wide as its widest: the window can then be made
         # narrower, and the shot played follows (see `_on_width`).
         self.scroll = Gtk.ScrolledWindow(vexpand=True, child=self.body)
         self.story_button = Gtk.MenuButton(
-            visible=False, valign=Gtk.Align.START, margin_end=14,
+            visible=False, valign=Gtk.Align.START,
             tooltip_text=_('The stories'), always_show_arrow=True)
         self.story_button.set_create_popup_func(
             lambda button: button.set_menu_model(self.story.menu()))
         self.days_bar.set_hexpand(True)
-        bar = Gtk.Box(spacing=10)
+        bar = Gtk.Box(spacing=14, css_classes=['derush-bar', 'derush-tabs'])
         bar.append(self.days_bar)
         bar.append(self.story_button)
         self.story = StoryPage(self)
@@ -584,6 +593,18 @@ class DerushWindow(Adw.Window):
         found = videos.found(self.page.project).get(uuid) \
             if videos is not None else None
         return found.rate if found is not None and found.rate else 25.0
+
+    def upright(self, uuid: str) -> bool:
+        """Whether a video was filmed upright."""
+        item = self.items.get(uuid)
+        if item is None or item.media.kind != VIDEO:
+            return False
+        videos = self.page.videos
+        found = videos.found(self.page.project).get(uuid) \
+            if videos is not None else None
+        if found is not None and found.width:
+            return found.height > found.width       # as it is seen
+        return is_upright(item.texture)
 
     def mate_of(self, uuid: str):
         """(media, offset) of the recorder that heard the same moment."""
@@ -885,7 +906,7 @@ class DerushWindow(Adw.Window):
     def _row(self, moment: Moment) -> Gtk.Widget:
         first = moment.media[0]
         about = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
-                        width_request=140, valign=Gtk.Align.CENTER)
+                        width_request=112, valign=Gtk.Align.CENTER)
         about.append(Gtk.Label(label=first.captured_at[11:16], xalign=0,
                                css_classes=['title-4', 'numeric']))
         if moment.interview:

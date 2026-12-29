@@ -28,6 +28,7 @@ from .panel_widgets import small_picture
 from .rushes import KEPT, LEFT, Marker, Shift
 from .widgets import clear_box, let_go, veil, wrap_box
 
+UPRIGHT = 380               # the width of a video filmed upright
 BACK = 5.0                  # seconds, with J and L
 SAME_MARKER = 0.2           # seconds: the same one, set twice
 
@@ -47,8 +48,8 @@ class InterviewPage(Gtk.Box):
     __gtype_name__ = 'CarnetInterviewPage'
 
     def __init__(self, window, uuid: str):
-        super().__init__(spacing=14, margin_start=14, margin_end=14,
-                         margin_bottom=14, margin_top=4)
+        super().__init__(spacing=20, margin_start=20, margin_end=20,
+                         margin_bottom=20, margin_top=16)
         self.window, self.uuid = window, uuid
         self.item = window.items[uuid]
         self.media = self.item.media
@@ -66,9 +67,21 @@ class InterviewPage(Gtk.Box):
         self.length = self.media.duration or \
             (sound.duration if sound is not None else 0.0) or 0.01
 
-        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
                        hexpand=True)
-        left.append(self._picture())
+        # Upright, the picture leaves its room to what is said, beside it;
+        # the wave and the keys are under both.
+        upright = window.upright(uuid)
+        self.beside: Gtk.Box = self
+        if upright:
+            self.set_orientation(Gtk.Orientation.VERTICAL)
+            self.set_spacing(14)
+            self.beside = Gtk.Box(spacing=20, vexpand=True)
+            self.beside.append(self._picture())
+            self.frame.set_size_request(UPRIGHT, -1)
+            self.append(self.beside)
+        else:
+            left.append(self._picture())
         self.strip = Strip(34, True, self.seek, self._trimmed)
         left.append(self.strip)
         self.clock = Gtk.Label(css_classes=['numeric', 'dim-label'],
@@ -94,7 +107,8 @@ class InterviewPage(Gtk.Box):
             keys.append(button)
         left.append(keys)
         self.append(left)
-        self.append(self._words())
+        self.beside.append(self._words())
+        self.words.set_hexpand(upright)
         self._show_strip()
         self.refresh()
         self._show_sync()
@@ -163,8 +177,9 @@ class InterviewPage(Gtk.Box):
     def show_words(self) -> None:
         """What is said, once it was translated."""
         old = self.words
-        self.append(self._words())
-        self.remove(old)
+        self.beside.append(self._words())
+        self.words.set_hexpand(old.get_hexpand())
+        self.beside.remove(old)
         self.refresh()
 
     def _show_picture(self, stream=None) -> None:

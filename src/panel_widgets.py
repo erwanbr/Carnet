@@ -22,8 +22,10 @@ from .tokenentry import TokenEntryRow
 from .widgets import veil, wrap_box
 
 
-def small_picture(item, width: int, height: int) -> Gtk.Widget:
-    """The thumbnail of a media (a `MediaItem`) in a row."""
+def small_picture(item, width: int, height: int,
+                  whole: bool = False) -> Gtk.Widget:
+    """The thumbnail of a media (a `MediaItem`) in a row; `whole`: not
+    cut to its room."""
     frame = Gtk.Overlay(overflow=Gtk.Overflow.HIDDEN,
                         valign=Gtk.Align.CENTER, width_request=width,
                         height_request=height, css_classes=['media-thumb'])
@@ -31,7 +33,9 @@ def small_picture(item, width: int, height: int) -> Gtk.Widget:
         frame.set_child(Gtk.Image(icon_name='audio-x-generic-symbolic',
                                   css_classes=['dim-label']))
         return frame
-    picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True)
+    picture = Gtk.Picture(
+        content_fit=Gtk.ContentFit.CONTAIN if whole
+        else Gtk.ContentFit.COVER, can_shrink=True)
     item.bind_property('texture', picture, 'paintable',
                        GObject.BindingFlags.SYNC_CREATE)
     veil(picture, item.media.veiled)

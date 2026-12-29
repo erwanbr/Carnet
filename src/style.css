@@ -1232,8 +1232,21 @@ button.pitch-choice:checked {
 .derush-bar {
   background-color: #161616;
 }
+.derush-window headerbar.lighttable-header > windowhandle > box {
+  padding: 12px 20px 10px;
+}
+
+.derush-window headerbar.lighttable-header > windowhandle > box > box.start,
+.derush-window headerbar.lighttable-header > windowhandle > box > box.end {
+  border-spacing: 12px;
+}
+
+.derush-tabs {
+  padding: 4px 20px 14px;
+}
+
 .derush-moment {
-  padding: 12px 14px;
+  padding: 16px 18px;
 }
 
 .derush-shot {
@@ -1444,7 +1457,7 @@ button.pitch-choice:checked {
 }
 
 .story-tray {
-  padding: 8px 14px 6px;
+  padding: 14px 16px 10px 20px;
 }
 
 .story-sentence {
