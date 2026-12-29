@@ -451,7 +451,14 @@ class MediaPage(Gtk.Stack):
         self.size.set_draw_value(False)
         self.size.set_size_request(110, -1)
         self.size.set_valign(Gtk.Align.CENTER)
-        self.size.set_tooltip_text(_('Thumbnail size'))
+        self.size.set_tooltip_text(_('Thumbnail size (double click: the usual '
+                                     'one)'))
+        # A gesture is refused the clicks that the slider takes.
+        twice = Gtk.EventControllerLegacy(
+            propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        twice.connect('event', self._on_size_event)
+        self.size.add_controller(twice)
+        self._size_pressed = 0      # when, in ms
         self.size.add_css_class('thumb-size')
         self.size.connect('value-changed', self._on_size)
         title_bar.append(self.size)
@@ -1864,6 +1871,20 @@ class MediaPage(Gtk.Stack):
     def _least_columns(self) -> int:
         """Big thumbnails do not widen the window."""
         return 2 if self._thumb <= THUMB else 1
+
+    def _on_size_event(self, controller, _event) -> bool:
+        """A double click gives the usual size."""
+        event = controller.get_current_event()      # the other is None
+        if event is None or event.get_event_type() != Gdk.EventType.BUTTON_PRESS or \
+                event.get_button() != Gdk.BUTTON_PRIMARY:
+            return Gdk.EVENT_PROPAGATE
+        before, self._size_pressed = self._size_pressed, event.get_time()
+        if not before or self._size_pressed - before > \
+                self.get_settings().props.gtk_double_click_time:
+            return Gdk.EVENT_PROPAGATE
+        self._size_pressed = 0
+        self.size.set_value(THUMB)
+        return Gdk.EVENT_STOP
 
     def _on_size(self, scale: Gtk.Scale) -> None:
         size = thumb_size(scale.get_value())
