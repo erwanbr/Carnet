@@ -5865,18 +5865,28 @@ if Gtk.init_check():
     _wffake._loupe_uuid = 'x'
     _wfstates += [_wfkey(k) for k in (_wfGdk.KEY_F11, _wfGdk.KEY_F11, _wfGdk.KEY_Escape, _wfGdk.KEY_Escape, _wfGdk.KEY_Escape)]
     ok(_wfstates == [True, False, True, False, True, True, False, False] and _wfsaid == ['loupe', 'close'], f'wall: full screen with F11, left by Escape ({_wfstates}, {_wfsaid})')
-    # the photos of a strip share a height, and are resized together
-    _wzshapes = {'a': (_wp.FILM, 2 / 3), 'b': (_wp.FILM, 0.75), 'c': (_wp.FILM, 2 / 3), 'd': (_wp.MARGINS, 2 / 3), 'u': (_wp.FILM_UPRIGHT, 1.5)}
-    _wzc = _wl.Chapter('A', [_wl.Piece('photo', x=180 + 10 * i, w=w, media=m) for i, (m, w) in enumerate([('a', 210), ('b', 150), ('c', 240), ('d', 400), ('u', 90)])])
-    _wzw = types.SimpleNamespace(chapters=[_wzc], _items=dict, _new_shape=lambda u, _i: _wzshapes[u], _scale=1, _top=lambda _i: 0, _where=lambda _p: 0)
-    for _wzname in ('_shape', '_on_strip', '_measure', '_alone', '_size', '_resize_strip'):
+    # in a tidy chapter every photo has the same height, upright or not, and all are resized together
+    _wzshapes = {'a': (_wp.FILM, 2 / 3), 'b': (_wp.FILM, 0.75), 'c': (_wp.FILM, 2 / 3), 'd': (_wp.MARGINS, 2 / 3), 'u': (_wp.FILM_UPRIGHT, 1.5), 'v': (_wp.MARGINS, 1.5)}
+    _wzc = _wl.Chapter('A', [_wl.Piece('photo', x=180 + 10 * i, w=w, media=m) for i, (m, w) in enumerate([('a', 210), ('b', 150), ('c', 210), ('d', 400), ('u', 90), ('v', 100)])])
+    _wzw = types.SimpleNamespace(chapters=[_wzc], _items=dict, _new_shape=lambda u, _i: _wzshapes[u], _scale=1, _top=lambda _i: 0, _where=lambda _p: 0, _save=lambda: None)
+    for _wzname in ('_shape', '_on_strip', '_measure', '_level', '_alone', '_size', '_put_tidy', '_resize_all', '_tidy'):
         setattr(_wzw, _wzname, types.MethodType(getattr(_WfWall, _wzname), _wzw))
-    _wzw._measure(); _wzsizes = [tuple(round(v) for v in _wzw._size(p)) for p in _wzc.pieces]
-    ok(len({s[1] for s in _wzsizes[:3]}) == 1 and _wzsizes[0] == (210, 168) and _wzsizes[3][1] == 190 and _wzsizes[4][0] == 90, f'wall: the photos of a strip have one height, a print keeps within its chapter ({_wzsizes})')
-    ok([p.w for p in _wzc.pieces] == [210, 150, 240, 400, 90], 'wall: the size chosen for a photo is kept for when it leaves its strip')
-    _wzw._widgets = {id(p): types.SimpleNamespace(resize=lambda *_a: None) for p in _wzc.pieces}; _wzw.canvas = types.SimpleNamespace(move=lambda *_a: None)
-    _wzw._resize_strip(_wzc.pieces[:3], 132); _wzw._measure()
-    ok([round(_wzw._size(p)[1]) for p in _wzc.pieces[:3]] == [132] * 3 and [round(p.x) for p in _wzc.pieces[:3]] == [180, 336, 475], f'wall: one photo of a strip resized, all are ({[round(p.x) for p in _wzc.pieces[:3]]})')
+    _wztall = lambda: {round(_wzw._size(p)[1]) for p in _wzc.pieces}
+    _wzseen = lambda: {round((_wzw._size(p)[0] - _wzshapes[p.media][0][0] - _wzshapes[p.media][0][2]) * _wzshapes[p.media][1]) for p in _wzc.pieces}
+    _wzw._measure()
+    ok(_wztall() == {180} and _wzseen() == {148}, f'wall: an upright photo is as high as the others, its picture too ({_wztall()}, {_wzseen()})')
+    ok([p.w for p in _wzc.pieces] == [210, 150, 210, 400, 90, 100], 'wall: showing them at one height changes nothing of what is kept')
+    _wzw._widgets = {id(p): types.SimpleNamespace(set_size_request=lambda *_a: None) for p in _wzc.pieces}; _wzw.canvas = types.SimpleNamespace(move=lambda *_a: None)
+    _wzw._resize_all(_wzc, 132); _wzw._measure()
+    ok(_wztall() == {132} and [round(p.x) for p in _wzc.pieces[:3]] == [180, 336, 475], f'wall: one photo resized, the whole chapter is ({[round(p.x) for p in _wzc.pieces[:3]]})')
+    _wzkept = _wl.parse(_wl.dump([_wzc, _wl.Chapter('B')]))
+    ok([c.tall for c in _wzkept] == [132, 0] and '"tall": 132' in _wl.dump([_wzc]) and 'tall' not in _wl.dump([_wl.Chapter('B')]), 'wall: the height chosen for a chapter is kept')
+    ok([c.tall for c in _wl.parse('[{"tidy": true, "tall": 9000}, {"tidy": true, "tall": "x"}]')] == [_wl.TALLEST, 0], 'wall: a height that makes no sense is not taken')
+    _wzw._resize_all(_wzc, 9000); ok(_wztall() == {_wl.TALLEST}, 'wall: a photo keeps within its chapter')
+    _wzw._resize_all(_wzc, 132); _wzw._tidy(_wzc); _wzw._measure()
+    ok(not _wzc.tidy and _wztall() == {132}, 'wall: laid out by hand, the photos stay as large as they were shown')
+    _wzc.pieces[4].w = 80; _wzw._measure(); ok(len(_wztall()) == 2, 'wall: laid out by hand, each photo has its own size')
+    _wzw._tidy(_wzc); _wzw._measure(); ok(_wzc.tidy and _wztall() == {132}, 'wall: tidy again, one height again')
     # the photos offered under the wall: the choice of the Export card
     from carnet.export_page import ExportCard as _TyE
     from gi.repository import GObject as _TyG

@@ -25,11 +25,12 @@ from gi.repository import Graphene, Gtk, Pango
 
 from .widgets import anonymity_mark, veil, veil_mark
 
-# Around the picture: left, top, right, bottom.
+# Around the picture: left, top, right, bottom. The same above and below
+# for all: papers of one height hold pictures of one height.
 Edges = tuple[int, int, int, int]
-MARGINS: Edges = (12, 12, 12, 19)       # a print
+MARGINS: Edges = (12, 12, 12, 20)       # a print
 FILM: Edges = (3, 12, 3, 20)
-FILM_UPRIGHT: Edges = (20, 8, 12, 8)    # the film turned, for a portrait
+FILM_UPRIGHT: Edges = (20, 12, 12, 20)  # the film turned, for a portrait
 
 TAPE_WIDTH, TAPE_HEIGHT, TAPE_ABOVE = 46, 19, 8
 PITCH = 10                              # from a perforation to the next

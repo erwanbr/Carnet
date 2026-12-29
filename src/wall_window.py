@@ -20,7 +20,6 @@ from __future__ import annotations
 
 from gettext import gettext as _
 from gettext import ngettext
-from statistics import median_low
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango
 
@@ -41,8 +40,7 @@ from .widgets import clear_box, veil, veil_mark
 TOP = 16                # above the first chapter
 BETWEEN = 14            # two chapters
 HANDLE = 22             # the corner that resizes
-TALLEST = BAND - 20     # a print keeps within its chapter
-NEW_HEIGHT = 180        # of a print just pinned
+NEW_HEIGHT = 180        # of the photos, unless resized by hand
 MOVED = 4               # px, before a press is a move
 EDGE = 40               # px, from the border: the wall scrolls
 UNDO = 100
@@ -504,23 +502,14 @@ class WallWindow(Adw.Window):
     def _arrange(self) -> None:
         """The chapters kept tidy, laid out again."""
         self._measure()
-        heights: dict[int, float] = {}
-
-        def height(piece: Piece) -> float:
-            if piece.kind == PRINT:
-                return self._size(piece)[1]
-            if id(piece) not in heights:
-                paper = self._draw(piece, None, 0)
-                self.canvas.put(paper, 0, 0)    # with the style it has there
-                width = round(piece.w * self._scale)
-                heights[id(piece)] = paper.measure(
-                    Gtk.Orientation.VERTICAL, width)[1] / self._scale
-                self.canvas.remove(paper)
-            return heights[id(piece)]
         for chapter in self.chapters:
             if chapter.tidy:
-                wall.tidy(chapter, height, lambda p: self._size(p)[0],
-                          wall.strips(chapter, self._on_strip))
+                self._put_tidy(chapter)
+
+    def _put_tidy(self, chapter: Chapter) -> None:
+        wall.tidy(chapter, lambda p: self._size(p)[1],
+                  lambda p: self._size(p)[0],
+                  wall.strips(chapter, self._on_strip))
 
     # -- prints and film ---------------------------------------------------
 
@@ -541,27 +530,29 @@ class WallWindow(Adw.Window):
         return self._shape(piece.media)[0] == wall_paper.FILM
 
     def _measure(self) -> None:
-        """How large each photo is shown: as it was made, within its
-        chapter; on a strip, all of the same height."""
+        """How large each photo is shown: in a tidy chapter all have the
+        same height, upright or not; laid out by hand, each its own."""
         self._sizes, self._strips = {}, {}
         items = self._items()
         self._shapes = {uuid: self._new_shape(uuid, items.get(uuid))
                         for uuid in wall.photos(self.chapters)}
         for chapter in self.chapters:
             for piece in chapter.pieces:
-                if piece.kind == PRINT:
-                    self._sizes[id(piece)] = self._alone(piece)
+                self._sizes[id(piece)] = self._alone(piece)
+            if chapter.tidy and chapter.pieces:
+                self._level(chapter, chapter.tall or NEW_HEIGHT)
             for strip in wall.strips(chapter, self._on_strip):
-                tall = median_low(self._sizes[id(p)][1] for p in strip)
-                for piece in strip:
-                    self._strips[id(piece)] = strip
-                    self._sizes[id(piece)] = wall_paper.width(
-                        wall_paper.FILM, tall,
-                        self._shape(piece.media)[1]), tall
+                self._strips.update((id(piece), strip) for piece in strip)
+
+    def _level(self, chapter: Chapter, tall: float) -> None:
+        for piece in chapter.pieces:
+            edges, ratio = self._shape(piece.media)
+            self._sizes[id(piece)] = \
+                wall_paper.width(edges, tall, ratio), tall
 
     def _alone(self, piece: Piece) -> tuple[float, float]:
         edges, ratio = self._shape(piece.media)
-        wide = min(piece.w, wall_paper.width(edges, TALLEST, ratio))
+        wide = min(piece.w, wall_paper.width(edges, wall.TALLEST, ratio))
         return wide, wall_paper.height(edges, wide, ratio)
 
     def _size(self, piece: Piece) -> tuple[float, float]:
@@ -579,19 +570,19 @@ class WallWindow(Adw.Window):
         self.canvas.put(behind, left, round((top + strip[0].y) * scale))
         self._frames.append(behind)
 
-    def _resize_strip(self, strip: list[Piece], tall: float) -> None:
-        """Its photos keep the same height, one against the other."""
-        scale, x = self._scale, strip[0].x
-        for piece in strip:
-            wide = wall_paper.width(wall_paper.FILM, tall,
-                                    self._shape(piece.media)[1])
-            piece.w = max(wall.NARROWEST, min(wall.WIDEST, wide))
-            piece.x = x
+    def _resize_all(self, chapter: Chapter, tall: float) -> None:
+        """The photos of a tidy chapter keep the same height."""
+        chapter.tall = max(wall.LOWEST, min(wall.TALLEST, tall))
+        self._level(chapter, chapter.tall)
+        self._put_tidy(chapter)
+        scale = self._scale
+        top = self._top(self._where(chapter.pieces[0]))
+        for piece in chapter.pieces:
             widget = self._widgets[id(piece)]
-            widget.resize(wide * scale, tall * scale)
-            self.canvas.move(widget, x * scale, (
-                self._top(self._where(piece)) + piece.y) * scale)
-            x += wide
+            widget.set_size_request(
+                *(round(side * scale) for side in self._size(piece)))
+            self.canvas.move(widget, round(piece.x * scale),
+                             round((top + piece.y) * scale))
 
     def _layout(self) -> None:
         """Everything drawn again, from the chapters."""
@@ -601,7 +592,8 @@ class WallWindow(Adw.Window):
         self._frames = []
         self._arrange()
         items = self._items()
-        width = max([p.x + p.w for c in self.chapters for p in c.pieces],
+        width = max([p.x + self._size(p)[0]
+                     for c in self.chapters for p in c.pieces],
                     default=0) + 500
         width = max(width, 1300, self.scroll.get_width() / scale)
         self._bands = []
@@ -791,10 +783,10 @@ class WallWindow(Adw.Window):
         self._save()
 
     def _tidy(self, chapter: Chapter) -> None:
-        """Kept tidy by Carnet, or laid out by hand (each photo of a strip
-        is then on its own, as large as it was shown)."""
-        for piece in chapter.pieces:
-            if id(piece) in self._strips:
+        """Kept tidy by Carnet, or laid out by hand (each photo is then
+        on its own, as large as it was shown)."""
+        if chapter.tidy:
+            for piece in chapter.pieces:
                 piece.w = self._size(piece)[0]
         wall.keep_tidy(chapter, not chapter.tidy)
         self._save()
@@ -987,9 +979,11 @@ class WallWindow(Adw.Window):
             piece = drag['piece']
             piece.w = self._fitting(piece, drag['width'] + dx / scale)
             widget = self._widgets[id(piece)]
-            if id(piece) in self._strips:
-                self._resize_strip(self._strips[id(piece)],
-                                   self._alone(piece)[1])
+            chapter = self.chapters[self._where(piece)]
+            if chapter.tidy:
+                self._resize_all(chapter, wall_paper.height(
+                    self._shape(piece.media)[0], piece.w,
+                    self._shape(piece.media)[1]))
             elif piece.kind == PRINT:
                 wide, tall = self._sizes[id(piece)] = self._alone(piece)
                 widget.set_size_request(round(wide * scale),
@@ -1007,7 +1001,7 @@ class WallWindow(Adw.Window):
         width = max(wall.NARROWEST, min(wall.WIDEST, width))
         if piece.kind == PRINT:
             edges, ratio = self._shape(piece.media)
-            width = min(width, wall_paper.width(edges, TALLEST, ratio))
+            width = min(width, wall_paper.width(edges, wall.TALLEST, ratio))
         return width
 
     def _scroll_near(self, widget: Gtk.Widget) -> None:
@@ -1048,6 +1042,8 @@ class WallWindow(Adw.Window):
             chapter.pieces = [p for p in chapter.pieces if p is not piece]
             piece.y = max(0, min(y - self._top(index),
                                  max(0, BAND - height)))
+            if not self.chapters[index].tidy:
+                piece.w = self._size(piece)[0]      # as it was shown
             wall.drop(self.chapters[index], piece, x)
             self._current = index
         self._save()

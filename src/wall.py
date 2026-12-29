@@ -35,6 +35,7 @@ LEFT = 180              # its title, on the left
 GAP = 18
 PAIR_GAP = 8            # between the two prints of a pair
 WIDEST, NARROWEST = 480, 70
+TALLEST, LOWEST = BAND - 20, 50     # a print, within its chapter
 FARTHEST = 20_000
 LONGEST_TEXT = 20_000
 WIDTH = 210
@@ -72,6 +73,7 @@ class Chapter:
     pieces: list[Piece] = field(default_factory=list)
     text: str = ''              # Markdown of Carnet's rich text
     tidy: bool = True           # laid out by Carnet, in the same order
+    tall: float = 0             # of all its photos, once chosen by hand
 
     def ordered(self) -> list[Piece]:
         """As one reads: from the left (then from the top); nothing
@@ -115,6 +117,8 @@ def parse(text: str) -> list[Chapter]:
             if piece is not None:
                 chapter.pieces.append(piece)
         chapter.tidy = entry.get('tidy') is not False
+        if entry.get('tall'):
+            chapter.tall = _number(entry['tall'], LOWEST, TALLEST, 0)
         if 'tidy' not in entry:     # laid out by hand, until now
             for piece in chapter.pieces:
                 piece.hand = piece.x, piece.y
@@ -156,7 +160,8 @@ def only_photos(text: str) -> bool:
 
 def dump(chapters: list[Chapter]) -> str:
     data = [{'title': c.title, **({'text': c.text} if c.text else {}),
-             'tidy': c.tidy, 'items': [p.as_dict() for p in c.pieces]}
+             'tidy': c.tidy, **({'tall': round(c.tall)} if c.tall else {}),
+             'items': [p.as_dict() for p in c.pieces]}
             for c in chapters]
     return json.dumps(data, ensure_ascii=False)
 
