@@ -121,6 +121,7 @@ carnet_sources = [
   'memo_dialog.py',
   'memo_player.py',
   'memo_voices.py',
+  'models_page.py',
   'notes_export.py',
   'notes_dialog.py',
   'notes_page.py',

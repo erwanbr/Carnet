@@ -17,6 +17,7 @@ import queue
 import sys
 import tarfile
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from gettext import gettext as _
 from pathlib import Path
@@ -25,9 +26,20 @@ from gi.repository import Gio, GLib, GObject, Gtk
 
 from . import cohere, gemma, speakers, translation
 from .db import Media, Transcript
-from .transcription import (DEFAULT_MODEL, LANGUAGES, Cancelled,
-                            TranscriptionError, download_model, model_path,
-                            program, transcribe)
+from .transcription import (LANGUAGES, MODELS, Cancelled,
+                            TranscriptionError, download_model,
+                            installed_models, model_path, program,
+                            transcribe)
+
+
+@dataclass(frozen=True)
+class Data:
+    """What is downloaded beside the models: the places, the maps."""
+
+    name: str
+    title: str
+    size: int                       # bytes, about
+    fetch: Callable                 # (folder, progress, stop event)
 
 
 @dataclass
@@ -97,13 +109,13 @@ class TranscriptionService(GObject.Object):
 
     @property
     def model_name(self) -> str:
-        chosen = self.app.db.get_setting('whisper_model')
-        if chosen:
-            return chosen
-        folder = self.models_folder     # what is there goes on being used
-        return DEFAULT_MODEL if not cohere.available() or (
-            cohere.missing(folder) and model_path(folder)) \
-            else cohere.MODEL.name
+        """Cohere's; Whisper's best one there as long as Cohere is not
+        downloaded, or where it does not exist."""
+        folder = self.models_folder
+        here = installed_models(folder)
+        if cohere.available() and (not here or not cohere.missing(folder)):
+            return cohere.MODEL.name
+        return (here or MODELS)[-1].name
 
     @property
     def by_cohere(self) -> bool:
@@ -297,7 +309,8 @@ class TranscriptionService(GObject.Object):
     # -- model downloads --------------------------------------------------
 
     def download(self, model) -> None:
-        """Download a model (transcription.Model) in the background."""
+        """Download a model (transcription.Model, or Data) in the
+        background."""
         if model.name in self.downloads:
             return
         stop = threading.Event()
@@ -314,6 +327,10 @@ class TranscriptionService(GObject.Object):
         def work() -> None:
             error = ''
             try:
+                if isinstance(model, Data):
+                    model.fetch(folder, moved, stop)
+                    GLib.idle_add(self._downloaded, model, task, '')
+                    return
                 path = download_model(folder, model, moved, stop)
                 unpack = (speakers.unpack       # sherpa-onnx
                           if path.name.endswith('.tar.bz2') else
@@ -328,8 +345,8 @@ class TranscriptionService(GObject.Object):
                             from failure
             except Cancelled:
                 error = _('Stopped')
-            except TranscriptionError as failure:
-                error = str(failure)
+            except Exception as failure:  # noqa: BLE001 - always say
+                error = _('Stopped') if stop.is_set() else str(failure)
             GLib.idle_add(self._downloaded, model, task, error)
 
         threading.Thread(target=work, daemon=True).start()

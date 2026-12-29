@@ -4789,6 +4789,28 @@ if Gtk.init_check():
             pass
     _vd = _Privacy(_gdb)
     ok([[g.get_title() for g in _under(p.get_visible_page(), Adw.PreferencesGroup)].count('GNOME Calendar') for p in (_gd, _vd)] == [0, 1], 'preferences: GNOME Calendar in Privacy, no longer in General')
+    # Preferences › AI models: one row for each use
+    from carnet import cohere as _mco, gemma as _mgm, models_page as _mpg
+    from carnet.transcription_service import TranscriptionService as _MSv
+    _mdir = tmp / 'models_page'; _mdir.mkdir()
+    _gdb.set_setting('models_folder', str(_mdir)); _gdb.set_setting('whisper_model', 'ggml-small.bin')
+    _mask = []; _msv = _MSv(types.SimpleNamespace(db=_gdb)); _msv.download = _mask.append
+    _mpage = _mpg.ModelsPage(types.SimpleNamespace(db=_gdb, transcriber=_msv))
+    _mrow = {r.use.models.split(' ')[0].strip(','): r for r in _mpage.rows}
+    ok([g.get_title() for g in _under(_mpage, Adw.PreferencesGroup)][0] == 'Models' and _mpage.all_button.get_visible() and _mrow['GeoNames'].download.get_visible() and not _mrow['GeoNames'].trash.get_visible(), 'AI models: nothing there, everything offered')
+    (_mdir / 'ggml-small.bin').write_bytes(b'lmgg'); _mpage.show_state()
+    ok(_mrow['Whisper'].trash.get_visible() and _msv.model_name == 'ggml-small.bin', 'AI models: the Whisper already there is kept, and used as long as Cohere is not there')
+    if _mco.available():
+        _mkeep = _mco.missing; _mco.missing = lambda _f: []
+        ok(_msv.model_name == _mco.MODEL.name, 'AI models: Cohere once there, whatever Whisper was chosen before'); _mco.missing = _mkeep
+    _msv.downloads['geonames.db'] = (0.5, threading.Event()); _mpage.show_state()
+    ok(_mrow['GeoNames'].bar.get_visible() and 0 < _mrow['GeoNames'].bar.get_fraction() < 1 and not _mrow['GeoNames'].download.get_visible() and [m.title for m in _mrow['GeoNames'].lacking()] == ['Natural Earth'], 'AI models: a use being downloaded shows how far')
+    _mrow['GeoNames'].stop.emit('clicked')
+    ok(_msv.downloads.pop('geonames.db')[1].is_set(), 'AI models: its download stopped')
+    [(_mdir / m.name).write_bytes(b'GGUF') for m in _mgm.PARTS]; _mrow['Gemma'].remove(); _mrow['Whisper'].remove()
+    ok(list(_mdir.iterdir()) == [], 'AI models: a use removed with all its files')
+    _mrow['GeoNames'].download.emit('clicked')
+    ok(_mask == [_mpg.GEONAMES, _mpg.MAPS], 'AI models: the files of a use asked for together')
     ok(not _gd.kinds_warning.get_visible() and 'usual' in _gk.get_subtitle(), 'preferences: nothing of its own, the folded row says so')
     _glib = tmp / 'R&D <lib>'; _glib.mkdir()
     next(r for r in _under(_gk, Adw.ActionRow) if r.get_title() == 'Photos folder').set_path(str(_glib))
