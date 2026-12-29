@@ -45,11 +45,11 @@ HERO_SIDE = 1600    # px, the large photo loaded from the file
 SPENDING_COLOURS = ('#c64600', '#e66100', '#f5a26b', '#f9c9a5', '#deddda')
 
 
-class CoverPicture(Gtk.Widget):
-    """A picture filling its width at a given height, cropped (a
-    Gtk.Picture asks for the whole size of its image)."""
+class WholePicture(Gtk.Widget):
+    """A picture at a given height, whole, in the middle of the width
+    there is (a Gtk.Picture asks for the whole size of its image)."""
 
-    __gtype_name__ = 'CarnetCoverPicture'
+    __gtype_name__ = 'CarnetWholePicture'
 
     def __init__(self, height: int, paintable=None, **props):
         super().__init__(overflow=Gtk.Overflow.HIDDEN, hexpand=True,
@@ -72,7 +72,7 @@ class CoverPicture(Gtk.Widget):
             return
         own_w = self.paintable.get_intrinsic_width() or width
         own_h = self.paintable.get_intrinsic_height() or height
-        scale = max(width / own_w, height / own_h)
+        scale = min(width / own_w, height / own_h)
         shown_w, shown_h = own_w * scale, own_h * scale
         snapshot.save()
         snapshot.translate(Graphene.Point().init((width - shown_w) / 2,
@@ -337,7 +337,7 @@ class DayReportCard(Gtk.Box):
     def _fill_strip(self, said) -> None:
         clear_box(self.strip)
         for found in said.best:
-            picture = CoverPicture(STRIP_HEIGHT, self._thumbnail(found),
+            picture = WholePicture(STRIP_HEIGHT, self._thumbnail(found),
                                    css_classes=['report-thumb'])
             self.strip.append(picture)
         # The strip is always five wide; the first place left says
@@ -432,9 +432,10 @@ class DayReportCard(Gtk.Box):
         """The best photo large, its caption on it; the others under."""
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         first = best[0]
-        hero = CoverPicture(HERO_HEIGHT if not self.narrow
+        hero = WholePicture(HERO_HEIGHT if not self.narrow
                             else HERO_HEIGHT * 2 // 3,
-                            self._thumbnail(first))
+                            self._thumbnail(first),
+                            css_classes=['report-large'])
         overlay = Gtk.Overlay(child=hero)
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
                         valign=Gtk.Align.END, css_classes=['report-hero'])
@@ -465,7 +466,7 @@ class DayReportCard(Gtk.Box):
         if len(best) > 1:
             row = Gtk.Box(spacing=6, homogeneous=True)
             for found in best[1:]:
-                picture = CoverPicture(STRIP_HEIGHT + 20,
+                picture = WholePicture(STRIP_HEIGHT + 20,
                                        self._thumbnail(found))
                 small = Gtk.Button(
                     child=picture, overflow=Gtk.Overflow.HIDDEN,
@@ -499,7 +500,7 @@ class DayReportCard(Gtk.Box):
         for _missing in range(left):
             row.append(Gtk.Box())
 
-    def _load_large(self, media, picture: CoverPicture) -> None:
+    def _load_large(self, media, picture: WholePicture) -> None:
         """The photo itself, at the size of the card (the thumbnail is
         shown meanwhile)."""
         item = self.items.get(media.uuid)

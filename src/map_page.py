@@ -37,59 +37,13 @@ from .dates import format_date, format_day, upper_first  # noqa: E402
 from .db import PHOTO, TRACK, Pin  # noqa: E402
 from .files_store import add_file  # noqa: E402
 from .places import country_names  # noqa: E402
-from .widgets import (RecordDialog, clear_box, heading,  # noqa: E402
-                      plain_row, section_separators, sectioned_model,
-                      veil)
+from .widgets import (PhotoThumb, RecordDialog, clear_box,  # noqa: E402
+                      heading, photo_ratio, plain_row,
+                      section_separators, sectioned_model, veil)
 
 USER_AGENT = 'Carnet/0.1 (GNOME; reportage notebook)'
 TRACK_COLOURS = ('#e01b24', '#3584e4', '#2ec27e', '#e66100', '#9141ac')
 PLACE_SPAN = 0.25       # degrees shown around a place known by its name
-
-
-class PhotoThumb(Gtk.Widget):
-    """A thumbnail of a whole photo, never cropped: `size` high, as wide
-    as the photo is (a Gtk.Picture asks for the whole size of its
-    image). `ratio`: its height over its width, until it is loaded.
-    `widest`: a wider one, a panorama, is less high."""
-
-    __gtype_name__ = 'CarnetPhotoThumb'
-
-    def __init__(self, size: int, paintable: Gdk.Paintable | None = None,
-                 ratio: float = 1, widest: int | None = None):
-        super().__init__(overflow=Gtk.Overflow.HIDDEN)
-        self.size = size
-        self.paintable = paintable
-        self.ratio = ratio
-        self.widest = widest
-
-    def set_paintable(self, paintable: Gdk.Paintable | None) -> None:
-        self.paintable = paintable
-        self.queue_resize()
-
-    def sides(self) -> tuple[int, int]:
-        """Its width and its height."""
-        ratio = self.ratio
-        if self.paintable is not None:
-            ratio = 1 / (self.paintable.get_intrinsic_aspect_ratio() or 1)
-        width, height = self.size / ratio, self.size
-        if self.widest is not None and width > self.widest:
-            width, height = self.widest, self.widest * ratio
-        return max(1, round(width)), max(1, round(height))
-
-    def do_measure(self, orientation, _for_size):
-        side = self.sides()[orientation == Gtk.Orientation.VERTICAL]
-        return side, side, -1, -1
-
-    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
-        if self.paintable is not None:
-            self.paintable.snapshot(snapshot, self.get_width(),
-                                    self.get_height())
-
-
-def photo_ratio(media) -> float:
-    """Height over width of a media, 1 when not known."""
-    return media.height / media.width if media.width and media.height \
-        else 1
 
 
 _source = None

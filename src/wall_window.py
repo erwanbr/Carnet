@@ -27,7 +27,6 @@ from . import wall, wall_paper
 from .dates import day_label
 from .db import Wall
 from .lighttable import label_name
-from .map_page import PhotoThumb
 from .opening import kind_of_media, open_with_menu
 from .pictures import Pictures
 from .richeditor import FormatBar, RichTextView
@@ -36,7 +35,7 @@ from .richtext import load as load_blocks
 from .wall import BAND, GAP, LEFT, PRINT, Chapter, Piece
 from .wall_paper import TapedPhoto
 from .wall_reading import Reading
-from .widgets import clear_box, veil, veil_mark
+from .widgets import PhotoThumb, clear_box, veil, veil_mark
 
 TOP = 16                # above the first chapter
 BETWEEN = 14            # two chapters

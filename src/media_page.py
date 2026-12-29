@@ -64,7 +64,7 @@ from .video_service import look_name, problem_name as video_problem
 from .lighttable import LightTable, table_items
 from .media_filter_bar import FilterBar, Pictures
 from .media_filters import PEOPLE, TAKEN, ranks
-from .media_panel import MediaPanel, is_upright
+from .media_panel import MediaPanel
 from .panel_widgets import WidthHandle
 from .metadata_writer import NEW
 from .xmp import written_for
@@ -75,6 +75,7 @@ from . import (geonames, integrity, meaning, media_question, photo_notes,
 THUMB = 168                     # how wide a thumbnail is
 THUMBS = (120, 336)             # the smallest, the biggest
 THUMB_STEP = 8
+SHAPE = 3 / 2                   # width over height of the thumbnails
 KIND_ICONS = {PHOTO: 'camera-photo-symbolic', VIDEO: 'camera-video-symbolic',
               AUDIO: 'audio-x-generic-symbolic'}
 SAVE_DELAY_MS = 500
@@ -1923,7 +1924,7 @@ class MediaPage(Gtk.Stack):
     # -- grid -------------------------------------------------------------
 
     def _setup_cell(self, _factory, list_item: Gtk.ListItem) -> None:
-        picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER,
+        picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN,
                               can_shrink=True)
         icon = Gtk.Image(pixel_size=32, halign=Gtk.Align.CENTER,
                          valign=Gtk.Align.CENTER, css_classes=['dim-label'])
@@ -1941,7 +1942,9 @@ class MediaPage(Gtk.Stack):
                             margin_top=6, margin_end=6,
                             css_classes=['media-missing'],
                             tooltip_text=_('Not on this computer'))
+        # Of its own shape, however wide the column.
         overlay = Gtk.Overlay(child=picture, overflow=Gtk.Overflow.HIDDEN,
+                              halign=Gtk.Align.CENTER,
                               css_classes=['media-thumb'])
         # The colour label: a band over the bottom of the picture, seen
         # whatever its shape.
@@ -1996,7 +1999,7 @@ class MediaPage(Gtk.Stack):
         self._cells.discard(list_item.get_child())
 
     def _size_cell(self, cell: Gtk.Box) -> None:
-        cell.parts[-1].set_size_request(self._thumb, round(self._thumb / 1.4))
+        cell.parts[-1].set_size_request(self._thumb, round(self._thumb / SHAPE))
 
     def _least_columns(self) -> int:
         """Big thumbnails do not widen the window."""
@@ -2035,12 +2038,14 @@ class MediaPage(Gtk.Stack):
             (picture, icon, badge, badge_icon, badge_text, missing, name,
              overlay) = cell.parts
             picture.set_paintable(item.texture)
-            # Upright media are shown whole, between bars; the others
-            # fill their thumbnail.
-            upright = is_upright(item.texture)
-            picture.set_content_fit(Gtk.ContentFit.CONTAIN if upright
-                                    else Gtk.ContentFit.COVER)
-            if upright:
+            # Always whole, never cropped: between bars when it has not
+            # the shape of the thumbnail (3:2). A sound's drawing fills it.
+            picture.set_content_fit(
+                Gtk.ContentFit.COVER if media.kind == AUDIO
+                else Gtk.ContentFit.CONTAIN)
+            if media.kind != AUDIO and item.texture is not None and abs(
+                    item.texture.get_intrinsic_aspect_ratio()
+                    - SHAPE) > 0.03:
                 overlay.add_css_class('letterbox')
             else:
                 overlay.remove_css_class('letterbox')

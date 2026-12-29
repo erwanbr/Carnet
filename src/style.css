@@ -616,7 +616,13 @@ row.sentence button.flat.circular {
   border-radius: 999px;
   font-weight: normal;
 }
-.report-photo { padding: 0; border-radius: 8px; }
+.report-photo {
+  padding: 0;
+  border-radius: 8px;
+  background: alpha(currentColor, 0.06);
+}
+/* Dark beside the photo: its caption is white. */
+.report-large { background-color: #1e1e1e; }
 /* Folded: a line and a strip, the whole card a way to unfold it. */
 button.report-summary {
   padding: 14px 18px 16px;
@@ -632,7 +638,10 @@ button.report-summary.unfolded { padding-bottom: 12px; }
   border-radius: 999px;
   background: alpha(var(--accent-bg-color), 0.12);
 }
-.report-thumb { border-radius: 6px; }
+.report-thumb {
+  border-radius: 6px;
+  background: alpha(currentColor, 0.06);
+}
 .report-rest {
   border-radius: 6px;
   background: alpha(var(--accent-bg-color), 0.1);

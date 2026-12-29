@@ -24,7 +24,7 @@ from gi.repository import Gdk, Gtk, Pango
 from . import wall
 from .richtext import MARKDOWN, to_plain
 from .wall import Piece, Step
-from .widgets import clear_box, veil, veil_mark
+from .widgets import PhotoThumb, clear_box, veil, veil_mark
 
 THUMB = 50                      # px, of the strip
 
@@ -217,13 +217,12 @@ class Reading(Gtk.Box):
         for index, step in enumerate(self.steps):
             if step.prints:
                 item = items[step.prints[0].media]
-                face = Gtk.Picture(content_fit=Gtk.ContentFit.COVER,
-                                   can_shrink=True,
-                                   paintable=self.window._texture(item))
+                face = PhotoThumb(THUMB, self.window._texture(item),
+                                  self.window._ratio(item))
                 veil(face, item.media.veiled and not self.window._unveiled)
             else:
-                face = Gtk.Label(label='¶')
-            face.set_size_request(THUMB, THUMB)
+                face = Gtk.Label(label='¶', width_request=THUMB,
+                                 height_request=THUMB)
             thumb = Gtk.Button(child=face, overflow=Gtk.Overflow.HIDDEN,
                                css_classes=['flat', 'wall-thumb'],
                                focus_on_click=False,

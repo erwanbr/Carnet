@@ -270,7 +270,7 @@ class SearchDialog(Adw.Dialog):
                 path = self.app.db.thumbnails_dir / (passage.ref
                                                      + extension)
                 if path.is_file():
-                    from .map_page import PhotoThumb
+                    from .widgets import PhotoThumb
                     try:
                         texture = Gdk.Texture.new_from_filename(str(path))
                     except GLib.Error:

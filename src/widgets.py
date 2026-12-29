@@ -13,7 +13,8 @@ from datetime import date
 from gettext import gettext as _
 from pathlib import Path
 
-from gi.repository import Adw, Gio, GLib, GObject, Graphene, Gsk, Gtk, Pango
+from gi.repository import (Adw, Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk,
+                           Pango)
 
 from .dates import format_date
 from .db import AUDIO, FINISHED, IN_PROGRESS, PHOTO, UPCOMING, VIDEO
@@ -554,6 +555,52 @@ def anonymity_mark() -> Gtk.Image:
                      margin_top=6, margin_start=6, visible=False,
                      css_classes=['anonymity-mark'],
                      tooltip_text=_('Someone in it asked for anonymity'))
+
+
+class PhotoThumb(Gtk.Widget):
+    """A thumbnail of a whole photo, never cropped: `size` high, as wide
+    as the photo is (a Gtk.Picture asks for the whole size of its
+    image). `ratio`: its height over its width, until it is loaded.
+    `widest`: a wider one, a panorama, is less high."""
+
+    __gtype_name__ = 'CarnetPhotoThumb'
+
+    def __init__(self, size: int, paintable: Gdk.Paintable | None = None,
+                 ratio: float = 1, widest: int | None = None):
+        super().__init__(overflow=Gtk.Overflow.HIDDEN)
+        self.size = size
+        self.paintable = paintable
+        self.ratio = ratio
+        self.widest = widest
+
+    def set_paintable(self, paintable: Gdk.Paintable | None) -> None:
+        self.paintable = paintable
+        self.queue_resize()
+
+    def sides(self) -> tuple[int, int]:
+        """Its width and its height."""
+        ratio = self.ratio
+        if self.paintable is not None:
+            ratio = 1 / (self.paintable.get_intrinsic_aspect_ratio() or 1)
+        width, height = self.size / ratio, self.size
+        if self.widest is not None and width > self.widest:
+            width, height = self.widest, self.widest * ratio
+        return max(1, round(width)), max(1, round(height))
+
+    def do_measure(self, orientation, _for_size):
+        side = self.sides()[orientation == Gtk.Orientation.VERTICAL]
+        return side, side, -1, -1
+
+    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
+        if self.paintable is not None:
+            self.paintable.snapshot(snapshot, self.get_width(),
+                                    self.get_height())
+
+
+def photo_ratio(media) -> float:
+    """Height over width of a media, 1 when not known."""
+    return media.height / media.width if media.width and media.height \
+        else 1
 
 
 def veil(widget: Gtk.Widget, on: bool) -> None:

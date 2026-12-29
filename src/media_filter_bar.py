@@ -21,11 +21,10 @@ from .db import AUDIO, LABELS, PHOTO, REJECTED, VIDEO, Media
 from .filter_map import FilterMap
 from .gear import gear_icon, gear_name
 from .lighttable import label_name
-from .map_page import PhotoThumb, photo_ratio
 from .media import CATEGORIES, category_label
 from .media_filters import Filters, Scale
 from .textutils import fold
-from .widgets import clear_box, wrap_box
+from .widgets import PhotoThumb, clear_box, photo_ratio, wrap_box
 
 ALL = 'all'
 EXPOSURE = 'exposure'

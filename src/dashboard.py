@@ -292,7 +292,7 @@ class DashboardPage(Gtk.ScrolledWindow):
     def _build_info(self) -> None:
         clear_box(self.info)
         project = self.project
-        cover = CoverArt(height=150)
+        cover = CoverArt()
         cover.set_cover(project.cover_path)
         self.info.append(cover)
 

@@ -20,10 +20,9 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 
 from . import gemma, photo_notes
 from .db import FOUND, NOT_NOTE, NOTE
-from .map_page import PhotoThumb, photo_ratio
 from .pictures import read as read_picture
 from .textutils import fold
-from .widgets import clear_box, veil
+from .widgets import PhotoThumb, clear_box, photo_ratio, veil
 
 PHOTO_SIDE = 1800
 THUMB = 74

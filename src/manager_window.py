@@ -22,7 +22,7 @@ from .activity import ActivityButton
 from .backup import BackupError, export_backup, import_backup
 from .border import choose_vault
 from .cloud_restore import restore as restore_cloud
-from .covers import CoverArt, set_avatar_cover
+from .covers import CoverArt, small_cover
 from .dates import format_period, year_span
 from .db import Database, Project
 from .project_dialog import ProjectDialog
@@ -33,7 +33,6 @@ from .widgets import status_badge, wrap_box
 MIN_TILE = 320
 MAX_TILE = 800
 DEFAULT_TILE = MIN_TILE
-COVER_RATIO = 0.55            # cover height relative to the tile width
 TEXT_WIDTH_CHARS = 20         # keeps wrapped labels from widening tiles
 
 
@@ -82,7 +81,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
     def __init__(self, **kwargs):
         super().__init__(title=_('Carnet'), default_width=1100,
                          default_height=720, **kwargs)
-        self._tiles: list[tuple[Gtk.Widget, CoverArt | None]] = []
+        self._tiles: list[Gtk.Widget] = []
         self._searchable: dict[int, Searchable] = {}
         self._tokens: list[tuple[str, str]] = []
 
@@ -274,7 +273,7 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
                                  css_classes=['title-4'], vexpand=True,
                                  valign=Gtk.Align.START, margin_bottom=24))
         card = TileBox(content, css_classes=['card', 'activatable'])
-        self._tiles.append((card, None))
+        self._tiles.append(card)
         tile = Gtk.FlowBoxChild(child=card)
         tile.set_name('new')
         return tile
@@ -335,17 +334,15 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
 
         card = TileBox(content, css_classes=['card', 'activatable'],
                        overflow=Gtk.Overflow.HIDDEN)
-        self._tiles.append((card, cover))
+        self._tiles.append(card)
         return card
 
     def _make_row(self, project: Project, today: date) -> Gtk.ListBoxRow:
-        """Avatar, title with its status, dates; places and tags right."""
+        """Cover, title with its status, dates; places and tags right."""
         content = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6,
                           margin_start=12, margin_end=6)
 
-        avatar = Adw.Avatar(size=36, valign=Gtk.Align.CENTER)
-        set_avatar_cover(avatar, project.cover_path)
-        content.append(avatar)
+        content.append(small_cover(project.cover_path))
 
         # Title, then the status right after it on the same line.
         title_line = Gtk.Box(spacing=10)
@@ -490,10 +487,8 @@ class ProjectManagerWindow(Adw.ApplicationWindow):
         self._apply_tile_size()
 
     def _apply_tile_size(self) -> None:
-        for card, cover in self._tiles:
+        for card in self._tiles:
             card.set_size_request(self._tile_size, -1)
-            if cover is not None:
-                cover.set_height(int(self._tile_size * COVER_RATIO))
 
     # -- opening, creating, editing ---------------------------------------
 

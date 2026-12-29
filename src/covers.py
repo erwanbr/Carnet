@@ -10,10 +10,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from gi.repository import Adw, Gdk, GLib, Gtk
+from gi.repository import Gdk, GLib, Gtk
 
 from . import images
 from .db import Database
+from .widgets import PhotoThumb
 
 # One icon for every project without a cover (a pen on paper). Changing
 # this single constant restyles the placeholder everywhere.
@@ -44,28 +45,41 @@ def load_texture(path: str | Path | None) -> Gdk.Texture | None:
         return None
 
 
-def set_avatar_cover(avatar: Adw.Avatar, path: str | Path | None) -> None:
-    """Show the cover in an avatar, or the placeholder icon."""
-    avatar.set_show_initials(False)
-    avatar.set_icon_name(PLACEHOLDER_ICON)
-    avatar.set_custom_image(load_texture(path))
+def small_cover(path: str | Path | None) -> Gtk.Widget:
+    """The cover, whole, at the start of a row, or the placeholder
+    icon; as wide for every row."""
+    texture = load_texture(path)
+    if texture is None:
+        inside = Gtk.Image(icon_name=PLACEHOLDER_ICON, pixel_size=24)
+    else:
+        inside = Gtk.Box(overflow=Gtk.Overflow.HIDDEN,
+                         css_classes=['near-thumb'])
+        inside.append(PhotoThumb(36, texture, widest=54))
+    inside.set_halign(Gtk.Align.CENTER)
+    inside.set_valign(Gtk.Align.CENTER)
+    inside.set_hexpand(True)
+    place = Gtk.Box(width_request=54, height_request=36, hexpand=False,
+                    valign=Gtk.Align.CENTER)
+    place.append(inside)
+    return place
 
 
 class CoverArt(Gtk.Widget):
-    """A cover picture of a fixed height, or the placeholder icon.
+    """A cover picture, whole, or the placeholder icon.
 
-    The height is exact whatever the image: the picture is cropped to fill
-    the width (like CSS `object-fit: cover`), so tiles line up.
+    The height is `height`, or that of a 3:2 photo as wide as the room,
+    whatever the image, so that tiles line up; a picture of another
+    shape is between bars.
     """
 
     __gtype_name__ = 'CarnetCoverArt'
 
-    def __init__(self, height: int = 120, **kwargs):
+    def __init__(self, height: int | None = None, **kwargs):
         classes = ['cover-art', *kwargs.pop('css_classes', [])]
         super().__init__(css_classes=classes,
                          overflow=Gtk.Overflow.HIDDEN, **kwargs)
         self._height = height
-        self._picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER,
+        self._picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN,
                                     can_shrink=True, visible=False)
         self._icon = Gtk.Image(icon_name=PLACEHOLDER_ICON,
                                halign=Gtk.Align.CENTER,
@@ -73,7 +87,7 @@ class CoverArt(Gtk.Widget):
         self._overlay = Gtk.Overlay(child=self._picture)
         self._overlay.add_overlay(self._icon)
         self._overlay.set_parent(self)
-        self.set_height(height)
+        self._icon.set_pixel_size(64)
 
     def do_dispose(self) -> None:
         if self._overlay.get_parent() is self:
@@ -83,19 +97,16 @@ class CoverArt(Gtk.Widget):
     def do_measure(self, orientation: Gtk.Orientation,
                    for_size: int) -> tuple[int, int, int, int]:
         if orientation == Gtk.Orientation.VERTICAL:
-            return self._height, self._height, -1, -1
-        minimum, _natural, _base, _nat_base = self._overlay.measure(
-            orientation, self._height)
-        return minimum, minimum, -1, -1
+            height = self._height or max(64, round(for_size * 2 / 3))
+            return height, height, -1, -1
+        return 64, 64, -1, -1
+
+    def do_get_request_mode(self) -> Gtk.SizeRequestMode:
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
 
     def do_size_allocate(self, width: int, height: int,
                          baseline: int) -> None:
         self._overlay.allocate(width, height, baseline, None)
-
-    def set_height(self, height: int) -> None:
-        self._height = height
-        self._icon.set_pixel_size(max(24, min(64, height // 2)))
-        self.queue_resize()
 
     def set_cover(self, path: str | Path | None) -> None:
         texture = load_texture(path)

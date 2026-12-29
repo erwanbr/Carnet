@@ -6010,7 +6010,7 @@ if Gtk.init_check():
     _tdbar = _tdw._build_tray(); _tdw._fill_photos()
     ok(_tdrows() == [('', '4'), ('2026-12-01', '1'), ('2026-12-02', '2')] and _tdw.when.get_visible() and list(_tdw._thumbs) == ['n', 'a', 'b', 'c'], f'wall: the days of the photos that wait under it ({_tdrows()})')
     _tdw._on_tray_day(None, _tdw.tray_days.get_row_at_index(2))
-    from carnet.map_page import PhotoThumb as _TTh
+    from carnet.widgets import PhotoThumb as _TTh
     _tth = _TTh(72, None, 2 / 3); _tths = [[_tth.measure(o, -1)[1] for o in (Gtk.Orientation.HORIZONTAL, Gtk.Orientation.VERTICAL)]]
     for _tw, _thh in ((20, 30), (60, 20)):
         _tth.set_paintable(Gdk.Paintable.new_empty(_tw, _thh)); _tths.append([_tth.measure(o, -1)[1] for o in (Gtk.Orientation.HORIZONTAL, Gtk.Orientation.VERTICAL)])

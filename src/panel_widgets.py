@@ -23,9 +23,9 @@ from .widgets import veil, wrap_box
 
 
 def small_picture(item, width: int, height: int,
-                  whole: bool = False) -> Gtk.Widget:
-    """The thumbnail of a media (a `MediaItem`) in a row; `whole`: not
-    cut to its room."""
+                  whole: bool = True) -> Gtk.Widget:
+    """The thumbnail of a media (a `MediaItem`) in a row, whole;
+    without `whole`, cut to its room."""
     frame = Gtk.Overlay(overflow=Gtk.Overflow.HIDDEN,
                         valign=Gtk.Align.CENTER, width_request=width,
                         height_request=height, css_classes=['media-thumb'])
