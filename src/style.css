@@ -1288,7 +1288,7 @@ button.pitch-choice:checked {
 }
 
 .derush-action {
-  padding: 12px;
+  padding: 12px 4px;
 }
 
 .derush-action.marker {
@@ -1297,7 +1297,7 @@ button.pitch-choice:checked {
 }
 
 .derush-key {
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 6px;
   background-color: alpha(currentColor, 0.16);
   font-size: 0.85em;

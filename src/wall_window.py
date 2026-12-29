@@ -6,7 +6,7 @@
 
 """The wall: the prints of a reportage laid out to find its story.
 
-Photos, sentences of the interviews and slips of paper are pinned in
+Photos and slips of paper are pinned in
 chapters, moved with the mouse, made larger or smaller. Their places
 give an order (see `wall`), used by the PDF for an editor and a
 delivery.
@@ -25,7 +25,7 @@ from statistics import median_low
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango
 
-from . import rushes, wall, wall_paper
+from . import wall, wall_paper
 from .db import Wall
 from .lighttable import label_name
 from .map_page import SquareThumb
@@ -98,7 +98,7 @@ class WallWindow(Adw.Window):
             'retouched', lambda _e: self._retouched())
         self._exports.load_choice()
         self._chosen_told = self._exports.connect(
-            'choice', lambda _e: self._fill_tray())
+            'choice', lambda _e: self._fill_photos())
         self._looked_at = GLib.get_monotonic_time()
 
         header = Adw.HeaderBar(css_classes=['lighttable-header'])
@@ -684,7 +684,7 @@ class WallWindow(Adw.Window):
         self.use.set_menu_model(self._use_menu())
         self.use.set_sensitive(bool(photos or quotes))
         self._actions['read'].set_enabled(bool(wall.steps(self.chapters)))
-        self._fill_tray()
+        self._fill_photos()
         self._want_retouches()
 
     def _chapter_head(self, index: int, chapter: Chapter) -> Gtk.Widget:
@@ -896,12 +896,6 @@ class WallWindow(Adw.Window):
         wide = wall_paper.width(edges, NEW_HEIGHT, ratio)
         return Piece(PRINT, media=uuid,
                      w=max(wall.NARROWEST, min(wall.WIDEST, wide)))
-
-    @staticmethod
-    def _new_quote(clip) -> Piece:
-        return Piece(QUOTE, w=wall.WIDTHS[QUOTE], media=clip.media,
-                     text=clip.text, who=clip.who, start=clip.start,
-                     end=clip.end)
 
     def _remove(self) -> None:
         if not self._selected:
@@ -1249,14 +1243,11 @@ class WallWindow(Adw.Window):
         piece = None
         if kind == PRINT and what in self._items():
             piece = self._new_print(what)
-        elif kind == QUOTE and what.isdigit() and \
-                int(what) < len(self._tray_quotes):
-            piece = self._new_quote(self._tray_quotes[int(what)])
         if piece is None:
             return False
         x, y = x / self._scale, y / self._scale
         index = self._band_at(y)
-        height = NEW_HEIGHT if kind == PRINT else 90
+        height = NEW_HEIGHT
         self._pin(piece, index, x - piece.w / 2, max(0, min(
             y - self._top(index) - height / 2, BAND - height)))
         return True
@@ -1402,10 +1393,8 @@ class WallWindow(Adw.Window):
 
     def _build_tray(self) -> Gtk.Widget:
         """What could be pinned, at the foot of the wall."""
-        self._tray_kind = PRINT
         self._tray_shown: tuple | None = None
         self._thumbs: dict[str, SquareThumb] = {}   # of its photos
-        self._tray_quotes: list = []
         self.tray_title = Gtk.Label(xalign=0, css_classes=['heading'],
                                     label=_('Not on the wall'))
         self.tray_count = Gtk.Label(xalign=0, css_classes=['wall-words'])
@@ -1419,19 +1408,11 @@ class WallWindow(Adw.Window):
             tooltip_text=_('Which photos wait here'))
         self.tray = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6,
                             margin_start=4, margin_end=4)
-        kinds = Adw.ToggleGroup(valign=Gtk.Align.CENTER)
-        kinds.add(Adw.Toggle(name=PRINT, label=_('Photos')))
-        kinds.add(Adw.Toggle(name=QUOTE, label=_('Quotes'),
-                             tooltip=_('The sentences of the paper '
-                                       'edits')))
-        kinds.set_active_name(PRINT)
-        kinds.connect('notify::active-name', self._on_tray_kind)
         bar = Gtk.Box(spacing=16, css_classes=['wall-tray'])
         bar.append(self.which)
         bar.append(Gtk.ScrolledWindow(
             child=self.tray, hexpand=True,
             vscrollbar_policy=Gtk.PolicyType.NEVER))
-        bar.append(kinds)
         return bar
 
     def _choice_popover(self) -> Gtk.Popover:
@@ -1462,17 +1443,6 @@ class WallWindow(Adw.Window):
             wrap=True, xalign=0, max_width_chars=44,
             css_classes=['caption', 'dim-label']))
         return Gtk.Popover(child=box)
-
-    def _on_tray_kind(self, group, _param) -> None:
-        self._tray_kind = group.get_active_name()
-        self.which.set_sensitive(self._tray_kind == PRINT)
-        self._fill_tray()
-
-    def _fill_tray(self) -> None:
-        if self._tray_kind == PRINT:
-            self._fill_photos()
-        else:
-            self._fill_quotes()
 
     def _fill_photos(self) -> None:
         selection = self._exports.selection()
@@ -1518,44 +1488,6 @@ class WallWindow(Adw.Window):
             one.disconnect(handler)
         handler = item.connect('notify::texture', came)
         self.page.loader.request(item)
-
-    def _fill_quotes(self) -> None:
-        pinned = {(c.media, c.start, c.end)
-                  for c in wall.clips(self.chapters)}
-        quotes = {}
-        hidden = self.db.anonymous_people()
-        names = self.page.people_names()
-        secret = [names[p] for p in hidden if p in names]
-        for one in self.db.rushes(self.project.id):
-            rush = rushes.parse(one.content, one.state)
-            said = self.db.transcript(one.media_uuid) \
-                if rush.passages and rush.state != rushes.LEFT else None
-            for clip in rushes.said_in(said, rush.passages, secret) \
-                    if said is not None else ():
-                key = (clip.media, clip.start, clip.end)
-                if key not in pinned:
-                    quotes.setdefault(key, clip)
-        items = self._items()
-        self._tray_quotes = list(quotes.values())
-        self._tray_shown, self._thumbs = None, {}
-        self.tray_count.set_label(ngettext(
-            '%d quote', '%d quotes', len(quotes)) % len(quotes))
-        clear_box(self.tray)
-        for index, clip in enumerate(self._tray_quotes):
-            item = items.get(clip.media)
-            if not clip.who and item is not None:
-                clip.who = ', '.join(names[p] for p in item.media.people
-                                     if p in names and p not in hidden)
-            card = Gtk.Box(css_classes=['wall-quote'])
-            card.set_size_request(220, 72)
-            card.append(Gtk.Label(
-                label=f'« {" ".join(clip.text.split())} »', xalign=0,
-                wrap=True, lines=2, max_width_chars=1, hexpand=True,
-                ellipsize=Pango.EllipsizeMode.END))
-            self._offer_piece(card, f'{QUOTE}:{index}', clip.text,
-                              lambda c=clip: self._new_quote(c))
-        if not quotes:
-            self._tray_says(_('The sentences kept in Derush wait here'))
 
     def _tray_says(self, text: str) -> None:
         self.tray.append(Gtk.Label(label=text, height_request=86,

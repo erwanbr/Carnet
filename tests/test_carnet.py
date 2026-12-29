@@ -3336,7 +3336,7 @@ _bkdb.save_media(_bkm)
 _bkdisk = _cp.new_disk(str(_bkd1)); _cp.save_disks(_bkdb, [_bkdisk]); _bkto = _bkdisk.folder(_bkp)
 from carnet.activity import ActivityCenter as _BAC
 _bktold = []; _bkshown = []
-_bkapp = _BSN(db=_bkdb, activity=_BAC(), cloud=None, get_windows=lambda: [_bkwin])
+_bkapp = _BSN(db=_bkdb, activity=_BAC(), cloud=None, get_windows=lambda: [_BSN(media="a transcript"), _bkwin])
 _bkapp.backup = _bks = _bk.BackupService(_bkapp)
 _bkitems = [_BSN(media=m, raw=None, path=_bkroot / m.rel_path, available=True, linked=True) for m in _bkm]
 _bkwin = _BSN(db=_bkdb, project=_bkp, get_application=lambda: _bkapp, toast=_bktold.append,
@@ -6590,15 +6590,15 @@ _ruother = Database(tmp / 'rush-b' / 'carnet.db'); _rudir = tmp / 'rush-share'; 
 for _db in (_rudb, _ruother): _rusync.synchronize(_db, _rudir)
 _ruthere = _ruother.rushes(_ruother.find_project_by_uuid(_rup.uuid).id)
 ok([(r.state, _ru.parse(r.content, 'kept')) for r in _ruthere] == [('left', _rur)], f'derush: synchronised ({_ruthere})')
-# a sentence of a transcript, kept: with the others, and for the wall
+# a sentence of a transcript, kept: with the others
 from carnet.media_page import MediaPage as _RuPage
-_rupg = types.SimpleNamespace(db=_rudb, follow_wall=lambda: None); _rumb = _rudb.media_by_uuid('b' * 32)
+_rupg = types.SimpleNamespace(db=_rudb); _rumb = _rudb.media_by_uuid('b' * 32)
 _RuPage.keep_sentence(_rupg, _rumb, 1000, 2000); _RuPage.keep_sentence(_rupg, _rumb, 2000, 3000); _RuPage.keep_sentence(_rupg, _rumb, 9000, 9500)
 _rubs = next(r for r in _rudb.rushes(_rup.id) if r.media_uuid == 'b' * 32); _rubr = _ru.parse(_rubs.content, _rubs.state)
 ok(_rubr.state == 'kept' and _rubr.passages == [(1.0, 3.0), (9.0, 9.5)], f'derush: sentences kept from the transcript ({_rubr})')
 from carnet.db import Transcript as _RuTr
 _rutr = _RuTr(None, _rup.id, 'b' * 32); _rutr.set_parts([(0, 1000, 'No.'), (1000, 2000, 'One.'), (2000, 3000, 'Two.'), (9000, 9500, 'Three.')]); _rutr.set_speakers([0, 1, 0, 1], {0: 'Fatima', 1: 'Awa'})
-ok([(c.text, c.who, c.start) for c in _ru.said_in(_rutr, _rubr.passages, ['awa'])] == [('One.', '', 1000), ('Two.', 'Fatima', 2000), ('Three.', '', 9000)], 'derush: the sentences kept, for the wall, no name of who asked for anonymity')
+ok([(c.text, c.who, c.start) for c in _ru.said_in(_rutr, _rubr.passages, ['awa'])] == [('One.', '', 1000), ('Two.', 'Fatima', 2000), ('Three.', '', 9000)], 'derush: the sentences kept, no name of who asked for anonymity')
 _rudb.forget_media([_rudb.media_by_uuid('a' * 32).id])
 ok([r.media_uuid for r in _rudb.rushes(_rup.id)] == ['b' * 32], 'derush: forgotten with its media')
 # the recorder placed to the millisecond, two clocks apart

@@ -759,7 +759,6 @@ class DerushWindow(Adw.Window):
         for card in self._cards.values():
             if isinstance(card, ShotCard):
                 card.stop()
-        self.page.follow_wall()         # its quotes
         return GLib.SOURCE_REMOVE
 
 

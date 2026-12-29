@@ -18,7 +18,7 @@ images.
   <tr>
     <td align="center"><a href="data/screenshots/media.png"><img src="data/screenshots/media.png" width="260" alt="The media of a reportage, and the details of a photo"></a></td>
     <td align="center"><a href="data/screenshots/lighttable.png"><img src="data/screenshots/lighttable.png" width="260" alt="The light table: bursts opened, a soft photo pointed out"></a></td>
-    <td align="center"><a href="data/screenshots/story-wall.png"><img src="data/screenshots/story-wall.png" width="260" alt="The story wall: photos, quotes and slips of paper laid out in chapters"></a></td>
+    <td align="center"><a href="data/screenshots/story-wall.png"><img src="data/screenshots/story-wall.png" width="260" alt="The story wall: photos and slips of paper laid out in chapters"></a></td>
   </tr>
   <tr>
     <td align="center">Media</td>
@@ -77,8 +77,8 @@ images.
   keyboard shortcuts for stars, rejects and colour labels; bursts are
   stacked as one image, and blurry photos are flagged. Hard photos can be
   blurred on the screen.
-- **Story wall**: arrange your photos and quotes on a wall, to find the
-  order of the story. A photo opens from there in your RAW developer, or
+- **Story wall**: arrange your photos on a wall, to find the order of the
+  story. A photo opens from there in your RAW developer, or
   in another application.
 - **Metadata** written as the reporter works: XMP sidecars beside the
   photos imported, RAW or JPEG, which are never modified; IPTC and XMP

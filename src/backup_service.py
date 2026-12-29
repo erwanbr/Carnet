@@ -94,9 +94,14 @@ class BackupService(GObject.Object):
     def written(self) -> None:
         """XMP files were written: those of the disks follow."""
         self._looked.clear()
-        for window in self.app.get_windows():
-            if getattr(window, 'media', None) is not None:
-                self.soon(window)
+        for window in self._windows_of_projects():
+            self.soon(window)
+
+    def _windows_of_projects(self) -> list:
+        """The window of a transcript has a media too, and no project."""
+        return [window for window in self.app.get_windows()
+                if getattr(window, 'media', None) is not None
+                and getattr(window, 'project', None) is not None]
 
     def retry(self, disk: copies.Disk, window) -> None:
         """Asked by hand: also what was stopped, or failed."""
@@ -214,9 +219,8 @@ class BackupService(GObject.Object):
                                         {}).update(errors)
             if have != job.have:
                 copies.set_seen(db, job.disk, project, have)
-            windows = [window for window in self.app.get_windows()
-                       if getattr(window, 'media', None) is not None
-                       and window.project.uuid == project.uuid]
+            windows = [window for window in self._windows_of_projects()
+                       if window.project.uuid == project.uuid]
             text = self._news(job, task is not None, have, errors, windows)
             for window in windows:
                 if have != job.have:

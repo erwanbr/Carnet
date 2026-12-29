@@ -34,7 +34,7 @@ SAME_MARKER = 0.2           # seconds: the same one, set twice
 
 def key_button(key: str, label: str, *classes: str) -> Gtk.Button:
     """A button that shows its key."""
-    box = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+    box = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
     box.append(Gtk.Label(label=key, css_classes=['derush-key']))
     box.append(Gtk.Label(label=label, ellipsize=Pango.EllipsizeMode.END))
     return Gtk.Button(child=box, hexpand=True, focus_on_click=False,
@@ -101,7 +101,7 @@ class InterviewPage(Gtk.Box):
         line.append(self.sync)
         left.append(line)
         keys = Gtk.Box(spacing=8, homogeneous=True)
-        self.play_button = key_button(_('Space'), _('Play'))
+        self.play_button = key_button('␣', _('Play'))
         self.marker_button = key_button('M', _('Marker'), 'marker')
         for button, action in (
                 (key_button('←', _('Leave')), self.leave),

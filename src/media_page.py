@@ -352,9 +352,8 @@ class MediaPage(Gtk.Stack):
         wall = Gtk.Button(
             child=Adw.ButtonContent(icon_name='view-paged-symbolic',
                                     label=_('Story wall')),
-            tooltip_text=_('Lay out the photos kept, sentences and slips '
-                           'of paper to find the story, then use its '
-                           'order'),
+            tooltip_text=_('Lay out the photos kept and slips of paper '
+                           'to find the story, then use its order'),
             css_classes=['pill'], margin_top=6, margin_start=12,
             margin_end=12)
         wall.connect('clicked', lambda _btn: self.open_wall())
@@ -613,7 +612,7 @@ class MediaPage(Gtk.Stack):
         self._follow_derush()
         self._listen()
         self._faces_soon()
-        self.follow_wall()
+        self._follow_wall()
         dashboard = getattr(self.window, 'dashboard', None)
         if dashboard is not None:
             dashboard.evening_changed()     # today's media
@@ -2518,7 +2517,7 @@ class MediaPage(Gtk.Stack):
         self._fill_categories()
         self._refilter()
         self.window.people.refresh()   # how many media each person is in
-        self.follow_wall()
+        self._follow_wall()
         if write or self.db.get_setting('write_metadata_auto', '1') == '1':
             self.write_metadata(items, quiet=True)
         self.panel.refresh_if_showing(items)
@@ -2531,7 +2530,7 @@ class MediaPage(Gtk.Stack):
             window.fullscreen()     # the whole screen for the prints
         window.present()
 
-    def follow_wall(self) -> None:
+    def _follow_wall(self) -> None:
         window = getattr(self, '_wall_window', None)
         if window is not None and window.get_visible():
             window.reload()
@@ -2572,7 +2571,6 @@ class MediaPage(Gtk.Stack):
             self.db.save_rush(MediaRush(
                 None, media.project_id, media.uuid, rush.state,
                 rushes.dump(rush)))
-        self.follow_wall()
 
     def open_light_table(self) -> None:
         """The light table, with the RAW photos shown (see table_items)."""
