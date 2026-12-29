@@ -6958,6 +6958,9 @@ _dst_.offset = 4.0; _dsv.play_story(); _dsstop = _dst_.playing; _dsv.toggle(); o
 _dsv.selected = _dsq[2]; _dsv.play_one(); ok(_dsv.did[-1] == ('c', 0.0, 1) and _dst_.playing and not _dsv.whole, 'story: only what is chosen')
 _dst_.offset = 3.0; _dsv.toggle(); _dsv.toggle(); ok(_dst_.playing and len(_dsv.did) == 3, 'story: the space bar goes on with what was stopped'); _dst_.playing, _dst_.over = False, True; _dsv.toggle(); ok(_dsv.did[-1] == ('a', 0.0, 3), 'story: then plays all of it')
 _dst_.playing = False; _dsv.seek_story(14.0); ok(_dsv.did[-1] == ('b', 4.0, 3) and not _dst_.playing, 'story: moved in it, stopped'); _dsv.play_story(); ok(_dst_.playing and len(_dsv.did) == 5, 'story: and played on from there')
+_dsov = types.SimpleNamespace(window=types.SimpleNamespace(items={u: types.SimpleNamespace(media=types.SimpleNamespace(kind=k)) for u, k in (('n', 'audio'), ('v', 'video'), ('i', 'video'))}), is_voice=lambda u: u == 'i')
+ok([_dst.StoryPage._carries(_dsov, _dst.Piece(u, 0.0, 5.0)) for u in 'nvi'] == [True, False, True], 'story: shots are laid over a voice or any sound, not over a shot')
+_dsov.selected = _dst.Piece('n', 0.0, 9.0, over=[_dst.Shot(u, 0.0, 2.0) for u in 'abc']); _dsov.changed = lambda _p: None; _dst.StoryPage._sooner(_dsov, _dsov.selected.over[2]); ok([o.media for o in _dsov.selected.over] == ['a', 'c', 'b'], 'story: a shot over a sound is seen sooner')
 # Derush, one frame at a time
 _frates = (23.976, 24000 / 1001, 24, 25, 29.97, 30000 / 1001, 50, 59.94, 60, 120)
 ok(all(_ru.frame_at(n / r, r) == n == _ru.frame_at((n + 0.5) / r, r) for r in _frates for n in range(0, 20000, 7)), 'derush: the frame seen at a moment, at every rate')

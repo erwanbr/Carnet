@@ -1240,6 +1240,15 @@ button.pitch-choice:checked {
   margin-right: 3px;
 }
 
+.derush-steps {
+  font-weight: 700;
+}
+
+.derush-steps > toggle:checked {
+  background-color: @accent_bg_color;
+  color: @accent_fg_color;
+}
+
 .derush-window headerbar.lighttable-header windowcontrols.end {
   margin-left: 3px;
   margin-right: 3px;

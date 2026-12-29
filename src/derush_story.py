@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """The « Story » tab of Derush: what was kept, dragged in the order it is
-told, in parts; a shot dropped on a voice is seen over it. On the right,
+told, in parts; the shots dropped on a voice or a sound are seen over it. On the right,
 what is chosen plays and is made shorter; under, what is not in the story
 yet. Several stories can be made (see `story`)."""
 
@@ -84,7 +84,7 @@ class PieceRow(Gtk.Box):
                 label=who, xalign=0, ellipsize=Pango.EllipsizeMode.END,
                 css_classes=['caption-heading', page.colour(who)]))
         self.append(words)
-        self.over = Gtk.Label(label=_('Over the voice'), visible=False,
+        self.over = Gtk.Label(label=page.over_label(piece), visible=False,
                               valign=Gtk.Align.CENTER,
                               css_classes=['story-over'])
         self.append(self.over)
@@ -342,7 +342,7 @@ class StoryPage(Gtk.Paned):
         it, else the initials of who speaks."""
         seen, tag = shot, ''
         if piece is not None and piece.over:
-            seen, tag = piece.over[0], _('Over the voice')
+            seen, tag = piece.over[0], self.over_label(piece)
         item = self.window.items.get(seen.media)
         if item is not None and item.media.kind == VIDEO:
             self.window.page.loader.request(item)
@@ -428,6 +428,16 @@ class StoryPage(Gtk.Paned):
         return item is not None and (
             rushes.is_interview(item.media, self.window.transcribed)
             or bool(self.window.said(uuid)))
+
+    def over_label(self, piece: Piece) -> str:
+        return _('Over the voice') if self.is_voice(piece.media) \
+            else _('Over the sound')
+
+    def _carries(self, piece: Piece) -> bool:
+        """Whether shots can be seen over it."""
+        item = self.window.items.get(piece.media)
+        return self.is_voice(piece.media) or \
+            item is not None and item.media.kind == AUDIO
 
     def words_of(self, shot: Shot) -> tuple[str, str]:
         """(who, what is said)."""
@@ -853,11 +863,11 @@ class StoryPage(Gtk.Paned):
         self.cut.append(strip)
 
     def _show_covers(self, piece: Piece) -> None:
-        """The shots over this voice: a click, and this one is cut."""
+        """The shots over it, in their order: a click, and this one is cut."""
         for shot in piece.over:
             line = Gtk.Box(spacing=8)
             line.append(self.thumb(shot, (64, 36)))
-            line.append(Gtk.Label(label=_('Over the voice'), hexpand=True,
+            line.append(Gtk.Label(label=self.over_label(piece), hexpand=True,
                                   xalign=0, ellipsize=Pango.EllipsizeMode.END,
                                   css_classes=['caption']))
             line.append(Gtk.Label(label=duration_text(shot.length),
@@ -871,6 +881,14 @@ class StoryPage(Gtk.Paned):
                 self._cut_cover, s))
             row = Gtk.Box(spacing=4)
             row.append(button)
+            if shot is not piece.over[0]:
+                sooner = Gtk.Button(
+                    icon_name='go-up-symbolic', valign=Gtk.Align.CENTER,
+                    focus_on_click=False, tooltip_text=_('Sooner'),
+                    css_classes=['flat', 'circular'])
+                sooner.connect('clicked', lambda _b, s=shot: GLib.idle_add(
+                    self._sooner, s))
+                row.append(sooner)
             away = Gtk.Button(icon_name='window-close-symbolic',
                               valign=Gtk.Align.CENTER, focus_on_click=False,
                               tooltip_text=_('Remove'),
@@ -883,6 +901,15 @@ class StoryPage(Gtk.Paned):
         """Cut this shot; again, the voice."""
         self._cover = None if self._cover is shot else shot
         self._show_side()
+        return GLib.SOURCE_REMOVE
+
+    def _sooner(self, shot: Shot) -> bool:
+        """Seen before the one it followed."""
+        over = self.selected.over if self.selected is not None else []
+        at = next((i for i, one in enumerate(over) if one is shot), 0)
+        if at:
+            over[at - 1:at + 1] = [shot, over[at - 1]]
+            self.changed(self.selected)
         return GLib.SOURCE_REMOVE
 
     def _uncover(self, shot: Shot) -> None:
@@ -960,7 +987,7 @@ class StoryPage(Gtk.Paned):
                             piece.length - 2)
 
     def cover(self, piece: Piece, shot: Shot) -> None:
-        """A shot seen over a voice."""
+        """A shot seen over a voice or a sound, after the others."""
         piece.over.append(Shot(shot.media, shot.start, shot.end,
                                shot.source))
         self.changed(piece)
@@ -1089,7 +1116,7 @@ class StoryPage(Gtk.Paned):
             top, bottom = self._span(row)
             edge = (bottom - top) / 4
             if top + edge <= y <= bottom - edge and \
-                    row.piece is not what and self.is_voice(row.piece.media):
+                    row.piece is not what and self._carries(row.piece):
                 return row
         return min(self._slots(), key=lambda slot: abs(slot[0] - y),
                    default=(4.0, None))

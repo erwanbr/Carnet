@@ -209,6 +209,14 @@ class DerushWindow(Adw.Window):
                                visible=False)
         self.back.connect('clicked', lambda _b: self.leave_interview())
         header.pack_start(self.back)
+        # The two steps: what is kept each day, then the story.
+        self.steps = Adw.ToggleGroup(css_classes=['derush-steps'],
+                                     valign=Gtk.Align.CENTER)
+        self.steps.add(Adw.Toggle(name='days', label=_('Days')))
+        self.steps.add(Adw.Toggle(name='story', label=_('Story')))
+        self.steps.connect('notify::active-name', lambda *_a:
+                           self._on_step())
+        header.pack_start(self.steps)
         self.send = Gtk.Button(label=_('Open in Resolve'),
                                css_classes=['suggested-action'])
         self.send.connect('clicked', lambda _b: self._ask_send())
@@ -245,7 +253,7 @@ class DerushWindow(Adw.Window):
         self.story_button.set_create_popup_func(
             lambda button: button.set_menu_model(self.story.menu()))
         self.days_bar.set_hexpand(True)
-        bar = Gtk.Box(spacing=14, css_classes=['derush-bar', 'derush-tabs'])
+        self.tabs = bar = Gtk.Box(spacing=14, css_classes=['derush-bar', 'derush-tabs'])
         bar.append(self.days_bar)
         bar.append(self.story_button)
         self.story = StoryPage(self)
@@ -562,6 +570,7 @@ class DerushWindow(Adw.Window):
     def show_story(self, on: bool) -> None:
         self.pages.set_visible_child_name('story' if on else 'day')
         self.story_button.set_visible(on)
+        self._show_steps()
         if on:
             self.story.reload()
             self.set_focus(None)
@@ -596,29 +605,28 @@ class DerushWindow(Adw.Window):
                 day or None, self.page.project.start_date,
                 self.page.project.end_date))
             self.days.add(toggle)
-        tell = self._can_tell()
-        if tell:
-            self.days.add(Adw.Toggle(name='story', label=_('Story')))
-        if self.telling:
-            self.days.set_active_name('story')
-        elif self._day is not None:
+        if self._day is not None:
             self.days.set_active_name(self._day or 'none')
-        self.days_bar.set_visible(len(self.moments) > 1 or tell)
+        self._show_steps()
         self._filling = False
         self._say()
 
+    def _show_steps(self) -> None:
+        was, self._filling = self._filling, True
+        self.steps.set_active_name('story' if self.telling else 'days')
+        self._filling = was
+        self.steps.set_visible(self.interview is None and self._can_tell())
+        self.days_bar.set_visible(not self.telling and len(self.moments) > 1)
+        self.tabs.set_visible(self.telling or len(self.moments) > 1)
+
+    def _on_step(self) -> None:
+        story = self.steps.get_active_name() == 'story'
+        if not self._filling and story != self.telling:
+            self.show_story(story)
+
     def _on_day(self, name: str) -> None:
         day = '' if name == 'none' else name
-        if self._filling:
-            return
-        if name == 'story':
-            self.show_story(True)
-            return
-        if day not in self.moments:
-            return
-        if self.telling:
-            self.show_story(False)
-        elif day == self._day:
+        if self._filling or day not in self.moments or day == self._day:
             return
         self._day = day
         self._fill()
@@ -657,6 +665,15 @@ class DerushWindow(Adw.Window):
             daemon=True).start()
         for moment in self.moments.get(self._day or '', ()):
             self.body.append(self._row(moment))
+        if self._day is not None and self._can_tell() and \
+                not self._left(self._day):
+            on = Gtk.Button(
+                child=Adw.ButtonContent(icon_name='go-next-symbolic',
+                                        label=_('Story')),
+                halign=Gtk.Align.CENTER, focus_on_click=False,
+                css_classes=['pill', 'suggested-action'])
+            on.connect('clicked', lambda _b: self.show_story(True))
+            self.body.append(on)
         GLib.idle_add(lambda: self.scroll.get_vadjustment().set_value(place))
 
     def _row(self, moment: Moment) -> Gtk.Widget:
@@ -732,6 +749,7 @@ class DerushWindow(Adw.Window):
         self.back.set_visible(True)
         self.heading.set_title(self.interview.title)
         self.heading.set_subtitle(self.interview.subtitle)
+        self._show_steps()
         self._say()
         self.set_focus(None)
 
