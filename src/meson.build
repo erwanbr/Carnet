@@ -117,6 +117,7 @@ carnet_sources = [
   'media_filters.py',
   'media_page.py',
   'media_panel.py',
+  'media_question.py',
   'metadata_writer.py',
   'memo_dialog.py',
   'memo_player.py',

@@ -615,7 +615,10 @@ class FilterBar(Adw.Bin):
     def __init__(self, changed: Callable[[], None],
                  sorted_: Callable[[], None],
                  reading: Callable[[], bool] = lambda: False,
-                 pictures: Pictures | None = None):
+                 pictures: Pictures | None = None,
+                 ask: Callable[[str], None] = lambda _t: None):
+        """`ask` is given the question typed: whoever has the media
+        answers it (`Filters.question`)."""
         super().__init__()
         self.pictures = pictures or Pictures()
         self.filters = Filters()
@@ -682,8 +685,17 @@ class FilterBar(Adw.Bin):
         self.sort_button = Gtk.MenuButton(
             child=inside, popover=self.sort_menu, always_show_arrow=True,
             tooltip_text=_('Sort'))
+        self.question = Gtk.Entry(
+            width_chars=38, primary_icon_name='edit-find-symbolic',
+            placeholder_text=_('Photos of Ana in Agadez, in the evening'))
+        self.question.connect('activate', self._on_question, ask)
+        self.ask_button = Gtk.MenuButton(
+            icon_name='edit-find-symbolic', css_classes=['flat'],
+            popover=Gtk.Popover(child=self.question),
+            tooltip_text=_('Ask a question'))
         self.right = wrap_box(6, 6)
-        for widget in (stars, dots, self.menu_button, self.sort_button):
+        for widget in (stars, dots, self.ask_button, self.menu_button,
+                       self.sort_button):
             self.right.append(widget)
         # At both ends of the line; on two lines when it is narrow.
         line = wrap_box(12, 6, justify=Adw.JustifyMode.SPREAD,
@@ -746,7 +758,17 @@ class FilterBar(Adw.Bin):
 
     def clear(self) -> None:
         self.filters.clear()
+        self.question.set_text('')
         self.changed()
+
+    def _on_question(self, entry: Gtk.Entry,
+                     ask: Callable[[str], None]) -> None:
+        self.ask_button.popdown()
+        ask(entry.get_text().strip())
+
+    def _forget_question(self) -> None:
+        self.filters.question, self.filters.answer = None, set()
+        self.question.set_text('')
 
     def _on_kind(self, group: Adw.ToggleGroup, _param) -> None:
         name = group.get_active_name()
@@ -803,6 +825,8 @@ class FilterBar(Adw.Bin):
         chosen, but for the kind: its button says it."""
         filters = self.filters
         found: list[tuple[str, str, Callable[[], None]]] = []
+        if filters.question:
+            found.append((filters.question.text, '', self._forget_question))
         if filters.text:
             found.append((filters.text, '',
                           lambda: setattr(filters, 'text', '')))
@@ -849,6 +873,14 @@ class FilterBar(Adw.Bin):
                               tooltip_text=_('Remove this filter'))
             chip.connect('clicked', self._on_chip, take_away)
             self.chips.append(chip)
+            question = self.filters.question
+            if take_away == self._forget_question and (
+                    question.parts != [f'“{question.rest}”']):
+                # What was understood of it.
+                self.chips.append(Gtk.Label(
+                    label=' · '.join(question.parts),
+                    max_width_chars=60, ellipsize=Pango.EllipsizeMode.END,
+                    css_classes=['dim-label', 'caption']))
         if said:
             clear = Gtk.Button(label=_('Clear'), css_classes=[
                 'flat', 'filter-clear'],

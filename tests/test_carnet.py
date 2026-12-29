@@ -6061,6 +6061,28 @@ if Gtk.init_check():
     _fmm.show_chosen(set(), 0); ok(not _fmm._rings, 'filter map: no more circle')
     _fmre = []; _mfbar.menu.reload = lambda: _fmre.append(1); _mfbar.look_at(list(_mfall)); _mfbar.look_at(_mfall[:2]); ok(len(_fmre) == 1, 'filter menu: filled again for other media only, not at each choice')
     ok(sorted((c, m.uuid) for c, m in (_mfbar.look_at(_mfall), _mfbar.menu._examples())[1].items()) == [('portrait', 'b'), ('street', 'd')], 'filter menu: the best photo of each category as its picture, never a rejected one')
+    # a question asked above the media, in words
+    from carnet import media_question as _mq
+    from datetime import date as _mqdate
+    def _mqm(u, day, hour, kind='photo', **k): return dbm.Media(None, 1, kind, f'{u}.jpg', f'{u}.jpg', 1, u, uuid=u, captured_at=f'{day}T{hour}:15:00', **k)
+    _mqall = [_mqm('a', '2026-12-01', '08', people=[1], place='Kalo, Niger', category='portrait', rating=5), _mqm('b', '2026-12-02', '19', people=[1, 2], place='Bani, Niger', rating=3),
+              _mqm('c', '2026-12-05', '23', place='Sora, Mali', category='street', caption='Two camels by the well'), _mqm('d', '2026-11-28', '15', kind='video', people=[2], place='Kalo, Niger', rating=-1), _mqm('e', '2025-12-02', '02', kind='audio', people=[3])]
+    _mqwho = {1: 'Ana Ruiz', 2: 'Bo Diallo', 3: 'April Stone'}
+    def _mqask(q, close=()):
+        f = _mq.understand(q, _mqall, _mqwho, _mqdate(2026, 12, 6)); return ''.join(sorted(f.answer(_mqall, lambda m: textutils.fold(m.caption), close)))
+    _mqwant = {'photos d’Ana': 'ab', 'Ana et Bo': 'b', 'Ana ou Bo': 'abd', 'photos of Bo without Ana': '', 'sans Ana': 'cde', 'photos sans personne': 'c', 'Bo in Niger': 'bd', 'à Kalo au Niger': 'ad', 'not in Kalo': 'bce',
+               'hier': 'c', 'yesterday evening': '', 'hier soir': '', 'les photos du soir': 'b', 'la nuit': 'ce', 'le 2 décembre': 'be', 'December 2nd, 2026': 'b', '2/12/2026': 'b', '2026-12-02': 'b', 'du 1er au 5 décembre 2026': 'abc',
+               'between 28 November and 2 December 2026': 'abd', 'depuis le 2 décembre 2026': 'bc', 'avant le 1 décembre 2026': 'de', 'l’après-midi du 28 novembre': 'd', 'en 2025': 'e', 'novembre': 'd', 'la semaine dernière': 'd', 'samedi': 'cd', 'samedi dernier': 'c',
+               'après 18h': 'bc', 'before 9 am': 'ae', '3 étoiles': 'ab', 'les meilleures photos': 'a', 'rejected videos': 'd', 'April': 'e', 'photos de rue': 'c', 'portraits': 'a', 'videos and sounds': 'de',
+               'où sont les chameaux ?': '', 'show me the camels': 'c', 'camels in Niger': '', 'Montre-moi toutes les photos': 'abc', 'le 3 ou le 5 décembre': 'c', 'last night': 'c'}
+    _mqbad = {q: (_mqask(q), want) for q, want in _mqwant.items() if _mqask(q) != want}
+    ok(not _mqbad, f'question: who, where, when, what, in French and in English ({_mqbad})')
+    ok(_mqask('les chameaux de Sora', {'c', 'a'}) == 'c' and _mq.understand('photos d’Ana avec les chameaux du puits', _mqall, _mqwho).rest == 'les chameaux du puits', 'question: what is near in meaning, only among the media the rest of it asks for')
+    ok(_mq.understand('photos d’Ana à Kalo le matin', _mqall, _mqwho).parts == ['Kalo', '05:00 – 12:00', 'Ana Ruiz', 'Photos'], 'question: what was understood is said')
+    _mqgot = []; _mqbar = _mb2.FilterBar(lambda: _mqgot.append('filter'), lambda: None, ask=_mqgot.append)
+    _mqbar.question.set_text(' Ana '); _mqbar.question.emit('activate'); _mqbar.filters.question = _mq.understand('Ana', _mqall, _mqwho); _mqbar.filters.answer = {'a', 'b'}; _mqbar.changed()
+    ok(_mqgot == ['Ana', 'filter'] and [t for t, _c, _w in _mqbar.said()] == ['Ana'] and [m.uuid for m in _mqall if _mqbar.filters.matches(m)] == ['a', 'b'] and _mqbar.filters.active, 'question: a filter like the others')
+    _mqbar.said()[0][2](); ok(not _mqbar.filters.active and not _mqbar.question.get_text() and all(_mqbar.filters.matches(m) for m in _mqall), 'question: taken away')
     # how the photos were taken, read once and kept
     from carnet.exposure_service import ExposuresService as _ExS
     _exdb = Database(tmp / 'exposures' / 'carnet.db'); _exp = _exdb.save_project(Project(None, 'Shots')); _exm = _mfm('x'); _exm.project_id = _exp.id; _exdb.save_media(_exm)

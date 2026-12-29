@@ -23,6 +23,7 @@ from statistics import median
 from .db import REJECTED, Media
 from .gear import gear_name
 from .geonames import distance_km
+from .media_question import Question
 from .textutils import fold
 
 CATEGORY, PEOPLE, PLACE = 'category', 'people', 'place'
@@ -131,6 +132,8 @@ class Filters:
     text: str = ''                      # a place of the day report
     chosen: dict[str, set] = field(default_factory=dict)
     radius: int = 0
+    question: Question | None = None    # asked in words
+    answer: set[str] = field(default_factory=set)       # uuids
     ranges: dict[str, tuple[int, int]] = field(default_factory=dict)
     # What is known of the media, for `matches`.
     stops: dict[str, dict[str, int]] = field(default_factory=dict)
@@ -142,6 +145,7 @@ class Filters:
     def clear(self) -> None:
         self.kind, self.rating, self.label, self.text = None, 0, '', ''
         self.chosen, self.radius, self.ranges = {}, 0, {}
+        self.question, self.answer = None, set()
 
     def toggle(self, key: str, value) -> None:
         values = self.chosen.get(key, set()) ^ {value}
@@ -177,7 +181,7 @@ class Filters:
     @property
     def active(self) -> bool:
         return bool(self.kind or self.rating or self.label or self.text
-                    or self.chosen or self.ranges)
+                    or self.chosen or self.ranges or self.question)
 
     # -- the media --------------------------------------------------------
 
@@ -223,7 +227,8 @@ class Filters:
         a scale left aside, to count what choosing there would give."""
         if self.kind and media.kind != self.kind or \
                 media.rating < self.rating and self.rating or \
-                self.label and media.label != self.label:
+                self.label and media.label != self.label or \
+                self.question and media.uuid not in self.answer:
             return False
         for key, values in self.chosen.items():
             if key == skip:

@@ -51,6 +51,7 @@ src/manager_window.py
 src/map_page.py
 src/media.py
 src/media_filter_bar.py
+src/media_question.py
 src/media_page.py
 src/media_panel.py
 src/memo_dialog.py

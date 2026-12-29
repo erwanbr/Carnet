@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 import queue
+import sqlite3
 import sys
 import threading
 from dataclasses import fields as dataclass_fields
@@ -68,7 +69,8 @@ from .panel_widgets import WidthHandle
 from .metadata_writer import NEW
 from .xmp import written_for
 from .xmp import sidecar_paths as xmp_sidecars
-from . import geonames, integrity, photo_notes, rushes, xmp_watch
+from . import (geonames, integrity, meaning, media_question, photo_notes,
+               rushes, transcription, xmp_watch)
 
 THUMB = 168                     # how wide a thumbnail is
 THUMBS = (120, 336)             # the smallest, the biggest
@@ -468,7 +470,7 @@ class MediaPage(Gtk.Stack):
 
         # Filters (the search of the window looks for words).
         self.bar = FilterBar(self._refilter, self._resort, self._reading,
-                             PagePictures(self))
+                             PagePictures(self), self.ask)
         self.filters = self.bar.filters
         menu = Gio.Menu()
         # Written as the media are described (Preferences › Author); by
@@ -549,6 +551,8 @@ class MediaPage(Gtk.Stack):
                                  enable_rubberband=True,
                                  css_classes=['media-grid'])
         self.grid.connect('activate', self._on_activate)
+        self._texts: dict[str, str] = {}    # what is searched, folded
+        self._close: set[str] = set()       # near the question in meaning
         self.no_match = Adw.StatusPage(
             icon_name='edit-find-symbolic', title=_('No media here'),
             description=_('Nothing matches this day and these filters.'),
@@ -1714,6 +1718,77 @@ class MediaPage(Gtk.Stack):
                 if self.exposures is not None else {}
         self.bar.learn([item.media for item in self._items], self._people,
                        self._shot)
+        self._texts = {}
+        self._answer()
+
+    # -- a question -------------------------------------------------------
+
+    def ask(self, text: str) -> None:
+        """Show the media that answer a question (see `media_question`).
+        What is not a name, a place, a date… is also looked for by its
+        meaning, when its model is there: loaded for this question."""
+        self._close = set()
+        self.filters.question = media_question.understand(
+            text, [item.media for item in self._items], self._people) \
+            if text else None
+        if self.filters.question and self.filters.question.days is not None \
+                and self._day is not None:
+            self._day = None            # it says the days itself
+            self._select_day_row()
+        self._answer()
+        self._refilter()
+        self._look_near()
+
+    def _answer(self) -> None:
+        question = self.filters.question
+        if question is None:
+            return
+        # Read again: a name or a place may have changed.
+        self.filters.question = question = media_question.understand(
+            question.text, [item.media for item in self._items],
+            self._people)
+        if question.words and not self._texts:
+            said = {t.media_uuid: ' '.join(p[2] for p in t.parts())
+                    for t in self.db.transcripts(self.project.id)}
+            self._texts = {
+                item.media.uuid: f'{self._text_of(item)} '
+                f'{fold(said.get(item.media.uuid, ""))}'
+                for item in self._items}
+        self.filters.answer = question.answer(
+            [item.media for item in self._items],
+            lambda media: self._texts.get(media.uuid, ''), self._close)
+
+    def _look_near(self) -> None:
+        question = self.filters.question
+        service = getattr(self.window.get_application(), 'transcriber', None)
+        if question is None or not question.words or service is None or \
+                meaning.program() is None:
+            return
+        model = transcription.model_path(
+            service.models_folder, meaning.MODEL.name, meaning.MODEL.magic)
+        found = media_question.passages(self.db, self.project) \
+            if model is not None else []
+        if not found:
+            return
+        store = service.data_dir / 'meaning.db'
+
+        def work() -> None:
+            try:
+                close = media_question.near(model, store, found,
+                                            question.rest)
+            except (meaning.MeaningError, OSError, sqlite3.Error):
+                return                  # the words have answered
+            GLib.idle_add(self._found_near, question.text, close)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _found_near(self, text: str, close: set[str]) -> bool:
+        question = self.filters.question
+        if question is not None and question.text == text and close:
+            self._close = close
+            self._answer()
+            self._refilter()
+        return GLib.SOURCE_REMOVE
 
     # -- days and filters -------------------------------------------------
 
@@ -1774,15 +1849,20 @@ class MediaPage(Gtk.Stack):
             return False
         needle = fold(self.filters.text.strip())
         if needle:
-            haystack = fold(' '.join([
-                media.original_name, Path(media.rel_path).name,
-                *[Path(c.media.rel_path).name for c in item.copies],
-                media.caption, media.place, media.camera, media.lens,
-                gear_name(media.camera), gear_name(media.lens),
-                category_label(media.category), *media.tags,
-                *[self._people.get(p, '') for p in media.people]]))
+            haystack = self._text_of(item)
             return all(word in haystack for word in needle.split())
         return True
+
+    def _text_of(self, item: MediaItem) -> str:
+        """What is written of a media, folded."""
+        media = item.media
+        return fold(' '.join([
+            media.original_name, Path(media.rel_path).name,
+            *[Path(c.media.rel_path).name for c in item.copies],
+            media.caption, media.place, media.camera, media.lens,
+            gear_name(media.camera), gear_name(media.lens),
+            category_label(media.category), *media.tags,
+            *[self._people.get(p, '') for p in media.people]]))
 
     def _refilter(self) -> None:
         self.filter.changed(Gtk.FilterChange.DIFFERENT)
