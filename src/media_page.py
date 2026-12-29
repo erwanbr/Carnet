@@ -444,12 +444,16 @@ class MediaPage(Gtk.Stack):
         filters.append(self.bar)
         filters.append(more)
         more.set_valign(Gtk.Align.START)
-        for side in ('start', 'end'):
-            getattr(self.bar.chips, f'set_margin_{side}')(18)
-        self.bar.chips.set_margin_top(6)
-        # The day is said by the list at the left.
+        # What is chosen at the left, how many media at the right. The day
+        # is said by the list beside.
         self.count = Gtk.Label(css_classes=['dim-label', 'numeric'])
-        self.bar.left.append(self.count)
+        seen = Gtk.Box(spacing=12, valign=Gtk.Align.START,
+                       height_request=34)       # as high as the filters
+        seen.append(self.count)
+        under = Gtk.Box(spacing=12, margin_top=6, margin_start=18,
+                        margin_end=18)
+        under.append(Adw.Bin(child=self.bar.chips, hexpand=True))
+        under.append(seen)
         self._cells: set[Gtk.Box] = set()
         self._thumb = thumb_size(self.db.get_setting('media_thumb_size'))
         self.size = Gtk.Scale.new_with_range(
@@ -468,7 +472,7 @@ class MediaPage(Gtk.Stack):
         self._size_pressed = 0      # when, in ms
         self.size.add_css_class('thumb-size')
         self.size.connect('value-changed', self._on_size)
-        self.bar.right.append(self.size)
+        seen.append(self.size)
 
         # Grid.
         self.store = Gio.ListStore(item_type=MediaItem)
@@ -500,7 +504,7 @@ class MediaPage(Gtk.Stack):
             vexpand=True, visible=False)
         grid_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         grid_box.append(filters)
-        grid_box.append(self.bar.chips)
+        grid_box.append(under)
         self.grid_scroll = Gtk.ScrolledWindow(
             child=self.grid, vexpand=True,
             hscrollbar_policy=Gtk.PolicyType.NEVER)

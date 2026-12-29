@@ -514,15 +514,13 @@ class FilterBar(Adw.Bin):
         self.sort_button = Gtk.MenuButton(
             child=inside, popover=self.sort_menu, always_show_arrow=True,
             tooltip_text=_('Sort'))
-        self.left = Gtk.Box(spacing=12)     # the page adds the count
-        self.left.append(self.kinds)
         self.right = wrap_box(6, 6)
         for widget in (stars, dots, self.menu_button, self.sort_button):
             self.right.append(widget)
         # At both ends of the line; on two lines when it is narrow.
         line = wrap_box(12, 6, justify=Adw.JustifyMode.SPREAD,
                         justify_last_line=True)
-        line.append(self.left)
+        line.append(self.kinds)
         line.append(self.right)
         self.set_child(line)
 
