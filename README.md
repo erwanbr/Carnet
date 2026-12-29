@@ -100,6 +100,11 @@ images.
   interviews, notes and captions nearest a question, in any language.
 - **Facts to check**: the figures, dates and institutions mentioned in
   speech or writing, to tick before writing.
+- **Derush**: in the evening, the videos and sounds of the day on one
+  page, to keep or leave with the keyboard; in the interviews, the
+  sentences to keep, markers, and the sound of the recorder placed under
+  that of the camera. What was kept opens in DaVinci Resolve Studio: a
+  bin a day, markers and a timeline.
 - **Paper edit**: sentences picked from the transcripts and put in
   order, then exported as an EDL or a Final Cut 7 XML for DaVinci
   Resolve and Premiere, with subtitles that follow the edit.

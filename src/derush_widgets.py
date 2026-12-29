@@ -1,0 +1,208 @@
+# derush_widgets.py
+#
+# Copyright 2026 Erwan Briand
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""The strip of Derush: the wave of a video or a sound, that of the
+recorder under it, the passages kept and the markers. A click plays from
+there; the ends of the passage of a shot are drawn with the mouse."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from gi.repository import Gtk, Pango, PangoCairo
+
+from .rushes import COLOURS, SHORTEST, Marker, colour_of
+from .sound_check import RATE
+
+FLAGS = 18                  # the height of the names of the markers
+GAP = 4
+EDGE = 9                    # how near an end is taken
+# The colours of the markers, readable under white.
+PAINT = dict(zip(COLOURS, (
+    (0.80, 0.38, 0.0), (0.57, 0.25, 0.67), (0.11, 0.44, 0.85),
+    (0.80, 0.24, 0.50), (0.0, 0.52, 0.56), (0.60, 0.46, 0.0))))
+GREEN = (0.15, 0.64, 0.41)
+
+
+class Strip(Gtk.DrawingArea):
+    """`seek`: called with the seconds clicked; `trimmed`: with (start,
+    end) of the only passage once drawn (None: cannot be)."""
+
+    __gtype_name__ = 'CarnetRushStrip'
+
+    def __init__(self, lane: int = 30, flags: bool = False,
+                 seek: Callable[[float], None] | None = None,
+                 trimmed: Callable[[float, float], None] | None = None):
+        super().__init__(hexpand=True)
+        self._lane, self._flags = lane, flags
+        self._seek, self._trimmed = seek, trimmed
+        self._lanes: list[tuple[bytes, float]] = []
+        self.length = 0.0
+        self.passages: list[tuple[float, float]] = []
+        self.markers: list[Marker] = []
+        self._names: list[str] = []
+        self.position: float | None = None
+        self._bars: dict[tuple[int, int], list[float]] = {}
+        self._held = -1             # the end being drawn: 0 or 1
+        self.set_draw_func(self._draw)
+        if seek is not None:
+            drag = Gtk.GestureDrag()
+            drag.connect('drag-begin', self._on_begin)
+            drag.connect('drag-update', self._on_move)
+            drag.connect('drag-end', self._on_end)
+            self.add_controller(drag)
+            self.set_cursor_from_name('pointer')
+
+    def show_media(self, length: float,
+                   lanes: list[tuple[bytes, float]]) -> None:
+        """`lanes`: the levels of each recording and when it starts."""
+        self.length, self._lanes = max(length, 0.01), lanes or [(b'', 0.0)]
+        self._bars = {}
+        self.set_content_height(
+            (FLAGS if self._flags else 0) + len(self._lanes) * self._lane
+            + (len(self._lanes) - 1) * GAP)
+        self.queue_draw()
+
+    def show_choice(self, passages: list[tuple[float, float]],
+                    markers: list[Marker] = (),
+                    names: list[str] = ()) -> None:
+        self.passages, self.markers = list(passages), list(markers)
+        self._names = list(names)
+        self.queue_draw()
+
+    def set_position(self, seconds: float | None) -> None:
+        if seconds != self.position:
+            self.position = seconds
+            self.queue_draw()
+
+    # -- the mouse --------------------------------------------------------
+
+    def _seconds(self, x: float) -> float:
+        return max(0.0, min(1.0, x / max(1, self.get_width()))) * self.length
+
+    def _ends(self) -> tuple[float, float]:
+        return self.passages[0] if self.passages else (0.0, self.length)
+
+    def _on_begin(self, _gesture, x: float, _y: float) -> None:
+        self._held, self._from = -1, x
+        if self._trimmed is not None and len(self.passages) <= 1:
+            near = [abs(end / self.length * self.get_width() - x)
+                    for end in self._ends()]
+            if min(near) <= EDGE:
+                self._held = near.index(min(near))
+        if self._held < 0:
+            self._seek(self._seconds(x))
+
+    def _on_move(self, _gesture, dx: float, _dy: float) -> None:
+        now = self._seconds(self._from + dx)
+        if self._held < 0:
+            if abs(dx) > 4:
+                self._seek(now)
+            return
+        ends = list(self._ends())
+        ends[self._held] = min(now, ends[1] - SHORTEST) \
+            if self._held == 0 else max(now, ends[0] + SHORTEST)
+        self.passages = [(max(0.0, ends[0]), min(self.length, ends[1]))]
+        self.queue_draw()
+
+    def _on_end(self, _gesture, dx: float, _dy: float) -> None:
+        if self._held >= 0 and abs(dx) > 1:
+            self._trimmed(*self._ends())
+        self._held = -1
+
+    # -- drawing ----------------------------------------------------------
+
+    def _levels(self, index: int, count: int) -> list[float]:
+        """The peaks of a lane over the whole strip, where it is heard."""
+        found = self._bars.get((index, count))
+        if found is None:
+            levels, offset = self._lanes[index]
+            peaks = levels[len(levels) // 2:]
+            found = []
+            for i in range(count):
+                since = int((i / count * self.length - offset) * RATE)
+                until = int(((i + 1) / count * self.length - offset) * RATE)
+                part = peaks[max(0, since):max(0, until, since + 1)] \
+                    if until > 0 else b''
+                found.append(max(0.0, 1 - min(part) / 2 / 48)
+                             if part else 0.0)
+            self._bars = {k: v for k, v in self._bars.items()
+                          if k[1] == count}
+            self._bars[index, count] = found
+        return found
+
+    def _draw(self, _area, cr, width: int, height: int) -> None:
+        if self.length <= 0 or width <= 0:
+            return
+        top = FLAGS if self._flags else 0
+        style = self.get_color()
+        for index in range(len(self._lanes)):
+            middle = top + index * (self._lane + GAP) + self._lane / 2
+            count = max(1, width // 4)
+            for i, level in enumerate(self._levels(index, count)):
+                at = (i + 0.5) / count * self.length
+                kept = any(a <= at <= b for a, b in self.passages)
+                if index:
+                    cr.set_source_rgba(0.38, 0.63, 0.92, 1)
+                else:
+                    cr.set_source_rgba(style.red, style.green, style.blue,
+                                       0.75 if kept else 0.38)
+                half = max(1.0, level * (self._lane / 2 - 2))
+                cr.rectangle(i * width / count, middle - half,
+                             max(1.0, width / count - 1.5), 2 * half)
+                cr.fill()
+        for start, end in self.passages:
+            x, wide = start / self.length * width, \
+                max(3, (end - start) / self.length * width)
+            cr.set_source_rgba(*GREEN, 0.2)
+            cr.rectangle(x, top, wide, height - top)
+            cr.fill()
+            cr.set_source_rgb(*GREEN)
+            cr.set_line_width(1.5)
+            cr.rectangle(x + 0.75, top + 0.75, max(1.5, wide - 1.5),
+                         height - top - 1.5)
+            cr.stroke()
+        if self._trimmed is not None:
+            cr.set_source_rgb(*GREEN)
+            for end in self._ends():
+                x = min(width - 5, max(0, end / self.length * width - 2.5))
+                cr.rectangle(x, top, 5, height - top)
+                cr.fill()
+        self._draw_flags(cr, width, height)
+        if self.position is not None:
+            cr.set_source_rgba(style.red, style.green, style.blue, 1)
+            cr.rectangle(min(self.position / self.length, 1) * width - 1,
+                         max(0, top - 4), 2, height)
+            cr.fill()
+
+    def _draw_flags(self, cr, width: int, height: int) -> None:
+        """A name is shown while there is room for it."""
+        layout = self.create_pango_layout('')
+        font = self.get_pango_context().get_font_description().copy()
+        font.set_size(round(font.get_size() * 0.78))
+        font.set_weight(Pango.Weight.BOLD)
+        layout.set_font_description(font)
+        layout.set_ellipsize(Pango.EllipsizeMode.END)
+        places = [m.at / self.length * width for m in self.markers]
+        for index, marker in enumerate(self.markers):
+            x = places[index]
+            paint = PAINT[colour_of(marker.name, self._names)]
+            cr.set_source_rgb(*paint)
+            cr.rectangle(x, 0 if self._flags else 0, 2, height)
+            cr.fill()
+            room = (places[index + 1] if index + 1 < len(places)
+                    else width) - x - 4
+            if not self._flags or not marker.name or room < 24:
+                continue
+            layout.set_width(-1)
+            layout.set_text(marker.name, -1)
+            wide = min(room, layout.get_pixel_size()[0] + 12)
+            layout.set_width(int((wide - 10) * Pango.SCALE))
+            cr.rectangle(x, 0, wide, FLAGS - 2)
+            cr.fill()
+            cr.set_source_rgb(1, 1, 1)
+            cr.move_to(x + 6, (FLAGS - 2 - layout.get_pixel_size()[1]) / 2)
+            PangoCairo.show_layout(cr, layout)

@@ -1224,3 +1224,115 @@ button.pitch-choice:checked {
   margin-top: 9px;
   margin-bottom: 9px;
 }
+
+/* Derush. */
+.derush-moment {
+  padding: 12px 14px;
+}
+
+.derush-shot {
+  border-radius: 10px;
+}
+
+.derush-shot.left:not(.large),
+.derush-interview.left {
+  opacity: 0.4;
+}
+
+.derush-shot.large {
+  background-color: @card_bg_color;
+  box-shadow: 0 0 0 3px @accent_bg_color;
+}
+
+.derush-screen {
+  border-radius: 10px;
+  background-color: black;
+}
+
+.derush-shot.large .derush-screen {
+  border-radius: 10px 10px 0 0;
+}
+
+.derush-interview {
+  padding: 4px 8px;
+  font-weight: normal;
+}
+
+.derush-sound {
+  border-radius: 8px;
+  padding: 0 8px;
+  background-color: alpha(currentColor, 0.07);
+}
+
+.derush-kept {
+  padding: 3px;
+  border-radius: 999px;
+  background-color: #26a269;
+  color: white;
+}
+
+.derush-time,
+.derush-said {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background-color: alpha(black, 0.65);
+  color: white;
+  font-size: 0.8em;
+  font-weight: 700;
+}
+
+.derush-keep,
+.derush-action.keep {
+  background-color: #26734a;
+  color: white;
+}
+
+.derush-action {
+  padding: 12px;
+}
+
+.derush-action.marker {
+  background-color: #7a3e96;
+  color: white;
+}
+
+.derush-key {
+  padding: 0 8px;
+  border-radius: 6px;
+  background-color: alpha(currentColor, 0.16);
+  font-size: 0.85em;
+}
+
+.derush-words,
+.derush-words row {
+  background: none;
+}
+
+.derush-sentence {
+  border-radius: 8px;
+  margin: 2px 6px;
+}
+
+.derush-sentence.kept {
+  background-color: alpha(#26a269, 0.22);
+}
+
+.derush-sentence.now {
+  box-shadow: inset 3px 0 0 @accent_bg_color;
+  font-weight: 600;
+}
+
+.derush-flag {
+  padding: 0 8px;
+  min-height: 0;
+  border-radius: 6px;
+  color: white;
+  font-size: 0.85em;
+}
+
+.derush-flag.orange { background-color: #cc6100; }
+.derush-flag.purple { background-color: #9141ac; }
+.derush-flag.blue { background-color: #1c71d8; }
+.derush-flag.pink { background-color: #cc3d80; }
+.derush-flag.cyan { background-color: #00858f; }
+.derush-flag.yellow { background-color: #997500; }

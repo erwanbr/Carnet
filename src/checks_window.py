@@ -39,6 +39,7 @@ from .video_service import explain as explain_video, look_name, look_text
 from .video_service import problem_name as video_problem
 from .widgets import clear_box, confirm, follow, remember_size, wrap_box
 
+LET_GO = 400                # ms before a file is closed
 BEFORE_CUT = 5.0            # seconds seen again before a video stops
 SMALL = (150, 100)                          # the picture
 LARGE, LARGE_NARROW = (384, 256), (240, 160)        # once played
@@ -111,11 +112,13 @@ class Player:
                  changed: Callable[[], None]):
         self.stream = Gtk.MediaFile.new_for_filename(str(path))
         self._wanted: float | None = None
+        self._gone = False
         self.stream.connect('notify::prepared', lambda *_a: self._seek())
         self.stream.connect(
             'notify::timestamp', lambda *_a: told(self.position)
-            if self._wanted is None else None)
-        self.stream.connect('notify::playing', lambda *_a: changed())
+            if self._wanted is None and not self._gone else None)
+        self.stream.connect('notify::playing', lambda *_a: changed()
+                            if not self._gone else None)
 
     @property
     def position(self) -> float:
@@ -141,9 +144,16 @@ class Player:
         self.stream.pause()
 
     def close(self) -> None:
-        """Done with the file."""
+        """Done with the file: let go once what it was asked is over (a
+        video cleared while it is looked for can crash GStreamer)."""
         self.pause()
-        self.stream.clear()
+        self._gone = True
+        stream = self.stream
+
+        def let_go() -> bool:
+            stream.clear()
+            return GLib.SOURCE_REMOVE
+        GLib.timeout_add(LET_GO, let_go)
 
 
 class Listener(Adw.PreferencesRow):

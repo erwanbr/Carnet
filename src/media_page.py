@@ -359,17 +359,17 @@ class MediaPage(Gtk.Stack):
             margin_end=12)
         wall.connect('clicked', lambda _btn: self.open_wall())
         sidebar.append(wall)
-        # The sentences of the interviews, in the order of the story.
-        self.paper_button = Gtk.Button(
-            child=Adw.ButtonContent(icon_name='carnet-quote-symbolic',
-                                    label=_('Paper edit')),
-            tooltip_text=_('Sentences of the interviews in the order of '
-                           'the story, for DaVinci Resolve or Premiere'),
+        # The videos and sounds, kept or left in the evening.
+        self.derush_button = Gtk.Button(
+            child=Adw.ButtonContent(icon_name='camera-video-symbolic',
+                                    label=_('Derush')),
+            tooltip_text=_('Keep the good shots, mark the interviews, then '
+                           'open them in DaVinci Resolve'),
             visible=False, css_classes=['pill'], margin_top=6, margin_start=12,
             margin_end=12)
-        self.paper_button.connect('clicked',
-                                  lambda _btn: self.open_paper_edit())
-        sidebar.append(self.paper_button)
+        self.derush_button.connect('clicked',
+                                   lambda _btn: self.open_derush())
+        sidebar.append(self.derush_button)
         sidebar.append(self.calendar)
         sidebar.append(Gtk.Separator())
         sidebar.append(Gtk.ScrolledWindow(
@@ -517,7 +517,7 @@ class MediaPage(Gtk.Stack):
                 follow(window, transcriber, signal, lambda _s, uuid, *_a:
                        self.panel.refresh_media(uuid))
             follow(window, transcriber, 'finished',
-                   lambda *_a: self._offer_paper_edit())
+                   lambda *_a: self._offer_derush())
         self.details = Adw.OverlaySplitView(
             content=grid_box, show_sidebar=False,
             sidebar_position=Gtk.PackType.END)
@@ -609,7 +609,8 @@ class MediaPage(Gtk.Stack):
         self._check_available()
         self._show_copies()
         self._show_sounds()
-        self._offer_paper_edit()
+        self._offer_derush()
+        self._follow_derush()
         self._listen()
         self._faces_soon()
         self._follow_wall()
@@ -2547,15 +2548,28 @@ class MediaPage(Gtk.Stack):
             window = self._paper_window = PaperEditWindow(self)
         window.present()
 
-    def _offer_paper_edit(self) -> None:
-        """Paper edit: shown once an interview is transcribed, or with
-        sentences already chosen."""
-        self.paper_button.set_visible(
-            bool(self.db.transcribed(self.project.id))
+    def open_derush(self) -> None:
+        from .derush_window import DerushWindow
+        window = getattr(self, '_derush_window', None)
+        if window is None or not window.get_visible():
+            window = self._derush_window = DerushWindow(self)
+        window.present()
+
+    def _follow_derush(self) -> None:
+        window = getattr(self, '_derush_window', None)
+        if window is not None and window.get_visible():
+            window.reload()
+
+    def _offer_derush(self) -> None:
+        """Derush: shown once there is a video or a sound, an interview
+        transcribed, or a paper edit already made."""
+        self.derush_button.set_visible(
+            any(i.media.kind in (VIDEO, AUDIO) for i in self._items)
+            or bool(self.db.transcribed(self.project.id))
             or any(s.parts() for s in self.db.sequences(self.project.id)))
 
     def paper_edit_changed(self) -> None:
-        self._offer_paper_edit()
+        self._offer_derush()
         window = getattr(self, '_paper_window', None)
         if window is not None and window.get_visible():
             window.refresh()

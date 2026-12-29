@@ -61,7 +61,8 @@ KINDS = {'agenda': 'agenda', 'transactions': 'transaction', 'notes': 'note',
          'documents': 'document', 'sequences': 'sequence',
          'fact_checks': 'fact_check',
          'media_faces': 'faces', 'walls': 'wall',
-         'media_sounds': 'sound', 'media_videos': 'video'}
+         'media_sounds': 'sound', 'media_videos': 'video',
+         'media_rushes': 'rush'}
 
 # One entry per schema version. Never edit an entry once released:
 # append a new one instead.
@@ -616,6 +617,22 @@ MIGRATIONS = [
     );
     CREATE INDEX media_videos_media ON media_videos(media_uuid);
     """,
+    # What was chosen in the rushes: kept or left, passages, markers and
+    # the place of the recorder's sound (JSON, see `rushes`).
+    # Synchronised.
+    """
+    CREATE TABLE media_rushes (
+        id INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        project_id INTEGER NOT NULL
+            REFERENCES projects(id) ON DELETE CASCADE,
+        media_uuid TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL DEFAULT '{}',
+        updated_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX media_rushes_media ON media_rushes(media_uuid);
+    """,
 ]
 
 
@@ -1134,6 +1151,21 @@ class MediaVideo:
     updated_at: str = ''
 
 
+@dataclass
+class MediaRush:
+    """What the reporter chose in a video or a sound (`state`: '', 'kept'
+    or 'left'; `rushes.parse` reads `content`). Its uuid comes from the
+    media's."""
+
+    id: int | None
+    project_id: int
+    media_uuid: str
+    state: str = ''
+    content: str = '{}'
+    uuid: str = ''
+    updated_at: str = ''
+
+
 def _project_folder_ok(project_uuid: str) -> bool:
     """Whether a project's files can be kept in `files/<project_uuid>`
     (never `files/personal`, nor a path)."""
@@ -1156,6 +1188,12 @@ def video_uuid(media_uuid: str) -> str:
     """The uuid of what was decided about a video (the same
     everywhere)."""
     return hashlib.blake2b(f'video:{media_uuid}'.encode(),
+                           digest_size=16).hexdigest()
+
+
+def rush_uuid(media_uuid: str) -> str:
+    """The uuid of what was chosen in a media (the same everywhere)."""
+    return hashlib.blake2b(f'rush:{media_uuid}'.encode(),
                            digest_size=16).hexdigest()
 
 
@@ -2424,7 +2462,7 @@ class Database:
             tables = ['agenda', 'transactions', 'notes', 'files', 'folders',
                       'pins', 'transcripts', 'documents', 'sequences',
                       'fact_checks', 'media_faces', 'walls', 'media_sounds',
-                      'media_videos']
+                      'media_videos', 'media_rushes']
             if with_media:
                 tables.append('media')
             for table in tables:
@@ -2648,8 +2686,10 @@ class Database:
                            row['project_uuid'], deleted_at)
                 self._bury('video', video_uuid(row['uuid']),
                            row['project_uuid'], deleted_at)
+                self._bury('rush', rush_uuid(row['uuid']),
+                           row['project_uuid'], deleted_at)
                 for table in ('media_sounds', 'media_levels',
-                              'media_videos'):
+                              'media_videos', 'media_rushes'):
                     self.conn.execute(
                         f'DELETE FROM {table} WHERE media_uuid = ?',
                         (row['uuid'],))
@@ -3104,6 +3144,27 @@ class Database:
     def videos(self, project_id: int) -> list[MediaVideo]:
         """What was decided about the videos of a project."""
         return self._records(MediaVideo, 'media_videos', project_id, 'id')
+
+    # -- what is chosen in the rushes -------------------------------------
+
+    def save_rush(self, record: MediaRush, touch: bool = True) -> MediaRush:
+        record.uuid = record.uuid or rush_uuid(record.media_uuid)
+        if record.id is None:
+            found = self.record_by_uuid(MediaRush, 'media_rushes',
+                                        record.uuid)
+            if found is not None:
+                record.id = found.id
+        with self.conn:
+            self._save_record('media_rushes', record, touch)
+        return record
+
+    def delete_rush(self, record_id: int,
+                    deleted_at: str | None = None) -> None:
+        self._delete_record('media_rushes', record_id, deleted_at)
+
+    def rushes(self, project_id: int) -> list[MediaRush]:
+        """What was chosen in the media of a project."""
+        return self._records(MediaRush, 'media_rushes', project_id, 'id')
 
     # -- transcripts ------------------------------------------------------
 

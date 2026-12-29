@@ -6218,16 +6218,18 @@ if Gtk.init_check():
         _lnsame = _LnPanel._listen_here(_lnself, _lnitem); _lnself._shown_veiled = _lnitem; _lnother = _LnPanel._listen_here(_lnself, _lnitem)
         ok(_lnone.path is None and not _lnone.button.get_sensitive() and _lnsame is _lnone and _lnone.get_parent() is None and _lnother.path == Path('/b.mov') and _lnother.button.get_sensitive(), 'listener: a veiled video is heard once shown; the same one otherwise')
         from carnet.media_page import MediaPage as _LnPage
-        # « Paper edit »: once something was transcribed, or already chosen
+        # « Derush »: once there is a video, something transcribed, or a paper edit
         from carnet.db import Clip as _PbClip, Sequence as _PbSeq, Transcript as _PbTr
         _pbdb = Database(Path(tempfile.mkdtemp()) / 'pb.db'); _pbp = _pbdb.save_project(Project(None, 'Paper'))
-        _pbpg = types.SimpleNamespace(db=_pbdb, project=_pbp, paper_button=Gtk.Button())
-        def _pbon(): _LnPage._offer_paper_edit(_pbpg); return _pbpg.paper_button.get_visible()
+        _pbpg = types.SimpleNamespace(db=_pbdb, project=_pbp, derush_button=Gtk.Button(), _items=[])
+        def _pbon(): _LnPage._offer_derush(_pbpg); return _pbpg.derush_button.get_visible()
         _pbseq = _pbdb.save_sequence(_PbSeq(None, _pbp.id, 'Empty')); _pbsaid = [_pbon()]
         _pbseq.set_parts([_PbClip('m', 0, 1000, 'Yes', '')]); _pbdb.save_sequence(_pbseq); _pbsaid.append(_pbon())
         _pbdb.delete_sequence(_pbseq.id); _pbsaid.append(_pbon())
         _pbt = _PbTr(None, _pbp.id, 'm', 'en'); _pbt.set_parts([(0, 1000, 'Yes')]); _pbdb.save_transcript(_pbt); _pbsaid.append(_pbon())
-        ok(_pbsaid == [False, True, False, True], f'paper edit: shown with a transcript or sentences already chosen ({_pbsaid})')
+        _pbdb.delete_transcript(_pbdb.transcript('m').id); _pbpg._items = [types.SimpleNamespace(media=types.SimpleNamespace(kind='photo'))]; _pbsaid.append(_pbon())
+        _pbpg._items.append(types.SimpleNamespace(media=types.SimpleNamespace(kind='video'))); _pbsaid.append(_pbon())
+        ok(_pbsaid == [False, True, False, True, False, True], f'derush: shown with a video, a transcript or a paper edit ({_pbsaid})')
     finally:
         _lnw.Player = _lnreal
 # videos filmed upright: thumbnails and size as they are seen
@@ -6604,6 +6606,112 @@ try:
 finally:
     _nbs.photo_notes.Finder, _nbs.photo_notes.read_names, _nbs.faces.load_image = _nbkeep
 ok(_nbfirst and _nbboth and _nbquiet == [True, True], 'photographed notes: a photo looked at is noted before the next one, Carnet closed meanwhile does not begin again')
+# Derush: what is chosen in the rushes
+from carnet import rushes as _ru
+from carnet.db import MediaRush as _MediaRush
+_ruk = _ru.keep(_ru.keep([], 5, 8), 8, 10); _ruk = _ru.keep(_ruk, 20, 25)
+ok(_ruk == [(5, 10), (20, 25)] and _ru.drop(_ruk, 6, 21) == [(5, 6), (21, 25)] and _ru.keep(_ruk, 30, 30.1) == _ruk, f'derush: sentences that follow are one passage, one left cuts it ({_ruk})')
+ok(_ru.holds(_ruk, 5, 8) and not _ru.holds(_ruk, 9, 15), 'derush: a sentence is kept when most of it is')
+_rur = _ru.Rush('kept', [(1.5, 4.25)], [_ru.Marker(2.0, 'The debt')], {'m2': _ru.Shift(-8.1234, 1.5e-5, True)})
+ok(_ru.parse(_ru.dump(_rur), 'kept') == _rur and _ru.Rush().empty and not _rur.empty, 'derush: kept and read again')
+ok(_ru.parse('{"passages": [[3, 1], ["a", 2], [1, 2], [NaN, 4]], "markers": [[-1, "x"], [2, 5], [1, "ok"]], "shifts": {"a": [1, 1, true], "b": 3}}', 'odd') == _ru.Rush('', [(1.0, 2.0)], [_ru.Marker(1.0, 'ok')]) and _ru.parse('[') == _ru.Rush(), 'derush: what is not well formed is left out')
+ok(_ru.colour_of('b', ['a', 'b', 'a']) == 'purple' and _ru.colour_of('c', ['a', 'b']) == 'blue', 'derush: a colour for each name of marker')
+def _rum(uuid, when, kind='video', place='Agadez', **more): return _Media(None, 1, kind, uuid, uuid, 1, uuid, uuid=uuid, captured_at=f'2026-12-28T{when}', place=place, duration=more.pop('duration', 10.0), **more)
+_rud = [_rum('c', '10:40:00', category='interview', duration=800), _rum('a', '08:12:00'), _rum('b', '08:20:00'), _rum('z', '10:39:50', 'audio'), _rum('d', '10:55:00'), _rum('e', '10:58:00', place='Market'), _rum('f', '12:30:00', place='Market'), _rum('t', '13:00:00', 'audio', 'Market'), _rum('p', '13:10:00', 'photo')]
+ok(_ru.is_interview(_rum('l', '09:00:00', duration=600.0), set()) and not _ru.is_interview(_rum('l', '09:00:00', duration=600.0, category='broll'), {'l'}), 'derush: a long video of no known kind opens like an interview')
+ok([([m.uuid for m in x.media], x.interview) for x in _ru.moments(_rud, {'t'}, {'z'})] == [(['a', 'b'], False), (['c'], True), (['d'], False), (['e'], False), (['f'], False), (['t'], True)], 'derush: a day by moments, an interview alone, its recorder with it')
+ok(_ru.state_of(_rum('r', '08:00:00', rating=-1), None) == 'left' and _ru.state_of(_rum('r', '08:00:00', rating=-1), _ru.Rush('kept')) == 'kept', 'derush: a rejected media is left, unless kept here')
+_rudb = Database(tmp / 'rush-a' / 'carnet.db'); _rup = _rudb.save_project(Project(None, 'Rushes'))
+_rudb.save_media([_Media(None, _rup.id, 'video', 'V/a.mov', 'a.mov', 1, 'a', uuid='a' * 32), _Media(None, _rup.id, 'video', 'V/b.mov', 'b.mov', 1, 'b', uuid='b' * 32)])
+_rudb.save_rush(_MediaRush(None, _rup.id, 'a' * 32, 'kept', _ru.dump(_rur))); _rudb.save_rush(_MediaRush(None, _rup.id, 'a' * 32, 'left', _ru.dump(_rur)))
+ok([r.state for r in _rudb.rushes(_rup.id)] == ['left'], 'derush: one record for a media')
+from carnet import sync as _rusync, backup as _rubk
+_ruother = Database(tmp / 'rush-b' / 'carnet.db'); _rudir = tmp / 'rush-share'; _rudir.mkdir()
+for _db in (_rudb, _ruother): _rusync.synchronize(_db, _rudir)
+_ruthere = _ruother.rushes(_ruother.find_project_by_uuid(_rup.uuid).id)
+ok([(r.state, _ru.parse(r.content, 'kept')) for r in _ruthere] == [('left', _rur)], f'derush: synchronised ({_ruthere})')
+_rudb.forget_media([_rudb.media_by_uuid('a' * 32).id])
+ok(_rudb.rushes(_rup.id) == [], 'derush: forgotten with its media')
+# the recorder placed to the millisecond, two clocks apart
+import shutil as _rush
+if _rush.which('ffmpeg'):
+    import numpy as _np, wave as _wave
+    _rng = _np.random.default_rng(7); _sr = 16000; _n = _sr * 100
+    _loud = _np.interp(_np.arange(_n), _np.arange(0, _n, _sr // 80), _rng.random(len(range(0, _n, _sr // 80))) ** 3)
+    _scene = _rng.standard_normal(_n) * _loud * 5000
+    def _ruwav(name, data):
+        with _wave.open(str(tmp / name), 'wb') as f: f.setnchannels(1); f.setsampwidth(2); f.setframerate(_sr); f.writeframes(_np.clip(data, -32000, 32000).astype(_np.int16).tobytes())
+        return tmp / name
+    _one = _ruwav('cam.wav', _scene[int(5.237 * _sr):int(85.237 * _sr)] * 0.5 + _rng.standard_normal(80 * _sr) * 150)
+    _two = _ruwav('zoom.wav', _np.interp(_np.arange(95 * _sr) * 1.00008, _np.arange(_n), _scene))
+    _found = _ru.align(_one, _two, -5.2, 80.0, 95.0)
+    # at t in the camera, the scene is at t + 5.237, heard by the recorder at that / 1.00008
+    _wrong = max(abs((t - _found.at(t)) - (t + 5.237) / 1.00008) for t in (0, 40, 80)) if _found else 9
+    ok(_wrong < 0.004 and _found.sure and _ru.frames_adrift(_found, 1000.0, 25.0) in (1, 2, 3), f'derush: the recorder placed, its drift too ({_found}, {_wrong})')
+    ok(_ru.align(_one, _ruwav('other.wav', _rng.standard_normal(95 * _sr) * 2000), -5.2, 80.0, 95.0) is None, 'derush: another sound is not placed')
+# to DaVinci Resolve (one of our own)
+from carnet import resolve_rushes as _rr, derush_send as _ds
+class _RItem:
+    def __init__(self, path): self.path, self.meta, self.flags, self.markers, self.third = path, {}, [], {}, {}
+    def GetClipProperty(self, key): return {'File Path': self.path, 'FPS': '50' if 'C' in Path(self.path).name else ''}.get(key)
+    def SetMetadata(self, key, value): self.meta[key] = value; return key != 'Rating'
+    def GetMetadata(self, key): return self.meta.get(key, '')
+    def SetThirdPartyMetadata(self, key, value): self.third[key] = value; return True
+    def GetThirdPartyMetadata(self, key): return self.third.get(key, '')
+    def ClearFlags(self, c): self.flags = [f for f in self.flags if f != c]
+    def AddFlag(self, c): self.flags.append(c)
+    def GetMarkers(self): return self.markers
+    def DeleteMarkerAtFrame(self, frame): del self.markers[frame]; return True
+    def AddMarker(self, frame, colour, name, note, length, custom): self.markers[frame] = {'color': colour, 'name': name, 'note': note, 'duration': length, 'customData': custom}; return True
+class _RFolder:
+    def __init__(self, name): self.name, self.subs, self.clips = name, [], []
+    def GetName(self): return self.name
+    def GetSubFolderList(self): return self.subs
+    def GetClipList(self): return self.clips
+class _RTimeline:
+    def __init__(self, name): self.name, self.audio, self.parts = name, 1, []
+    def GetName(self): return self.name
+    def GetTrackCount(self, _kind): return self.audio
+    def AddTrack(self, _kind, _sub): self.audio += 1; return True
+    def GetStartFrame(self): return 90000
+class _RResolve:
+    def __init__(self): self.root, self.folder, self.lines, self.now = _RFolder('Master'), None, [], None
+    def GetProjectManager(self): return self
+    def GetCurrentProject(self): return self
+    def GetMediaPool(self): return self
+    def GetSetting(self, _key): return '25'
+    def GetTimelineCount(self): return len(self.lines)
+    def GetTimelineByIndex(self, i): return self.lines[i - 1]
+    def SetCurrentTimeline(self, line): self.now = line; return True
+    def GetRootFolder(self): return self.root
+    def AddSubFolder(self, parent, name): f = _RFolder(name); parent.subs.append(f); return f
+    def SetCurrentFolder(self, f): self.folder = f
+    def ImportMedia(self, paths): new = [_RItem(p) for p in paths]; self.folder.clips += new; return new
+    def CreateEmptyTimeline(self, name): self.lines.append(_RTimeline(name)); return self.lines[-1]
+    def AppendToTimeline(self, parts): self.now.parts += [(Path(p['mediaPoolItem'].path).name, p.get('mediaType', 0), p['trackIndex'], p['startFrame'], p['endFrame'], p['recordFrame']) for p in parts]; return parts
+_dsm = [_rum('1', '10:00:00', category='interview', people=[1, 2], duration=100.0), _rum('2', '10:00:00', 'audio', duration=200.0), _rum('3', '12:00:00', duration=4.0), _rum('4', '12:01:00')]
+_dsf = {m.uuid: Path('/m') / n for m, n in zip(_dsm, ('C1.MOV', 'Z.WAV', 'C3.MOV', 'C4.MOV'))}
+_dsr = {'1': _ru.Rush('kept', [(10.0, 14.0)], [_ru.Marker(11.0, 'The debt')], {'2': _ru.Shift(-5.0, 0.0, True)}), '3': _ru.Rush('kept'), '4': _ru.Rush('left')}
+_dst = types.SimpleNamespace(parts=lambda: [(9000, 9900, 'Before.'), (10000, 13900, 'I owe him.')])
+_dsw = types.SimpleNamespace(db=types.SimpleNamespace(anonymous_people=lambda: {2}, transcript=lambda u: _dst if u == '1' else None),
+    page=types.SimpleNamespace(project=Project(None, 'Agadez', '2026-12-27', ''), people_names=lambda: {1: 'Awa', 2: 'Secret'}),
+    items={m.uuid: types.SimpleNamespace(media=m) for m in _dsm}, state=lambda u: _ru.state_of(None, _dsr[u]) if u in _dsr else '', rush=lambda u: _dsr.get(u, _ru.Rush()),
+    path_of=_dsf.get, marker_names=lambda: ['The debt'], mate_of=lambda u: (_dsm[1], -5.0) if u == '1' else None, speaker_names=lambda _s: ['Me', 'Anonymous'])
+_dsg = _ds.gather(_dsw); _dsp = _rr.plan(_dsg.project, _dsg.clips, _dsg.timeline)
+ok([b['name'][:6] for b in _dsp['bins']] == ['Day 02'] and [Path(c['path']).name for c in _dsp['bins'][0]['clips']] == ['C1.MOV', 'Z.WAV', 'C3.MOV'] and 'Secret' not in json.dumps(_dsp), 'resolve: what was kept and its recorder, no name of who asked for anonymity')
+_dsres = _RResolve(); _dssaid = _rr.apply_plan(_dsres, _dsp, lambda _l: None)
+ok(_dssaid == {'count': 3, 'refused': [], 'missing': 0, 'timeline': 'Agadez', 'unplaced': 0} and _dsres.lines[0].parts == [('C1.MOV', 0, 1, 500, 699, 90000), ('Z.WAV', 2, 2, 375, 474, 90000), ('C3.MOV', 0, 1, 0, 199, 90100)], f'resolve: the passages in a timeline, the recorder in its place ({_dssaid}, {_dsres.lines[0].parts})')
+_dsc = _dsres.root.subs[0].subs[0].clips[0]
+ok([(f, m['color'], m['name'], m['note']) for f, m in sorted(_dsc.markers.items())] == [(500, 'Green', 'Anonymous', 'I owe him.'), (550, 'Sand', 'The debt', '')], f'resolve: the markers, and one over what was kept ({_dsc.markers})')
+_dsc.meta['Description'] = 'My own words'; _dsc.markers[7] = {'color': 'Red', 'name': 'Mine', 'note': '', 'duration': 1, 'customData': ''}; _dsr['1'].markers[0].name = 'Money'; _dsm[0].caption = 'Changed'; _dsg = _ds.gather(_dsw)
+_dssaid = _rr.apply_plan(_dsres, _rr.plan(_dsg.project, _dsg.clips, _dsg.timeline), lambda _l: None)
+ok(_dssaid['timeline'] == 'Agadez 2' and len(_dsres.root.subs[0].subs) == 1 and len(_dsres.root.subs[0].subs[0].clips) == 3 and _dsc.meta['Description'] == 'My own words' and sorted(m['name'] for m in _dsc.markers.values()) == ['Anonymous', 'Mine', 'Money'], f'resolve: sent again, nothing doubled, what was written there kept, a new timeline ({_dssaid}, {_dsc.markers})')
+_dskeep = _rr.connect
+def _dsno(): raise _rr.ResolveError('Not running')
+_rr.connect = _dsno
+try: _dstold = _ds.send(_dsg)
+finally: _rr.connect = _dskeep
+ok(_dstold.explain.startswith('Not running') and 'Local' in _dstold.explain, 'resolve: not reached, said how')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
