@@ -6974,7 +6974,7 @@ ok(_dkdid == [('frame', 1), ('frame', -1), ('to', 11.0), ('to', 9.0), 'kept', 'l
 # the frame seen is the right one, also before a key frame of an open group
 from carnet import frame_reader as _fr, speed_stream as _frss
 if shutil.which('ffmpeg') and _frss.available():
-    import numpy as _frnp
+    import numpy as _frnp, time as _frtime
     from gi.repository import Gdk as _FrGdk
     _frpx = _frnp.zeros((150, 48, 320), _frnp.uint8)
     for _k in range(150):
@@ -6987,7 +6987,14 @@ if shutil.which('ffmpeg') and _frss.available():
             return sum(1 << k for k in range(8) if b[t.get_height() // 2 * stride + (k * 40 + 20) * 4 + 1] > 125)
         _frr = _fr.FrameReader(_frf, lambda _t: None)
         _frgot = [(n, _frnum(_frr.frame((n + 0.5) / 25))) for n in [*range(150), *range(149, -1, -1), 140, 5, 59, 22, 23, 10, 11, 0, 175]]
-        ok(all(a == b for a, b in _frgot[:-1]) and _frgot[-1][1] == 149, f'derush: each frame is the one asked, forward, back and far ({[g for g in _frgot if g[0] != g[1]]})'); _frr._shut()
+        ok(all(a == b for a, b in _frgot[:-1]) and _frgot[-1][1] == 149, f'derush: each frame is the one asked, forward, back and far ({[g for g in _frgot if g[0] != g[1]]})'); _frr.close()
+        _frseen = []; _frr = _fr.FrameReader(_frf, lambda _t: None); _frr._show = lambda t: _frseen.append(_frnum(t)) if t is not None else None
+        _frr.ask(4.02); _frt = _frtime.time()
+        while _frseen[-1:] != [100] and _frtime.time() - _frt < 8: _frtime.sleep(0.02)
+        _frfirst = list(_frseen); _frseen.clear()
+        for _k in range(40): _frr.ask(0.1 + _k * 0.13); _frtime.sleep(0.005)
+        while _frseen[-1:] != [129] and _frtime.time() - _frt < 16: _frtime.sleep(0.02)
+        ok(len(_frfirst) == 2 and _frfirst[1] == 100 and _frseen[-1:] == [129], f'derush: far away a key frame first, then the one asked; dragged, it ends on the last asked ({_frfirst}, {_frseen})'); _frr.close()
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))
