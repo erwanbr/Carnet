@@ -35,6 +35,7 @@ from pathlib import Path
 from . import transcription
 from .transcription import (VOICE, Model, TranscriptionError, _run,
                             extract_audio, model_path, threads_for_model)
+from .translation import user_language
 
 LANGUAGES = ('en', 'fr', 'de', 'it', 'es', 'pt', 'el', 'nl', 'pl', 'zh',
              'ja', 'ko', 'vi', 'ar')
@@ -212,6 +213,7 @@ def transcribe(source: Path, model: Path, language: str = 'auto',
             'library': str(here), 'model': str(model),
             'guesser': str(folder / GUESSER.name), 'voices': str(VOICE),
             'sound': str(sound), 'result': str(result),
+            'usual': user_language(),
             'languages': LANGUAGES, 'threads': threads_for_model(),
             'language': '' if language == 'auto' else language}),
             encoding='utf-8')

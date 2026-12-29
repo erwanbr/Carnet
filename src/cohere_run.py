@@ -30,6 +30,8 @@ BLOCK = 600 * RATE          # samples read at once to find the voices
 LONGEST = 30_000            # ms given to the model at once
 FAR = 3000                  # ms: what follows a longer blank is apart
 WIDER = 400                 # ms given around the voices
+BRIEF = 15_000              # ms: too little to be sure of the language
+SURE, LIKELY = 0.95, 0.01   # of a language
 LISTENED = 10_000           # ms of a blank listened to at once, louder
 CPU = 1
 WORDS = 3                   # TRANSCRIBE_TIMESTAMPS_WORD
@@ -212,14 +214,19 @@ class Library:
             found.append((voice.start // PER_MS, voice.end // PER_MS))
         return found
 
-    def language(self, session: c.c_void_p, pcm) -> tuple[str, float]:
-        """(the language spoken, how sure)."""
+    def language(self, session: c.c_void_p, pcm) -> list[tuple[str, float]]:
+        """(language, how likely) of what is spoken, the likeliest
+        first."""
         self.check(self.lib.transcribe_langid_run(
             session, pcm, len(pcm), None))
-        guess = self.new('langid_candidate', Guess)
-        self.check(self.lib.transcribe_langid_get_candidate(
-            session, 0, c.byref(guess)))
-        return (guess.code or b'').decode(), guess.p
+        found: list[tuple[str, float]] = []
+        while True:
+            guess = self.new('langid_candidate', Guess)
+            self.check(self.lib.transcribe_langid_get_candidate(
+                session, len(found), c.byref(guess)))
+            if not guess.code:
+                return found
+            found.append((guess.code.decode(), guess.p))
 
     def words(self, session: c.c_void_p, pcm, language: str,
               ) -> list[tuple[int, int, str]]:
@@ -266,6 +273,17 @@ def spoken(heard: list[tuple[str, float]]) -> str:
     return max(sure, key=sure.get) if sure else ''
 
 
+def settled(heard: list[list[tuple[str, float]]], usual: str,
+            length: int) -> str:
+    """The language spoken. A few words with an accent are easily heard
+    as another one: the usual language then, if it may be that."""
+    if length < BRIEF and usual and any(
+            guesses[0][1] < SURE and dict(guesses).get(usual, 0) >= LIKELY
+            for guesses in heard if guesses):
+        return usual
+    return spoken([guesses[0] for guesses in heard if guesses])
+
+
 def work(job: dict) -> dict:
     lib = Library(job['library'], job['threads'])
     language = job['language']
@@ -294,9 +312,10 @@ def work(job: dict) -> dict:
             return {'language': language, 'words': []}
         if not language:
             guesser = lib.open(job['guesser'], 'langid_', Threads)
-            language = spoken([lib.language(guesser, piece(a, b))
-                               for a, b in samples(found)
-                               if b - a >= 500])
+            language = settled(
+                [lib.language(guesser, piece(a, b))
+                 for a, b in samples(found) if b - a >= 500],
+                job['usual'], sum(b - a for a, b in found))
         if language not in job['languages']:
             return {'language': language}
         writer = lib.open(job['model'], '', Session)
