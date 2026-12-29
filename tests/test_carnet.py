@@ -5667,6 +5667,11 @@ if Gtk.init_check():
         ok(_lfsay([4, 0, 0], [_lftask]) == ['Call the fixer', '2 photos left without stars'], 'day report: the photos without stars said beside what is left')
     finally:
         _lff.gather = _lfgather
+    _lfseen = []
+    _lfpage = types.SimpleNamespace(_showing=lambda: True, evening_changed=lambda: _lfseen.append('evening'), report=types.SimpleNamespace(show_day=_lfseen.append),
+                                    calendar=types.SimpleNamespace(selected=__import__('datetime').date(2026, 12, 3)))
+    _lfd.DashboardPage.shown(_lfpage)
+    ok(_lfseen == ['2026-12-03', 'evening'], 'day report: drawn again when the Dashboard is shown')
 _wlnames = [d.media.uuid for d in _wldel.delivery_names([(_wla, Path('/P0.JPG')), (_wlb, Path('/P1.JPG'))], story=[_wlb.uuid, _wla.uuid])]
 ok(_wlnames == [_wlb.uuid, _wla.uuid] and [d.media.uuid for d in _wldel.delivery_names([(_wlb, Path('/P1.JPG')), (_wla, Path('/P0.JPG'))])] == [_wla.uuid, _wlb.uuid], 'deliver: in the order of the wall, else as taken')
 # the wall: read, written, its order

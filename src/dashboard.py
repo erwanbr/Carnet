@@ -643,8 +643,10 @@ class DashboardPage(Gtk.ScrolledWindow):
 
     def shown(self) -> None:
         """The Dashboard is shown again: tonight's count, checked again
-        (a note written, photos sorted, a sending while it was hidden)."""
+        (a note written, photos sorted, a sending while it was hidden),
+        and the report of the day shown."""
         if self._showing():
+            self.report.show_day(self.calendar.selected.isoformat())
             self.evening_changed()
 
     def evening_soon(self) -> None:

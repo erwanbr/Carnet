@@ -44,6 +44,7 @@ class FactsWindow(Adw.Window):
                          title=_('Facts to check'))
         self.window = window
         self._show = 'todo'
+        self.connect('close-request', self._on_close)
         header = Adw.HeaderBar()
         self.title_widget = Adw.WindowTitle(title=_('Facts to check'))
         header.set_title_widget(self.title_widget)
@@ -241,6 +242,14 @@ class FactsWindow(Adw.Window):
         dashboard = getattr(self.window, 'dashboard', None)
         if dashboard is not None:       # the count on Actions' row
             dashboard.exports.update_actions()
+
+    def _on_close(self, _window) -> bool:
+        """The report of the day counts the facts left again."""
+        dashboard = getattr(self.window, 'dashboard', None)
+        if dashboard is not None and \
+                self.window.get_application() is not None:  # still open
+            dashboard.shown()
+        return False
 
     def _open(self, _list, row) -> None:
         claim = row.claim
