@@ -279,3 +279,9 @@ def stop() -> None:
     """Let the model go."""
     _asked.stop()
     _quiet.stop()
+
+
+def remove(folder: Path) -> None:
+    stop()
+    for model in PARTS:
+        (Path(folder) / model.name).unlink(missing_ok=True)

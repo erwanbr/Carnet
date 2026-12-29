@@ -92,7 +92,7 @@ images.
 
 ## Videography
 
-- **Transcription** of interviews on the computer (whisper.cpp), with
+- **Transcription** of interviews on the computer (Cohere or Whisper), with
   **translation** (Gemma) and **speaker recognition** (sherpa-onnx); a
   click on a sentence plays it, quotes go to the day's notes, subtitles
   can also be exported as SRT.
@@ -167,7 +167,7 @@ another x86_64 Linux machine and made executable:
     chmod +x Carnet-VERSION-x86_64.AppImage
     ./Carnet-VERSION-x86_64.AppImage
 
-The large optional AI programs and their models (whisper.cpp, llama.cpp and
+The large optional AI programs and their models (whisper.cpp, transcribe.cpp, llama.cpp and
 sherpa-onnx) are not embedded; Carnet can still use versions installed on the
 target machine. The AppImage contains update information for GitHub releases;
 publish the adjacent `.zsync` file in the same release to enable them.

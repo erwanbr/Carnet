@@ -51,6 +51,8 @@ carnet_sources = [
   'cloud_restore.py',
   'cloud_service.py',
   'cloud_sync.py',
+  'cohere.py',
+  'cohere_run.py',
   'colours.py',
   'contacts.py',
   'backup_service.py',

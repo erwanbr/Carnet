@@ -376,7 +376,7 @@ class InterpreterWindow(Adw.Window):
             button.set_sensitive(False)
         self._busy = True
         self._waiting(_('Writing down…'))
-        model = self.service.model()
+        model = self.service.quick_model()
         language = self.mine if who == ME else self.theirs
 
         def finished(error: str) -> None:

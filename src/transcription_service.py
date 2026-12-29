@@ -23,7 +23,7 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib, GObject, Gtk
 
-from . import gemma, speakers, translation
+from . import cohere, gemma, speakers, translation
 from .db import Media, Transcript
 from .transcription import (DEFAULT_MODEL, LANGUAGES, Cancelled,
                             TranscriptionError, download_model, model_path,
@@ -97,7 +97,18 @@ class TranscriptionService(GObject.Object):
 
     @property
     def model_name(self) -> str:
-        return self.app.db.get_setting('whisper_model', DEFAULT_MODEL)
+        chosen = self.app.db.get_setting('whisper_model')
+        if chosen:
+            return chosen
+        folder = self.models_folder     # what is there goes on being used
+        return DEFAULT_MODEL if not cohere.available() or (
+            cohere.missing(folder) and model_path(folder)) \
+            else cohere.MODEL.name
+
+    @property
+    def by_cohere(self) -> bool:
+        """Whether Cohere is the one chosen, not Whisper."""
+        return self.model_name == cohere.MODEL.name
 
     @property
     def language(self) -> str:
@@ -105,11 +116,20 @@ class TranscriptionService(GObject.Object):
         return value if value in LANGUAGES else 'auto'
 
     def model(self) -> Path | None:
+        if self.by_cohere:
+            return None if cohere.missing(self.models_folder) \
+                else self.models_folder / self.model_name
         return model_path(self.models_folder, self.model_name)
+
+    def quick_model(self) -> Path | None:
+        """For the short sentences of the interpreter, in any language:
+        Whisper, if it is there."""
+        return (self.by_cohere and program() is not None and
+                cohere.whisper(self.models_folder)) or self.model()
 
     def ready(self) -> str:
         """'' when transcribing is possible, else what is missing."""
-        if program() is None:
+        if not self.by_cohere and program() is None:
             return _('whisper.cpp is not installed (package '
                      'whisper.cpp-tools).')
         if self.model() is None:
@@ -301,9 +321,13 @@ class TranscriptionService(GObject.Object):
             error = ''
             try:
                 path = download_model(folder, model, moved, stop)
-                if path.name.endswith('.tar.bz2'):     # sherpa-onnx
+                unpack = (speakers.unpack       # sherpa-onnx
+                          if path.name.endswith('.tar.bz2') else
+                          cohere.unpack         # transcribe.cpp
+                          if path.name.endswith('.tar.gz') else None)
+                if unpack is not None:
                     try:
-                        speakers.unpack(folder, path)
+                        unpack(folder, path)
                     except (OSError, tarfile.TarError) as failure:
                         raise TranscriptionError(
                             f'cannot unpack {path.name}: {failure}') \

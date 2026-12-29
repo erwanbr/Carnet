@@ -42,7 +42,8 @@ WINDOW_MARGIN = 2           # seconds
 VOICE = Path(__file__).with_name('silero-v6.2.0.ggml')
 BLANK = 1000                # ms: a shorter silence is a breath, and kept
 AROUND = 200                # ms kept around the voices
-END_OF_WORD = 700           # ms: how far off whisper.cpp may be
+END_OF_WORD = 1000          # ms: how far off whisper.cpp may be, AROUND
+                            # included
 LANGUAGES = ('auto', 'fr', 'en', 'es', 'de', 'it', 'pt', 'ar', 'uk', 'ru')
 
 
@@ -100,10 +101,11 @@ def _knows_voices(whisper: str) -> bool:
 def without_silences(whisper: str) -> list[str]:
     """The options by which whisper.cpp listens to the voices only. It
     takes as long over a silence as over speech, and makes up a sentence
-    there. The times stay those of the recording."""
+    there. The times stay those of the recording. A low threshold: a
+    faint voice is not a silence."""
     if not VOICE.is_file() or not _knows_voices(whisper):
         return []
-    return ['--vad', '-vm', str(VOICE), '-vt', '0.4', '-vsd', str(BLANK),
+    return ['--vad', '-vm', str(VOICE), '-vt', '0.15', '-vsd', str(BLANK),
             '-vp', str(AROUND)]
 
 
@@ -342,6 +344,10 @@ def transcribe(source: Path, model: Path, language: str = 'auto',
     the first 5 %). `short`: a sentence someone waits for, listened to
     in a window of its length. Raises TranscriptionError or Cancelled.
     """
+    from . import cohere            # which needs this module
+    if Path(model).name == cohere.MODEL.name:
+        return cohere.transcribe(source, model, language, progress, cancel,
+                                 work_dir, short)
     whisper = program()
     if whisper is None:
         raise TranscriptionError('whisper.cpp is not installed')

@@ -1548,6 +1548,33 @@ voices_.chmod(0o755); os.environ['CARNET_WHISPER'] = str(voices_)
 ok(tr.transcribe(sound, tr.model_path(model_dir / 'models'), 'fr', work_dir=wdir)[1] == [(2500, 3900, '1000')] and tr.without_silences(str(fake)) == [], 'transcription: the silences are skipped, when whisper.cpp can')
 os.environ['CARNET_WHISPER'] = str(fake)
 ok(not list(wdir.glob('.transcribe-*')), 'transcription: the converted sound is removed')
+from carnet import cohere as _co, cohere_run as _cor
+ok(_cor.pieces([(0, 9000), (9500, 20_000), (21_000, 28_000), (28_400, 33_000), (90_000, 91_000)]) == [(0, 20_000), (21_000, 33_000), (90_000, 91_000)] and _cor.pieces([(0, 70_000), (70_500, 72_000)]) == [(0, 70_000), (70_500, 72_000)] and _cor.pieces([]) == [], f'cohere: heard by 30 seconds, cut at the widest blank ({_cor.pieces([(0, 9000), (9500, 20_000), (21_000, 28_000), (28_400, 33_000), (90_000, 91_000)])})')
+ok(_cor.blanks([(500, 3000), (3500, 9000), (32_000, 40_000)], 40_500) == [(9000, 19_000), (19_000, 29_000), (29_000, 32_000)] and _cor.blanks([], 5000) == [(0, 5000)] and _cor.widened([(100, 9000), (9200, 20_000), (30_000, 40_000)], 40_100) == [(0, 9100), (9100, 20_400), (29_600, 40_100)] and _cor.widened([], 9) == [], 'cohere: the blanks are listened to again, and a little of them given')
+ok(_cor.samples([(0, 1), (1, 9), (9, 10), (10, 30), (30, 31), (31, 35), (35, 36)]) == [(1, 9), (10, 30), (35, 36)] and _cor.samples([(0, 1)]) == [(0, 1)] and _cor.spoken([('ru', .9), ('fr', .8), ('fr', .7)]) == 'fr' and _cor.spoken([]) == '', 'cohere: the language is listened to in three places')
+_cow = [(0, 400, 'Oui.'), (450, 900, 'M.'), (900, 1400, 'Ba'), (1400, 2000, 'parle.'), (2100, 2500, 'Il'), (2500, 3000, 'part'), (4600, 5000, 'demain.'), (9000, 9100, 'Euh'), (10_300, 12_000, 'non.')]
+ok(_co.sentences(_cow) == [(0, 2100, 'Oui. M. Ba parle.'), (2100, 5200, 'Il part demain.'), (9000, 12_200, 'Euh non.')] and _co.sentences([]) == [] and _co.sentences([(0, 9, 'a'), (9, 20, 'b')], 'zh') == [(0, 220, 'ab')], f'cohere: words made into sentences ({_co.sentences(_cow)})')
+_cop = [(0, 1, 'Il'), (1, 2, 'dit'), (2, 3, 'pourquoi'), (4, 5, 'Huit'), (5, 6, 'fois.')]
+ok([t for _a, _b, t in _cor.punctuated(_cop, 'Il dit : « pourquoi ? » Huit % fois.')] == ['Il', 'dit\xa0:', '«\xa0pourquoi\xa0?\xa0»', 'Huit\xa0%', 'fois.'] and _cor.punctuated(_cop, 'Il dit autre chose ?') == _cop and _cor.punctuated(_cop, 'Il dit') == _cop and _cor.punctuated([], '') == [], 'cohere: the signs that stand alone in French are kept')
+_col = _co.sentences([(n * 500, n * 500 + 450, 'mot,' if n == 21 else 'mot') for n in range(40)])
+ok([(a, b) for a, b, _t in _col] == [(0, 11_000), (11_000, 20_150)], f'cohere: a sentence without end is cut after a comma ({[(a, b) for a, b, _t in _col]})')
+_cof = model_dir / 'models'
+ok([m.name for m in _co.missing(_cof)] == [m.name for m in _co.parts()] and _co.whisper(_cof) == _cof / 'ggml-small.bin' and _co.whisper(wdir) is None, 'cohere: what is to download, and Whisper for the rest')
+(_cof / _co.library_model().name).write_bytes(b'\x1f\x8bnot it')
+try: _co.unpack(_cof, _cof / _co.library_model().name); _cobad = 'taken'
+except tr.TranscriptionError: _cobad = 'refused'
+ok(_cobad == 'refused' and not (_cof / _co.library_model().name).exists() and _co.library(_cof) is None, 'cohere: a library that is not the published one is not unpacked')
+for _con in (_co.MODEL, _co.GUESSER): (_cof / _con.name).write_bytes(b'GGUF')
+(_cof / _co.FOLDER / 'x').mkdir(parents=True); (_cof / _co.FOLDER / 'x' / 'libtranscribe.so').write_bytes(b'')
+_cos = _co.SCRIPT; _co.SCRIPT = wdir / 'fake-cohere.py'
+_co.SCRIPT.write_text("import json, sys, wave\njob = json.load(open(sys.argv[1]))\nassert wave.open(job['sound']).getframerate() == 16000 and job['library'].endswith('/x')\nprint('progress = 50%', file=sys.stderr)\nheard = job['language'] or 'ru'\njson.dump({'language': heard, **({'words': [[0, 900, 'Bonjour.']], 'length': 1000} if heard in job['languages'] else {})}, open(job['result'], 'w'))\n")
+_coseen = []; _com = _cof / _co.MODEL.name
+ok(tr.transcribe(sound, _com, 'fr', _coseen.append, work_dir=wdir) == ('fr', [(0, 1000, 'Bonjour.')]) and any(0.5 < f < 0.6 for f in _coseen) and _coseen[-1] == 1.0, 'cohere: in a process of its own, with its progress')
+ok(tr.transcribe(sound, _com, 'uk', work_dir=wdir)[1] == [(0, 1000, 'Hello.')] == tr.transcribe(sound, _com, 'auto', work_dir=wdir)[1] and tr.transcribe(sound, _com, 'auto', work_dir=wdir)[0] == 'ru', 'cohere: a language it does not know goes to Whisper, asked for or recognised')
+_co.SCRIPT = _cos
+_cor2 = _sp.run([sys.executable, '-I', str(_cos), '/dev/stdin'], input=json.dumps({'library': '/nowhere', 'threads': 1, 'language': ''}), capture_output=True, text=True)
+ok(_cor2.returncode == 1 and 'libtranscribe.so' in _cor2.stderr and 'Traceback' not in _cor2.stderr, 'cohere: what fails is told on one line')
+_co.remove(_cof); ok(len(_co.missing(_cof)) == 3 and tr.model_path(_cof) is not None, 'cohere: removed, Whisper kept')
 import threading as _th
 stop_ = _th.Event(); stop_.set()
 try:

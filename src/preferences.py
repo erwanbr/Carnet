@@ -22,7 +22,7 @@ from .budget_page import CurrencyRow
 from .cloud_prefs import CloudPrefs
 from . import gnome_calendar
 from .gnome_calendar import EVENTS, TASKS, CalendarError
-from . import (faces, gemma, geonames, locator_map, meaning,
+from . import (cohere, faces, gemma, geonames, locator_map, meaning,
                photo_notes, speakers, transcription, translation)
 from .transcript_window import language_name
 from .dates import caption_date
@@ -565,9 +565,14 @@ class PreferencesDialog(Adw.PreferencesDialog):
         """The models (transcription.Model) not in the folder yet."""
         service = self.app.transcriber
         folder = service.models_folder
-        lacking = [m for m in (self._chosen_model(), meaning.MODEL)
-                   if transcription.model_path(folder, m.name, m.magic)
-                   is None]
+        chosen = self._chosen_model()
+        by_cohere = chosen is cohere.MODEL
+        lacking = cohere.missing(folder) if by_cohere else []
+        lacking += [m for m in (
+            transcription.MODELS[-1] if by_cohere else chosen, meaning.MODEL)
+            if transcription.model_path(folder, m.name, m.magic) is None
+            and not (by_cohere and m is not meaning.MODEL
+                     and cohere.whisper(folder))]
         lacking += gemma.missing(folder)
         lacking += speakers.missing(folder)
         if faces.available():
@@ -631,7 +636,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
     # -- transcription ----------------------------------------------------
 
     def _transcription_group(self) -> Adw.PreferencesGroup:
-        """whisper.cpp's model and the usual language of interviews."""
+        """The model that listens and the usual language of interviews."""
         service = self.app.transcriber
         group = Adw.PreferencesGroup(
             title=_('Transcription'))
@@ -640,11 +645,12 @@ class PreferencesDialog(Adw.PreferencesDialog):
             title='whisper.cpp', css_classes=['property'],
             subtitle=found or _('Not installed: install the package '
                                 'whisper.cpp-tools')))
-        self._models = list(transcription.MODELS)
+        self._models = [*([cohere.MODEL] if cohere.available() else []),
+                        *transcription.MODELS]
         self.model_row = Adw.ComboRow(
             title=_('Model'),
-            subtitle=_('Larger models are more accurate, and slower'),
             model=Gtk.StringList.new([
+                m.title if m is cohere.MODEL else
                 f'{m.title} ({GLib.format_size(m.size)})'
                 for m in self._models]))
         names = [m.name for m in self._models]
@@ -661,6 +667,17 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self.download_row.add_suffix(self.download_bar)
         self.download_row.add_suffix(self.download_button)
         group.add(self.download_row)
+        # What Cohere does not know: Russian, Ukrainian…
+        self.other_row = Adw.ActionRow(
+            title=_('Whisper, for the other languages'))
+        self.other_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
+                                         width_request=120, visible=False)
+        self.other_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.other_button.connect('clicked', lambda _b: (
+            self._toggle_download(self._other_whisper())))
+        self.other_row.add_suffix(self.other_bar)
+        self.other_row.add_suffix(self.other_button)
+        group.add(self.other_row)
         languages = transcription.LANGUAGES
         language_row = Adw.ComboRow(
             title=_('Language of the interviews'),
@@ -740,44 +757,49 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
     def _show_gemma(self) -> None:
         """The model, in two files."""
+        self._show_parts(gemma.MODEL, gemma.PARTS, gemma.missing,
+                         self.gemma_row, self.gemma_bar, self.gemma_button)
+
+    def _show_parts(self, model, parts: list, missing, row: Adw.ActionRow,
+                    bar: Gtk.ProgressBar, button: Gtk.Button) -> None:
+        """The row of a model that comes in several files."""
         service = self.app.transcriber
         folder = service.models_folder
-        lacking = gemma.missing(folder)
-        size = sum(m.size for m in gemma.PARTS)
-        going = [m for m in gemma.PARTS
-                 if m.name in service.downloads]
-        self.gemma_bar.set_visible(bool(going))
+        lacking = missing(folder)
+        size = sum(m.size for m in parts)
+        going = [m for m in parts if m.name in service.downloads]
+        bar.set_visible(bool(going))
         if going:
             done = size - sum(m.size for m in lacking) + sum(
                 service.downloads[m.name][0] * m.size for m in going)
-            self.gemma_bar.set_fraction(min(1.0, done / size))
-            self.gemma_row.set_subtitle(_('Downloading… it goes on when '
+            bar.set_fraction(min(1.0, done / size))
+            row.set_subtitle(_('Downloading… it goes on when '
                                           'this window is closed'))
-            self.gemma_button.set_label(_('Stop'))
+            button.set_label(_('Stop'))
         elif lacking:
-            self.gemma_row.set_subtitle(_('Not downloaded'))
-            self.gemma_button.set_label(_('Download (%s)') % GLib.format_size(
+            row.set_subtitle(_('Not downloaded'))
+            button.set_label(_('Download (%s)') % GLib.format_size(
                 sum(m.size for m in lacking)))
         else:
-            self.gemma_row.set_subtitle(
-                str(folder / gemma.MODEL.name))
-            self.gemma_button.set_label(_('Remove'))
+            row.set_subtitle(
+                str(folder / model.name))
+            button.set_label(_('Remove'))
 
     def _on_gemma(self) -> None:
+        self._toggle_parts(gemma.PARTS, gemma.missing, gemma.remove)
+
+    def _toggle_parts(self, parts: list, missing, remove) -> None:
         service = self.app.transcriber
         folder = service.models_folder
-        going = [m for m in gemma.PARTS
-                 if m.name in service.downloads]
-        lacking = gemma.missing(folder)
+        going = [m for m in parts if m.name in service.downloads]
+        lacking = missing(folder)
         for model in going:
             service.stop_download(model.name)
         if not going and lacking:
             for model in lacking:
                 service.download(model)
         elif not going:
-            gemma.stop()
-            for model in gemma.PARTS:
-                (folder / model.name).unlink(missing_ok=True)
+            remove(folder)
         self._show_models()
 
     def _chosen_model(self) -> transcription.Model:
@@ -789,10 +811,29 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
     def _show_model(self) -> None:
         model = self._chosen_model()
-        self._show_download(model, self.download_row, self.download_bar,
-                            self.download_button)
+        service = self.app.transcriber
+        by_cohere = model is cohere.MODEL
+        self.model_row.set_subtitle(
+            _('Recommended: the fastest, for 14 languages') if by_cohere
+            else _('Larger models are more accurate, and slower'))
+        self.other_row.set_visible(by_cohere)
+        parts = cohere.parts() if by_cohere else [model]
+        if by_cohere:
+            self._show_parts(model, parts, cohere.missing, self.download_row,
+                             self.download_bar, self.download_button)
+            self._show_download(self._other_whisper(), self.other_row,
+                                self.other_bar, self.other_button)
+        else:
+            self._show_download(model, self.download_row, self.download_bar,
+                                self.download_button)
         self.model_row.set_sensitive(
-            model.name not in self.app.transcriber.downloads)
+            not any(m.name in service.downloads for m in parts))
+
+    def _other_whisper(self) -> transcription.Model:
+        """The Whisper that Cohere leaves the other languages to."""
+        here = transcription.installed_models(
+            self.app.transcriber.models_folder)
+        return (here or transcription.MODELS)[-1]
 
     def _show_download(self, model, row: Adw.ActionRow,
                        bar: Gtk.ProgressBar, button: Gtk.Button) -> None:
@@ -1028,7 +1069,11 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._show_speakers()
 
     def _on_download(self, _button) -> None:
-        self._toggle_download(self._chosen_model())
+        model = self._chosen_model()
+        if model is cohere.MODEL:
+            self._toggle_parts(cohere.parts(), cohere.missing, cohere.remove)
+        else:
+            self._toggle_download(model)
 
     # -- GNOME's calendar -------------------------------------------------
 
