@@ -5644,6 +5644,29 @@ ok([_wlsel.wants(m) for m in (_wla, _wlb, _wlc)] == [True, True, False], 'delive
 _wlday = _wldr.report('2026-12-03', [_wla, _wlb, _wlc], [], [], {}, [])
 ok(_wlday.photos == 2 and _wlday.veiled == 1 and [m.uuid for m in _wlday.best] == [_wla.uuid], 'day report: the veiled photo counted, not shown; the note is no photo')
 ok(_wleod.sorting([_wla, _wlb, _wlc], '2026-12-03', 3).photos == 2, 'end of the day: a note is not to sort')
+if Gtk.init_check():
+    # the report of the day: photos without stars never under « Nothing »
+    from carnet import day_report_ui as _lfu, facts as _lff, dashboard as _lfd
+    def _lfsay(rated, tasks=()):
+        card = types.SimpleNamespace(
+            window=types.SimpleNamespace(project=types.SimpleNamespace(id=1), db=types.SimpleNamespace(fact_checks=lambda _p: [])),
+            items={str(n): types.SimpleNamespace(media=Media(None, 1, PHOTO, f'LF{n}.JPG', f'LF{n}.JPG', 5, f'lf{n}', uuid=f'lf{n}', captured_at=f'2026-12-03T10:0{n}:00', rating=r)) for n, r in enumerate(rated)},
+            day='2026-12-03', kept_from=lambda: 3, _undone_tasks=lambda: list(tasks), _light_table=None, _title=_lfu.DayReportCard._title,
+            dashboard=types.SimpleNamespace(exports=types.SimpleNamespace(_facts=None)))
+        found = []
+        def walk(w):
+            if isinstance(w, Gtk.Label): found.append(w.get_label())
+            c = w.get_first_child()
+            while c is not None: walk(c); c = c.get_next_sibling()
+        walk(_lfu.DayReportCard._left(card)); return found[1:]
+    _lfgather = _lff.gather; _lff.gather = lambda *_a: []
+    try:
+        _lftask = types.SimpleNamespace(title='Call the fixer', kind='task')
+        ok(_lfsay([4, 0, 0]) == ['Nothing'], 'day report: sorted, « Nothing » alone, not the photos left without stars')
+        ok(_lfsay([0, 0]) == ['2 photos left without stars'], 'day report: photos not sorted are something left')
+        ok(_lfsay([4, 0, 0], [_lftask]) == ['Call the fixer', '2 photos left without stars'], 'day report: the photos without stars said beside what is left')
+    finally:
+        _lff.gather = _lfgather
 _wlnames = [d.media.uuid for d in _wldel.delivery_names([(_wla, Path('/P0.JPG')), (_wlb, Path('/P1.JPG'))], story=[_wlb.uuid, _wla.uuid])]
 ok(_wlnames == [_wlb.uuid, _wla.uuid] and [d.media.uuid for d in _wldel.delivery_names([(_wlb, Path('/P1.JPG')), (_wla, Path('/P0.JPG'))])] == [_wla.uuid, _wlb.uuid], 'deliver: in the order of the wall, else as taken')
 # the wall: read, written, its order

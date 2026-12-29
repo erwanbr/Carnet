@@ -779,7 +779,8 @@ class DayReportCard(Gtk.Box):
                          lambda t=task: self.dashboard._open_dialog(
                              t, t.kind)))
         # Photos without stars: a reminder until a choice was made; once
-        # sorted, only said (greyed), not something left.
+        # sorted, only said (greyed) beside what is left, never under
+        # « Nothing ».
         sorted_ = end_of_day.sorting(media, self.day, self.kept_from())
         quiet = []
         if sorted_.unrated:
@@ -804,6 +805,7 @@ class DayReportCard(Gtk.Box):
                                   css_classes=['success']))
             line.append(Gtk.Label(label=_('Nothing'), xalign=0))
             box.append(line)
+            quiet = []
         for (icon, text, action), style in [(r, 'warning') for r in rows] \
                 + [(r, 'dim-label') for r in quiet]:
             line = Gtk.Box(spacing=8)
