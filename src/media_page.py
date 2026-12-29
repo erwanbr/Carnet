@@ -30,8 +30,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from .application_dialog import ApplicationDialog
 from .calendar_view import MonthCalendar
-from .dates import (day_label, day_number, format_date, format_day,
-                    upper_first)
+from .dates import day_label, format_date
 from .checks import Checks
 from .checks_window import ChecksWindow
 from .db import (AUDIO, FOUND, HAND, NOTE, PHOTO, VIDEO, Media, MediaRush,
@@ -447,13 +446,10 @@ class MediaPage(Gtk.Stack):
         more.set_valign(Gtk.Align.START)
         for side in ('start', 'end'):
             getattr(self.bar.chips, f'set_margin_{side}')(18)
-        self.title = Gtk.Label(xalign=0, css_classes=['title-3'],
-                               hexpand=True, ellipsize=Pango.EllipsizeMode.END)
+        self.bar.chips.set_margin_top(6)
+        # The day is said by the list at the left.
         self.count = Gtk.Label(css_classes=['dim-label', 'numeric'])
-        title_bar = Gtk.Box(spacing=12, margin_top=8, margin_bottom=2,
-                            margin_start=18, margin_end=18)
-        title_bar.append(self.title)
-        title_bar.append(self.count)
+        self.bar.left.append(self.count)
         self._cells: set[Gtk.Box] = set()
         self._thumb = thumb_size(self.db.get_setting('media_thumb_size'))
         self.size = Gtk.Scale.new_with_range(
@@ -472,7 +468,7 @@ class MediaPage(Gtk.Stack):
         self._size_pressed = 0      # when, in ms
         self.size.add_css_class('thumb-size')
         self.size.connect('value-changed', self._on_size)
-        title_bar.append(self.size)
+        self.bar.right.append(self.size)
 
         # Grid.
         self.store = Gio.ListStore(item_type=MediaItem)
@@ -504,7 +500,6 @@ class MediaPage(Gtk.Stack):
             vexpand=True, visible=False)
         grid_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         grid_box.append(filters)
-        grid_box.append(title_bar)
         grid_box.append(self.bar.chips)
         self.grid_scroll = Gtk.ScrolledWindow(
             child=self.grid, vexpand=True,
@@ -1740,16 +1735,6 @@ class MediaPage(Gtk.Stack):
         self.bar.look_at([
             item.media for item in self._items if item.raw is None
             and self._day in (None, item.media.day)])
-        if self._day:
-            when = date.fromisoformat(self._day)
-            title = upper_first(format_day(when))
-            number = day_number(self._day, self.project.start_date)
-            if number is not None:
-                title = _('Day %(number)d · %(date)s') % {'number': number,
-                                                          'date': title}
-        else:
-            title = _('Whole reportage')
-        self.title.set_label(title)
         self._update_count()
 
     def _resort(self) -> None:
