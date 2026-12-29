@@ -11,6 +11,7 @@ the sentences, that follow what plays."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 
 from gi.repository import Gtk, Pango, PangoCairo
@@ -28,19 +29,24 @@ PAINT = dict(zip(COLOURS, (
     (0.80, 0.24, 0.50), (0.0, 0.52, 0.56), (0.60, 0.46, 0.0))))
 GREEN = (0.15, 0.64, 0.41)
 ORANGE = (0.90, 0.38, 0.0)      # a passage that has only begun
+# What can be removed on the strip: the I without its O, a passage, a marker.
+BEGUN, PASSAGE, MARKER = 'begun', 'passage', 'marker'
+CROSS = 9                   # the radius of its ×
 
 
 class Strip(Gtk.DrawingArea):
     """`seek`: called with the seconds clicked; `trimmed`: with (which
     passage, start, end) once drawn; `whole`: without any passage, the
-    ends of the media can be drawn (it is then the passage 0)."""
+    ends of the media can be drawn (it is then the passage 0); `removed`:
+    with (what, which one) once its × is clicked, shown under the mouse."""
 
     __gtype_name__ = 'CarnetRushStrip'
 
     def __init__(self, lane: int = 30, flags: bool = False,
                  seek: Callable[[float], None] | None = None,
                  trimmed: Callable[[int, float, float], None] | None = None,
-                 whole: bool = False):
+                 whole: bool = False,
+                 removed: Callable[[str, int], None] | None = None):
         super().__init__(hexpand=True)
         self._lane, self._flags = lane, flags
         self._seek, self._trimmed, self._whole = seek, trimmed, whole
@@ -53,7 +59,16 @@ class Strip(Gtk.DrawingArea):
         self.position: float | None = None
         self._bars: dict[tuple[int, int], list[float]] = {}
         self._held: tuple[int, int] | None = None   # (passage, end) drawn
+        self._removed = removed
+        self._over: tuple[str, int] | None = None   # what has its ×
+        self._pressed: tuple[str, int] | None = None
+        self._labels: dict[int, float] = {}         # how wide each flag is
         self.set_draw_func(self._draw)
+        if removed is not None:
+            motion = Gtk.EventControllerMotion()
+            motion.connect('motion', lambda _c, x, y: self._point(x, y))
+            motion.connect('leave', lambda _c: self._point(None, 0))
+            self.add_controller(motion)
         if seek is not None:
             drag = Gtk.GestureDrag()
             drag.connect('drag-begin', self._on_begin)
@@ -79,6 +94,7 @@ class Strip(Gtk.DrawingArea):
         self.begun = begun
         self.passages, self.markers = list(passages), list(markers)
         self._names = list(names)
+        self._over = None
         self.queue_draw()
 
     def set_position(self, seconds: float | None) -> None:
@@ -95,8 +111,64 @@ class Strip(Gtk.DrawingArea):
         return self.passages or ([(0.0, self.length)] if self._whole
                                  else [])
 
-    def _on_begin(self, _gesture, x: float, _y: float) -> None:
+    def _cross(self, what: tuple[str, int]) -> tuple[float, float]:
+        """Where the × of a thing is: in it, or beside when it is small."""
+        kind, index = what
+        width, top = self.get_width(), FLAGS if self._flags else 0
+        scale = width / self.length
+        if kind == MARKER:
+            x = self.markers[index].at * scale + \
+                self._labels.get(index, 2) + CROSS + 1
+            return min(x, width - CROSS), CROSS
+        if kind == BEGUN:
+            x = self.begun * scale + CROSS + 6
+            return min(x, width - CROSS), top + CROSS + 3
+        start, end = (at * scale for at in self.passages[index])
+        if end - start >= 4 * CROSS + 8:
+            x = end - EDGE - CROSS - 2      # the end itself can be taken
+        elif end + 2 * CROSS + 4 <= width:
+            x = end + CROSS + 4
+        else:
+            x = start - CROSS - 4
+        return x, top + CROSS + 3
+
+    def _on_cross(self, x: float, y: float) -> bool:
+        if self._over is None:
+            return False
+        at, height = self._cross(self._over)
+        return (x - at) ** 2 + (y - height) ** 2 <= (CROSS + 2) ** 2
+
+    def _under(self, x: float, y: float) -> tuple[str, int] | None:
+        scale = self.get_width() / self.length
+        if self._flags and y < FLAGS:
+            for index in reversed(range(len(self.markers))):
+                at = self.markers[index].at * scale
+                if at - 5 <= x <= at + max(6, self._labels.get(index, 0)):
+                    return MARKER, index
+        if self.begun is not None and self.begun * scale - 5 <= x <= max(
+                self.begun, self.position or 0) * scale + 5:
+            return BEGUN, 0
+        return next(((PASSAGE, i) for i, (a, b) in enumerate(self.passages)
+                     if a * scale - 4 <= x <= b * scale + 4), None)
+
+    def _point(self, x: float | None, y: float) -> None:
+        if self._held is not None or self._pressed is not None:
+            return
+        if x is None:
+            over = None
+        elif self._on_cross(x, y):
+            return
+        else:
+            over = self._under(x, y)
+        if over != self._over:
+            self._over = over
+            self.queue_draw()
+
+    def _on_begin(self, _gesture, x: float, y: float) -> None:
         self._held, self._from = None, x
+        self._pressed = self._over if self._on_cross(x, y) else None
+        if self._pressed is not None:
+            return
         if self._trimmed is not None:
             near = [(abs(end / self.length * self.get_width() - x),
                      index, side)
@@ -108,6 +180,8 @@ class Strip(Gtk.DrawingArea):
             self._seek(self._seconds(x))
 
     def _on_move(self, _gesture, dx: float, _dy: float) -> None:
+        if self._pressed is not None:
+            return
         now = self._seconds(self._from + dx)
         if self._held is None:
             if abs(dx) > 4:
@@ -128,7 +202,13 @@ class Strip(Gtk.DrawingArea):
                          *passages[index + 1:]]
         self.queue_draw()
 
-    def _on_end(self, _gesture, dx: float, _dy: float) -> None:
+    def _on_end(self, _gesture, dx: float, dy: float) -> None:
+        pressed, self._pressed = self._pressed, None
+        if pressed is not None:
+            if abs(dx) + abs(dy) <= CROSS:
+                self._over = None
+                self._removed(*pressed)
+            return
         held, self._held = self._held, None
         if held is None:
             return
@@ -212,6 +292,22 @@ class Strip(Gtk.DrawingArea):
             cr.rectangle(min(self.position / self.length, 1) * width - 1,
                          max(0, top - 4), 2, height)
             cr.fill()
+        if self._over is not None:
+            self._draw_cross(cr, *self._cross(self._over))
+
+    def _draw_cross(self, cr, x: float, y: float) -> None:
+        cr.new_path()
+        cr.arc(x, y, CROSS, 0, 2 * math.pi)
+        cr.set_source_rgb(0.12, 0.12, 0.12)
+        cr.fill_preserve()
+        cr.set_source_rgb(1, 1, 1)
+        cr.set_line_width(1)
+        cr.stroke()
+        cr.set_line_width(1.8)
+        for side in (-1, 1):
+            cr.move_to(x - 3.2, y - 3.2 * side)
+            cr.line_to(x + 3.2, y + 3.2 * side)
+        cr.stroke()
 
     def _draw_numbers(self, cr, width: int, top: int) -> None:
         layout = self.create_pango_layout('')
@@ -241,6 +337,7 @@ class Strip(Gtk.DrawingArea):
         layout.set_font_description(font)
         layout.set_ellipsize(Pango.EllipsizeMode.END)
         places = [m.at / self.length * width for m in self.markers]
+        self._labels = {}
         for index, marker in enumerate(self.markers):
             x = places[index]
             paint = PAINT[colour_of(marker.name, self._names)]
@@ -255,6 +352,7 @@ class Strip(Gtk.DrawingArea):
             layout.set_text(marker.name, -1)
             wide = min(room, layout.get_pixel_size()[0] + 12)
             layout.set_width(int((wide - 10) * Pango.SCALE))
+            self._labels[index] = wide
             cr.rectangle(x, 0, wide, FLAGS - 2)
             cr.fill()
             cr.set_source_rgb(1, 1, 1)

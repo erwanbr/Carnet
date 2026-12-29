@@ -22,7 +22,8 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 from . import rushes
 from .checks_window import Player, who
 from .db import AUDIO, VIDEO
-from .derush_widgets import SentenceRow, Strip, Words
+from .derush_widgets import (BEGUN, MARKER, PASSAGE, SentenceRow, Strip,
+                             Words)
 from .media import duration_text
 from .panel_widgets import small_picture
 from .rushes import KEPT, LEFT, Marker, Shift
@@ -30,6 +31,7 @@ from .widgets import clear_box, let_go, veil, wrap_box
 
 UPRIGHT = 380               # the width of a video filmed upright
 BACK = 5.0                  # seconds, with J and L
+NEAR_MARKER = 0.5           # seconds: the marker that is here
 SAME_MARKER = 0.2           # seconds: the same one, set twice
 
 
@@ -82,7 +84,8 @@ class InterviewPage(Gtk.Box):
             self.append(self.beside)
         else:
             left.append(self._picture())
-        self.strip = Strip(34, True, self.seek, self._trimmed)
+        self.strip = Strip(34, True, self.seek, self._trimmed,
+                           removed=self._remove)
         left.append(self.strip)
         self.clock = Gtk.Label(css_classes=['numeric', 'dim-label'],
                                xalign=0)
@@ -280,9 +283,9 @@ class InterviewPage(Gtk.Box):
             remove = Gtk.Button(icon_name='user-trash-symbolic',
                                 css_classes=['flat'],
                                 tooltip_text=_('Remove'))
-            remove.connect('clicked', lambda _b, a=start, b=end:
-                           self._choose(rushes.drop(self.rush.passages,
-                                                    a, b)))
+            remove.connect('clicked', lambda _b, one=(start, end):
+                           self._remove(PASSAGE,
+                                        self.rush.passages.index(one)))
             line.append(remove)
             told.append((start, line))
         for at, widget in sorted(told, key=lambda t: t[0]):
@@ -334,15 +337,37 @@ class InterviewPage(Gtk.Box):
         self._choose(rushes.replaced(self.rush.passages, index, start, end))
 
     def take_away(self) -> None:
-        """The passage begun, or the one that is here."""
-        index = rushes.here(self.rush.passages, self.position())
+        """The passage begun, or the marker or the passage that is here."""
+        now, markers = self.position(), self.rush.markers
+        near = min(range(len(markers)), default=-1,
+                   key=lambda i: abs(markers[i].at - now))
+        index = rushes.here(self.rush.passages, now)
         if self._begun is not None:
-            self._begun = None
+            self._remove(BEGUN, 0)
+        elif near >= 0 and abs(markers[near].at - now) <= NEAR_MARKER:
+            self._remove(MARKER, near)
         elif index >= 0:
-            self.rush.passages = [p for i, p in enumerate(
-                self.rush.passages) if i != index]
+            self._remove(PASSAGE, index)
+
+    def _remove(self, what: str, index: int) -> None:
+        """Something of the strip; a passage or a marker can come back."""
+        rush = self.rush
+        if what == BEGUN:
+            self._begun = None
+        elif what == MARKER:
+            marker = rush.markers.pop(index)
+            self.window.toast(_('Marker removed'),
+                              lambda: self._mark_again(marker))
         else:
-            return
+            one = rush.passages[index]
+            self.window.toast(_('Passage removed'), lambda: self._choose(
+                rushes.keep(self.rush.passages, *one)))
+            rush.passages = [p for p in rush.passages if p != one]
+        self._choose(rush.passages)
+
+    def _mark_again(self, marker: Marker) -> None:
+        self.rush.markers.append(marker)
+        self.rush.markers.sort(key=lambda m: m.at)
         self._choose(self.rush.passages)
 
     def done(self) -> str:
@@ -417,9 +442,8 @@ class InterviewPage(Gtk.Box):
         entry.connect('activate', lambda e: settle(e.get_text()))
         if not new:
             def take_away(_button) -> None:
-                self.rush.markers.remove(marker)
                 popover.popdown()
-                changed()
+                self._remove(MARKER, self.rush.markers.index(marker))
             remove.connect('clicked', take_away)
         popover.set_child(box)
         popover.set_parent(self if not new else over)

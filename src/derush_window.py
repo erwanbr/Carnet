@@ -12,6 +12,7 @@ kept goes to DaVinci Resolve Studio (see `resolve_rushes`)."""
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
 from gettext import ngettext
@@ -25,7 +26,7 @@ from .dates import day_label
 from .db import AUDIO, VIDEO, Media, MediaRush, Story
 from .derush_player import InterviewPage
 from .derush_story import StoryPage
-from .derush_widgets import Strip, Words
+from .derush_widgets import BEGUN, PASSAGE, Strip, Words
 from .media import duration_text
 from .media_panel import is_upright
 from .panel_widgets import small_picture
@@ -157,7 +158,7 @@ class ShotCard(Gtk.Box):
         left.append(self.frame)
         self.strip = self._wave(40 if self.media.kind == VIDEO else 90,
                                 seek=self.seek, trimmed=self._trimmed,
-                                whole=True)
+                                whole=True, removed=self._remove)
         self.strip.set_size_request(width, -1)
         left.append(self.strip)
         line = Gtk.Box(spacing=6, margin_top=10, margin_bottom=10,
@@ -269,7 +270,8 @@ class ShotCard(Gtk.Box):
                                 valign=Gtk.Align.CENTER,
                                 focus_on_click=False,
                                 tooltip_text=_('Remove'))
-            remove.connect('clicked', lambda _b, i=index: self._drop(i))
+            remove.connect('clicked', lambda _b, i=index:
+                           self._remove(PASSAGE, i))
             line.append(remove)
             self.listed.append(line)
         self.beside.set_visible(bool(passages) or self.words is not None)
@@ -327,9 +329,26 @@ class ShotCard(Gtk.Box):
         self._choose([] if whole else rushes.replaced(
             passages, index, start, end))
 
-    def _drop(self, index: int) -> None:
-        self._choose([p for i, p in enumerate(
-            self.window.rush(self.uuid).passages) if i != index])
+    def _remove(self, what: str, index: int) -> None:
+        """The passage begun, or one that can come back."""
+        if what == BEGUN:
+            self._begun = None
+            self._show_choice()
+            return
+        passages = self.window.rush(self.uuid).passages
+        one = passages[index]
+        self._choose([p for p in passages if p != one])
+        self.window.toast(_('Passage removed'), lambda: self._again(one))
+
+    def _again(self, one: tuple[float, float]) -> None:
+        rush = self.window.rush(self.uuid)
+        passages = rushes.keep(rush.passages, *one)
+        if self.strip is not None:
+            self._choose(passages)
+            return
+        rush.passages = passages        # it is small again
+        self.window.save(self.uuid)
+        self.show_small()
 
     def set_end(self, last: bool) -> None:
         """I and O: a passage starts, or ends, here."""
@@ -347,10 +366,9 @@ class ShotCard(Gtk.Box):
         index = rushes.here(self.window.rush(self.uuid).passages,
                             self.strip.position or 0.0)
         if self._begun is not None:
-            self._begun = None
-            self._show_choice()
+            self._remove(BEGUN, 0)
         elif index >= 0:
-            self._drop(index)
+            self._remove(PASSAGE, index)
 
     def finish(self) -> None:
         """Kept: a passage that has only begun goes to the end."""
@@ -450,6 +468,7 @@ class DerushWindow(Adw.Window):
         self.app = page.window.get_application()
         self.app.guard.watch(self)
         self.set_size_request(LEAST, 420)
+        self._undoing: Adw.Toast | None = None
         self.items: dict = {}
         self.unveiled: set[str] = set()
         self._rushes: dict[str, Rush] = {}
@@ -1109,8 +1128,17 @@ class DerushWindow(Adw.Window):
 
     # -- the window -------------------------------------------------------
 
-    def toast(self, text: str) -> None:
-        self.toasts.add_toast(Adw.Toast(title=text, use_markup=False))
+    def toast(self, text: str, undo: Callable[[], None] | None = None
+              ) -> None:
+        toast = Adw.Toast(title=text, use_markup=False)
+        if undo is not None:
+            # Only the last thing removed: those before do not wait.
+            if self._undoing is not None:
+                self._undoing.dismiss()
+            self._undoing = toast
+            toast.set_button_label(_('Undo'))
+            toast.connect('button-clicked', lambda _t: undo())
+        self.toasts.add_toast(toast)
 
     def sizes(self) -> tuple[int, int, int, int]:
         """How large the shot played is, in this window."""
