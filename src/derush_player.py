@@ -5,8 +5,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """A video or a sound of Derush in the whole window, with the sentences
-on its right when it is transcribed. It is kept or left as on the page of
-the day, and so is each sentence; a marker is put where it plays, and the
+on its right when it is transcribed. All of it is kept or left, or only
+passages of it; moving in it never plays it; a marker is put where it plays, and the
 sound of the recorder is placed under that of the camera."""
 
 from __future__ import annotations
@@ -32,7 +32,9 @@ from .widgets import clear_box, let_go, veil, wrap_box
 
 UPRIGHT = 380               # the width of a video filmed upright
 BACK = 5.0                  # seconds, with J and L
-SOON = 180                  # ms before a shot plays, see derush_window
+A_MOMENT = 0.1              # seconds, one step in a sound
+SOON = 180                  # ms before a shot plays: none is opened when
+#                             one only goes past it
 NEAR_MARKER = 0.5           # seconds: the marker that is here
 SAME_MARKER = 0.2           # seconds: the same one, set twice
 
@@ -47,20 +49,16 @@ def key_button(key: str, label: str, *classes: str) -> Gtk.Button:
 
 
 def frame_buttons(nudge) -> Gtk.Box:
-    """One frame back, one further: `nudge` hears which."""
+    """A little back, a little further: `nudge` hears which."""
     box = Gtk.Box(css_classes=['linked'], valign=Gtk.Align.CENTER)
     for icon, by, tip in (
-            ('pan-start-symbolic', -1, _('One frame back (,)')),
-            ('pan-end-symbolic', 1, _('One frame further (;)'))):
+            ('pan-start-symbolic', -1, _('Back (←)')),
+            ('pan-end-symbolic', 1, _('Further (→)'))):
         button = Gtk.Button(icon_name=icon, tooltip_text=tip,
                             focus_on_click=False, css_classes=['flat'])
         button.connect('clicked', lambda _b, n=by: nudge(n))
         box.append(button)
     return box
-
-
-# One further: beside the comma, on a French keyboard and on an English one.
-FRAME_KEYS = {Gdk.KEY_comma: -1, Gdk.KEY_semicolon: 1, Gdk.KEY_period: 1}
 
 
 class InterviewPage(Gtk.Box):
@@ -113,21 +111,20 @@ class InterviewPage(Gtk.Box):
         self.sync = Gtk.Box(spacing=8)
         line = Gtk.Box(spacing=12)
         line.append(self.clock)
-        if self.media.kind == VIDEO:
-            line.append(frame_buttons(self.nudge))
+        line.append(frame_buttons(self.nudge))
         self.sync.set_hexpand(True)
         self.sync.set_halign(Gtk.Align.END)
         line.append(self.sync)
         left.append(line)
         keys = wrap_box(8, 8, justify=Adw.JustifyMode.FILL)
-        self.keep_button = key_button('→', _('Keep'), 'keep')
+        self.keep_button = key_button('P', _('Keep'), 'keep')
         self.sentence_button = key_button('⏎', _('Sentence'))
         self.sentence_button.set_tooltip_text(
             _('Keep this sentence, or not'))
         self.play_button = key_button('␣', _('Play'))
         self.marker_button = key_button('M', _('Marker'), 'marker')
         for button, action in (
-                (key_button('←', _('Leave')), lambda: window.settle(LEFT)),
+                (key_button('X', _('Leave')), lambda: window.settle(LEFT)),
                 (self.play_button, self.toggle),
                 (key_button('I', _('Start')), lambda: self.set_end(False)),
                 (key_button('O', _('End')), lambda: self.set_end(True)),
@@ -196,6 +193,13 @@ class InterviewPage(Gtk.Box):
             self.player.stream.connect(
                 'invalidate-size', lambda _s: self._show_picture())
 
+    def _open_now(self) -> None:
+        """Without waiting for it to play by itself."""
+        if self._soon:
+            GLib.source_remove(self._soon)
+            self._soon = 0
+            self._open()
+
     def _play_soon(self, at: float) -> bool:
         self._soon = 0
         self._open()
@@ -213,7 +217,7 @@ class InterviewPage(Gtk.Box):
         if playing:
             self.player.play(at)
         else:
-            self.player.ready(at)
+            self._rest(at)
 
     def show_words(self) -> None:
         """What is said, once it was translated."""
@@ -234,9 +238,12 @@ class InterviewPage(Gtk.Box):
 
     def _at(self, seconds: float) -> None:
         self.strip.set_position(seconds)
-        frame = self.player.frame if self.player is not None else None
-        at = duration_text(seconds) if frame is None else \
-            rushes.frame_text(frame, self._rate())
+        player, at = self.player, duration_text(seconds)
+        if player is not None and player.frame is not None:
+            at = rushes.frame_text(player.frame, self._rate())
+        elif player is not None and player.rests is not None:
+            at = f'{duration_text(int(seconds + 1e-6))}' \
+                f'.{int(seconds * 10 + 1e-6) % 10}'
         self.clock.set_label(f'{at} / {duration_text(self.length)}')
         self.words.follow(seconds)
 
@@ -248,28 +255,41 @@ class InterviewPage(Gtk.Box):
         return self.strip.position or 0.0
 
     def seek(self, seconds: float) -> None:
+        """Moved there: only the space bar plays."""
         self._stop_excerpt()
-        seconds = max(0.0, min(seconds, self.length))
-        self._at(seconds)
-        if self.player is not None:
-            self.player.play(seconds)
+        self._open_now()
+        self._rest(max(0.0, min(seconds, self.length)))
+
+    def _rest(self, seconds: float) -> None:
+        if self.player is None:
+            self._at(seconds)
+        else:
+            self.player.rest(seconds, self._rate()
+                             if self.media.kind == VIDEO else 0.0,
+                             self.length)
 
     def nudge(self, by: int) -> None:
-        """Stopped, one frame further or back."""
+        """One frame further or back, or a tenth of a second of a
+        sound."""
         self._stop_excerpt()
+        self._open_now()
         if self.player is not None and self.media.kind == VIDEO:
             self.player.step(by, self._rate(), self.position(), self.length)
+        else:
+            self.seek(self.position() + by * A_MOMENT)
 
     def toggle(self) -> None:
         self._stop_excerpt()
+        self._open_now()
         if self.player is None:
             return
         if self.player.playing:
             self.player.pause()
-        elif self.player.stream.get_ended():
-            self.player.play(0.0)
-        else:
-            self.player.play(self.position())
+        else:       # from the start, once it is at the end
+            at = self.position()
+            self.player.play(0.0 if at >= self.length - A_MOMENT or (
+                self.player.rests is None and self.player.frame is None
+                and self.player.stream.get_ended()) else at)
 
     # -- the sentences ----------------------------------------------------
 
@@ -354,8 +374,7 @@ class InterviewPage(Gtk.Box):
     # -- keeping ----------------------------------------------------------
 
     def _choose(self, passages: list[tuple[float, float]]) -> None:
-        self.rush.passages = passages
-        self.window.save(self.uuid)
+        self.window.choose(self.uuid, passages)
         self.refresh()
 
     def keep_sentence(self) -> None:
@@ -383,9 +402,9 @@ class InterviewPage(Gtk.Box):
         now = self.position()
         if self.media.kind == VIDEO:
             now = min(rushes.on_frame(now, self._rate(), last), self.length)
-        self.rush.passages, self._begun = rushes.set_end(
+        passages, self._begun = rushes.set_end(
             self.rush.passages, self._begun, now, last)
-        self._choose(self.rush.passages)
+        self._choose(passages)
 
     def _trimmed(self, index: int, start: float, end: float) -> None:
         self._choose(rushes.replaced(self.rush.passages, index, start, end))
@@ -416,7 +435,8 @@ class InterviewPage(Gtk.Box):
             one = rush.passages[index]
             self.window.toast(_('Passage removed'), lambda: self._choose(
                 rushes.keep(self.rush.passages, *one)))
-            rush.passages = [p for p in rush.passages if p != one]
+            self._choose([p for p in rush.passages if p != one])
+            return
         self._choose(rush.passages)
 
     def _mark_again(self, marker: Marker) -> None:
@@ -662,11 +682,18 @@ class InterviewPage(Gtk.Box):
 
     # -- the keys ---------------------------------------------------------
 
-    def on_key(self, keyval: int) -> bool:
+    def on_key(self, keyval: int, shift: bool = False) -> bool:
+        def move(way: int) -> None:
+            if shift:
+                self.seek(self.position() + way)
+            else:
+                self.nudge(way)
         actions = {
             Gdk.KEY_space: self.toggle, Gdk.KEY_k: self.toggle,
-            Gdk.KEY_Right: lambda: self.window.settle(KEPT),
-            Gdk.KEY_Left: lambda: self.window.settle(LEFT),
+            Gdk.KEY_Right: lambda: move(1),
+            Gdk.KEY_Left: lambda: move(-1),
+            Gdk.KEY_p: lambda: self.window.settle(KEPT),
+            Gdk.KEY_x: lambda: self.window.settle(LEFT),
             Gdk.KEY_Return: self.keep_sentence,
             Gdk.KEY_KP_Enter: self.keep_sentence,
             Gdk.KEY_Down: lambda: self._step(1),
@@ -678,8 +705,6 @@ class InterviewPage(Gtk.Box):
             Gdk.KEY_o: lambda: self.set_end(True),
             Gdk.KEY_j: lambda: self.seek(self.position() - BACK),
             Gdk.KEY_l: lambda: self.seek(self.position() + BACK)}
-        actions |= {key: lambda n=by: self.nudge(n)
-                    for key, by in FRAME_KEYS.items()}
         action = actions.get(Gdk.keyval_to_lower(keyval))
         if action is None:
             return Gdk.EVENT_PROPAGATE

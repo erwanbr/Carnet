@@ -1261,23 +1261,14 @@ button.pitch-choice:checked {
   border-radius: 10px;
 }
 
-.derush-shot.left:not(.large),
+.derush-shot.left,
 .derush-interview.left {
   opacity: 0.4;
-}
-
-.derush-shot.large {
-  background-color: #232325;
-  box-shadow: 0 0 0 3px @accent_bg_color;
 }
 
 .derush-screen {
   border-radius: 10px;
   background-color: black;
-}
-
-.derush-shot.large .derush-screen {
-  border-radius: 10px 10px 0 0;
 }
 
 .derush-interview {
@@ -1308,7 +1299,6 @@ button.pitch-choice:checked {
   font-weight: 700;
 }
 
-.derush-keep,
 .derush-action.keep {
   background-color: #26734a;
   color: white;

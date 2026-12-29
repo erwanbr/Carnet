@@ -125,6 +125,7 @@ class Player:
         self._path, self._told, self._pictured = path, told, pictured
         self.frame: int | None = None       # stopped on it (see `step`)
         self.still: Gdk.Texture | None = None       # that frame
+        self.rests: float | None = None     # moved there, not playing
         self._rate = 25.0
         self._reader: FrameReader | None = None
         self.stream.connect('notify::prepared', lambda *_a: self._seek())
@@ -152,6 +153,17 @@ class Player:
             self._reader = FrameReader(self._path, self._on_frame)
         self._reader.ask((self.frame + 0.5) / rate)
 
+    def rest(self, seconds: float, rate: float, length: float) -> None:
+        """Moved there, stopped; `rate`: 0 for a sound."""
+        seconds = max(0.0, min(seconds, length))
+        if rate:        # never the frame before what starts there
+            self.step(0, rate, math.ceil(seconds * rate - 0.02) / rate,
+                      length)
+            return
+        self.pause()
+        self.rests = seconds
+        self._told(seconds)
+
     def _on_frame(self, texture: Gdk.Texture) -> None:
         if self.frame is not None:
             self.still = texture
@@ -160,7 +172,8 @@ class Player:
     def _on_time(self) -> None:
         # Where it was, until it is where it was asked to go.
         if self._wanted is not None or self._gone or \
-                self.frame is not None or self.stream.is_seeking():
+                self.frame is not None or self.rests is not None or \
+                self.stream.is_seeking():
             return
         if self.still is not None:      # it is there: seen again
             self.still = None
@@ -177,6 +190,9 @@ class Player:
             seconds = self.frame / self._rate if seconds is None else seconds
             self.frame = None
             self._read_no_more()
+        elif seconds is None:
+            seconds = self.rests
+        self.rests = None
         if seconds is not None:
             self._wanted = max(0.0, seconds)
         self.stream.play()
@@ -184,7 +200,7 @@ class Player:
 
     def ready(self, seconds: float) -> None:
         """Stopped there, to be played later."""
-        self.frame = None
+        self.frame = self.rests = None
         self._read_no_more()
         self._wanted = max(0.0, seconds)
         self._seek()

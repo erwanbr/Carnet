@@ -6948,11 +6948,29 @@ ok([_ru.frame_text(n, r) for n, r in ((0, 25), (24, 25), (25, 25), (1637, 25), (
 _frio = (_ru.on_frame(3.013, 25, False), _ru.on_frame(3.013, 25, True)); ok(_frio == (3.0, 3.04), f'derush: I at the start of the frame seen, O at its end ({_frio})')
 from carnet.checks_window import Player as _FrP
 _frst = types.SimpleNamespace(went=[]); _frst.is_seeking = lambda: False; _frst.is_prepared = lambda: True; _frst.pause = lambda: None; _frst.seek = _frst.went.append; _frst.play = lambda: None
-_frp = _FrP.__new__(_FrP); _frtold, _frask = [], []; _frp.stream, _frp.frame, _frp.still, _frp._wanted, _frp._gone, _frp._told = _frst, None, None, None, False, _frtold.append
+_frp = _FrP.__new__(_FrP); _frtold, _frask = [], []; _frp.stream, _frp.frame, _frp.still, _frp._wanted, _frp._gone, _frp._told = _frst, None, None, None, False, _frtold.append; _frp.rests = None
 _frp._reader = types.SimpleNamespace(ask=_frask.append, close=lambda: _frask.append('closed')); _frat = 1.0
 for _ in range(6): _frp.step(1, 25, _frat, 1.2); _frat = _frtold[-1]
 ok(_frp.frame == 29 and _frtold == [1.04, 1.08, 1.12, 1.16, 1.16, 1.16] and round(_frask[-1], 3) == 1.18, f'derush: one frame further each time, not past the end ({_frtold}, {_frask})')
 _frp.play(); ok(_frp.frame is None and _frst.went == [1160000] and _frask[-1] == 'closed', f'derush: played again from the frame seen ({_frst.went})')
+# moved there, never played; the space bar goes on from there
+_frst.went.clear(); _frtold.clear(); _frplayed = []; _frst.play = lambda: _frplayed.append(1); _frp._reader = types.SimpleNamespace(ask=_frask.append, close=lambda: None)
+_frp.rest(3.013, 25, 10.0); ok(_frp.frame == 76 and _frtold == [3.04] and not _frplayed, f'derush: a video moved to a sentence stays there, never before it ({_frtold})')
+_frp.play(); _frp.rest(4.3, 0, 10.0); _frstay = list(_frtold); _frp._on_time(); ok(_frp.rests == 4.3 and _frtold == _frstay and len(_frplayed) == 1, 'derush: a sound moved stays there, whatever the file says')
+_frst.went.clear(); _frp.play(); ok(_frp.rests is None and _frst.went == [4300000], 'derush: played from where it was moved')
+# what has a passage is kept
+_rum = types.SimpleNamespace(rating=0); _rux = types.SimpleNamespace(rating=dbm.REJECTED)
+ok([_ru.state_of(m, _ru.Rush(state=s, passages=p)) for m, s, p in ((_rum, '', []), (_rum, '', [(0, 1)]), (_rum, 'left', [(0, 1)]), (_rux, '', []), (_rux, '', [(0, 1)]))] == ['', 'kept', 'left', 'left', 'kept'], 'derush: a passage makes it kept, unless it was left')
+def _duchoose(state, before, after):
+    r_ = _ru.Rush(state=state, passages=before); said_ = []
+    w_ = types.SimpleNamespace(rush=lambda u: r_, state=lambda u: _ru.state_of(_rum, r_), save=lambda u: said_.append('save'), _fill_days=lambda: said_.append('days'))
+    _dwi.DerushWindow.choose(w_, 'a', after); return w_.state('a'), said_
+ok([_duchoose(*a) for a in (('', [], [(0, 1)]), ('', [(0, 1)], []), ('left', [], [(0, 1)]), ('left', [(0, 1), (2, 3)], [(0, 1)]), ('kept', [(0, 1)], []))] == [('kept', ['save', 'days']), ('', ['save', 'days']), ('kept', ['save', 'days']), ('left', ['save']), ('kept', ['save'])], 'derush: passages set, and without any left it is to see again')
+# the keys: the arrows move, P and X choose
+from gi.repository import Gdk as _DkGdk
+_dkdid = []; _dkp = types.SimpleNamespace(window=types.SimpleNamespace(settle=_dkdid.append), nudge=lambda n: _dkdid.append(('frame', n)), seek=lambda s: _dkdid.append(('to', s)), position=lambda: 10.0, _step=None, toggle=None, keep_sentence=None, mark=None, take_away=None)
+for _k, _sh in ((_DkGdk.KEY_Right, False), (_DkGdk.KEY_Left, False), (_DkGdk.KEY_Right, True), (_DkGdk.KEY_Left, True), (_DkGdk.KEY_p, False), (_DkGdk.KEY_X, False), (_DkGdk.KEY_l, False)): _dpl.InterviewPage.on_key(_dkp, _k, _sh)
+ok(_dkdid == [('frame', 1), ('frame', -1), ('to', 11.0), ('to', 9.0), 'kept', 'left', ('to', 15.0)] and not _dpl.InterviewPage.on_key(_dkp, _DkGdk.KEY_comma), f'derush: arrows to move, P and X to choose ({_dkdid})')
 # the frame seen is the right one, also before a key frame of an open group
 from carnet import frame_reader as _fr, speed_stream as _frss
 if shutil.which('ffmpeg') and _frss.available():

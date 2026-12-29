@@ -425,7 +425,7 @@ class Words(Gtk.ScrolledWindow):
     def follow(self, seconds: float) -> None:
         """Light the sentence heard now."""
         if self.current is not None and \
-                self.current.start <= seconds < self.current.end:
+                self.current.start - 0.05 <= seconds < self.current.end:
             return
         row = next((r for r in self.rows
                     if r.start - 0.05 <= seconds < r.end), None)

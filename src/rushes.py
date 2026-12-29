@@ -332,9 +332,10 @@ def moments(media: Iterable[Media], transcribed: set[str],
 
 
 def state_of(media: Media, rush: Rush | None) -> str:
-    """Kept, left, or '' while it is to see (one rejected is left)."""
-    if rush is not None and rush.state:
-        return rush.state
+    """Kept, left, or '' while it is to see. What has a passage is kept
+    unless it was left; one rejected is left."""
+    if rush is not None and (rush.state or rush.passages):
+        return rush.state or KEPT
     return LEFT if media.rating == REJECTED else ''
 
 
