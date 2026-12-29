@@ -6010,11 +6010,12 @@ if Gtk.init_check():
     _tdbar = _tdw._build_tray(); _tdw._fill_photos()
     ok(_tdrows() == [('', '4'), ('2026-12-01', '1'), ('2026-12-02', '2')] and _tdw.when.get_visible() and list(_tdw._thumbs) == ['n', 'a', 'b', 'c'], f'wall: the days of the photos that wait under it ({_tdrows()})')
     _tdw._on_tray_day(None, _tdw.tray_days.get_row_at_index(2))
-    from carnet.wall_window import TrayThumb as _TTh
+    from carnet.map_page import PhotoThumb as _TTh
     _tth = _TTh(72, None, 2 / 3); _tths = [[_tth.measure(o, -1)[1] for o in (Gtk.Orientation.HORIZONTAL, Gtk.Orientation.VERTICAL)]]
     for _tw, _thh in ((20, 30), (60, 20)):
         _tth.set_paintable(Gdk.Paintable.new_empty(_tw, _thh)); _tths.append([_tth.measure(o, -1)[1] for o in (Gtk.Orientation.HORIZONTAL, Gtk.Orientation.VERTICAL)])
-    ok(_tths == [[108, 72], [48, 72], [216, 72]], f'wall: the photos under it are whole, of one height ({_tths})')
+    ok(_tths == [[108, 72], [48, 72], [216, 72]], f'thumbnails: whole photos, of one height ({_tths})')
+    _tth.widest = 108; ok(_tth.sides() == (108, 36), 'thumbnails: in a list, a panorama is less high')
     ok(list(_tdw._thumbs) == ['b', 'c'] and _tdw.tray_days.get_selected_row().day == '2026-12-02' and _tdw.tray_count.get_label().startswith('Day 2'), f'wall: only those of the day chosen ({_tdw.tray_count.get_label()})')
     _tdw.chapters[0].pieces = [_wl.Piece('photo', media=m) for m in 'bc']; _tdw._fill_photos()
     ok(not _tdw._thumbs and len(_tdsaid) == 1 and _tdrows()[-1] == ('2026-12-02', '0'), f'wall: a day all on the wall is said so, and stays chosen ({_tdrows()})')

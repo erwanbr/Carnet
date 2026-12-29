@@ -270,20 +270,24 @@ class SearchDialog(Adw.Dialog):
                 path = self.app.db.thumbnails_dir / (passage.ref
                                                      + extension)
                 if path.is_file():
-                    from .map_page import SquareThumb
+                    from .map_page import PhotoThumb
                     try:
                         texture = Gdk.Texture.new_from_filename(str(path))
                     except GLib.Error:
                         break
-                    thumb = SquareThumb(48, texture)
+                    thumb = PhotoThumb(48, texture, widest=72)
                     thumb.set_valign(Gtk.Align.CENTER)
                     media = self.app.db.media_by_uuid(passage.ref)
                     veil(thumb, media is not None and media.veiled)
-                    box = Gtk.Box(valign=Gtk.Align.CENTER,
+                    box = Gtk.Box(valign=Gtk.Align.CENTER, hexpand=True,
+                                  halign=Gtk.Align.CENTER,
                                   overflow=Gtk.Overflow.HIDDEN,
                                   css_classes=['near-thumb'])
                     box.append(thumb)
-                    return box
+                    # The words start at the same place on every line.
+                    place = Gtk.Box(width_request=72, hexpand=False)
+                    place.append(box)
+                    return place
         return Gtk.Image(icon_name=ICONS[passage.source])
 
     def _on_near_row(self, _list, row) -> None:

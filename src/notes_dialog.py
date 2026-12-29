@@ -20,7 +20,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 
 from . import gemma, photo_notes
 from .db import FOUND, NOT_NOTE, NOTE
-from .map_page import SquareThumb
+from .map_page import PhotoThumb, photo_ratio
 from .pictures import read as read_picture
 from .textutils import fold
 from .widgets import clear_box, veil
@@ -213,11 +213,12 @@ class _NameCard(Adw.PreferencesGroup):
         """The photos of a burst, chosen together."""
         items = self.dialog.items
         item = items[run[0].uuid]
-        thumb = SquareThumb(THUMB, item.texture)
+        thumb = PhotoThumb(THUMB, item.texture, photo_ratio(run[0]))
         veil(thumb, run[0].veiled)
         if item.texture is None:
             self.dialog.show_later(item, thumb)
         frame = Gtk.Overlay(child=thumb, overflow=Gtk.Overflow.HIDDEN,
+                            halign=Gtk.Align.CENTER,   # not as its text
                             css_classes=['near-thumb'])
         check = Gtk.Image(icon_name='object-select-symbolic',
                           halign=Gtk.Align.END, valign=Gtk.Align.START,
@@ -429,7 +430,7 @@ class NotesDialog(Adw.Dialog):
     def person_named(self, name: str):
         return self.everyone.get(fold(name)) if name else None
 
-    def show_later(self, item, thumb: SquareThumb) -> None:
+    def show_later(self, item, thumb: PhotoThumb) -> None:
         self._handlers.append((item, item.connect(
             'notify::texture', lambda i, _p: thumb.set_paintable(
                 i.texture))))

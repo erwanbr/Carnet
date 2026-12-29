@@ -27,7 +27,7 @@ from . import wall, wall_paper
 from .dates import day_label
 from .db import Wall
 from .lighttable import label_name
-from .map_page import SquareThumb
+from .map_page import PhotoThumb
 from .opening import kind_of_media, open_with_menu
 from .pictures import Pictures
 from .richeditor import FormatBar, RichTextView
@@ -60,38 +60,6 @@ def _named(one: Wall) -> str:
     """The title of a wall; the first one was called « Wall »."""
     return _('Story wall') if one.title in ('', 'Wall', _('Wall')) \
         else one.title
-
-
-class TrayThumb(SquareThumb):
-    """A whole photo, never cropped: all of one height, each as wide as
-    it is."""
-
-    __gtype_name__ = 'CarnetTrayThumb'
-
-    def __init__(self, size: int, paintable: Gdk.Paintable | None,
-                 ratio: float):
-        """`ratio`: its height over its width, until it is loaded."""
-        super().__init__(size, paintable)
-        self.ratio = ratio
-
-    def set_paintable(self, paintable: Gdk.Paintable | None) -> None:
-        super().set_paintable(paintable)
-        self.queue_resize()
-
-    def do_measure(self, orientation, _for_size):
-        side = self.size
-        if orientation == Gtk.Orientation.HORIZONTAL:
-            ratio = self.ratio
-            if self.paintable is not None:
-                ratio = 1 / (self.paintable.get_intrinsic_aspect_ratio()
-                             or 1)
-            side = max(1, round(self.size / ratio))
-        return side, side, -1, -1
-
-    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
-        if self.paintable is not None:
-            self.paintable.snapshot(snapshot, self.get_width(),
-                                    self.get_height())
 
 
 class WallWindow(Adw.Window):
@@ -1353,7 +1321,7 @@ class WallWindow(Adw.Window):
         self._tray_shown: tuple | None = None
         self._peeked: Gtk.Popover | None = None
         self._peek_wait = 0
-        self._thumbs: dict[str, TrayThumb] = {}   # of its photos
+        self._thumbs: dict[str, PhotoThumb] = {}   # of its photos
         self.tray_title = Gtk.Label(xalign=0, css_classes=['heading'],
                                     label=_('Not on the wall'))
         self.tray_count = Gtk.Label(xalign=0, css_classes=['wall-words'])
@@ -1442,8 +1410,8 @@ class WallWindow(Adw.Window):
         clear_box(self.tray)
         self._thumbs = {}
         for item in kept:
-            thumb = TrayThumb(THUMB, self._texture(item),
-                              self._ratio(item))
+            thumb = PhotoThumb(THUMB, self._texture(item),
+                               self._ratio(item))
             self._thumbs[item.media.uuid] = thumb
             hidden = item.media.veiled and not self._unveiled
             veil(thumb, hidden)
@@ -1498,7 +1466,7 @@ class WallWindow(Adw.Window):
         self.when.popdown()
         self._fill_photos()
 
-    def _show_later(self, item, thumb: TrayThumb) -> None:
+    def _show_later(self, item, thumb: PhotoThumb) -> None:
         def came(one, _param) -> None:
             thumb.set_paintable(self._texture(one))
             one.disconnect(handler)

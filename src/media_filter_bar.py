@@ -21,7 +21,7 @@ from .db import AUDIO, LABELS, PHOTO, REJECTED, VIDEO, Media
 from .filter_map import FilterMap
 from .gear import gear_icon, gear_name
 from .lighttable import label_name
-from .map_page import SquareThumb
+from .map_page import PhotoThumb, photo_ratio
 from .media import CATEGORIES, category_label
 from .media_filters import Filters, Scale
 from .textutils import fold
@@ -52,7 +52,7 @@ class Pictures:
     def portrait(self, person_id: int, avatar: Adw.Avatar) -> None:
         """Put a person's face in their avatar."""
 
-    def photo(self, media: Media, thumb: SquareThumb) -> None:
+    def photo(self, media: Media, thumb: PhotoThumb) -> None:
         """Put a media in a thumbnail, once it is loaded."""
 
     def forget(self) -> None:
@@ -157,31 +157,36 @@ class PhotoPile(Gtk.Overlay):
     """A photo over the edges of two others: it is only an example."""
 
     __gtype_name__ = 'CarnetPhotoPile'
-    SIDE, STEP, ROUND = 30, 4, 5
+    SIDE, WIDEST, STEP, ROUND = 30, 45, 4, 5
+    # Of every pile: the names start at the same place.
+    WIDTH = WIDEST + 2 * STEP + 1
 
-    def __init__(self, thumb: SquareThumb):
+    def __init__(self, thumb: PhotoThumb):
         thumb.set_halign(Gtk.Align.START)
         thumb.set_valign(Gtk.Align.END)
         thumb.add_css_class('filter-thumb')
-        whole = self.SIDE + 2 * self.STEP + 1
-        super().__init__(child=Gtk.Box(width_request=whole,
-                                       height_request=whole),
+        self.thumb = thumb
+        super().__init__(child=Gtk.Box(
+            width_request=self.WIDTH,
+            height_request=self.SIDE + 2 * self.STEP + 1),
                          valign=Gtk.Align.CENTER)
         self.add_overlay(thumb)
 
     def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
-        side, step, r = self.SIDE, self.STEP, self.ROUND
+        step, r = self.STEP, self.ROUND
+        wide, high = self.thumb.sides()
+        foot = self.get_height() - high - 2 * step - 1
         colour = self.get_color()
         for at, strength in ((1, 0.6), (2, 0.35)):
             # What the one before leaves to see: from its left edge,
             # over its top, down to its foot.
-            x, y = at * step + 0.5, (2 - at) * step + 0.5
+            x, y = at * step + 0.5, foot + (2 - at) * step + 0.5
             path = Gsk.Path.parse(
                 f'M {x} {y + r} '
-                f'Q {x} {y} {x + r} {y} H {x + side - r} '
-                f'Q {x + side} {y} {x + side} {y + r} V {y + side - r} '
-                f'Q {x + side} {y + side} {x + side - step + 1.5} '
-                f'{y + side}')
+                f'Q {x} {y} {x + r} {y} H {x + wide - r} '
+                f'Q {x + wide} {y} {x + wide} {y + r} V {y + high - r} '
+                f'Q {x + wide} {y + high} {x + wide - step + 1.5} '
+                f'{y + high}')
             colour.alpha = strength
             snapshot.append_stroke(path, Gsk.Stroke.new(1.2), colour)
         Gtk.Overlay.do_snapshot(self, snapshot)
@@ -424,7 +429,9 @@ class FilterMenu(Gtk.Popover):
             pictures.portrait(value, avatar)
             return avatar
         if key == mf.CATEGORY and value in examples:
-            thumb = SquareThumb(PhotoPile.SIDE)
+            thumb = PhotoThumb(PhotoPile.SIDE,
+                               ratio=photo_ratio(examples[value]),
+                               widest=PhotoPile.WIDEST)
             pictures.photo(examples[value], thumb)
             return PhotoPile(thumb)
         icon = {mf.PEOPLE: 'avatar-default-symbolic',
@@ -444,6 +451,8 @@ class FilterMenu(Gtk.Popover):
             css_classes=['filter-icon', *(['filter-thumb'] if big else []),
                          *(['round'] if key == mf.PEOPLE else [])],
             width_request=PICTURE if big else 20,
+            margin_end=PhotoPile.WIDTH - PICTURE
+            if key == mf.CATEGORY else 0,
             height_request=PICTURE if big else 20)
 
     def _fill_map(self) -> None:
