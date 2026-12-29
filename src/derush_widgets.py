@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from gettext import gettext as _
 
 from gi.repository import Gtk, Pango, PangoCairo
 
@@ -395,6 +396,39 @@ class SentenceRow(Gtk.ListBoxRow):
         line.append(self.number)
         box.append(line)
         self.set_child(box)
+
+
+class WordsButton(Gtk.Button):
+    """Writes what is said in a media, or translates it: seen only when
+    one of them is left to do."""
+
+    __gtype_name__ = 'CarnetWordsButton'
+
+    def __init__(self, window):
+        super().__init__(visible=False, focus_on_click=False,
+                         valign=Gtk.Align.CENTER, halign=Gtk.Align.START,
+                         css_classes=['derush-words'])
+        self._window, self._uuid = window, ''
+        self.connect('clicked', self._on_clicked)
+
+    def _on_clicked(self, _button) -> None:
+        self._window.ask_words(self._uuid)
+        self.offer(self._uuid)
+
+    def offer(self, uuid: str) -> None:
+        self._uuid = uuid
+        found = self._window.words_job(uuid)
+        self.set_visible(found is not None)
+        if found is None:
+            return
+        _media, write, job = found
+        self.set_sensitive(job is None)
+        if job is None:
+            self.set_label(_('Transcribe') if write else _('Translate'))
+        else:
+            self.set_label((_('Transcribing… %d%%') if write else
+                            _('Translating… %d%%'))
+                           % round(100 * job.fraction))
 
 
 class Words(Gtk.ScrolledWindow):

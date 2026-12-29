@@ -33,6 +33,7 @@ from .panel_widgets import small_picture
 from .rushes import KEPT, LEFT, Moment, Rush, Said, Shift
 from .sound_service import Overview
 from .textutils import fold
+from .transcription_service import Job
 from .widgets import clear_box, confirm, follow, wrap_box
 
 SMALL = (142, 84)
@@ -225,17 +226,12 @@ class DerushWindow(Adw.Window):
         fullscreen.connect('clicked', lambda _b: self._toggle_fullscreen())
         header.pack_end(fullscreen)
         self.speed = 1.0
-        self._asked = 0             # how many are being translated
         self.speed_button = Gtk.Button(
             label='1×', tooltip_text=_('Speed (S)'), focus_on_click=False,
             css_classes=['numeric'], visible=speed_stream.available())
         self.speed_button.connect('clicked', lambda _b: self.next_speed())
         header.pack_end(self.speed_button)
         header.pack_end(self.send)
-        self.translate = Gtk.Button(label=_('Translate'), visible=False,
-                                    focus_on_click=False)
-        self.translate.connect('clicked', lambda _b: self._translate())
-        header.pack_start(self.translate)
 
         self.days = Adw.ToggleGroup(halign=Gtk.Align.START)
         self.days.connect('notify::active-name', lambda group, _p:
@@ -253,7 +249,8 @@ class DerushWindow(Adw.Window):
         self.story_button.set_create_popup_func(
             lambda button: button.set_menu_model(self.story.menu()))
         self.days_bar.set_hexpand(True)
-        self.tabs = bar = Gtk.Box(spacing=14, css_classes=['derush-bar', 'derush-tabs'])
+        self.tabs = bar = Gtk.Box(
+            spacing=14, css_classes=['derush-bar', 'derush-tabs'])
         bar.append(self.days_bar)
         bar.append(self.story_button)
         self.story = StoryPage(self)
@@ -272,7 +269,7 @@ class DerushWindow(Adw.Window):
             title=_('No video or sound yet')), 'nothing')
         self.toasts = Adw.ToastOverlay(child=self.stack)
         view = Adw.ToolbarView(content=self.toasts)
-        for button in (self.back, self.translate, self.send,
+        for button in (self.back, self.send,
                        self.speed_button, fullscreen):
             button.add_css_class('derush-top')
         view.add_top_bar(header)
@@ -281,9 +278,9 @@ class DerushWindow(Adw.Window):
             follow(self, page.sounds, 'changed', lambda *_a: self.reload())
         if self.app.transcriber is not None:
             follow(self, self.app.transcriber, 'finished',
-                   lambda _s, _u, error: self._on_translated(error))
+                   lambda _s, _u, error: self._on_words(error))
             follow(self, self.app.transcriber, 'progress',
-                   lambda *_a: self._offer_translation())
+                   lambda *_a: self._on_progress())
         key = Gtk.EventControllerKey(
             propagation_phase=Gtk.PropagationPhase.CAPTURE)
         key.connect('key-pressed', self._on_key)
@@ -426,64 +423,55 @@ class DerushWindow(Adw.Window):
         service = self.app.transcriber
         return service.reader_language if service is not None else ''
 
-    def _untranslated(self) -> list[Media]:
-        """Heard in another language, among what is seen here."""
-        if self.app.transcriber is None:
-            return []
-        uuids = [self.interview.uuid] if self.interview is not None else \
-            [u for u in self.items if self.state(u) == KEPT] \
-            if self.telling else self._uuids(self._day or '')
-        reader, found = self._reader(), {}
-        for uuid in uuids:
-            if uuid not in self.transcribed:
-                continue
-            media, said = self.items[uuid].media, self.db.transcript(uuid)
-            mate = self.mate_of(uuid) if said is None else None
-            if mate is not None:
-                media, said = mate[0], self.db.transcript(mate[0].uuid)
-            if said is None or said.language in ('', reader):
-                continue
-            version = said.translated()
-            if version is None or version[0] != reader:
-                found[media.uuid] = media
-        return list(found.values())
+    def words_job(self, uuid: str) -> tuple[Media, bool, Job | None] | None:
+        """What can be done for what is said in a media: (it or the
+        recorder beside it, to write it or else to translate it, how far
+        it is). None: nothing."""
+        service, item = self.app.transcriber, self.items.get(uuid)
+        if service is None or item is None:
+            return None
+        media, said = item.media, self.db.transcript(uuid)
+        mate = self.mate_of(uuid) if said is None else None
+        if mate is not None:
+            media, said = mate[0], self.db.transcript(mate[0].uuid)
+        job = service.jobs.get(media.uuid)
+        if said is None:
+            return (media, True, job) if job is not None or (
+                self.view.sound(media.uuid) is not None
+                and self.path_of(media.uuid) is not None) else None
+        reader, version = self._reader(), said.translated()
+        if said.language in ('', reader) or \
+                version is not None and version[0] == reader:
+            return None
+        return media, False, job
 
-    def _offer_translation(self) -> None:
-        left = self._untranslated()
-        jobs = self.app.transcriber.jobs if left else {}
-        busy = [jobs[m.uuid] for m in left if m.uuid in jobs]
-        self.translate.set_visible(bool(left))
-        self.translate.set_sensitive(len(busy) < len(left))
-        if not busy:
-            self._asked = 0
-        # Those that are done count too: it never goes back.
-        self._asked = max(self._asked, len(busy))
-        self.translate.set_label(
-            _('Translating… %d%%') % round(
-                100 * (self._asked - len(busy)
-                       + sum(j.fraction for j in busy)) / self._asked)
-            if busy else _('Translate'))
-
-    def _translate(self) -> None:
-        service = self.app.transcriber
-        missing = service.translation_ready()
+    def ask_words(self, uuid: str) -> None:
+        """Written or translated, in the background."""
+        found, service = self.words_job(uuid), self.app.transcriber
+        if found is None or found[2] is not None:
+            return
+        media, write, _job = found
+        missing = service.ready() if write else service.translation_ready()
         if missing:
             self.toast(missing)
-            return
-        for media in self._untranslated():
+        elif write:
+            service.start(media, self.path_of(media.uuid))
+        else:
             service.translate(media, self.db.transcript(media.uuid))
-        self._offer_translation()
 
-    def _on_translated(self, error: str) -> None:
+    def _on_words(self, error: str) -> None:
         """What is said is read again, what plays goes on."""
         if error:
             self.toast(error)
-        self._said = {}
+        self.reload()
         if self.interview is not None:
             self.interview.show_words()
+
+    def _on_progress(self) -> None:
+        if self.interview is not None:
+            self.interview.words_button.offer(self.interview.uuid)
         elif self.telling:
-            self.story.rebuild()
-        self._offer_translation()
+            self.story.offer_words()
 
     def next_speed(self) -> None:
         speeds = speed_stream.SPEEDS
@@ -647,7 +635,6 @@ class DerushWindow(Adw.Window):
                 _('%(count)d to see · %(length)s') % {
                     'count': len(left), 'length': duration_text(length)}
                 if left else _('All seen'))
-        self._offer_translation()
         self.send.set_visible(self.interview is None and (any(
             self.state(u) == KEPT for u in self.items)
             or self.telling and self.story.length > 0))

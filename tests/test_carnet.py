@@ -6963,6 +6963,14 @@ ok([_dst.StoryPage._carries(_dsov, _dst.Piece(u, 0.0, 5.0)) for u in 'nvi'] == [
 _dsov.selected = _dst.Piece('n', 0.0, 9.0, over=[_dst.Shot(u, 0.0, 2.0) for u in 'abc']); _dsov.changed = lambda _p: None; _dst.StoryPage._sooner(_dsov, _dsov.selected.over[2]); ok([o.media for o in _dsov.selected.over] == ['a', 'c', 'b'], 'story: a shot over a sound is seen sooner')
 _dtgot = []; _dtp = types.SimpleNamespace(rush=_ru.Rush(passages=[(1.0, 7.0)]), media=types.SimpleNamespace(kind='video'), _rate=lambda: 25.0, length=20.0, _choose=_dtgot.append, seek=lambda s: _dtgot.append(round(s, 3)))
 _dpl.InterviewPage._trimmed(_dtp, 0, 1.0, 8.447); _dpl.InterviewPage._trimmed(_dtp, 0, 2.013, 7.0); ok(_dtgot == [[(1.0, 8.44)], 8.4, [(2.0, 7.0)], 2.0], f'derush: an end drawn is on a frame, which is seen ({_dtgot})')
+# what is said: written, then translated, for a video as for its recorder
+_dwjobs = {}; _dwsaid = {'v': types.SimpleNamespace(language='ar', translated=lambda: None), 'r': types.SimpleNamespace(language='ha', translated=lambda: None), 'f': types.SimpleNamespace(language='fr', translated=lambda: None), 't': types.SimpleNamespace(language='ar', translated=lambda: ('fr', []))}
+_dwm = {u: types.SimpleNamespace(uuid=u) for u in 'vrftnmc'}; _dwasked = []
+_dww = types.SimpleNamespace(app=types.SimpleNamespace(transcriber=types.SimpleNamespace(jobs=_dwjobs, ready=lambda: '', translation_ready=lambda: 'no model', start=lambda m, p: _dwasked.append((m.uuid, p)), translate=None)), items={u: types.SimpleNamespace(media=m) for u, m in _dwm.items()},
+                             db=types.SimpleNamespace(transcript=_dwsaid.get), mate_of=lambda u: (_dwm['r'], 0.0) if u == 'm' else None, view=types.SimpleNamespace(sound=lambda u: None if u == 'c' else 1), path_of=lambda u: '/' + u, _reader=lambda: 'fr', toast=_dwasked.append)
+_dwgot = {u: (lambda f: f and (f[0].uuid, f[1]))(_dwi.DerushWindow.words_job(_dww, u)) for u in 'vftnmc'}
+ok(_dwgot == {'v': ('v', False), 'f': None, 't': None, 'n': ('n', True), 'm': ('r', False), 'c': None}, f'derush: what is said is written or translated where it is not yet ({_dwgot})')
+_dww.words_job = lambda u: _dwi.DerushWindow.words_job(_dww, u); [_dwi.DerushWindow.ask_words(_dww, u) for u in 'nvf']; ok(_dwasked == [('n', '/n'), 'no model'], 'derush: asked from the text, or what is missing is told')
 # Derush, one frame at a time
 _frates = (23.976, 24000 / 1001, 24, 25, 29.97, 30000 / 1001, 50, 59.94, 60, 120)
 ok(all(_ru.frame_at(n / r, r) == n == _ru.frame_at((n + 0.5) / r, r) for r in _frates for n in range(0, 20000, 7)), 'derush: the frame seen at a moment, at every rate')

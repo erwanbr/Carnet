@@ -1382,10 +1382,59 @@ button.pitch-choice:checked {
   padding: 6px 14px 6px 8px;
 }
 
+/* Blue: the segment chosen, on both sides. In the accent colour: the
+   story, as it is played. */
 .story-row.chosen,
-.story-row.aimed,
+.story-segment,
 .story-cover.chosen {
+  box-shadow: 0 0 0 2px #3584e4;
+}
+
+.story-row.chosen.told {
   box-shadow: 0 0 0 2px @accent_bg_color;
+}
+
+.story-segment {
+  padding: 12px;
+}
+
+.story-number {
+  color: #78aeed;
+  font-weight: 800;
+}
+
+.story-one {
+  background-color: #3584e4;
+  color: white;
+}
+
+.story-out {
+  padding: 2px 10px;
+  min-height: 24px;
+}
+
+.story-playing {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background-color: @accent_bg_color;
+  color: @accent_fg_color;
+  font-weight: 800;
+}
+
+.story-playing.one {
+  background-color: #3584e4;
+  color: white;
+}
+
+.story-block {
+  margin-right: 2px;
+  border-radius: 5px;
+  background-color: black;
+}
+
+.story-block.empty {
+  background-color: transparent;
+  border: 1px dashed alpha(currentColor, 0.3);
 }
 
 .story-part {
@@ -1423,11 +1472,24 @@ button.pitch-choice:checked {
 }
 
 .story-over {
-  padding: 4px 10px;
+  border: 2px dashed #3584e4;
   border-radius: 8px;
-  background-color: @accent_bg_color;
-  color: @accent_fg_color;
+  background-color: #1b2b42;
+  color: #99c1f1;
   font-weight: 700;
+}
+
+.story-row.aimed .story-over {
+  border-style: solid;
+  background-color: #3584e4;
+  color: white;
+  font-size: 1.15em;
+}
+
+.derush-window .derush-words {
+  background-color: alpha(currentColor, 0.1);
+  padding: 2px 12px;
+  min-height: 26px;
 }
 
 .story-face,

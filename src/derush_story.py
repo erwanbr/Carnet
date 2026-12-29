@@ -5,9 +5,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """The « Story » tab of Derush: what was kept, dragged in the order it is
-told, in parts; the shots dropped on a voice or a sound are seen over it. On the right,
-what is chosen plays and is made shorter; under, what is not in the story
-yet. Several stories can be made (see `story`)."""
+told, in parts; the shots dropped on a voice or a sound are seen over
+it. On the right, the story plays, and in its frame what is chosen, which
+is made shorter there; under, what is not in the story yet. Several
+stories can be made (see `story`)."""
 
 from __future__ import annotations
 
@@ -20,12 +21,12 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 from . import rushes, story
 from .db import AUDIO, VIDEO, Story
 from .derush_teller import Teller
-from .derush_widgets import Strip
+from .derush_widgets import Strip, WordsButton
 from .media import duration_text
 from .panel_widgets import small_picture
 from .rushes import KEPT
 from .story import Part, Piece, Shot
-from .widgets import ask_name, clear_box, confirm, wrap_box
+from .widgets import ask_name, clear_box, confirm, veil, wrap_box
 
 THUMB = (112, 62)
 CARD = (122, 74)
@@ -57,6 +58,50 @@ def translation(text: str, lines: int) -> Gtk.Label:
                      css_classes=['derush-translated'])
 
 
+class Lanes(Gtk.Grid):
+    """The shots seen over a sound, at their lengths, above its wave."""
+
+    __gtype_name__ = 'CarnetStoryLanes'
+    UNITS = 60                  # the whole length
+
+    def __init__(self, page: StoryPage, piece: Piece):
+        super().__init__(column_homogeneous=True, row_spacing=3,
+                         hexpand=True, margin_top=6)
+        at = 0
+        for start, shot in story.covers(piece):
+            until = max(at + 1, min(self.UNITS, round(
+                self.UNITS * (start + shot.length) / piece.length)))
+            if at < self.UNITS:
+                self.attach(self._block(page, shot), at, 0, until - at, 1)
+            at = until
+        if at < self.UNITS:         # then what the sound itself shows
+            self.attach(self._block(page, piece), at, 0, self.UNITS - at, 1)
+        wave = Strip(18)
+        wave.set_can_target(False)
+        wave.show_media(piece.length,
+                        [(page.db.levels(piece.media), -piece.start)])
+        self.attach(wave, 0, 1, self.UNITS, 1)
+
+    @staticmethod
+    def _block(page: StoryPage, shot: Shot) -> Gtk.Widget:
+        block = Gtk.Overlay(
+            child=Gtk.Box(height_request=30), overflow=Gtk.Overflow.HIDDEN,
+            css_classes=['story-block'])
+        item = page.window.items.get(shot.media)
+        if item is None or item.media.kind != VIDEO:
+            block.add_css_class('empty')
+            return block
+        page.window.page.loader.request(item)
+        picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER,
+                              can_shrink=True)
+        item.bind_property('texture', picture, 'paintable',
+                           GObject.BindingFlags.SYNC_CREATE)
+        veil(picture, item.media.veiled)
+        block.add_overlay(picture)
+        block.set_tooltip_text(page.about(shot))
+        return block
+
+
 class PieceRow(Gtk.Box):
     """A line of the story."""
 
@@ -65,8 +110,11 @@ class PieceRow(Gtk.Box):
     def __init__(self, page: StoryPage, piece: Piece):
         super().__init__(spacing=10, css_classes=['card', 'story-row'])
         self.piece = piece
+        number = page.number_of(piece)
         self.append(Gtk.Image(icon_name='list-drag-handle-symbolic',
                               css_classes=['dim-label']))
+        self.append(Gtk.Label(label=str(number), width_chars=2, css_classes=[
+            'caption', 'numeric', 'dim-label']))
         self.append(page.thumb(piece, THUMB, piece))
         who, text = page.words_of(piece)
         other = page.translated(piece)
@@ -83,11 +131,14 @@ class PieceRow(Gtk.Box):
             words.append(Gtk.Label(
                 label=who, xalign=0, ellipsize=Pango.EllipsizeMode.END,
                 css_classes=['caption-heading', page.colour(who)]))
-        self.append(words)
+        if piece.over:
+            words.append(Lanes(page, piece))
+        # Said over it all while a shot is dragged: it does not move.
         self.over = Gtk.Label(label=page.over_label(piece), visible=False,
-                              valign=Gtk.Align.CENTER,
-                              css_classes=['story-over'])
-        self.append(self.over)
+                              can_target=False, css_classes=['story-over'])
+        inside = Gtk.Overlay(child=words, hexpand=True)
+        inside.add_overlay(self.over)
+        self.append(inside)
         self.append(Gtk.Label(label=duration_text(piece.length),
                               css_classes=['numeric', 'heading']))
         click = Gtk.GestureClick()
@@ -154,6 +205,7 @@ class StoryMap(Gtk.DrawingArea):
         self._seek = seek
         self.blocks: list[tuple[float, int | None]] = []
         self.position = 0.0
+        self.only = -1              # the one played alone
         self.set_draw_func(self._draw)
         click = Gtk.GestureClick()
         click.connect('released', lambda _g, _n, x, _y: self._seek(
@@ -175,10 +227,11 @@ class StoryMap(Gtk.DrawingArea):
 
     def _draw(self, _area, cr, width: int, height: int) -> None:
         at = 0.0
-        for length, colour in self.blocks:
+        for index, (length, colour) in enumerate(self.blocks):
             x, wide = at / self._length * width, length / self._length * width
-            cr.set_source_rgb(*(self.SHOT if colour is None
-                                else self.PAINT[colour]))
+            cr.set_source_rgba(
+                *(self.SHOT if colour is None else self.PAINT[colour]),
+                1.0 if self.only in (-1, index) else 0.3)
             cr.rectangle(x, 6, max(1, wide - 2), height - 12)
             cr.fill()
             at += length
@@ -275,7 +328,12 @@ class StoryPage(Gtk.Paned):
         self.veiled.connect('clicked', lambda _b: self._unveil())
         self.screen.add_overlay(self.veiled)
         self._shown: tuple[Shot, bool] | None = None
+        self.playing_what = Gtk.Label(
+            halign=Gtk.Align.START, valign=Gtk.Align.START, visible=False,
+            margin_start=8, margin_top=8, can_target=False)
+        self.screen.add_overlay(self.playing_what)
 
+        self.words_button = WordsButton(self.window)
         self.who = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self.text = Gtk.Label(xalign=0, wrap=True, lines=6, use_markup=True,
                               wrap_mode=Pango.WrapMode.WORD_CHAR,
@@ -286,22 +344,44 @@ class StoryPage(Gtk.Paned):
         self.covers = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                               spacing=4)
         self.play_button = Gtk.Button(
-            icon_name='media-playback-start-symbolic', focus_on_click=False,
-            tooltip_text=_('Play the story (Space)'),
-            css_classes=['circular', 'suggested-action'],
-            valign=Gtk.Align.CENTER)
+            child=Adw.ButtonContent(
+                icon_name='media-playback-start-symbolic',
+                label=_('Play the story')),
+            focus_on_click=False, tooltip_text=_('Space'),
+            css_classes=['suggested-action'])
         self.play_button.connect('clicked', lambda _b: self.play_story())
         self.clock = Gtk.Label(css_classes=['numeric', 'heading'])
         self.map = StoryMap(self.seek_story)
-        self.bar = line = Gtk.Box(spacing=10)
-        for widget in (self.play_button, self.clock, self.map):
-            line.append(widget)
+        self.map.set_hexpand(True)
+        line = Gtk.Box(spacing=10)
+        self.play_button.set_hexpand(True)
+        line.append(self.play_button)
+        line.append(self.clock)
+        self.bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.bar.append(self.map)
+        self.bar.append(line)
+        self.number = Gtk.Label(xalign=0, hexpand=True,
+                                css_classes=['story-number'])
+        self.out = Gtk.Button(label=_('Take out'), focus_on_click=False,
+                              tooltip_text=_('Out of the story (Delete)'),
+                              css_classes=['story-out'])
+        self.out.connect('clicked', lambda _b: self.take_out())
+        head = Gtk.Box(spacing=8)
+        head.append(self.number)
+        head.append(self.out)
+        self.segment = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                               spacing=10, css_classes=['card',
+                                                        'story-segment'])
         self.one_button: Gtk.Button | None = None   # plays what is chosen
         self.lasts = Gtk.Label()                    # how long it is
+        for widget in (head, self.who, self.text, self.other,
+                       self.words_button, self.cut, self.covers):
+            self.segment.append(widget)
+        # Above, the whole story; under, in its frame, what is chosen.
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                      margin_bottom=14, margin_top=4)
-        for widget in (self.screen, line, self.who, self.text, self.other,
-                       self.cut, self.covers):
+                      margin_bottom=14, margin_top=4, margin_start=2,
+                      margin_end=2)
+        for widget in (self.screen, self.bar, self.segment):
             box.append(widget)
         self.side = Gtk.ScrolledWindow(
             child=box, hscrollbar_policy=Gtk.PolicyType.EXTERNAL,
@@ -438,6 +518,11 @@ class StoryPage(Gtk.Paned):
         item = self.window.items.get(piece.media)
         return self.is_voice(piece.media) or \
             item is not None and item.media.kind == AUDIO
+
+    def number_of(self, piece: Piece) -> int:
+        """Its place in the story, from 1 (0: not in it)."""
+        return next((i for i, p in enumerate(story.pieces(self.parts), 1)
+                     if p is piece), 0)
 
     def words_of(self, shot: Shot) -> tuple[str, str]:
         """(who, what is said)."""
@@ -763,7 +848,7 @@ class StoryPage(Gtk.Paned):
                      if self.window.get_width() >= least)
         if width != getattr(self, '_width', 0):
             self._width = width
-            self.side.set_size_request(width, -1)
+            self.side.set_size_request(width + 4, -1)    # its margins
             self.screen.set_size_request(width, width * 9 // 16)
             if self._shown is not None:     # its thumbnail, as wide
                 shot, self._shown = self._shown[0], None
@@ -789,8 +874,16 @@ class StoryPage(Gtk.Paned):
             widget.set_visible(False)
         self.strip = self.one_button = None
         self.bar.set_visible(bool(self._rows))
+        self.segment.set_visible(piece is not None)
+        self._show_scope()
         if piece is None:
             return
+        self.number.set_label(
+            _('Not in the story') if self.selected is None else
+            _('Segment %(number)d of %(count)d') % {
+                'number': self.number_of(piece), 'count': len(self._rows)})
+        self.out.set_visible(self.selected is not None)
+        self.words_button.offer(piece.media)
         who, text = self.words_of(piece)
         self.who.set_label(who or self.about(piece))
         self.who.set_css_classes(['heading', self.colour(who) if who
@@ -803,8 +896,11 @@ class StoryPage(Gtk.Paned):
         self.other.set_visible(bool(other))
         line = Gtk.Box(spacing=8)
         self.one_button = Gtk.Button(
-            focus_on_click=False, css_classes=['circular'],
-            tooltip_text=_('Play only this (Shift+Space)'))
+            child=Adw.ButtonContent(
+                icon_name='media-playback-start-symbolic',
+                label=_('Play the segment')),
+            focus_on_click=False, tooltip_text=_('Shift+Space'),
+            css_classes=['story-one'])
         self.one_button.connect('clicked', lambda _b: self.play_one())
         self._on_playing()
         line.append(self.one_button)
@@ -826,10 +922,6 @@ class StoryPage(Gtk.Paned):
         times = duration_text(shot.length) if same else \
             f'{duration_text(was)} → {duration_text(shot.length)}'
         self.lasts.set_label(times)
-        out = Gtk.Button(label=_('Take out'), focus_on_click=False,
-                         tooltip_text=_('Out of the story (Delete)'))
-        out.connect('clicked', lambda _b: self.take_out())
-        line.append(out)
         self.cut.append(line)
         self._show_covers(piece)
 
@@ -867,7 +959,7 @@ class StoryPage(Gtk.Paned):
         for shot in piece.over:
             line = Gtk.Box(spacing=8)
             line.append(self.thumb(shot, (64, 36)))
-            line.append(Gtk.Label(label=self.over_label(piece), hexpand=True,
+            line.append(Gtk.Label(label=self.about(shot), hexpand=True,
                                   xalign=0, ellipsize=Pango.EllipsizeMode.END,
                                   css_classes=['caption']))
             line.append(Gtk.Label(label=duration_text(shot.length),
@@ -1057,17 +1149,29 @@ class StoryPage(Gtk.Paned):
             source.set_icon(Gtk.WidgetPaintable.new(shown or widget), 24, 20)
             self.dragged = what
             self._offer_part(None)
+            self._show_sounds(what)
             if isinstance(what, Part):
                 GLib.idle_add(self._fold, True)
 
         def end(*_args) -> None:
             self.dragged = None
             self._aim(None)
+            self._show_sounds(None)
             if isinstance(what, Part):
                 GLib.idle_add(self._fold, False)
         source.connect('drag-begin', begin)
         source.connect('drag-end', end)
         widget.add_controller(source)
+
+    def _show_sounds(self, what) -> None:
+        """While a shot is dragged: every sound it can be seen over."""
+        shot = what.shot if isinstance(what, Kept) else what
+        can = isinstance(shot, Shot) and self._can_cover(shot)
+        for row in self._rows:
+            on = can and row.piece is not what and self._carries(row.piece)
+            row.over.set_visible(on)
+            (row.add_css_class if on
+             else row.remove_css_class)('can-carry')
 
     def _fold(self, on: bool) -> bool:
         """Only the parts are seen, while one of them is moved."""
@@ -1114,7 +1218,7 @@ class StoryPage(Gtk.Paned):
         shot = what.shot if isinstance(what, Kept) else what
         for row in self._rows if self._can_cover(shot) else ():
             top, bottom = self._span(row)
-            edge = (bottom - top) / 4
+            edge = min(14, (bottom - top) / 5)      # else, between two
             if top + edge <= y <= bottom - edge and \
                     row.piece is not what and self._carries(row.piece):
                 return row
@@ -1130,7 +1234,6 @@ class StoryPage(Gtk.Paned):
         """Show where it would go (None: nowhere)."""
         for row in self._rows:
             on = row is target
-            row.over.set_visible(on)
             (row.add_css_class if on else row.remove_css_class)('aimed')
         place = isinstance(target, tuple)
         if place:
@@ -1311,11 +1414,35 @@ class StoryPage(Gtk.Paned):
     def _on_playing(self) -> None:
         for button, whole in ((self.play_button, True),
                               (self.one_button, False)):
-            if button is not None:
-                button.set_icon_name(
-                    'media-playback-pause-symbolic' if self.teller.playing
-                    and self.whole == whole
-                    else 'media-playback-start-symbolic')
+            if button is None:
+                continue
+            plays = self.teller.playing and self.whole == whole
+            inside = button.get_child()
+            inside.set_icon_name('media-playback-pause-symbolic' if plays
+                                 else 'media-playback-start-symbolic')
+            inside.set_label(_('Pause') if plays else _('Play the story')
+                             if whole else _('Play the segment'))
+        self._show_scope()
+
+    def _show_scope(self) -> None:
+        """What is played, on the picture and in the bar."""
+        number = self.number_of(self.selected) if self.selected else 0
+        self.map.only = number - 1 if number and not self.whole else -1
+        self.map.queue_draw()
+        self.playing_what.set_visible(self.teller.playing)
+        self.playing_what.set_label(
+            _('Story') if self.whole else _('Segment %d') % number
+            if number else _('Not in the story'))
+        self.playing_what.set_css_classes(
+            ['story-playing', *([] if self.whole else ['one'])])
+        for row in self._rows:      # the one the story is at, or chosen
+            (row.add_css_class if self.whole and self.teller.playing
+             else row.remove_css_class)('told')
+
+    def offer_words(self) -> None:
+        piece = self.selected or (self._extra and self._extra.shot)
+        if piece is not None:
+            self.words_button.offer(piece.media)
 
     def _on_seen(self, shot: Shot, stream) -> None:
         """What is seen: its picture, or its thumbnail meanwhile."""

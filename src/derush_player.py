@@ -24,7 +24,7 @@ from . import rushes
 from .checks_window import Player, who
 from .db import AUDIO, VIDEO
 from .derush_widgets import (BEGUN, MARKER, PASSAGE, SentenceRow, Strip,
-                             Words)
+                             Words, WordsButton)
 from .media import duration_text
 from .panel_widgets import small_picture
 from .rushes import KEPT, LEFT, Marker, Shift
@@ -112,6 +112,9 @@ class InterviewPage(Gtk.Box):
         line = Gtk.Box(spacing=12)
         line.append(self.clock)
         line.append(frame_buttons(self.nudge))
+        self.words_button = WordsButton(window)
+        self.words_button.offer(uuid)
+        line.append(self.words_button)
         self.sync.set_hexpand(True)
         self.sync.set_halign(Gtk.Align.END)
         line.append(self.sync)
@@ -220,11 +223,15 @@ class InterviewPage(Gtk.Box):
             self._rest(at)
 
     def show_words(self) -> None:
-        """What is said, once it was translated."""
+        """What is said, once it was written or translated."""
+        self.words_button.offer(self.uuid)
         old = self.words
         self.beside.append(self._words())
         self.words.set_hexpand(old.get_hexpand())
         self.beside.remove(old)
+        self.sentence_button.set_visible(bool(self.rows))
+        if self.rows:
+            self.frame.set_hexpand(False)
         self.refresh()
 
     def _show_picture(self, stream=None) -> None:
