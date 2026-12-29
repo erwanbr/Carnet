@@ -1965,7 +1965,7 @@ class MediaPage(Gtk.Stack):
             else:
                 overlay.remove_css_class('letterbox')
             unavailable = item.no_preview and item.texture is None
-            icon.set_from_icon_name('eye-not-looking-symbolic'
+            icon.set_from_icon_name('image-missing-symbolic'
                                     if unavailable
                                     else KIND_ICONS[media.kind])
             icon.set_tooltip_text(_('Preview unavailable')

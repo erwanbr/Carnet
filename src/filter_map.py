@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterable
 from gi.repository import Gdk, GLib, Gtk, Shumate
 
 from . import geo
+from .geonames import distance_km
 from .map_page import osm_source
 
 KM_A_DEGREE = 111.2         # of latitude
@@ -36,12 +37,33 @@ def bubble_size(count: int, most: int) -> int:
     return round(22 + 16 * math.sqrt(count / max(1, most)))
 
 
+def most_of(places: list[tuple[tuple[float, float], int]],
+            share: float = 0.7) -> list[tuple[float, float]]:
+    """The positions, close together, that have most of the media: those
+    far away are left out of the first view."""
+    wanted = share * sum(count for _where, count in places)
+    best: tuple[float, list] = (math.inf, [])
+    # From one of the places that count: long, from each of hundreds.
+    for centre, _n in sorted(places, key=lambda p: -p[1])[:30]:
+        near, had = [], 0
+        for far, where, count in sorted(
+                (distance_km(*centre, *where), where, count)
+                for where, count in places):
+            near.append(where)
+            had += count
+            if had >= wanted:
+                break
+        if near and far < best[0]:
+            best = far, near
+    return best[1]
+
+
 def zoom_level(box: tuple[float, float, float, float], width: int,
                height: int) -> float:
     """The closest zoom that shows a box in so many pixels."""
     south, west, north, east = box
     high = (north - south) / math.cos(math.radians((south + north) / 2))
-    return min(12.0, max(1.0, math.log2(360 / 256 * min(
+    return min(9.0, max(1.0, math.log2(360 / 256 * min(
         width / max(east - west, 0.01), height / max(high, 0.01)))))
 
 
@@ -59,6 +81,7 @@ class FilterMap(Gtk.Overlay):
         self._clicked = clicked
         self.places: dict[str, tuple[float, float]] = {}
         self.bubbles: dict[str, Gtk.Button] = {}
+        self._counts: list[tuple[tuple[float, float], int]] = []
         self._rings: list[Shumate.PathLayer] = []
         self._around: tuple = ()
         self.map = Shumate.SimpleMap()
@@ -86,6 +109,7 @@ class FilterMap(Gtk.Overlay):
         moved = {key: where for key, _name, where, _n in places} \
             != self.places
         self.places = {key: where for key, _name, where, _n in places}
+        self._counts = [(where, n) for _key, _name, where, n in places]
         self.layer.remove_all()
         self.bubbles = {}
         most = max((n for *_place, n in places), default=1)
@@ -132,7 +156,8 @@ class FilterMap(Gtk.Overlay):
         GLib.idle_add(self._fit)
 
     def _fit(self) -> bool:
-        """What is around the places chosen in view, else all of them."""
+        """What is around the places chosen in view, else where most
+        of the media are."""
         if not self.get_mapped():
             return GLib.SOURCE_REMOVE
         if not self.map.get_width():        # not laid out yet
@@ -140,7 +165,7 @@ class FilterMap(Gtk.Overlay):
             return GLib.SOURCE_REMOVE
         seen = [where for place in (self._around[1] if self._around else ())
                 for where in ring(*self.places[place], self._around[0], 8)] \
-            or list(self.places.values())
+            or most_of(self._counts)
         box = geo.bounds(seen)
         if box is not None:
             # Room for the bubbles at the edges.

@@ -1510,6 +1510,18 @@ button.pitch-choice:checked {
   background-color: alpha(currentColor, 0.08);
 }
 
+.filter-part {
+  padding: 8px 14px 4px 14px;
+}
+
+.filter-part.after {
+  margin-top: 16px;
+}
+
+.filter-thumb.round {
+  border-radius: 9999px;
+}
+
 .filter-icon {
   color: alpha(currentColor, 0.65);
 }

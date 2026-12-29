@@ -14,12 +14,12 @@ from collections.abc import Callable, Iterable
 from gettext import gettext as _
 from gettext import ngettext
 
-from gi.repository import Adw, GLib, Gtk, Pango
+from gi.repository import Adw, GLib, Graphene, Gsk, Gtk, Pango
 
 from . import media_filters as mf
 from .db import AUDIO, LABELS, PHOTO, REJECTED, VIDEO, Media
 from .filter_map import FilterMap
-from .gear import gear_name
+from .gear import gear_icon, gear_name
 from .lighttable import label_name
 from .map_page import SquareThumb
 from .media import CATEGORIES, category_label
@@ -127,6 +127,64 @@ def some_text(names: list[str]) -> str:
     """'Street, Portrait +2'."""
     more = len(names) - 2
     return ', '.join(names[:2]) + (f' +{more}' if more > 0 else '')
+
+
+class BarredIcon(Gtk.Image):
+    """An icon with a bar across: without anyone, without a place…"""
+
+    __gtype_name__ = 'CarnetBarredIcon'
+
+    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
+        width, height = self.get_width(), self.get_height()
+        half = self.get_pixel_size() / 2 - 1
+        line = Gsk.PathBuilder.new()
+        line.move_to(width / 2 - half, height / 2 - half)
+        line.line_to(width / 2 + half, height / 2 + half)
+        line = line.to_path()
+        colour = self.get_color()
+        # The icon, but for a gap along the bar.
+        snapshot.push_mask(Gsk.MaskMode.INVERTED_ALPHA)
+        snapshot.append_stroke(line, Gsk.Stroke.new(5), colour)
+        snapshot.pop()
+        Gtk.Image.do_snapshot(self, snapshot)
+        snapshot.pop()
+        stroke = Gsk.Stroke.new(2)
+        stroke.set_line_cap(Gsk.LineCap.ROUND)
+        snapshot.append_stroke(line, stroke, colour)
+
+
+class PhotoPile(Gtk.Overlay):
+    """A photo over the edges of two others: it is only an example."""
+
+    __gtype_name__ = 'CarnetPhotoPile'
+    SIDE, STEP, ROUND = 30, 4, 5
+
+    def __init__(self, thumb: SquareThumb):
+        thumb.set_halign(Gtk.Align.START)
+        thumb.set_valign(Gtk.Align.END)
+        thumb.add_css_class('filter-thumb')
+        whole = self.SIDE + 2 * self.STEP + 1
+        super().__init__(child=Gtk.Box(width_request=whole,
+                                       height_request=whole),
+                         valign=Gtk.Align.CENTER)
+        self.add_overlay(thumb)
+
+    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
+        side, step, r = self.SIDE, self.STEP, self.ROUND
+        colour = self.get_color()
+        for at, strength in ((1, 0.6), (2, 0.35)):
+            # What the one before leaves to see: from its left edge,
+            # over its top, down to its foot.
+            x, y = at * step + 0.5, (2 - at) * step + 0.5
+            path = Gsk.Path.parse(
+                f'M {x} {y + r} '
+                f'Q {x} {y} {x + r} {y} H {x + side - r} '
+                f'Q {x + side} {y} {x + side} {y + r} V {y + side - r} '
+                f'Q {x + side} {y + side} {x + side - step + 1.5} '
+                f'{y + side}')
+            colour.alpha = strength
+            snapshot.append_stroke(path, Gsk.Stroke.new(1.2), colour)
+        Gtk.Overlay.do_snapshot(self, snapshot)
 
 
 class _Option(Gtk.ListBoxRow):
@@ -366,22 +424,25 @@ class FilterMenu(Gtk.Popover):
             pictures.portrait(value, avatar)
             return avatar
         if key == mf.CATEGORY and value in examples:
-            thumb = SquareThumb(PICTURE)
-            thumb.add_css_class('filter-thumb')
+            thumb = SquareThumb(PhotoPile.SIDE)
             pictures.photo(examples[value], thumb)
-            return thumb
+            return PhotoPile(thumb)
         icon = {mf.PEOPLE: 'avatar-default-symbolic',
                 mf.CATEGORY: 'carnet-tag-symbolic',
                 mf.PLACE: 'mark-location-symbolic',
-                mf.CAMERA: 'camera-photo-symbolic',
+                mf.CAMERA: gear_icon(self.bar.name_of(key, value)),
                 mf.LENS: 'carnet-lens-symbolic',
                 mf.UNRATED: 'window-close-symbolic' if value == REJECTED
                 else 'non-starred-symbolic',
-                mf.UNLABELLED: 'carnet-tag-symbolic',
-                mf.VEILED: 'eye-not-looking-symbolic'}[key]
+                mf.UNLABELLED: 'media-record-symbolic',
+                mf.VEILED: 'view-conceal-symbolic'}[key]
         big = key in (mf.PEOPLE, mf.CATEGORY)
-        return Gtk.Image(icon_name=icon, css_classes=[
-            'filter-icon', *(['filter-thumb'] if big else [])],
+        without = value == mf.NOTHING and key not in (
+            mf.CAMERA, mf.CATEGORY)
+        return (BarredIcon if without else Gtk.Image)(
+            icon_name=icon, pixel_size=20 if big else 16,
+            css_classes=['filter-icon', *(['filter-thumb'] if big else []),
+                         *(['round'] if key == mf.PEOPLE else [])],
             width_request=PICTURE if big else 20,
             height_request=PICTURE if big else 20)
 
@@ -416,7 +477,8 @@ class FilterMenu(Gtk.Popover):
     @staticmethod
     def _header(row: _Option, before: _Option | None) -> None:
         group = row.group
-        if row.value == mf.NOTHING and row.key != mf.UNLABELLED and \
+        if row.value == mf.NOTHING and \
+                row.key not in (mf.UNLABELLED, mf.CAMERA) and \
                 before is not None and before.key == row.key:
             row.set_header(Gtk.Separator(       # "No category", "Nobody"…
                 css_classes=['filter-without']))
@@ -425,8 +487,10 @@ class FilterMenu(Gtk.Popover):
         else:
             row.set_header(Gtk.Label(
                 label=group, xalign=0,
-                css_classes=['dim-label', 'caption-heading',
-                             'filter-group-name']))
+                css_classes=['heading', 'filter-part',
+                             *(['after'] if before is not None else [])]
+                if row.key in (mf.CAMERA, mf.LENS) else
+                ['dim-label', 'caption-heading', 'filter-group-name']))
 
     def _fill_exposure(self) -> None:
         clear_box(self.exposure)

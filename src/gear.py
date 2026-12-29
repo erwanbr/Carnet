@@ -64,6 +64,30 @@ def gear_name(name: str) -> str:
     return f'{maker} {_model(maker, model)}'.strip()
 
 
+# What a camera is, from its name: the first that fits, else a camera.
+_KINDS = tuple((re.compile(words, re.IGNORECASE), icon) for words, icon in (
+    (r'gopro|hero ?\d|insta360|osmo action|dji ac\d|hdr-as|fdr-x\d',
+     'carnet-action-camera-symbolic'),
+    (r'osmo|pocket|ronin|ilme|\bfx\d|pxw|hxr|[fh]dr-|legria|vixia|'
+     r'canon x[af]|eos c\d|\bhc-|\bag-|\bgy-|zoom q|blackmagic|^red\b|'
+     r'^arri', 'camera-video-symbolic'),
+    (r'^dji|^fc\d|mavic|phantom|hasselblad l\dd|parrot|autel',
+     'carnet-drone-symbolic'),
+    (r'^zoom|tascam|pcm-|\bls-', 'audio-input-microphone-symbolic'),
+    (r'samsung (nx|ex|wb|st|pl)\d', 'camera-photo-symbolic'),
+    (r'iphone|ipad|pixel|galaxy|^sm-|^(samsung|apple|google|huawei|honor|'
+     r'xiaomi|redmi|poco|oneplus|oppo|vivo|realme|motorola|nokia|hmd|'
+     r'fairphone|nothing|asus|lge?|tecno|infinix|itel)\b',
+     'phone-symbolic'),
+))
+
+
+def gear_icon(name: str) -> str:
+    """The icon of a phone, a drone, an action camera…"""
+    return next((icon for words, icon in _KINDS if words.search(name)),
+                'camera-photo-symbolic')
+
+
 def _model(maker: str, model: str) -> str:
     """The models whose makers write one name on the camera and another
     in its files."""

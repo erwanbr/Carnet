@@ -9,6 +9,8 @@
     <file preprocess="xml-stripblanks">icons/scalable/actions/carnet-tag-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/carnet-filter-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/carnet-lens-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/carnet-action-camera-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/carnet-drone-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/carnet-interpreter-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/carnet-social-whatsapp-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/carnet-social-signal-symbolic.svg</file>

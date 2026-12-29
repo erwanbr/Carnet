@@ -6023,10 +6023,14 @@ if Gtk.init_check():
     from carnet.media_page import thumb_size as _mpts, count_text as _mpct
     ok([_mpct(k, n) for k, n in ((None, 4), ('photo', 1), ('video', 4), ('audio', 0))] == ['4 media', '1 photo', '4 videos', '0 sounds'], 'media: the count says what is looked at')
     ok([_mpts(s) for s in ('', '168', 171.0, '90', 900)] == [168, 168, 168, 120, 336], 'media: the size of the thumbnails, within its limits')
+    from carnet.gear import gear_icon as _gicon
+    _gigot = {n: _gicon(n).removeprefix('carnet-').removesuffix('-symbolic') for n in ('Nikon Z6III', 'Sony α7R V', 'Samsung NX500', 'Apple iPhone 15', 'Google Pixel 8', 'Samsung Galaxy S24', 'SM-S921B', 'Nothing A065', 'GoPro HERO12 Black', 'DJI Osmo Action 4', 'DJI Osmo Pocket 3', 'DJI FC3170', 'Hasselblad L2D-20c', 'Sony ILME-FX3', 'Canon XA40', 'Zoom H5', 'Tascam DR-40X', 'Leica Q3', 'Unknown camera')}
+    ok(list(_gigot.values()) == ['camera-photo'] * 3 + ['phone'] * 5 + ['action-camera'] * 2 + ['camera-video', 'drone', 'drone', 'camera-video', 'camera-video', 'audio-input-microphone', 'audio-input-microphone', 'camera-photo', 'camera-photo'], f'gear: an icon for a phone, a drone, an action camera… ({_gigot})')
     # the map of the places; a choice leaves the list as it is
     from carnet import filter_map as _fmap; from carnet.geonames import distance_km as _fmkm
     ok(all(abs(_fmkm(17.0, 8.0, *p) - 50) < 1 for p in _fmap.ring(17.0, 8.0, 50)) and [_fmap.bubble_size(n, 100) for n in (1, 25, 100)] == [24, 30, 38], 'filter map: a circle of so many km; bubbles as big as their media are many')
-    ok(abs(_fmap.zoom_level((-1, -90, 1, 90), 256, 256) - 1) < .01 and _fmap.zoom_level((17, 8, 17, 8), 300, 200) == 12, 'filter map: as close as shows all the places')
+    ok(abs(_fmap.zoom_level((-1, -90, 1, 90), 256, 256) - 1) < .01 and _fmap.zoom_level((17, 8, 17, 8), 300, 200) == 9, 'filter map: as close as shows all the places')
+    ok(sorted(_fmap.most_of([((17.0, 8.0), 34), ((17.3, 7.8), 7), ((16.8, 6.9), 2), ((13.5, 2.1), 7), ((22.8, 5.5), 4)])) == [(17.0, 8.0), (17.3, 7.8)] and _fmap.most_of([]) == [], 'filter map: opened where most of the media are, not those far away')
     _fmgot = []; _fmm = _fmap.FilterMap(_fmgot.append); _fmm.fill([('kalo', 'Kalo, Niger', (17.0, 8.0), 9), ('bani', 'Bani, Niger', (17.3, 8.0), 2)]); _fmm.bubbles['bani'].emit('clicked'); _fmm.show_chosen({'bani', 'nowhere'}, 50)
     ok(_fmgot == ['bani'] and _fmm.bubbles['bani'].has_css_class('chosen') and not _fmm.bubbles['kalo'].has_css_class('chosen') and len(_fmm._rings) == 1 and _fmm.map.get_map_source() is None, 'filter map: a click chooses a place; its circle; nothing asked of the network before it is seen')
     _fmm.show_chosen(set(), 0); ok(not _fmm._rings, 'filter map: no more circle')
