@@ -17,23 +17,23 @@ images.
 <table>
   <tr>
     <td align="center"><a href="data/screenshots/media.png"><img src="data/screenshots/media.png" width="260" alt="The media of a reportage, and the details of a photo"></a></td>
-    <td align="center"><a href="data/screenshots/lighttable.png"><img src="data/screenshots/lighttable.png" width="260" alt="The light table: bursts opened, a soft photo pointed out"></a></td>
-    <td align="center"><a href="data/screenshots/story-wall.png"><img src="data/screenshots/story-wall.png" width="260" alt="The story wall: photos laid out in chapters"></a></td>
-  </tr>
-  <tr>
-    <td align="center">Media</td>
-    <td align="center">Light table</td>
-    <td align="center">Story wall</td>
-  </tr>
-  <tr>
     <td align="center"><a href="data/screenshots/budget.png"><img src="data/screenshots/budget.png" width="260" alt="The budget of a reportage, in several currencies"></a></td>
-    <td align="center"><a href="data/screenshots/derush.png"><img src="data/screenshots/derush.png" width="260" alt="The videos and sounds of a day, to keep or leave"></a></td>
     <td align="center"><a href="data/screenshots/notes.png"><img src="data/screenshots/notes.png" width="260" alt="The notes of a day, with voice memos transcribed"></a></td>
   </tr>
   <tr>
+    <td align="center">Media</td>
     <td align="center">Budget</td>
-    <td align="center">Derush</td>
     <td align="center">Notes, text and voice</td>
+  </tr>
+  <tr>
+    <td align="center"><a href="data/screenshots/lighttable.png"><img src="data/screenshots/lighttable.png" width="260" alt="The light table: bursts opened, a soft photo pointed out"></a></td>
+    <td align="center"><a href="data/screenshots/story-wall.png"><img src="data/screenshots/story-wall.png" width="260" alt="The story wall: photos laid out in chapters"></a></td>
+    <td align="center"><a href="data/screenshots/derush.png"><img src="data/screenshots/derush.png" width="260" alt="An interview in Derush: the sentences kept, their translation, the markers"></a></td>
+  </tr>
+  <tr>
+    <td align="center">Light table</td>
+    <td align="center">Story wall</td>
+    <td align="center">Derush</td>
   </tr>
 </table>
 
@@ -65,8 +65,8 @@ images.
   picture from their highest-rated photo. Those who asked to remain anonymous
   are flagged everywhere and left out of deliveries.
 - **Interpreter**: an offline conversation with someone who speaks another
-  language, each sentence transcribed and translated on the computer; it
-  can be kept in the day's notes.
+  language, each sentence transcribed (Cohere Nano or Whisper) and
+  translated (Gemma) on the computer; it can be kept in the day's notes.
 - **Border mode**: a project can be sealed in an encrypted vault and removed
   from the computer before a checkpoint, optionally with a decoy opened by a
   second passphrase.
@@ -78,8 +78,7 @@ images.
   stacked as one image, and blurry photos are flagged. Hard photos can be
   blurred on the screen.
 - **Story wall**: arrange your photos on a wall, to find the order of the
-  story. A photo opens from there in your RAW developer, or
-  in another application.
+  story.
 - **Metadata** written as the reporter works: XMP sidecars beside the
   photos imported, RAW or JPEG, which are never modified; IPTC and XMP
   inside the JPEGs delivered. Ratings, labels and keywords set in a RAW
@@ -92,36 +91,32 @@ images.
 
 ## Videography
 
-- **Transcription** of interviews on the computer (Cohere or Whisper), with
-  **translation** (Gemma) and **speaker recognition** (sherpa-onnx); a
-  click on a sentence plays it, quotes go to the day's notes, subtitles
-  can also be exported as SRT.
+- **Transcription** of interviews on the computer (Cohere Nano, or Whisper
+  for the languages it does not know), with **translation** (Gemma) and
+  **speaker recognition** (sherpa-onnx); a click on a sentence plays it,
+  quotes go to the day's notes, subtitles can also be exported as SRT.
 - **Search** by the words and by their meaning, in the open project: the
   interviews, notes and captions nearest a question, in any language.
 - **Facts to check**: the figures, dates and institutions mentioned in
   speech or writing, to tick before writing.
-- **Derush**: in the evening, the videos and sounds of the day on one
-  page, to keep or leave with the keyboard; in the interviews, the
-  sentences to keep, markers, and the sound of the recorder placed under
-  that of the camera. What was kept opens in DaVinci Resolve Studio: a
-  bin a day, markers and a timeline.
+- **Derush**: keep the best of the day's videos and sounds, put it in the
+  order of the story, then open it in DaVinci Resolve Studio.
 
 ## In your workflow
 
-- **Import** from a memory card, a phone or a camera plugged in by USB,
-  or a folder: days to import chosen,
-  every copy verified, files sorted by date and kind. Files added by hand
-  into the project's folders are offered too, and moved ones are
-  followed. The summary counts the photos, finds the soft ones, and says
-  when the card must be kept.
-- **Checks**: videos cut short or unreadable, sounds clipped, too low,
-  silent or without their microphone, in one window, to see and hear
-  where it goes wrong.
+- **Import** from a memory card, a phone, a camera or a folder: days to
+  import chosen, every copy verified, files sorted by date and kind.
+  Files added by hand into the project's folders are offered too, and
+  moved ones are followed.
+- **Checks**: the integrity of each photo is checked, at the import and
+  after. Videos cut short or out of focus, and sounds clipped, too low or
+  silent, are pointed out too.
 - **Media** by day: photos, RAW files, videos and sounds, with captions,
   tags, people, places, shot types and ratings; batch editing; a local AI
   can suggest a caption by looking at the picture and knowing the
   context. Places are named from GPS, photos geolocated from the
-  track. Filtered by category, stars and colour labels.
+  track. Filtered by category, people, place, camera, lens, exposure,
+  stars and colour labels.
 - **Cloud**: the project copied to your own server (SSH,
   Nextcloud, Samba, FTP…) during the trip, encrypted when the server
   belongs to someone else, and synchronised between the field laptop
@@ -130,10 +125,9 @@ images.
   server, your backup disks) and copies the missing ones by itself onto
   each backup disk plugged in, verified; it warns you when a photo exists
   in only one place.
-- **Privacy**: a password lock, local AI models only, and backups that
-  hold everything but the original media.
-- **Integrity checks**: files damaged since import are found and
-  reported.
+- **Privacy**: a password lock, local AI models only (downloaded in
+  Preferences › AI models), and backups that hold everything but the
+  original media.
 
 ## Running it
 
@@ -160,17 +154,17 @@ On an x86_64 Linux machine with Docker, build a self-contained AppImage with:
 The image is written to `dist/Carnet-VERSION-x86_64.AppImage`. Docker uses an
 Ubuntu 26.04 LTS build environment, so no compiler, Meson or GTK development
 package is needed on the host. The resulting image includes Python, GTK 4,
-libadwaita, GStreamer, Tesseract (French and English) and the other runtime
-libraries, and can be copied to
-another x86_64 Linux machine and made executable:
+libadwaita, GStreamer, Tesseract and the other runtime libraries, and can be
+copied to another x86_64 Linux machine and made executable:
 
     chmod +x Carnet-VERSION-x86_64.AppImage
     ./Carnet-VERSION-x86_64.AppImage
 
-The large optional AI programs and their models (whisper.cpp, transcribe.cpp, llama.cpp and
-sherpa-onnx) are not embedded; Carnet can still use versions installed on the
-target machine. The AppImage contains update information for GitHub releases;
-publish the adjacent `.zsync` file in the same release to enable them.
+The large optional AI programs and their models (whisper.cpp,
+transcribe.cpp, llama.cpp and sherpa-onnx) are not embedded; Carnet can still
+use versions installed on the target machine. The AppImage contains update
+information for GitHub releases; publish the adjacent `.zsync` file in the
+same release to enable them.
 
 ## Command line
 
