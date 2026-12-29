@@ -4798,6 +4798,7 @@ if Gtk.init_check():
     _mpage = _mpg.ModelsPage(types.SimpleNamespace(db=_gdb, transcriber=_msv))
     _mrow = {r.use.models.split(' ')[0].strip(','): r for r in _mpage.rows}
     ok([g.get_title() for g in _under(_mpage, Adw.PreferencesGroup)][0] == 'Models' and _mpage.all_button.get_visible() and _mrow['GeoNames'].download.get_visible() and not _mrow['GeoNames'].trash.get_visible(), 'AI models: nothing there, everything offered')
+    ok(_mrow['Whisper'].get_subtitle() in ('Whisper · 100 languages', 'Install the package whisper.cpp-tools'), 'AI models: how many languages Whisper knows')
     (_mdir / 'ggml-small.bin').write_bytes(b'lmgg'); _mpage.show_state()
     ok(_mrow['Whisper'].trash.get_visible() and _msv.model_name == 'ggml-small.bin', 'AI models: the Whisper already there is kept, and used as long as Cohere is not there')
     if _mco.available():

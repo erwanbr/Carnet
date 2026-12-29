@@ -65,6 +65,7 @@ MODELS = (
           574_000_000),
 )
 DEFAULT_MODEL = 'ggml-small.bin'
+LANGUAGE_COUNT = 100            # those whisper.cpp knows (Large v3)
 
 
 class TranscriptionError(Exception):

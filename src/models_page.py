@@ -99,8 +99,7 @@ def uses() -> list[Use]:
     whisper = Use(
         _('Transcription, other languages') if cohere.available()
         else _('Transcription'),
-        _('Whisper · Russian, Ukrainian…') if cohere.available()
-        else 'Whisper',
+        _('Whisper · %d languages') % transcription.LANGUAGE_COUNT,
         _whispers, _missing_whispers,
         lambda folder: _unlink(folder, *transcription.MODELS),
         lambda: '' if transcription.program() else 'whisper.cpp-tools')
