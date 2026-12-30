@@ -73,8 +73,8 @@ class ShotPage(Gtk.Box):
             top.append(widget)
         main.append(top)
         # As wide as the picture.
-        self.under = under = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
-                        margin_top=12)
+        self.under = under = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=12)
         self.strip = Strip(36, True, self.seek, self._trimmed,
                            removed=self._remove, named=self._rename)
         under.append(self.strip)
@@ -484,6 +484,12 @@ class ShotPage(Gtk.Box):
                 'flat', 'derush-choice'])
             button.connect('clicked', lambda _b, n=name: self._choose_as(n))
             box.append(button)
+        # Open, it has the keys, not the window.
+        key = Gtk.EventControllerKey(
+            propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        key.connect('key-pressed', lambda _c, keyval, code, _state:
+                    self.on_choosing(keyval, code))
+        popover.add_controller(key)
         return popover
 
     def _choose_as(self, category: str) -> None:
