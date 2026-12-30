@@ -2423,9 +2423,9 @@ if _OlGtk.init_check():
     _olpage = _olpg.CloudPage(_OlNS(db=zdb, project=_olp, get_application=lambda: None))
     _olsaid = []
     for _s in (_olone, _olall):
-        _olpage._show_sent(_s); _olpage._show_verdict(True, False, _s, '', '')
+        _olpage._show_sent(_s, {}, False); _olpage._show_verdict('NAS', False, _s, zsvc.settings(_olp), '', '')
         _olsaid.append((_olpage.verdict.get_label(), _olpage.sent_row.get_subtitle().split('\n')[-1]))
-    ok(_olsaid == [('1 file is not on the server yet', '1 more in an earlier version, to be updated'), ('2 files on the server are to be updated', '2 more in an earlier version, to be updated')], f'cloud: the tab tells the files to update from those absent ({_olsaid})')
+    ok(_olsaid == [('1 file is not on NAS yet', '1 more in an earlier version, to be updated'), ('2 files on NAS are to be updated', '2 more in an earlier version, to be updated')], f'cloud: the tab tells the files to update from those absent ({_olsaid})')
 # this computer is the mirror of a project: another one sends it here
 _mhdb = Database(tmp / 'mirrorhere' / 'carnet.db'); _mhbase = Path(tempfile.mkdtemp()); _mhdb.set_setting('default_media_base', str(_mhbase))
 _mhp = _mhdb.save_project(Project(None, 'Received')); _mhno = _mhdb.save_project(Project(None, 'Not received'))
@@ -2450,12 +2450,49 @@ if _OlGtk.init_check():
     _mhnames = lambda page: [page.server_row.get_model().get_string(i) for i in range(page.server_row.get_model().get_n_items())]
     _mhpage = _mhlook(_mhp)
     ok(_mhpage.verdict.get_label() == 'This computer is the mirror' and _mhpage.verdict_detail.get_label().split('\n') == ['Another computer sends this project here', '1 media not received yet', '2 media of this computer are not sent anywhere'], f'mirror here: the Cloud tab says so, and what is not elsewhere ({_mhpage.verdict_detail.get_label()})')
-    ok(_mhpage.sent_row.get_subtitle() == _olpg._files(2, 12) and _mhnames(_mhpage) == ['This computer (mirror)', 'NAS'] and not any(w.get_visible() for w in (_mhpage.send_button, _mhpage.todo_row, _mhpage.auto_row, _mhpage.photos_row, _mhpage.videos_row, _mhpage.level)), f'mirror here: nothing to send is shown, another server can be chosen ({_mhnames(_mhpage)})')
+    ok(_mhpage.sent_row.get_title() == 'Received' and _mhpage.sent_row.get_subtitle().split('\n')[0] == _olpg._files(2, 12) and _mhnames(_mhpage) == ['This computer (mirror)', 'NAS'] and not any(w.get_visible() for w in (_mhpage.send_button, _mhpage.add_button, _mhpage.what_row, _mhpage.failed_row, _mhpage.level)), f'mirror here: nothing to send is shown, another server can be chosen ({_mhnames(_mhpage)})')
     _mhpno = _mhlook(_mhno)
-    ok(_mhpno.verdict.get_label() == 'Not copied to a server' and _mhnames(_mhpno) == ['None', 'Here', 'NAS'] and _mhpno.send_button.get_visible(), 'mirror here: a project not received, as before')
+    ok(_mhpno.verdict.get_label() == 'Not copied to a server' and _mhnames(_mhpno) == ['None', 'Here', 'NAS'] and not _mhpno.send_button.get_visible() and not _mhpno.what_row.get_visible() and _mhpno.sent_row.get_title() == 'On this computer', 'mirror here: a project not received nor sent')
     _mhdb.set_setting(f'cloud:{_mhp.uuid}', json.dumps({'destination': 'nas', 'auto': False})); _mhpage.refresh()
-    ok(_mhpage.send_button.get_visible() and _mhpage.todo_row.get_visible() and _mhpage.auto_row.get_visible() and _mhpage.sent_row.get_title() == 'On the server' and _mhpage.verdict.get_label() != 'This computer is the mirror' and _mhnames(_mhpage)[0] == 'This computer (mirror)', 'mirror here: a server chosen all the same, the tab sends there')
+    ok(_mhpage.send_button.get_visible() and _mhpage.what_row.get_visible() and _mhpage.sent_row.get_title() == 'On NAS' and _mhpage.verdict.get_label() != 'This computer is the mirror' and _mhnames(_mhpage)[0] == 'This computer (mirror)', 'mirror here: a server chosen all the same, the tab sends there')
     _mhdb.set_setting(f'cloud:{_mhp.uuid}', '{}')
+# the tab sent from: each state, the switches, and nothing written nor sent
+# by looking at it
+if _OlGtk.init_check():
+    from carnet import cloud_service as _mhcs
+    _mhkinds = [_Media(None, _mhno.id, _k, f'k.{_k}', f'k.{_k}', 5, f'kind{_k}', '', '2026-12-01T10:00:00') for _k in ('photo', 'video', 'audio')]
+    _mhkroot = Path(tempfile.mkdtemp()); _mhdb.set_media_root(_mhno.uuid, str(_mhkroot))
+    for _m in _mhkinds:
+        (_mhkroot / _m.rel_path).write_bytes(b'media')
+    _mhdb.save_media(_mhkinds)
+    _mhcalls = []; _mhs.why_waiting = lambda: ''; _mhs.soon = lambda: _mhcalls.append('soon'); _mhs.run = lambda *_a, **_k: _mhcalls.append('run')
+    _mhnow = {i.key: i.signature for i in _mhs.items(_mhno, _mhcs.ProjectCloud('nas'), None)} | {'project': _mhdb.get_project(_mhno.id).updated_at}
+    def _mhstate(sent, noted=None, **state):
+        _mhdb.set_setting(f'cloud:{_mhno.uuid}', json.dumps({'destination': 'nas', 'auto': False, **(noted or {})}))
+        _mhdb.set_setting(f'cloud_state:{_mhno.uuid}', json.dumps({'destination': 'nas', 'sent': sent, **state}))
+        _mhpno.refresh()
+        return _mhpno.verdict.get_label(), _mhpno.verdict_detail.get_label(), _mhpno.sent_row.get_subtitle()
+    _mhat = '2026-12-01T10:00:00Z'; _mhone = {k: v for k, v in _mhnow.items() if k != _mhkinds[1].uuid}
+    _mht = _mhstate(_mhnow, at=_mhat); ok(_mht[0] == 'Everything is on NAS' and _mht[1].startswith('Last sent: ') and _mht[2] == _olpg._files(4, 15) and not _mhpno.level.get_visible() and not _mhpno.send_button.get_visible(), f'cloud tab: all sent ({_mht})')
+    _mht = _mhstate(_mhone, at=_mhat); ok(_mht[0] == '1 file is not on NAS yet' and _mht[1].endswith('not sent automatically') and _mht[2].startswith('3 of 4 files') and 'Last sent: ' in _mht[2] and _mhpno.level.get_visible() and _mhpno.send_button.get_sensitive(), f'cloud tab: some left to send ({_mht})')
+    _mhs.why_waiting = lambda: 'No network'; _mht = _mhstate(_mhone); ok(_mht[1].endswith('No network') and 'Never sent' in _mht[2], f'cloud tab: why it waits ({_mht})')
+    _mht = _mhstate(_mhone, error='No <b>route'); ok(_mht[0] == 'The copy to NAS is failing' and _mht[1] == 'No <b>route\nNo network' and _mhpno.verdict_detail.get_selectable(), f'cloud tab: failing ({_mht})'); _mhs.why_waiting = lambda: ''
+    _mht = _mhstate(_mhone, failed={_mhkinds[1].uuid: 'refused'}); ok(_mht[0] == '1 file could not be sent' and _mhpno.failed_row.get_visible() and [r.get_title() for r in _mhpno._failed] == ['k.video'] and not _mhpno.verdict_detail.get_label().endswith('\n'), f'cloud tab: a file not sent, and why ({_mht})')
+    _mhstate(_mhone); _mhs.running = _mhno.uuid; _mhs.progress = (2, 5); _mhpno.refresh(); _mhpno.get_mapped = lambda: True
+    _mhs.progress = (4, 5); _mhsum = _mhs.summary; _mhs.summary = None; _mhpno._on_changed(_mhs, _mhno.uuid); _mhs.summary = _mhsum
+    ok(_mhpno.verdict.get_label() == 'Sending to NAS…' and _mhpno.verdict_detail.get_label() == _olpg._files(1, 1).replace('file', 'file left') and abs(_mhpno.bar.get_fraction() - 0.8) < 0.01 and _mhpno.stop_button.get_visible() and not _mhpno.send_button.get_visible(), f'cloud tab: sending, followed without looking at the files again ({_mhpno.verdict_detail.get_label()})')
+    _mhs.running = ''; _mhs.progress = (0, 0); _mhpno.get_mapped = lambda: False
+    _mhkept = lambda: json.loads(_mhdb.get_setting(f'cloud:{_mhno.uuid}'))
+    _mhstate(_mhnow, {'photos': 'chosen', 'auto': True}); _mhtold = _mhpno.what_row.get_subtitle(); _mhpno.videos_row.set_active(False)
+    ok(_mhtold == 'Automatically · project data, sounds, chosen photos, videos' and _mhpno.photos_row.get_active() and _mhkept()['photos'] == 'chosen' and _mhkept()['videos'] is False, f'cloud tab: the chosen photos only, kept while the switch is not used ({_mhtold})')
+    _mhpno.photos_row.set_active(False); _mhoff = _mhkept()['photos']; _mhsaid = _mhpno.what_row.get_subtitle(); _mhpno.photos_row.set_active(True)
+    ok((_mhoff, _mhkept()['photos'], _mhsaid) == ('none', 'all', 'Automatically · project data, sounds'), f'cloud tab: the photos sent or not, by a switch ({_mhsaid})')
+    _mhcalls.clear(); _mhset = _mhdb.set_setting; _mhwrote = []; _mhdb.set_setting = lambda *a: _mhwrote.append(a)
+    for _mhq in (_mhp, _mhno):
+        _mhlooked = _mhlook(_mhq); _mhlooked.what_row.set_expanded(True); _mhlooked.what_row.set_expanded(False); _mhlooked.failed_row.set_expanded(True); _mhlooked.refresh(); _mhlooked._on_received(_mhs)
+    _mhdb.set_setting = _mhset; ok(not _mhwrote and not _mhcalls, f'cloud tab: looking at it writes no setting and sends nothing ({_mhwrote}, {_mhcalls})')
+    cl.save_destinations(_mhdb, []); _mhdb.set_setting(f'cloud:{_mhno.uuid}', '{}'); _mhpno.refresh()
+    ok(_mhpno.add_button.get_visible() and not _mhpno.server_row.get_visible() and not _mhpno.what_row.get_visible() and _mhpno.verdict_detail.get_label() == 'None is set up yet', 'cloud tab: no server in Carnet, one can be added')
 for _mhbad in ('{"files": ', '[]', '{"files": {"a": 1}}', '{"files": []}'):
     _mhman.write_text(_mhbad); ok(_mhs.received(_mhp) is None, f'mirror here: a damaged manifest breaks nothing ({_mhbad})')
 if _OlGtk.init_check():
@@ -3516,15 +3553,15 @@ _vst = {'destination': 'd', 'sent': {'a': 1, 'b': 1}}; _vstop = [False]
 _vsv = _TSN(state=lambda _p: _vst, _end=lambda: _vstop[0], db=_TSN(set_setting=lambda *_a: None), emit=lambda *_a: None, _copies_now=lambda _p: None, _next=lambda _s: False)
 _vrun = lambda report, error='': CloudService._verified(_vsv, _TSN(uuid='u'), _TSN(finish=lambda: None), report, error, 'd')
 _vstop[0] = True; _vrun(None, 'stopped'); _vstop[0] = False
-ok(_vpg._check_text(_vst, 2) == '', 'cloud check: stopped by hand is no failure')
+ok(_vpg._check_text(_vst) == '', 'cloud check: stopped by hand is no failure')
 _vrun(None, 'No route <x>')
-ok('No route <x>' in _vpg._check_text(_vst, 2) and 'right size' not in _vpg._check_text(_vst, 2), 'cloud check: a failure is told, even before any check')
+ok('No route <x>' in _vpg._check_text(_vst) and 'right size' not in _vpg._check_text(_vst), 'cloud check: a failure is told, even before any check')
 _vrun(cl.Check(checked=2, listed={'a', 'b'}))
-ok('right size' in _vpg._check_text(_vst, 2) and 'No route' not in _vpg._check_text(_vst, 2), 'cloud check: once it works again, the failure is gone')
+ok('right size' in _vpg._check_text(_vst) and 'No route' not in _vpg._check_text(_vst), 'cloud check: once it works again, the failure is gone')
 _vrun(None, 'No route')
-ok([('right size' in x, 'No route' in x) for x in _vpg._check_text(_vst, 2).split('\n')] == [(True, False), (False, True)], 'cloud check: the last good check stays above the failure')
+ok([('right size' in x, 'No route' in x) for x in _vpg._check_text(_vst).split('\n')] == [(True, False), (False, True)], 'cloud check: the last good check stays above the failure')
 _vrun(cl.Check(checked=2, listed={'a', 'b'}, missing=['a']))
-ok('missing' in _vpg._check_text(_vst, 1) and set(_vst['sent']) == {'b'}, 'cloud check: a missing file is told')
+ok('missing' in _vpg._check_text(_vst) and set(_vst['sent']) == {'b'}, 'cloud check: a missing file is told')
 # a sending under way: each media counts as soon as it is on the server,
 # checked, never before; the dialog follows without reading a file again
 from types import SimpleNamespace as _CSN
@@ -3588,7 +3625,7 @@ try:
         _ccpage = _ccpg.CloudPage(_CSN(db=_ccdb, project=_ccp, get_application=lambda: _ccapp, connect=lambda *_a: 0, flush=lambda: None))
         _ccpage.get_mapped = lambda: True; _ccpage._summary = _ccbase
         _ccpage._sent_more(_ccsvc, _ccp.uuid)
-        ok(_ccpage.sent_row.get_subtitle() == _ccpg._files(3, 10) and _ccpage.percent.get_label() == '50%' and _ccpg._files(2, 10) in _ccpage.verdict_detail.get_label(), f'cloud: the tab follows the sending ({_ccpage.sent_row.get_subtitle()}, {_ccpage.percent.get_label()})')
+        ok(_ccpage.sent_row.get_subtitle().startswith('3 of 5 files') and _ccpage.percent.get_label() == '50%' and _ccpage.verdict_detail.get_label().startswith('2 files left') and _ccpage.bar.get_visible() and not _ccpage.level.get_visible(), f'cloud: the tab follows the sending ({_ccpage.sent_row.get_subtitle()}, {_ccpage.percent.get_label()})')
         _ccpage.get_mapped = lambda: False
     _ccsvc.items = _ccitems
     if _ccgui:
