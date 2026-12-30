@@ -239,7 +239,7 @@ class CarnetApplication(Adw.Application):
                 # A dialog left open would close alone, not its window.
                 dashboard.close_storage()
                 dashboard.close_documents()
-                window.close_people()
+                window.close_dialogs()
             window.close()
 
     def open_project(self, project: Project) -> None:

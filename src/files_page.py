@@ -4,7 +4,8 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The Files tab: documents of any kind, in folders, with tags.
+"""The files of the project, in a dialog opened from the Dashboard:
+documents of any kind, in folders, with tags.
 
 Added files are copied into Carnet's data folder, so they travel with the
 backups. Copies run in a thread; the database is only used from the main
@@ -125,6 +126,9 @@ class FilesPage(Gtk.Box):
         if self._folder_id not in self._folders:
             self._folder_id = None
         self._files = self.db.files(pid)
+        dashboard = getattr(self.window, 'dashboard', None)
+        if dashboard is not None:
+            dashboard.exports.show_files()
         self._fill_path()
         self._fill()
 

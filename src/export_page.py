@@ -63,8 +63,8 @@ def _open(widget: Gtk.Widget, path: Path) -> None:
 
 
 class ExportCard(Gtk.Box):
-    """The dashboard's menu: the people, the documents, the copies,
-    border mode; `export`, a card apart, opens the exports and their
+    """The dashboard's menu: the people, the documents, the files, the
+    copies, border mode; `export`, a card apart, opens the exports and their
     settings.
     'told' is emitted when what is said of the copies changed.
     'retouched' is emitted when the developed photos are no longer the
@@ -118,6 +118,8 @@ class ExportCard(Gtk.Box):
              lambda: window.open_people()),
             ('documents', 'folder-documents-symbolic', _('Documents'),
              lambda: window.dashboard.open_documents()),
+            ('files', 'folder-symbolic', _('Files'),
+             lambda: window.open_files()),
             ('copies', 'drive-harddisk-symbolic', _('Storage & Cloud'),
              lambda: window.dashboard.open_storage()),
             ('border', 'channel-secure-symbolic', _('Border mode'),
@@ -147,7 +149,7 @@ class ExportCard(Gtk.Box):
         self.working = Adw.Spinner(width_request=16, height_request=16,
                                    valign=Gtk.Align.CENTER, visible=False)
         self.card_rows['copies'].add_suffix(self.working)
-        for key in ('people', 'documents', 'copies', 'border'):
+        for key in ('people', 'documents', 'files', 'copies', 'border'):
             self.card_rows[key].add_suffix(Gtk.Image(
                 icon_name='go-next-symbolic', css_classes=['dim-label']))
         self.card_rows['border'].set_subtitle(_('Before a checkpoint'))
@@ -158,6 +160,12 @@ class ExportCard(Gtk.Box):
         self.card_rows['people'].set_subtitle(
             ngettext('%d person', '%d people', count) % count
             if count else _('Nobody yet'))
+
+    def show_files(self) -> None:
+        count = len(self.db.files(self.project.id))
+        self.card_rows['files'].set_subtitle(
+            ngettext('%d file', '%d files', count) % count
+            if count else _('No file yet'))
 
     def show_documents(self, warned: list, count: int) -> None:
         """`warned`: what the documents are warned of."""

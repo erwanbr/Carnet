@@ -1,7 +1,6 @@
 """The Dashboard and the Maps tab in the real application: run by
 test_carnet.py, as its own process (it opens windows), with a home of its
 own."""
-import json
 import sys
 import tempfile
 import time
@@ -107,6 +106,7 @@ class App(CarnetApplication):
         self.dialogs(window, who)
         window.open_people()
         spin(0.3)
+        window.open_files()
         window.dashboard.open_documents()
         spin(0.3)
         self.show_manager()
@@ -116,8 +116,8 @@ class App(CarnetApplication):
     def dashboard(self, window):
         page = window.dashboard
         names = [p.get_name() for p in window.stack.get_pages()]
-        ok(names == ['dashboard', 'media', 'maps', 'budget', 'notes',
-                     'files'], f'the tabs ({names})')
+        ok(names == ['dashboard', 'media', 'maps', 'budget', 'notes'],
+           f'the tabs ({names})')
         rows = page.exports.card_rows
         said = {k: rows[k].get_subtitle() for k in
                 ('people', 'documents', 'copies')}
@@ -224,13 +224,44 @@ class App(CarnetApplication):
            and len(page._area()) == 3,
            'maps: a day is framed on its media, not on its whole track')
 
+    def files(self, window):
+        row = window.dashboard.exports.card_rows['files']
+        # The track of the maps' test is there, in its folder.
+        ok(row.get_subtitle() == '1 file', f'files: {row.get_subtitle()}')
+        row.emit('activated')
+        spin(0.4)
+        page, source = window.files, Path(tempfile.mkdtemp()) / 'permit.pdf'
+        ok(page.get_mapped() and len(window.stack.get_pages()) == 5,
+           'files: in a dialog, no longer a tab')
+        source.write_bytes(b'%PDF')
+        page.add_files([Gio.File.new_for_path(str(source))])
+        spin(0.5)
+        ok(row.get_subtitle() == '2 files' and 'permit.pdf' in texts(page),
+           'files: one added there, the menu counts it')
+        window.toast('Said there')
+        spin(0.3)
+        ok('Said there' in texts(window._dialogs[page]),
+           'files: what is said in passing is over the dialog')
+        window._dialogs[page].close()
+        spin(0.5)
+        ok(page.get_parent() is None and not window._dialogs,
+           'files: taken back')
+        stored = next(f for f in window.db.files(window.project.id)
+                      if f.name == 'permit.pdf')
+        window.show_record('file', stored.uuid)
+        spin(0.4)
+        ok(page.get_mapped() and 'permit.pdf' in texts(page.list),
+           'files: one found by the search is shown')
+        window.close_dialogs()
+        spin(0.5)
+
     def dialogs(self, window, who):
         for _turn in range(2):
             window.open_people()
             window.open_people()        # twice: one only
             spin(0.4)
             ok(window.people.get_mapped(), 'people: over the tab')
-            window._people_dialog.close()
+            window._dialogs[window.people].close()
             spin(0.5)
             ok(window.people.get_parent() is None, 'people: taken back')
         window.open_people()
@@ -240,6 +271,7 @@ class App(CarnetApplication):
         ok(window.stack.get_visible_child_name() == 'media'
            and not window.people.get_mapped(),
            'people: their media, the dialog closed')
+        self.files(window)
         page = window.dashboard
         page.open_documents()
         spin(0.3)
@@ -248,9 +280,10 @@ class App(CarnetApplication):
         ok(len(page._warned) == 1, 'documents: what fails is told again')
         window.get_visible_dialog().force_close()
         spin(0.3)
-        ok(json.dumps(sorted(page.exports.card_rows)) == json.dumps(sorted((
-            'people', 'documents', 'copies', 'export', 'border', 'deliver',
-            'pitch', 'agency', 'settings'))), 'menu: every action kept')
+        ok(set(page.exports.card_rows) == {
+            'people', 'documents', 'files', 'copies', 'export', 'border',
+            'deliver', 'pitch', 'agency', 'settings'},
+           'menu: every action kept')
 
 
 if __name__ == '__main__':

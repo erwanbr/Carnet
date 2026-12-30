@@ -144,8 +144,8 @@ class DashboardPage(Gtk.ScrolledWindow):
 
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         side.append(calendar_card)
-        # What has no tab: the people, the documents, the copies, border
-        # mode; apart, the exports.
+        # What has no tab: the people, the documents, the files, the
+        # copies, border mode; apart, the exports.
         self.exports = ExportCard(window)
         self.exports.connect('told', lambda _c: self._tell_alerts())
         side.append(self.exports)
@@ -365,6 +365,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         self._build_info()
         self._tell_documents()
         self.exports.show_people()
+        self.exports.show_files()
         project = self.project
         self.calendar.set_period(
             date.fromisoformat(project.start_date)

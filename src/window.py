@@ -48,7 +48,7 @@ class CarnetWindow(Adw.ApplicationWindow):
     def __init__(self, project: Project, **kwargs):
         super().__init__(**kwargs)
         self.project = project
-        self._people_dialog: Adw.Dialog | None = None
+        self._dialogs: dict[Gtk.Widget, Adw.Dialog] = {}    # see _over
         self.set_title(project.title)
         app = self.get_application()
         if getattr(app, 'activity', None) is not None:
@@ -56,7 +56,7 @@ class CarnetWindow(Adw.ApplicationWindow):
 
         self.budget = BudgetPage(self)
         self.notes = NotesPage(self)
-        self.files = FilesPage(self)
+        self.files = FilesPage(self)        # in a dialog (open_files)
         self.media = MediaPage(self)
         self.people = PeoplePage(self)      # in a dialog (open_people)
         # After the media: it shows them, on the day of the dashboard.
@@ -73,7 +73,6 @@ class CarnetWindow(Adw.ApplicationWindow):
             (self.map, 'maps', _('Maps'), 'mark-location-symbolic'),
             (self.budget, 'budget', _('Budget'), 'carnet-wallet-symbolic'),
             (self.notes, 'notes', _('Notes'), 'document-edit-symbolic'),
-            (self.files, 'files', _('Files'), 'folder-symbolic'),
         )
         shortcuts = Gtk.ShortcutController(
             scope=Gtk.ShortcutScope.MANAGED)
@@ -166,7 +165,7 @@ class CarnetWindow(Adw.ApplicationWindow):
                 self.budget.open_line(line)
         elif kind == 'file':
             stored = db.record_by_uuid(StoredFile, 'files', uuid)
-            self.stack.set_visible_child_name('files')
+            self.open_files()
             if stored is not None:
                 self.files.open_folder(stored.folder_id)
                 self.files.search.set_text(stored.name)
@@ -186,21 +185,44 @@ class CarnetWindow(Adw.ApplicationWindow):
 
     def open_people(self) -> None:
         """The people of the project, over any tab."""
-        if self.people.get_root() is not None:
-            return                      # already shown
-        view = Adw.ToolbarView(content=self.people)
-        view.add_top_bar(Adw.HeaderBar())
-        dialog = self._people_dialog = Adw.Dialog(
-            title=_('People'), content_width=760, content_height=640,
-            child=view)
-        # The page outlives the dialog: it is taken back.
-        dialog.connect('closed', lambda _d: view.set_content(None))
-        dialog.present(self)
+        self._over(self.people, _('People'), 760)
 
     def close_people(self) -> None:
-        if self._people_dialog is not None:
-            self._people_dialog.force_close()
-            self._people_dialog = None
+        self._close_over(self.people)
+
+    def open_files(self) -> None:
+        """The files of the project, over any tab."""
+        self._over(self.files, _('Files'), 860)
+
+    def close_dialogs(self) -> None:
+        """Before the window closes: a dialog left open would close alone,
+        not its window."""
+        for page in list(self._dialogs):
+            self._close_over(page)
+
+    def _over(self, page: Gtk.Widget, title: str, width: int) -> None:
+        """A page without a tab, in a dialog. What it says in passing is
+        said there, not behind."""
+        if page.get_root() is not None:
+            return                      # already shown
+        view = Adw.ToolbarView(content=page)
+        view.add_top_bar(Adw.HeaderBar())
+        dialog = Adw.Dialog(
+            title=title, content_width=width, content_height=640,
+            child=Adw.ToastOverlay(child=view))
+        self._dialogs[page] = dialog
+
+        def closed(_dialog) -> None:
+            # The page outlives the dialog: it is taken back.
+            view.set_content(None)
+            if self._dialogs.get(page) is dialog:
+                del self._dialogs[page]
+        dialog.connect('closed', closed)
+        dialog.present(self)
+
+    def _close_over(self, page: Gtk.Widget) -> None:
+        if page in self._dialogs:
+            self._dialogs.pop(page).force_close()
 
     def show_person(self, person_id: int) -> None:
         """The media where someone appears."""
@@ -218,7 +240,10 @@ class CarnetWindow(Adw.ApplicationWindow):
         if button:
             toast.set_button_label(button)
             toast.connect('button-clicked', lambda _t: action())
-        self.toast_overlay.add_toast(toast)
+        overlay = self.toast_overlay
+        if self._dialogs:
+            overlay = list(self._dialogs.values())[-1].get_child()
+        overlay.add_toast(toast)
 
     # -- project metadata -------------------------------------------------
 
