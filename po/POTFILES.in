@@ -65,6 +65,7 @@ src/notes_page.py
 src/notes_service.py
 src/opening.py
 src/panel_widgets.py
+src/derush_browse.py
 src/derush_player.py
 src/derush_send.py
 src/derush_widgets.py

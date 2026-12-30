@@ -23,13 +23,14 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 from . import derush_send, rushes, speed_stream
 from .dates import format_date
 from .db import AUDIO, VIDEO, Media, MediaRush
+from .derush_browse import Reel, ScopePopover
 from .derush_player import ShotPage
-from .derush_widgets import TAG_KEYS, digit_of
+from .derush_widgets import TAG_KEYS, digit_of, with_key
 from .rushes import KEPT, LEFT, Rush, Said, Shift
 from .sound_service import Overview
 from .textutils import fold
 from .transcription_service import Job
-from .widgets import confirm, follow, heading, plain_row
+from .widgets import confirm, follow
 
 
 def N_(text: str) -> str:     # translated when shown
@@ -39,15 +40,17 @@ def N_(text: str) -> str:     # translated when shown
 LEAST = 960                 # half of a usual screen
 TIGHT = 1300                # under it, all the text takes some room
 WHOLE = ('', '')            # the scope: all the reportage
+SEE = 'see'                 # only those nothing was decided for
 SOMEONE = -1                # the scope: who asked for anonymity
 STEPS_BACK = 200            # that can be undone
 KEYS = (
     ('P', N_('Keep')), ('X', N_('Reject')),
     ('↑ ↓', N_('Previous, next')), ('Space', N_('Play')),
     ('← →', N_('One frame')), ('⇧ ← →', N_('One second')),
+    ('Ctrl ← →', N_('Start, end')),
     ('J L', N_('Five seconds')), ('I O', N_('In, out')),
     ('M', N_('Marker')), ('⌫', N_('Remove what is here')),
-    ('C', N_('Category')), ('1 … 9', N_('Tags')), ('T', N_('Another tag')),
+    ('G', N_('Day, place, person')), ('C', N_('Category')), ('1 … 9', N_('Tags')), ('T', N_('Another tag')),
     ('W', N_('All the text')), ('⇧ ↑ ↓', N_('Sentences')),
     ('⏎', N_('Keep the sentence')), ('S', N_('Speed')), ('Z', N_('Undo')),
     ('F', N_('Full screen')))
@@ -74,7 +77,7 @@ class DerushWindow(Adw.Window):
         self._said: dict[str, list[Said]] = {}  # read once
         self.scope: tuple[str, object] | None = None
         self.order: list[str] = []          # of the scope, by time
-        self._last: dict[str, str] = {}     # state → the one chosen last
+        self.only = ''              # SEE, KEPT or LEFT; '': all of them
         self._undo: list[tuple] = []
         self._tags: list[str] = []          # on the keys, never moved
         self.tight = False
@@ -83,13 +86,16 @@ class DerushWindow(Adw.Window):
         self._sending = self._changing = False
         self.transcribed: set[str] = set()
 
-        self.heading = Adw.WindowTitle()
-        header = Adw.HeaderBar(title_widget=self.heading,
+        self.subtitle = Gtk.Label(ellipsize=Pango.EllipsizeMode.END,
+                                  css_classes=['caption', 'dim-label'])
+        header = Adw.HeaderBar(title_widget=self._counts(),
                                css_classes=['lighttable-header'])
         self.scope_name = Gtk.Label(ellipsize=Pango.EllipsizeMode.END,
                                     max_width_chars=24)
+        name = with_key('', 'G')
+        name.prepend(self.scope_name)
         self.scope_button = Gtk.MenuButton(
-            child=self.scope_name, always_show_arrow=True,
+            child=name, always_show_arrow=True,
             focus_on_click=False)
         self.scope_button.set_create_popup_func(
             lambda button: button.set_popover(self._scopes()))
@@ -117,7 +123,12 @@ class DerushWindow(Adw.Window):
 
         self.room = Adw.Bin()
         self.stack = Gtk.Stack()
-        self.stack.add_named(self.room, 'shot')
+        self.reel = Reel(self)
+        sorting = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.room.set_vexpand(True)
+        sorting.append(self.room)
+        sorting.append(self.reel)
+        self.stack.add_named(sorting, 'shot')
         self.stack.add_named(Adw.StatusPage(
             icon_name='camera-video-symbolic',
             title=_('No video or sound yet')), 'nothing')
@@ -173,7 +184,6 @@ class DerushWindow(Adw.Window):
         self.save(uuid)
         now = self.state(uuid)
         if now != before:
-            self._last[now] = uuid
             self.say()
 
     def keep(self, uuid: str, start: float, end: float) -> None:
@@ -184,7 +194,7 @@ class DerushWindow(Adw.Window):
             self.shot.refresh()
 
     def settle(self, state: str) -> None:
-        """Keep or reject what is seen, then the next still to see."""
+        """Keep or reject what is seen, then the next one, as ↓."""
         page = self.shot
         if page is None:
             return
@@ -193,8 +203,7 @@ class DerushWindow(Adw.Window):
             page.finish()
         page.rush.state = state
         self.save(page.uuid)
-        self._last[state] = page.uuid
-        following = self._to_see(page.uuid)
+        following = self.beside(1)
         if following:
             self.open(following)
         else:
@@ -539,7 +548,7 @@ class DerushWindow(Adw.Window):
             self.scope = ('day', days[0]) if days and days[0] else WHOLE
         if not any(self._in(self.scope, u) for u in self.all):
             self.scope = WHOLE
-        self.order = [u for u in self.all if self._in(self.scope, u)]
+        self.order = self._listed(set(self.order))
         self.stack.set_visible_child_name('shot' if self.all else 'nothing')
         if self.shot is not None and self.shot.uuid in self.items:
             self.shot.refresh()
@@ -586,52 +595,47 @@ class DerushWindow(Adw.Window):
                 *[(title, rows) for title, rows in found if rows]]
 
     def _scopes(self) -> Gtk.Popover:
-        rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
-                           css_classes=['derush-scopes'])
-        titles: dict[Gtk.ListBoxRow, str] = {}
-        for title, scopes in self.scopes():
-            for index, (scope, name) in enumerate(scopes):
-                left = sum(not self.state(u) for u in self.all
-                           if self._in(scope, u))
-                row = plain_row(name)
-                row.set_activatable(True)
-                row.scope = scope
-                if scope == self.scope:
-                    row.add_css_class('now')
-                row.add_suffix(Gtk.Label(
-                    label=str(left), css_classes=['dim-label', 'numeric'],
-                    tooltip_text=_('Left to see')) if left else Gtk.Image(
-                        icon_name='object-select-symbolic',
-                        tooltip_text=_('All seen'),
-                        css_classes=['dim-label']))
-                if title and not index:
-                    titles[row] = title
-                rows.append(row)
-        rows.set_header_func(lambda row, _before: row.set_header(
-            heading(titles[row], margin_top=12, margin_bottom=4,
-                    margin_start=12) if row in titles else None))
-        popover = Gtk.Popover(child=Gtk.ScrolledWindow(
-            child=rows, hscrollbar_policy=Gtk.PolicyType.NEVER,
-            propagate_natural_height=True, max_content_height=560,
-            width_request=300))
-
-        def chosen(_list, row) -> None:
-            popover.popdown()
-            self.show_scope(row.scope)
-        rows.connect('row-activated', chosen)
-        return popover
+        def told(scope: tuple, name: str) -> tuple:
+            found = [u for u in self.all if self._in(scope, u)]
+            return scope, name, len(found), sum(
+                not self.state(u) for u in found)
+        (_none, [whole]), *kinds = self.scopes()
+        return ScopePopover(told(*whole), [
+            (title, [told(*one) for one in rows]) for title, rows in kinds],
+            self.scope, self.show_scope)
 
     def show_scope(self, scope: tuple[str, object]) -> None:
-        self.scope = scope
-        self.order = [u for u in self.all if self._in(scope, u)]
+        self.scope, self.only = scope, ''
+        self.order = self._listed()
         self.open(self._to_see() or self.order[0])
+
+    def show_only(self, only: str) -> None:
+        """All of them, or those of one state now: one that is decided
+        then stays in the row."""
+        self.only = only
+        self.order = self._listed()
+        if self.shot is not None and self.shot.uuid in self.order:
+            self.say()
+        elif self.order:
+            self.open(self.order[0])
+
+    def _listed(self, beside: set[str] = frozenset()) -> list[str]:
+        """Those of the scope, by time, and among them of the state asked;
+        `beside`: those that stay whatever it is."""
+        return [u for u in self.all if self._in(self.scope, u) and (
+            not self.only or u in beside
+            or (self.state(u) or SEE) == self.only)]
 
     def open(self, uuid: str) -> None:
         """Seen in the window; it waits to be played."""
         if self.shot is not None and self.shot.uuid == uuid:
+            self.say()
             return
-        if uuid not in self.order:      # undone, or taken in a pile
-            self.scope, self.order = WHOLE, list(self.all)
+        if uuid not in self.order:      # undone elsewhere
+            self.only = ''
+            if not self._in(self.scope, uuid):
+                self.scope = WHOLE
+            self.order = self._listed()
             if uuid not in self.order:
                 return
         self._leave()
@@ -660,24 +664,41 @@ class DerushWindow(Adw.Window):
             speed_stream.is_deep(path) for path in paths],
             daemon=True).start()
 
-    def pile(self, state: str) -> list[str]:
-        """Those kept or rejected in the scope, the last chosen first."""
-        found = [u for u in reversed(self.order) if self.state(u) == state]
-        last = self._last.get(state, '')
-        return sorted(found, key=lambda u: u != last)
+    def _counts(self) -> Gtk.Widget:
+        """How many shots, and of each state: a click shows only those."""
+        self.counts: dict[str, Gtk.Button] = {}
+        line = Gtk.Box(halign=Gtk.Align.CENTER, spacing=6)
+        for only in ('', SEE, KEPT, LEFT):
+            button = Gtk.Button(focus_on_click=False)
+            button.connect('clicked', lambda _b, o=only: self.show_only(o))
+            self.counts[only] = button
+            line.append(button)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                      valign=Gtk.Align.CENTER)
+        box.append(line)
+        box.append(self.subtitle)
+        return box
 
     def say(self) -> None:
         """What is sorted, what is left, and what can be sent."""
         self.scope_name.set_label(next(
             (name for _title, rows in self.scopes() for scope, name in rows
              if scope == self.scope), _('Whole reportage')))
-        left = sum(not self.state(u) for u in self.order)
-        self.heading.set_title(
-            _('%d left') % left if left else _('All seen'))
-        self.heading.set_subtitle(self.shot.subtitle if self.shot else '')
+        states = [self.state(u) for u in self.all if self._in(self.scope, u)]
+        for only, text, count in (
+                ('', ngettext('%d shot', '%d shots', len(states)),
+                 len(states)),
+                (SEE, _('%d left'), states.count('')),
+                (KEPT, _('%d kept'), states.count(KEPT)),
+                (LEFT, _('%d rejected'), states.count(LEFT))):
+            button = self.counts[only]
+            button.set_label(text % count)
+            button.set_visible(bool(count) or only == self.only)
+            button.set_css_classes([
+                'flat', 'derush-tag', *(['on'] if only == self.only else [])])
+        self.subtitle.set_label(self.shot.subtitle if self.shot else '')
         self.send.set_visible(any(self.state(u) == KEPT for u in self.items))
-        if self.shot is not None:
-            self.shot.show_piles()
+        self.reel.refresh(self.order, self.shot.uuid if self.shot else '')
 
     # -- to Resolve -------------------------------------------------------
 
@@ -738,6 +759,12 @@ class DerushWindow(Adw.Window):
         if state & Gdk.ModifierType.CONTROL_MASK and lower == Gdk.KEY_z:
             self.undo()
             return Gdk.EVENT_STOP
+        if state & Gdk.ModifierType.CONTROL_MASK and self.shot is not None \
+                and not self.shot.choosing and lower in (
+                    Gdk.KEY_Left, Gdk.KEY_Right):
+            self.shot.seek(0.0 if lower == Gdk.KEY_Left
+                           else self.shot.length)
+            return Gdk.EVENT_STOP
         if state & (
                 Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
             return Gdk.EVENT_PROPAGATE
@@ -758,6 +785,7 @@ class DerushWindow(Adw.Window):
             Gdk.KEY_F11: self._toggle_fullscreen,
             Gdk.KEY_f: self._toggle_fullscreen,
             Gdk.KEY_z: self.undo,
+            Gdk.KEY_g: self.scope_button.popup,
             Gdk.KEY_w: lambda: self.read(not self.reading),
             Gdk.KEY_s: self.next_speed if speed_stream.available()
             else lambda: None,

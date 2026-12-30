@@ -26,7 +26,7 @@ from . import rushes
 from .checks_window import Player, who
 from .db import AUDIO, VIDEO
 from .derush_widgets import (BEGUN, MARKER, PASSAGE, TAG_KEYS, NamePopover,
-                             Pile, SentenceRow, Strip, Words, WordsButton,
+                             SentenceRow, Strip, Words, WordsButton,
                              digit_of, with_key)
 from .media import categories_for, category_label, duration_text
 from .panel_widgets import small_picture
@@ -38,7 +38,8 @@ BACK = 5.0                  # seconds, with J and L
 A_MOMENT = 0.1              # seconds, one step in a sound
 NEAR_MARKER = 0.5           # seconds: the marker that is here
 SAME_MARKER = 0.2           # seconds: the same one, set twice
-BESIDE = 24                 # between the picture and the piles
+BESIDE = 24                 # around the picture
+SIDES = 136                 # what is under it is less wide
 READING = 340, 256          # the width of all the text, in a small window
 
 
@@ -49,7 +50,7 @@ class ShotPage(Gtk.Box):
 
     def __init__(self, window, uuid: str):
         super().__init__(spacing=BESIDE, margin_start=BESIDE,
-                         margin_end=BESIDE, margin_top=6, margin_bottom=22)
+                         margin_end=BESIDE, margin_top=6, margin_bottom=16)
         self.window, self.uuid = window, uuid
         self.item = window.items[uuid]
         self.rush = window.rush(uuid)
@@ -66,18 +67,13 @@ class ShotPage(Gtk.Box):
             (sound.duration if sound is not None else 0.0) or 0.01
 
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
-        self.rejected = Pile(window, LEFT, _('Rejected'))
-        self.kept = Pile(window, KEPT, _('Kept'))
-        top = Gtk.Box(spacing=BESIDE)
-        for widget in (self.rejected, self._picture(), self.kept):
-            top.append(widget)
-        main.append(top)
-        # As wide as the picture.
+        main.append(self._picture())
         self.under = under = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=12)
+            orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12)
         self.strip = Strip(36, True, self.seek, self._trimmed,
                            removed=self._remove, named=self._rename)
         under.append(self.strip)
+        under.append(self._moves())
         under.append(self._buttons())
         main.append(under)
         main.append(self._speech())
@@ -125,8 +121,8 @@ class ShotPage(Gtk.Box):
                                margin_end=12, margin_bottom=12,
                                css_classes=['derush-said', 'numeric'])
         self.sync = Gtk.MenuButton(
-            halign=Gtk.Align.START, valign=Gtk.Align.END, margin_start=12,
-            margin_bottom=12, visible=False, focus_on_click=False,
+            halign=Gtk.Align.END, valign=Gtk.Align.START, margin_end=12,
+            margin_top=12, visible=False, focus_on_click=False,
             css_classes=['derush-sync'])
         for widget in (self.told, self.clock, self.sync):
             self.frame.add_overlay(widget)
@@ -146,6 +142,19 @@ class ShotPage(Gtk.Box):
             if self.media.kind == VIDEO else 16 / 9)
         return self.shape
 
+    @staticmethod
+    def _moves() -> Gtk.Widget:
+        """How to move in it, with the keys."""
+        line = Gtk.Box(spacing=24, halign=Gtk.Align.CENTER,
+                       css_classes=['caption'])
+        for key, text in (('← →', _('1 frame')), ('⇧ ← →', _('1 second')),
+                          ('Ctrl ← →', _('start, end'))):
+            one = Gtk.Box(spacing=6)
+            one.append(Gtk.Label(label=key))
+            one.append(Gtk.Label(label=text, css_classes=['dim-label']))
+            line.append(one)
+        return line
+
     def _buttons(self) -> Gtk.Widget:
         """What can be done, with its key: to reject, to play and to mark,
         to keep."""
@@ -158,22 +167,11 @@ class ShotPage(Gtk.Box):
             made.connect('clicked', lambda _b: action())
             return made
 
-        def turn(icon: str, key: str, by: int, tip: str) -> Gtk.Button:
-            made = button('', key, lambda: self.window.turn(by), 'flat')
-            made.get_child().prepend(Gtk.Image(icon_name=icon))
-            made.set_tooltip_text(tip)
-            made.set_sensitive(bool(self.window.beside(by, self.uuid)))
-            return made
-
         self.play_button = Gtk.Button(
             icon_name='media-playback-start-symbolic', focus_on_click=False,
             tooltip_text=_('Play (Space)'), valign=Gtk.Align.CENTER,
             css_classes=['circular', 'derush-play'])
         self.play_button.connect('clicked', lambda _b: self.toggle())
-        self.previous = turn('go-previous-symbolic', '↑', -1,
-                             _('Previous, nothing decided (↑)'))
-        self.following = turn('go-next-symbolic', '↓', 1,
-                              _('Next, nothing decided (↓)'))
         self.marker_button = button(_('Marker'), 'M', self.mark, 'flat')
         self.undo_button = button(_('Undo'), 'Z', self.window.undo, 'flat')
         before = Gtk.Box(spacing=4, halign=Gtk.Align.END, hexpand=True)
@@ -182,9 +180,8 @@ class ShotPage(Gtk.Box):
                 (before, (button(_('In'), 'I', lambda: self.set_end(False),
                                  'flat'),
                           button(_('Out'), 'O', lambda: self.set_end(True),
-                                 'flat'), self.previous)),
-                (after, (self.following, self.marker_button,
-                         self.undo_button))):
+                                 'flat'))),
+                (after, (self.marker_button, self.undo_button))):
             for widget in widgets:
                 box.append(widget)
         before.prepend(Gtk.Box(hexpand=True))   # against the one that plays
@@ -348,12 +345,8 @@ class ShotPage(Gtk.Box):
         aside = bool(self.rows) and self.media.kind == VIDEO
         self.aside.set_visible(aside and self.window.reading)
         self.line.set_visible(aside and not self.window.reading)
-        # In a small window, the text takes the room of the piles.
-        tight = self.window.tight and self.aside.get_visible()
-        for pile in (self.rejected, self.kept):
-            pile.set_visible(not tight)
         self.aside.set_size_request(READING[self.window.tight], -1)
-        room = 0 if self.window.tight else Pile.WIDTH + BESIDE
+        room = 0 if self.window.tight else SIDES
         self.under.set_margin_start(room)
         self.under.set_margin_end(room)
         self.show_undo()
@@ -416,13 +409,8 @@ class ShotPage(Gtk.Box):
 
     def show_undo(self) -> None:
         self.undo_button.set_visible(
-            self.window.can_undo and self.rejected.get_visible())
-
-    def show_piles(self) -> None:
-        for button, by in ((self.previous, -1), (self.following, 1)):
-            button.set_sensitive(bool(self.window.beside(by)))
-        self.rejected.refresh()
-        self.kept.refresh()
+            self.window.can_undo and not (
+                self.window.tight and self.aside.get_visible()))
 
     # -- its category and its tags ----------------------------------------
 

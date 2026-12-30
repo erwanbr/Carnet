@@ -68,6 +68,7 @@ carnet_sources = [
   'day_report_ui.py',
   'db.py',
   'delivery.py',
+  'derush_browse.py',
   'derush_player.py',
   'derush_send.py',
   'derush_widgets.py',

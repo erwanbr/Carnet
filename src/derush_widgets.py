@@ -17,8 +17,6 @@ from gettext import gettext as _
 
 from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo
 
-from .media import duration_text
-from .panel_widgets import small_picture
 from .rushes import COLOURS, SHORTEST, Marker, Said, colour_of, holds
 from .sound_check import RATE
 from .textutils import fold
@@ -545,88 +543,6 @@ class Words(Gtk.ScrolledWindow):
                     f'{row.number.get_label()}, {index + 1}'
                     if row.number.get_visible() else str(index + 1))
                 row.number.set_visible(True)
-
-
-class Pile(Gtk.Box):
-    """What was kept, or rejected, beside the picture: the last one over
-    the others, its name and how many. A click shows them all, to see one
-    again."""
-
-    __gtype_name__ = 'CarnetPile'
-    WIDTH, HEIGHT = 112, 63
-    THUMB = (144, 81)
-
-    def __init__(self, window, state: str, name: str):
-        super().__init__(valign=Gtk.Align.CENTER, width_request=self.WIDTH,
-                         css_classes=['derush-pile', state])
-        self._window, self._state, self._name = window, state, name
-        self._shown: tuple | None = None
-        self.set_hexpand(False)     # whatever the button asks
-        self.button = Gtk.MenuButton(
-            focus_on_click=False, hexpand=True,
-            css_classes=['flat'], direction=Gtk.ArrowType.RIGHT
-            if state == 'left' else Gtk.ArrowType.LEFT)
-        self.button.set_create_popup_func(
-            lambda button: button.set_popover(self._all()))
-        self.append(self.button)
-
-    def refresh(self) -> None:
-        found = self._window.pile(self._state)
-        shown = found[:1], len(found)
-        if shown == self._shown:
-            return
-        self._shown = shown
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        for index in range(2):      # the edges of those under it
-            box.append(Gtk.Box(
-                css_classes=['derush-edge'], height_request=5,
-                margin_start=14 - 7 * index, margin_end=14 - 7 * index,
-                opacity=0.0 if len(found) < 3 - index else
-                0.5 + 0.5 * index))
-        if found:
-            item = self._window.items[found[0]]
-            self._window.page.loader.request(item)
-            box.append(small_picture(item, self.WIDTH, self.HEIGHT))
-        else:
-            box.append(Gtk.Box(height_request=self.HEIGHT,
-                               css_classes=['derush-empty']))
-        box.append(Gtk.Label(label=self._name, margin_top=10,
-                             css_classes=['heading']))
-        box.append(Gtk.Label(label=str(len(found)),
-                             css_classes=['dim-label', 'numeric']))
-        self.button.set_child(box)
-        self.button.set_sensitive(bool(found))
-
-    def _all(self) -> Gtk.Popover:
-        popover = Gtk.Popover()
-        flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
-                           min_children_per_line=2, max_children_per_line=4,
-                           column_spacing=8, row_spacing=8,
-                           homogeneous=True)
-        shown = set(self._window.pile(self._state))
-        for uuid in (u for u in self._window.order if u in shown):
-            item = self._window.items[uuid]
-            self._window.page.loader.request(item)
-            picture = Gtk.Overlay(child=small_picture(item, *self.THUMB))
-            picture.add_overlay(Gtk.Label(
-                label=duration_text(item.media.duration or 0),
-                halign=Gtk.Align.END, valign=Gtk.Align.END, margin_end=5,
-                margin_bottom=5, css_classes=['derush-time', 'numeric']))
-            button = Gtk.Button(child=picture, tooltip_text=' · '.join(
-                filter(None, (item.media.captured_at[11:16],
-                              item.media.place))),
-                css_classes=['flat', 'check-picture'])
-
-            def again(_button, one=uuid) -> None:
-                popover.popdown()
-                GLib.idle_add(self._window.open, one)
-            button.connect('clicked', again)
-            flow.append(button)
-        popover.set_child(Gtk.ScrolledWindow(
-            child=flow, hscrollbar_policy=Gtk.PolicyType.NEVER,
-            propagate_natural_height=True, propagate_natural_width=True,
-            max_content_height=460))
-        return popover
 
 
 class NamePopover(Gtk.Popover):

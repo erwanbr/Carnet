@@ -7150,7 +7150,7 @@ ok(_dstold.explain.startswith('Not running') and 'Local' in _dstold.explain, 're
 from carnet import derush_player as _dpl, derush_widgets as _dwg, derush_window as _dwi
 _DwW = _dwi.DerushWindow
 class _DwFake(types.SimpleNamespace):
-    settle, turn, beside, _to_see, remember, undo, choose, pile, known_tags, set_tag, set_category, _change, _in, scopes, show_scope = (getattr(_DwW, n) for n in ('settle', 'turn', 'beside', '_to_see', 'remember', 'undo', 'choose', 'pile', 'known_tags', 'set_tag', 'set_category', '_change', '_in', 'scopes', 'show_scope'))
+    settle, turn, beside, _to_see, remember, undo, choose, known_tags, set_tag, set_category, _change, _in, scopes, show_scope, show_only, _listed = (getattr(_DwW, n) for n in ('settle', 'turn', 'beside', '_to_see', 'remember', 'undo', 'choose', 'known_tags', 'set_tag', 'set_category', '_change', '_in', 'scopes', 'show_scope', 'show_only', '_listed'))
     def rush(self, u): return self.rushes[u]
     def state(self, u): return _ru.state_of(self.items[u].media, self.rushes[u])
     def save(self, u): self.did.append(('save', u))
@@ -7158,15 +7158,15 @@ class _DwFake(types.SimpleNamespace):
     def open(self, u): self.did.append(u); self.shot = self.page_of(u)
     def page_of(self, u): return types.SimpleNamespace(uuid=u, rush=self.rushes[u], begun=None, finish=lambda: self.did.append('finish'), refresh=lambda: None, show_about=lambda: None, show_undo=lambda: None)
 def _dwfake(states, here, media=None):
-    w = _DwFake(rushes={u: _ru.Rush(state=v) for u, v in states.items()}, order=list(states), all=list(states), did=[], _last={}, _undo=[], _tags=[], _changing=False,
+    w = _DwFake(rushes={u: _ru.Rush(state=v) for u, v in states.items()}, order=list(states), all=list(states), did=[], scope=('', ''), only='', _undo=[], _tags=[], _changing=False,
                 items={u: types.SimpleNamespace(media=types.SimpleNamespace(rating=0, category='', tags=[], day='2026-12-28', place='', people=[], **{})) for u in states},
                 page=types.SimpleNamespace(project=types.SimpleNamespace(id=1), renew=lambda _i: None, save=lambda _i: None, people_names=lambda: {1: 'Awa', 2: 'Secret'}),
                 db=types.SimpleNamespace(media_tags_by_use=lambda _p: ['Street', 'Hands'], anonymous_people=lambda: {2}))
     w.shot = w.page_of(here); return w
 _dww = _dwfake({'a': '', 'b': '', 'c': 'kept', 'd': ''}, 'b'); _dww.settle('kept')
-ok(_dww.rushes['b'].state == 'kept' and _dww.did == ['finish', ('save', 'b'), 'd'], f'derush: kept, then the next still to see ({_dww.did})')
-_dww.settle('left'); _dww.settle('left'); ok([_dww.state(u) for u in 'abcd'] == ['left', 'kept', 'kept', 'left'] and _dww.did[-1] == 'say' and _dww.shot.uuid == 'a', 'derush: the last ones, then it stays there')
-ok(_dww.pile('left') == ['a', 'd'] and _dww.pile('kept') == ['b', 'c'], 'derush: on each pile, the last chosen first')
+ok(_dww.rushes['b'].state == 'kept' and _dww.did == ['finish', ('save', 'b'), 'c'], f'derush: kept, then the next one, seen or not ({_dww.did})')
+_dww.turn(1); _dww.settle('left'); ok([_dww.state(u) for u in 'abcd'] == ['', 'kept', 'kept', 'left'] and _dww.did[-1] == 'say' and _dww.shot.uuid == 'd', 'derush: after the last one, it stays there')
+_dww.open('a'); _dww.settle('left'); _dww.show_only('kept'); _dwk = _dww.order; _dww.show_only('see'); ok(_dwk == ['b', 'c'] and _dww.order == [] and _dww.shot.uuid == 'b', 'derush: only those kept; none left to see'); _dww.show_only('left'); _dww.undo(); ok(_dww._listed({'a'}) == ['a', 'd'], 'derush: one decided stays in the row'); _dww.only = ''; _dww.order = _dww._listed(); _dww.settle('left')
 _dww.undo(); _dww.undo(); ok([_dww.state(u) for u in 'abcd'] == ['', 'kept', 'kept', ''] and _dww.shot.uuid == 'd', 'derush: undone one at a time, and shown')
 _dww.undo(); _dww.undo(); ok([_dww.state(u) for u in 'abcd'] == ['', '', 'kept', ''] and _dww._undo == [], 'derush: undone to the first, nothing after it')
 _dww = _dwfake({'a': 'left', 'b': '', 'c': 'kept'}, 'b'); [_dww.turn(by) for by in (1, 1, -1, -1, -1)]
@@ -7218,7 +7218,7 @@ _rum = types.SimpleNamespace(rating=0); _rux = types.SimpleNamespace(rating=dbm.
 ok([_ru.state_of(m, _ru.Rush(state=s, passages=p)) for m, s, p in ((_rum, '', []), (_rum, '', [(0, 1)]), (_rum, 'left', [(0, 1)]), (_rux, '', []), (_rux, '', [(0, 1)]))] == ['', 'kept', 'left', 'left', 'kept'], 'derush: a passage makes it kept, unless it was left')
 def _duchoose(state, before, after):
     r_ = _ru.Rush(state=state, passages=before); said_ = []
-    w_ = types.SimpleNamespace(rush=lambda u: r_, state=lambda u: _ru.state_of(_rum, r_), save=lambda u: said_.append('save'), _last={}, say=lambda: said_.append('days'))
+    w_ = types.SimpleNamespace(rush=lambda u: r_, state=lambda u: _ru.state_of(_rum, r_), save=lambda u: said_.append('save'), say=lambda: said_.append('days'))
     _dwi.DerushWindow.choose(w_, 'a', after); return w_.state('a'), said_
 ok([_duchoose(*a) for a in (('', [], [(0, 1)]), ('', [(0, 1)], []), ('left', [], [(0, 1)]), ('left', [(0, 1), (2, 3)], [(0, 1)]), ('kept', [(0, 1)], []))] == [('kept', ['save', 'days']), ('', ['save', 'days']), ('kept', ['save', 'days']), ('left', ['save']), ('kept', ['save'])], 'derush: passages set, and without any left it is to see again')
 # the keys: the arrows move, P and X choose

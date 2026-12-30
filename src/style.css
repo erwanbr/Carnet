@@ -1332,27 +1332,43 @@ button.pitch-choice:checked {
   background-color: #26734a;
 }
 
-/* What was kept, and rejected, on both sides of the picture. */
-.derush-pile > menubutton > button {
-  padding: 6px 0;
+/* The shots, under the picture: kept, rejected, seen now. */
+.derush-cell {
+  padding: 3px 0 7px;
+  border-radius: 0;
+  background: none;
 }
 
-.derush-pile.left .media-thumb {
-  filter: grayscale(1) brightness(0.55);
+.derush-cell .derush-frame {
+  border-radius: 6px;
+  background-color: #29292b;
 }
 
-.derush-pile.kept .media-thumb {
-  box-shadow: 0 3px 0 #26a269;
+.derush-cell .derush-time {
+  padding: 0 4px;
+  font-size: 0.78em;
 }
 
-.derush-edge {
-  border-radius: 6px 6px 0 0;
-  background-color: #4b4b51;
+.derush-cell:hover .derush-frame {
+  filter: brightness(1.15);
 }
 
-.derush-empty {
-  border: 1px dashed alpha(currentColor, 0.35);
-  border-radius: 8px;
+.derush-cell.kept {
+  box-shadow: inset 0 -3px 0 #26a269;
+}
+
+.derush-cell.left .derush-frame {
+  filter: grayscale(1) brightness(0.45);
+}
+
+.derush-cell.now .derush-frame {
+  filter: none;
+  box-shadow: 0 0 0 3px white;
+}
+
+.derush-turn {
+  margin-top: 3px;
+  padding: 0 14px;
 }
 
 .derush-act {
@@ -1419,11 +1435,15 @@ button.derush-tag.on {
   font-weight: normal;
 }
 
-.derush-scopes {
+.derush-scopes list {
   background: none;
 }
 
-.derush-scopes row.now {
+.derush-scopes row {
+  border-radius: 8px;
+}
+
+.derush-scopes row.now .title {
   font-weight: 700;
   color: var(--accent-color);
 }
