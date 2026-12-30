@@ -438,7 +438,7 @@ class DayBand(Gtk.Widget):
         shade, paper, ink = Gdk.RGBA(), Gdk.RGBA(), Gdk.RGBA()
         shade.parse('rgba(0,0,0,0.35)')
         paper.parse('rgba(255,255,255,0.93)')
-        ink.parse('#1c5fb4')
+        ink.parse('#005d66')
         snapshot.append_outset_shadow(shape, shade, 0, 1, 0, 3)
         snapshot.push_rounded_clip(shape)
         snapshot.append_color(paper, area)

@@ -33,7 +33,7 @@ BULLET_MARK = '• '
 CHECK_MARKS = {False: '☐ ', True: '☑ '}
 SHORTCUTS = {'-': BULLET, '*': BULLET, '1.': NUMBER, '[]': CHECK,
              '#': HEADING, '##': HEADING, '>': QUOTE}
-ACCENT = '#3584e4'
+ACCENT = '#4c8a74'           # glaz, read on light and dark
 
 
 def _marker_text(kind: str, number: int = 1, checked: bool = False) -> str:

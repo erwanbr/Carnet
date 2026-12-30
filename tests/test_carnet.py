@@ -7261,6 +7261,12 @@ if shutil.which('ffmpeg') and _frss.available():
         for _k in range(40): _frr.ask(0.1 + _k * 0.13); _frtime.sleep(0.005)
         while _frseen[-1:] != [129] and _frtime.time() - _frt < 16: _frtime.sleep(0.02)
         ok(len(_frfirst) == 2 and _frfirst[1] == 100 and _frseen[-1:] == [129], f'derush: far away a key frame first, then the one asked; dragged, it ends on the last asked ({_frfirst}, {_frseen})'); _frr.close()
+# the accent is Carnet's own, everywhere
+_gzcss = (Path(__file__).resolve().parent.parent / 'src' / 'style.css').read_text()
+from carnet import widgets as _gzw; from gi.repository import Adw as _GzAdw
+ok('@accent' not in _gzcss and all(f'--accent-color: {c};' in _gzcss for c in _gzw.GLAZ) and not any('get_accent_color' in x.read_text() for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py')), 'glaz: the accent of style.css, never that of the desktop')
+_gzdark = _GzAdw.StyleManager.get_default().get_dark()
+ok(_gzw.accent().to_string() == ('rgb(91,187,164)' if _gzdark else 'rgb(0,93,102)'), 'glaz: the same for what is drawn')
 # packaging: every module of src/ is installed by meson
 _mb = (Path(__file__).resolve().parent.parent / 'src' / 'meson.build').read_text()
 _mods = sorted(x.name for x in (Path(__file__).resolve().parent.parent / 'src').glob('*.py'))

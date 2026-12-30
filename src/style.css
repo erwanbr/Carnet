@@ -1,10 +1,33 @@
+/* Glaz, the blue and green of the Breton sea (colours of the charter of
+   Brittany): Carnet's own accent, whatever that of the desktop. Colours
+   that mean something (labels, pins, errors...) are not this one. Also
+   in widgets.py, for what is drawn. */
+:root {
+  --accent-bg-color: #005d66;
+  --accent-fg-color: #ffffff;
+  --accent-color: #005d66;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent-bg-color: #4c8a74;
+    --accent-color: #5bbba4;
+  }
+}
+
+/* Always dark. */
+.lighttable-window {
+  --accent-bg-color: #4c8a74;
+  --accent-color: #5bbba4;
+}
+
 /* Background of project covers, and of the icon shown without a cover. */
 .cover-art {
-  background-color: alpha(@accent_bg_color, 0.15);
+  background-color: alpha(var(--accent-bg-color), 0.15);
 }
 
 .cover-art image {
-  color: alpha(@accent_color, 0.6);
+  color: alpha(var(--accent-color), 0.6);
 }
 
 /* Project title in list rows, as large as on the tiles. */
@@ -33,7 +56,7 @@ button.place-button {
 }
 
 .search-field:focus-within {
-  outline-color: alpha(@accent_color, 0.5);
+  outline-color: alpha(var(--accent-color), 0.5);
 }
 
 .search-field > image {
@@ -58,8 +81,8 @@ button.search-chip {
 }
 
 button.search-chip.tag {
-  background-color: alpha(@accent_bg_color, 0.2);
-  color: @accent_color;
+  background-color: alpha(var(--accent-bg-color), 0.2);
+  color: var(--accent-color);
 }
 
 button.search-chip.place {
@@ -100,8 +123,8 @@ row.project-row .compact button.tag-button {
 }
 
 .day-panel.today {
-  background-color: alpha(@accent_bg_color, 0.1);
-  box-shadow: inset 0 0 0 2px alpha(@accent_bg_color, 0.5);
+  background-color: alpha(var(--accent-bg-color), 0.1);
+  box-shadow: inset 0 0 0 2px alpha(var(--accent-bg-color), 0.5);
 }
 
 .day-sky {
@@ -111,7 +134,7 @@ row.project-row .compact button.tag-button {
 }
 
 .day-overline {
-  color: @accent_color;
+  color: var(--accent-color);
   font-weight: 800;
   font-size: 0.8em;
   text-transform: uppercase;
@@ -119,7 +142,7 @@ row.project-row .compact button.tag-button {
 
 .event-time {
   font-weight: 700;
-  color: @accent_color;
+  color: var(--accent-color);
 }
 
 /* How late a task is. */
@@ -152,7 +175,7 @@ row.task-done .title {
 }
 
 .month-calendar button.calendar-day.in-period {
-  background-color: alpha(@accent_bg_color, 0.2);
+  background-color: alpha(var(--accent-bg-color), 0.2);
   border-radius: 0;
 }
 
@@ -168,17 +191,17 @@ row.task-done .title {
 
 .month-calendar button.calendar-day.today label {
   font-weight: 800;
-  color: @accent_color;
+  color: var(--accent-color);
 }
 
 .month-calendar button.calendar-day.selected,
 .month-calendar button.calendar-day.selected:hover {
-  background-color: @accent_bg_color;
+  background-color: var(--accent-bg-color);
   border-radius: 8px;
 }
 
 .month-calendar button.calendar-day.selected label {
-  color: @accent_fg_color;
+  color: var(--accent-fg-color);
 }
 
 .month-calendar .day-dot {
@@ -189,11 +212,11 @@ row.task-done .title {
 }
 
 .month-calendar button.calendar-day.busy .day-dot {
-  background-color: @accent_color;
+  background-color: var(--accent-color);
 }
 
 .month-calendar button.calendar-day.selected.busy .day-dot {
-  background-color: @accent_fg_color;
+  background-color: var(--accent-fg-color);
 }
 
 /* Budget */
@@ -217,7 +240,7 @@ textview.note-body > text {
 
 .notes-day {
   margin: 14px 10px 4px 10px;
-  color: @accent_color;
+  color: var(--accent-color);
 }
 
 /* Rich text toolbar of the notes. */
@@ -499,7 +522,7 @@ gridview.lighttable-grid > child:selected .print {
   min-height: 12px;
   border-radius: 99px;
   border: 2px solid white;
-  background-color: @accent_bg_color;
+  background-color: var(--accent-bg-color);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
 }
 
@@ -621,7 +644,7 @@ menubutton.menu-arrow > button {
 .day-band button.band-event {
   padding: 4px 10px;
   border-radius: 9px;
-  border-left: 4px solid #3584e4;
+  border-left: 4px solid #005d66;
   background-color: rgba(255, 255, 255, 0.93);
   background-image: none;
   color: #222222;
@@ -664,7 +687,7 @@ menubutton.menu-arrow > button {
   box-shadow: 0 0 0 2px white, 0 1px 5px rgba(0, 0, 0, 0.4);
 }
 .stop-count {
-  background-color: #1c5fb4;
+  background-color: #005d66;
 }
 .route-line {
   min-width: 3px;
@@ -715,8 +738,8 @@ button.report-tile:hover {
   background: mix(@card_bg_color, currentColor, 0.07);
 }
 button.report-tile.evening.late {
-  background: @accent_bg_color;
-  color: @accent_fg_color;
+  background: var(--accent-bg-color);
+  color: var(--accent-fg-color);
 }
 .report-number { font-size: 1.45em; font-weight: 800; }
 .report-what { font-size: 0.9em; }
@@ -792,7 +815,7 @@ picture.face-crop {
 
 /* Where media will be placed by hand. */
 .map-choice {
-  color: @accent_bg_color;
+  color: var(--accent-bg-color);
   -gtk-icon-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
 }
 
@@ -820,8 +843,8 @@ button.pitch-choice {
 
 button.pitch-choice:checked {
   background-image: none;
-  background-color: alpha(@accent_bg_color, 0.12);
-  outline: 2px solid @accent_bg_color;
+  background-color: alpha(var(--accent-bg-color), 0.12);
+  outline: 2px solid var(--accent-bg-color);
   outline-offset: -2px;
 }
 
@@ -847,7 +870,7 @@ button.pitch-choice:checked {
 }
 
 .pitch-page.shown {
-  outline-color: @accent_bg_color;
+  outline-color: var(--accent-bg-color);
 }
 
 /* A hard photo, blurred on the screen only. */
@@ -945,7 +968,7 @@ button.pitch-choice:checked {
 }
 .wall-thumb.now {
   opacity: 1;
-  box-shadow: 0 0 0 3px #3584e4;
+  box-shadow: 0 0 0 3px var(--accent-bg-color);
 }
 .wall-gone {
   color: #77767b;
@@ -1070,7 +1093,7 @@ button.pitch-choice:checked {
 }
 
 .caption-editor:focus-within {
-  box-shadow: 0 0 0 2px @accent_bg_color;
+  box-shadow: 0 0 0 2px var(--accent-bg-color);
 }
 
 .caption-editor textview,
@@ -1099,7 +1122,7 @@ button.pitch-choice:checked {
 }
 
 .caption-editor.plain:focus-within {
-  box-shadow: 0 0 0 2px @accent_bg_color;
+  box-shadow: 0 0 0 2px var(--accent-bg-color);
 }
 
 .caption-editor.plain textview,
@@ -1122,7 +1145,7 @@ button.pitch-choice:checked {
 }
 
 .caption-bar button {
-  color: @accent_color;
+  color: var(--accent-color);
   padding: 2px 8px;
   min-height: 28px;
 }
@@ -1168,7 +1191,7 @@ button.pitch-choice:checked {
 
 .panel-tabs button:checked {
   background-color: @card_bg_color;
-  color: @accent_color;
+  color: var(--accent-color);
   box-shadow: 0 1px 3px alpha(black, 0.2);
 }
 
@@ -1194,8 +1217,8 @@ button.pitch-choice:checked {
 }
 
 .name-chip.every {
-  background-color: alpha(@accent_bg_color, 0.2);
-  color: @accent_color;
+  background-color: alpha(var(--accent-bg-color), 0.2);
+  color: var(--accent-color);
 }
 
 .shooting label.heading {
@@ -1290,8 +1313,8 @@ button.pitch-choice:checked {
 }
 
 .derush-steps > toggle:checked {
-  background-color: @accent_bg_color;
-  color: @accent_fg_color;
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
 }
 
 .derush-window headerbar.lighttable-header windowcontrols.end {
@@ -1400,7 +1423,7 @@ button.pitch-choice:checked {
   font-weight: 800;
 }
 .derush-sentence.now {
-  box-shadow: inset 3px 0 0 @accent_bg_color;
+  box-shadow: inset 3px 0 0 var(--accent-bg-color);
   font-weight: 600;
 }
 
@@ -1498,15 +1521,15 @@ button.pitch-choice:checked {
 .story-line {
   min-height: 3px;
   border-radius: 2px;
-  background-color: @accent_bg_color;
+  background-color: var(--accent-bg-color);
 }
 
 .story-plus {
   min-height: 24px;
   padding: 0 14px;
   border-radius: 999px;
-  background-color: @accent_bg_color;
-  color: @accent_fg_color;
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
   font-size: 0.9em;
 }
 
@@ -1662,8 +1685,8 @@ button.map-bubble:hover {
 }
 
 button.map-bubble.chosen {
-  background-color: @accent_bg_color;
-  color: @accent_fg_color;
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
 }
 
 scale.thumb-size {
@@ -1689,8 +1712,8 @@ scale.thumb-size {
   min-height: 18px;
   border-radius: 9999px;
   font-size: 0.8em;
-  background-color: @accent_bg_color;
-  color: @accent_fg_color;
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
 }
 
 .filter-chip {
@@ -1698,11 +1721,11 @@ scale.thumb-size {
   padding: 0 10px 0 12px;
   border-radius: 9999px;
   font-size: 0.9em;
-  background-color: alpha(@accent_bg_color, 0.22);
+  background-color: alpha(var(--accent-bg-color), 0.22);
 }
 
 .filter-chip:hover {
-  background-color: alpha(@accent_bg_color, 0.32);
+  background-color: alpha(var(--accent-bg-color), 0.32);
 }
 
 .filter-chip .label-dot {
@@ -1714,7 +1737,7 @@ scale.thumb-size {
   min-height: 28px;
   padding: 0 8px;
   font-size: 0.9em;
-  color: @accent_color;
+  color: var(--accent-color);
 }
 
 .filter-menu > contents {
@@ -1742,11 +1765,11 @@ scale.thumb-size {
 
 .stop-fill {
   border-radius: 3px 3px 0 0;
-  background-color: alpha(@accent_bg_color, 0.45);
+  background-color: alpha(var(--accent-bg-color), 0.45);
 }
 
 .stop-fill.on {
-  background-color: @accent_bg_color;
+  background-color: var(--accent-bg-color);
 }
 
 .stop-fill.off {

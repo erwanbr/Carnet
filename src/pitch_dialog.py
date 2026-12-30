@@ -38,7 +38,7 @@ from .pitch import FULL, HALF, LANDSCAPE, PAGE, PORTRAIT, UNDER
 from .richeditor import FormatBar, RichTextView
 from .richtext import MARKDOWN, to_markdown
 from .richtext import load as load_blocks
-from .widgets import wrap_box
+from .widgets import accent, wrap_box
 
 PAGE_SIDE = 300                 # the longest side of a page shown,
 LANDSCAPE_SIDE = 250            # smaller lengthwise: two fit side by side
@@ -70,8 +70,7 @@ class Pictogram(Gtk.DrawingArea):
     def _draw(self, _area, cr: cairo.Context, width: int,
               height: int) -> None:
         self.ink = self.get_color()
-        self.accent = Adw.StyleManager.get_default() \
-            .get_accent_color_rgba()
+        self.accent = accent()
         name = self.name
         landscape = {PORTRAIT: False, LANDSCAPE: True}.get(
             name, self.landscape)

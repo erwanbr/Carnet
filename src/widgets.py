@@ -41,6 +41,18 @@ def status_badge(status: str) -> Gtk.Box | None:
     return box
 
 
+# Glaz, the accent of style.css, for what is drawn: light, dark.
+GLAZ = '#005d66', '#5bbba4'
+
+
+def accent() -> Gdk.RGBA:
+    """The accent colour of Carnet (Adw.StyleManager only knows that of the
+    desktop)."""
+    colour = Gdk.RGBA()
+    colour.parse(GLAZ[Adw.StyleManager.get_default().get_dark()])
+    return colour
+
+
 LET_GO = 400                # ms before a file played is closed
 
 

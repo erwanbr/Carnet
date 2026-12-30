@@ -22,7 +22,7 @@ from . import gemma, photo_notes
 from .db import FOUND, NOT_NOTE, NOTE
 from .pictures import read as read_picture
 from .textutils import fold
-from .widgets import PhotoThumb, clear_box, photo_ratio, veil
+from .widgets import PhotoThumb, accent, clear_box, photo_ratio, veil
 
 PHOTO_SIDE = 1800
 THUMB = 74
@@ -508,7 +508,7 @@ class NotesDialog(Adw.Dialog):
         scale = min(width / own_w, height / own_h)
         shown_w, shown_h = own_w * scale, own_h * scale
         left, top = (width - shown_w) / 2, (height - shown_h) / 2
-        colour = Adw.StyleManager.get_default().get_accent_color_rgba()
+        colour = accent()
         cr.set_source_rgba(colour.red, colour.green, colour.blue, 0.8)
         cr.set_line_width(1.5)
         for x, y, w, h in self._lines:
