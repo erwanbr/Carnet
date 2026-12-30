@@ -48,7 +48,10 @@ class App(CarnetApplication):
         ok(say()==('4 media in one place only','Add a server or a backup disk'),f'alone, nothing set up {say()}')
         # a server appears (Preferences closed)
         cl.save_destinations(db,[cl.Destination('nas','attic','sftp://nowhere.invalid/x',False)])
-        calls=[]; real=self.cloud.run; self.cloud.run=lambda *a,**k:calls.append(a); soon=self.cloud.soon; self.cloud.soon=lambda:calls.append('soon')
+        calls=[]; real=self.cloud.run; 
+        def asked(*a,**k):      # not the service itself, 20 s after the start
+            if not sys._getframe(1).f_code.co_filename.endswith('cloud_service.py'): calls.append(a)
+        self.cloud.run=asked; soon=self.cloud.soon; self.cloud.soon=lambda:calls.append('soon')
         d.servers_changed(); spin(.2)
         ok(g.server_row.get_visible() and g.server_row.get_title()=='Not copied to a server' and not g.add_server.get_visible(),'a server to choose')
         db.set_setting(f'cloud:{p.uuid}',json.dumps({'destination':'nas','auto':True})); d.servers_changed(); spin(.2)
@@ -63,6 +66,8 @@ class App(CarnetApplication):
         start()
         ok(g.server_row.get_subtitle().startswith('Sending…') and g.server_bar.get_visible() and g.server_stop.get_visible() and note()==('4 media in one place only',False,True,True) and say()[1]=='On their way to attic',f'sending starts {note()} {say()}')
         spin(.3); ok(60<=g.server_bar.get_width()<=100 and g.server_bar.get_height()>=4,f'its bar is seen, short {g.server_bar.get_width()} x {g.server_bar.get_height()}')
+        pulses=[]; bar=g.server_bar; bar.pulse=lambda: pulses.append(1); c.progress=(1500,30_000_000); c.emit('changed',p.uuid); c.progress=(1600,30_000_000); c.emit('changed',p.uuid); del bar.pulse
+        ok(len(pulses)==2 and bar.get_visible(),f'small files first: the bar moves though nothing can be measured {pulses}')
         c.progress=(500,1000); c.emit('changed',p.uuid); ok(g.server_bar.get_fraction()==.5 and '500' in g.server_row.get_subtitle(),'it moves')
         c._arrived={m[0].uuid,m[1].uuid}; c._sending={x.uuid:'' for x in m}; c.emit('copies-changed',p.uuid)
         ok(g.server_held.get_label()=='2 of 4' and note()[0]=='2 media in one place only' and not looks,f'counted as they come, no disk read {g.server_held.get_label()} {looks}')

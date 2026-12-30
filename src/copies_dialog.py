@@ -19,7 +19,7 @@ from gettext import ngettext
 from gi.repository import Adw, GLib, Gtk
 
 from . import copies, disks
-from .cloud_page import StateCard, View
+from .cloud_page import StateCard, View, show_moved
 from .media_panel import home_relative
 from .xmp import sidecar_paths
 
@@ -323,7 +323,7 @@ class StorageDialog(Adw.Dialog):
         self.server_bar.set_visible(view.sending)
         if view.sending:
             self.server_row.set_subtitle(view.line)
-            self.server_bar.set_fraction(view.fraction or 0)
+            show_moved(self.server_bar, view.fraction or 0)
 
     def _on_told(self, _page, moved: bool) -> None:
         """The Cloud's page says something else (`moved`: only the

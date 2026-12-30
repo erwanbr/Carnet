@@ -42,7 +42,9 @@ COUNT_SECONDS = 60              # and all of the project counted again
 # Without anything new for so long, a mirror is no longer receiving:
 QUIET_SECONDS = 30              # after a file
 QUIET_LISTED_SECONDS = 10       # after the manifest: written last of all
-QUIET_PARTIAL_SECONDS = 2 * 60  # a file half there: checked, or cut
+QUIET_PARTIAL_SECONDS = 15      # a file half there grows, or was cut
+QUIET_WHOLE_SECONDS = 2 * 60    # all there: its content is checked
+COUNTED = 0.01                  # of a sending: less cannot be seen
 STYLES = ('dim-label', 'accent', 'error', 'warning', 'success')
 
 
@@ -125,6 +127,7 @@ class Coming:
     # Whole files there the manifest does not list yet: key -> bytes.
     files: dict[str, int] = field(default_factory=dict)
     partial: float = 0.0        # when a file half there last grew
+    whole: bool = False         # and it has all its bytes
     file: float = 0.0           # when a whole one last came
     # When a sidecar already filed last changed: updated by the sending,
     # or by a program here.
@@ -142,12 +145,16 @@ class Coming:
     def busy(self, going: bool) -> bool:
         """Is a sending under way (`going`: it was a moment ago)? Between
         two files there is no more than a moment; when it ends or is
-        stopped the manifest comes last, when it is cut nothing does."""
+        stopped the manifest comes last, when it is cut nothing does: a
+        file half there stays so, older than any manifest since."""
         now = time.time()
         file = max(self.file, self.filed) if going else self.file
         quiet = QUIET_SECONDS if file > self.manifest \
             else QUIET_LISTED_SECONDS
-        return now - self.partial < QUIET_PARTIAL_SECONDS or \
+        growing = QUIET_WHOLE_SECONDS if self.whole \
+            else QUIET_PARTIAL_SECONDS
+        return (self.partial > self.manifest
+                and now - self.partial < growing) or \
             now - max(self.manifest, file) < quiet
 
 
@@ -165,9 +172,12 @@ def expected_files(media) -> dict[str, str]:
 
 
 def look_at_mirror(tops: list[Path], project: str,
-                   expected: dict[str, str]) -> Coming | None:
+                   expected: dict[str, str],
+                   sizes: dict[str, int] | None = None) -> Coming | None:
     """What came of a project into the mirrors of this computer, by their
-    files (None: nothing ever did). Only reads the disk, in any thread."""
+    files (None: nothing ever did); `sizes`: those of its media. Only
+    reads the disk, in any thread."""
+    sizes = sizes or {}
     for top in tops:
         folder = mirror_root(top) / project
         try:
@@ -190,7 +200,10 @@ def look_at_mirror(tops: list[Path], project: str,
             except OSError:
                 return              # placed or finished meanwhile
             if partial:
-                seen.partial = max(seen.partial, info.st_mtime)
+                if info.st_mtime > seen.partial:
+                    size = sizes.get(name[1:-len('.part')], 0)
+                    seen.partial = info.st_mtime
+                    seen.whole = 0 < size <= info.st_size
             else:
                 seen.file = max(seen.file, info.st_mtime)
                 seen.files[key] = info.st_size
@@ -222,6 +235,15 @@ def look_at_mirror(tops: list[Path], project: str,
                     pass
         return seen
     return None
+
+
+def show_moved(bar: Gtk.ProgressBar, fraction: float) -> None:
+    """The bar of a sending. Its bytes are counted: hundreds of small
+    files go before anything is seen, the bar moves to and fro then."""
+    if fraction < COUNTED:
+        bar.pulse()
+    else:
+        bar.set_fraction(fraction)
 
 
 class StateCard(Adw.PreferencesRow):
@@ -309,6 +331,7 @@ class CloudPage(Adw.Bin):
         # On a mirror, as last counted; what came since is looked at apart.
         self._received: Received | None = None
         self._media: set[str] = set()
+        self._sizes: dict[str, int] = {}        # of the media, by name
         self._absent: set[str] = set()
         self._expected: dict[str, str] = {}
         self._receiving = False     # as shown
@@ -438,12 +461,13 @@ class CloudPage(Adw.Bin):
             self._show_state()
             return GLib.SOURCE_CONTINUE
         self._looking = True
-        tops, expected = own_mirrors(self.window.db), self._expected
+        tops = own_mirrors(self.window.db)
+        expected, sizes = self._expected, self._sizes
 
         def work() -> None:
             seen = None
             try:
-                seen = look_at_mirror(tops, project.uuid, expected)
+                seen = look_at_mirror(tops, project.uuid, expected, sizes)
             finally:
                 GLib.idle_add(self._looked, seen)
 
@@ -733,9 +757,10 @@ class CloudPage(Adw.Bin):
         self._media = {m.uuid for m in media}
         self._absent = self.service.gone_files(project)
         self._expected = expected_files(media)
+        self._sizes = {m.rel_path.rpartition('/')[2]: m.size for m in media}
         self._from = self._sender()
         seen = look_at_mirror(own_mirrors(db), project.uuid,
-                              self._expected) or Coming()
+                              self._expected, self._sizes) or Coming()
         self._show_mirror(seen)
 
     def _show_mirror(self, seen: Coming) -> None:
@@ -838,7 +863,7 @@ class CloudPage(Adw.Bin):
         """The sending under way: nothing is counted again."""
         done, total = self.service.progress
         self.bar.set_visible(True)
-        self.bar.set_fraction(done / total if total else 0)
+        show_moved(self.bar, done / total if total else 0)
         self.verdict_detail.set_label(
             ngettext('%(count)d file left · %(size)s',
                      '%(count)d files left · %(size)s', self._left)

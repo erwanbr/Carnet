@@ -2478,7 +2478,11 @@ if _OlGtk.init_check():
     _mhmedia = _mhman.parent / 'media'; _mhpart = _mhmedia / f'.{_mhm[3].rel_path}.part'; _mhthere = _mhmedia / _mhm[3].rel_path
     _mhidle = _mhnext(); _mhpart.write_bytes(b'ph'); _mhstarted = _mhnext()
     ok(_mhidle[0] == '1 media not received yet' and _mhstarted == ('Receiving from another computer…', '1 media to come', _olpg._files(2, 12)), f'mirror here: a sending that starts is seen while the tab is open ({_mhidle}, {_mhstarted})')
-    _mhaged(_mhpart, 60); ok(_mhnext()[0].startswith('Receiving'), 'mirror here: a big file being checked keeps it receiving')
+    _mhaged(_mhpart, 8); _mhgrows = _mhnext()[0]; _mhaged(_mhpart, 20); _mhcut = _mhnext()[0]
+    ok(_mhgrows.startswith('Receiving') and _mhcut == '1 media not received yet', f'mirror here: cut in the middle of a file (Carnet closed there), said within seconds ({_mhgrows}, {_mhcut})')
+    _mhnote = _mhmedia / '.M0.xmp.part'; _mhnote.write_bytes(b'<x'); _mhaged(_mhnote, 20); ok(not _mhnext()[0].startswith('Receiving'), 'mirror here: nor for a description half there'); _mhnote.unlink()
+    _mhpart.write_bytes(b'photo'); _mhaged(_mhpart, 60); ok(_mhnext()[0].startswith('Receiving'), 'mirror here: a big file all there, being checked, keeps it receiving')
+    _mhaged(_mhman, 50); ok(not _mhnext()[0].startswith('Receiving'), 'mirror here: a manifest written since: what is half there was left behind'); _mhaged(_mhman, 3600)
     _mhaged(_mhpart, 600); ok(_mhnext()[0] == '1 media not received yet', 'mirror here: cut in the middle of a file, no longer receiving')
     _mhpart.rename(_mhthere); _mhthere.write_bytes(b'photo'); _mhside = _mhmedia / 'M3.xmp'; _mhside.write_bytes(b'<x/>'); (_mhmedia / 'stray.txt').write_bytes(b'?'); _mhcame = _mhnext()
     ok(_mhcame[0].startswith('Receiving') and 'to come' not in _mhcame[1] and _mhcame[2] == _olpg._files(4, 21), f'mirror here: files counted as they come, before the manifest lists them, no other file ({_mhcame})')
