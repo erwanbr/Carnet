@@ -4,9 +4,10 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""What was kept in Derush, or a story, sent to DaVinci Resolve Studio: the
-clips of each day, their markers, and a timeline. The files stay where
-they are and as they are; nothing is made for Resolve."""
+"""What was kept in Derush sent to DaVinci Resolve Studio: the clips of
+each day, with their tags and their markers. The files stay where they
+are and as they are; nothing is made for Resolve, and nothing is
+edited."""
 
 from __future__ import annotations
 
@@ -14,8 +15,7 @@ from dataclasses import dataclass, field
 from gettext import gettext as _
 from gettext import ngettext
 
-from . import resolve_rushes, rushes, story
-from .db import VIDEO
+from . import resolve_rushes, rushes
 from .media import category_label
 from .rushes import KEPT, colour_of
 
@@ -32,9 +32,7 @@ class Gathered:
 
     project: object
     clips: list[dict] = field(default_factory=list)
-    timeline: list[dict] = field(default_factory=list)
     away: int = 0               # wanted, and not on this computer
-    title: str = ''             # of the timeline (a story)
 
 
 class _Gatherer:
@@ -80,67 +78,18 @@ class _Gatherer:
             any(p in self.hidden for p in media.people)))
         return True
 
-    def passage(self, uuid: str, start: float, end: float) -> dict | None:
-        """What plays, with the sound of the recorder if it is placed."""
-        if end - start < rushes.SHORTEST / 2 or not self.clip(uuid):
-            return None
-        window = self.window
-        mate, recorder, there = window.mate_of(uuid), None, -1.0
-        if mate is not None:
-            shift = window.rush(uuid).shifts.get(mate[0].uuid)
-            recorder = window.path_of(mate[0].uuid)
-            if recorder is not None:
-                self.clip(mate[0].uuid)
-            if shift is not None and shift.sure:
-                there = start - shift.at(start)
-        heard = recorder is not None and there >= 0 and \
-            there + end - start <= (mate[0].duration or 0) + 0.1
-        return {'path': str(window.path_of(uuid)), 'start': start,
-                'end': end,
-                'video': window.items[uuid].media.kind == VIDEO,
-                'sound': str(recorder) if heard else '',
-                'sound_start': there if heard else 0.0}
-
 
 def gather(window) -> Gathered:
-    """All that was kept, in the order it was filmed."""
+    """All that was kept, in the order it was filmed, each with the sound
+    of its recorder; what was rejected is not sent."""
     made = _Gatherer(window)
     for item in sorted((item for uuid, item in window.items.items()
                         if window.state(uuid) == KEPT),
                        key=lambda i: (not i.media.day, i.media.captured_at,
                                       i.media.rel_path)):
-        uuid = item.media.uuid
-        made.clip(uuid)
-        for start, end in window.rush(uuid).passages or [
-                (0.0, item.media.duration or 0.0)]:
-            passage = made.passage(uuid, start, end)
-            if passage is not None:
-                made.found.timeline.append(passage)
-    return made.found
-
-
-def gather_story(window, title: str, parts: list[story.Part]) -> Gathered:
-    """A story, in its order: the shots over a voice above it, the parts
-    as markers."""
-    made = _Gatherer(window)
-    made.found.title = title
-    for part in parts:
-        name = part.title
-        for piece in part.pieces:
-            if piece.media not in window.items:
-                made.found.away += 1
-                continue
-            passage = made.passage(piece.media, piece.start, piece.end)
-            if passage is None:
-                continue
-            passage['over'] = [
-                {'path': str(window.path_of(shot.media)), 'after': after,
-                 'start': shot.start, 'end': shot.end}
-                for after, shot in story.covers(piece)
-                if shot.media in window.items and made.clip(shot.media)]
-            passage['part'], name = name, ''    # on its first piece
-            passage['alone'] = not passage['video']
-            made.found.timeline.append(passage)
+        mate = window.mate_of(item.media.uuid)
+        if made.clip(item.media.uuid) and mate is not None:
+            made.clip(mate[0].uuid)
     return made.found
 
 
@@ -149,8 +98,7 @@ def send(found: Gathered) -> Told:
     if not found.clips:
         return Told(_('None of them is on this computer'))
     try:
-        data = resolve_rushes.plan(found.project, found.clips,
-                                   found.timeline, found.title)
+        data = resolve_rushes.plan(found.project, found.clips)
         try:
             resolve = resolve_rushes.connect()
         except resolve_rushes.ResolveError as failure:
@@ -164,8 +112,6 @@ def send(found: Gathered) -> Told:
     said = [ngettext('%d clip in DaVinci Resolve',
                      '%d clips in DaVinci Resolve',
                      done['count']) % done['count']]
-    if done['unplaced']:
-        said.append(_('%d not on the timeline') % done['unplaced'])
     if found.away + done['missing']:
         said.append(_('%d missing') % (found.away + done['missing']))
     return Told(' · '.join(said))

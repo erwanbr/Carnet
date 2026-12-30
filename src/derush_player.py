@@ -4,10 +4,12 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""A video or a sound of Derush in the whole window, with the sentences
-on its right when it is transcribed. All of it is kept or left, or only
-passages of it; moving in it never plays it; a marker is put where it plays, and the
-sound of the recorder is placed under that of the camera."""
+"""A video or a sound of Derush, seen to be sorted: its picture between
+what was rejected and what was kept, its wave, the buttons with their
+keys, the sentence heard, its category and its tags. All of it is kept
+or rejected, or only passages of it; moving in it never plays it; a
+marker is put where it is, and the sound of the recorder is placed under
+that of the camera."""
 
 from __future__ import annotations
 
@@ -23,134 +25,81 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 from . import rushes
 from .checks_window import Player, who
 from .db import AUDIO, VIDEO
-from .derush_widgets import (BEGUN, MARKER, PASSAGE, SentenceRow, Strip,
-                             Words, WordsButton)
-from .media import duration_text
+from .derush_widgets import (BEGUN, MARKER, PASSAGE, TAG_KEYS, NamePopover,
+                             Pile, SentenceRow, Strip, Words, WordsButton,
+                             digit_of, with_key)
+from .media import categories_for, category_label, duration_text
 from .panel_widgets import small_picture
 from .rushes import KEPT, LEFT, Marker, Shift
+from .textutils import fold
 from .widgets import clear_box, let_go, veil, wrap_box
 
-UPRIGHT = 380               # the width of a video filmed upright
 BACK = 5.0                  # seconds, with J and L
 A_MOMENT = 0.1              # seconds, one step in a sound
-SOON = 180                  # ms before a shot plays: none is opened when
-#                             one only goes past it
 NEAR_MARKER = 0.5           # seconds: the marker that is here
 SAME_MARKER = 0.2           # seconds: the same one, set twice
+BESIDE = 24                 # between the picture and the piles
+READING = 340, 256          # the width of all the text, in a small window
 
 
-def key_button(key: str, label: str, *classes: str) -> Gtk.Button:
-    """A button that shows its key."""
-    box = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
-    box.append(Gtk.Label(label=key, css_classes=['derush-key']))
-    box.append(Gtk.Label(label=label))
-    return Gtk.Button(child=box, hexpand=True, focus_on_click=False,
-                      css_classes=['derush-action', *classes])
-
-
-def frame_buttons(nudge) -> Gtk.Box:
-    """A little back, a little further: `nudge` hears which."""
-    box = Gtk.Box(css_classes=['linked'], valign=Gtk.Align.CENTER)
-    for icon, by, tip in (
-            ('pan-start-symbolic', -1, _('Back (←)')),
-            ('pan-end-symbolic', 1, _('Further (→)'))):
-        button = Gtk.Button(icon_name=icon, tooltip_text=tip,
-                            focus_on_click=False, css_classes=['flat'])
-        button.connect('clicked', lambda _b, n=by: nudge(n))
-        box.append(button)
-    return box
-
-
-class InterviewPage(Gtk.Box):
+class ShotPage(Gtk.Box):
     """`window`: the Derush window, which keeps what is chosen."""
 
-    __gtype_name__ = 'CarnetInterviewPage'
+    __gtype_name__ = 'CarnetShotPage'
 
-    def __init__(self, window, uuid: str, at: float | None = None):
-        """`at`: played at once, from there."""
-        super().__init__(spacing=20, margin_start=20, margin_end=20,
-                         margin_bottom=20, margin_top=16)
+    def __init__(self, window, uuid: str):
+        super().__init__(spacing=BESIDE, margin_start=BESIDE,
+                         margin_end=BESIDE, margin_top=6, margin_bottom=22)
         self.window, self.uuid = window, uuid
         self.item = window.items[uuid]
-        self.media = self.item.media
         self.rush = window.rush(uuid)
         self.path = window.path_of(uuid)
         self.player: Player | None = None
-        self._begun: float | None = None    # an I without its O
+        self.begun: float | None = None     # an I without its O
         self._closed = False
-        self._soon = 0
         self._playing_excerpt: Gtk.MediaFile | None = None
         self._folder = ''           # of the excerpts, removed at the end
         self._placing = False
         self.mate = window.mate_of(uuid)    # (media, offset) of the recorder
-        view = window.view
-        sound = view.sound(uuid)
+        sound = window.view.sound(uuid)
         self.length = self.media.duration or \
             (sound.duration if sound is not None else 0.0) or 0.01
 
-        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
-                       hexpand=True)
-        # Upright, the picture leaves its room to what is said, beside it;
-        # the wave and the keys are under both.
-        upright = window.upright(uuid)
-        self.beside: Gtk.Box = self
-        if upright:
-            self.set_orientation(Gtk.Orientation.VERTICAL)
-            self.set_spacing(14)
-            self.beside = Gtk.Box(spacing=20, vexpand=True)
-            self.beside.append(self._picture())
-            self.frame.set_size_request(UPRIGHT, -1)
-            self.append(self.beside)
-        else:
-            left.append(self._picture())
-        self.strip = Strip(34, True, self.seek, self._trimmed,
-                           removed=self._remove)
-        left.append(self.strip)
-        self.clock = Gtk.Label(css_classes=['numeric', 'dim-label'],
-                               xalign=0)
-        self.sync = Gtk.Box(spacing=8)
-        line = Gtk.Box(spacing=12)
-        line.append(self.clock)
-        line.append(frame_buttons(self.nudge))
-        self.words_button = WordsButton(window)
-        self.words_button.offer(uuid)
-        line.append(self.words_button)
-        self.sync.set_hexpand(True)
-        self.sync.set_halign(Gtk.Align.END)
-        line.append(self.sync)
-        left.append(line)
-        keys = wrap_box(8, 8, justify=Adw.JustifyMode.FILL)
-        self.keep_button = key_button('P', _('Keep'), 'keep')
-        self.sentence_button = key_button('⏎', _('Sentence'))
-        self.sentence_button.set_tooltip_text(
-            _('Keep this sentence, or not'))
-        self.play_button = key_button('␣', _('Play'))
-        self.marker_button = key_button('M', _('Marker'), 'marker')
-        for button, action in (
-                (key_button('X', _('Leave')), lambda: window.settle(LEFT)),
-                (self.play_button, self.toggle),
-                (key_button('I', _('Start')), lambda: self.set_end(False)),
-                (key_button('O', _('End')), lambda: self.set_end(True)),
-                (self.marker_button, self.mark),
-                (self.sentence_button, self.keep_sentence),
-                (self.keep_button, lambda: window.settle(KEPT))):
-            button.connect('clicked', lambda _b, a=action: a())
-            keys.append(button)
-        left.append(keys)
-        self.append(left)
-        self.beside.append(self._words())
-        self.words.set_hexpand(upright)
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        self.rejected = Pile(window, LEFT, _('Rejected'))
+        self.kept = Pile(window, KEPT, _('Kept'))
+        top = Gtk.Box(spacing=BESIDE)
+        for widget in (self.rejected, self._picture(), self.kept):
+            top.append(widget)
+        main.append(top)
+        # As wide as the picture.
+        self.under = under = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                        margin_top=12)
+        self.strip = Strip(36, True, self.seek, self._trimmed,
+                           removed=self._remove, named=self._rename)
+        under.append(self.strip)
+        under.append(self._buttons())
+        main.append(under)
+        main.append(self._speech())
+        self.about = wrap_box(20, 8, halign=Gtk.Align.CENTER, align=0.5,
+                              margin_top=10)
+        main.append(self.about)
+        self.append(main)
+        self.aside = Adw.Bin(visible=False, hexpand=False)
+        self.append(self.aside)
+        self._place_words()
         self._show_strip()
         self.refresh()
+        self.show_about()
         self._show_sync()
-        self.sentence_button.set_visible(bool(self.rows))
-        self._at(at or 0.0)
+        self._at(self.rush.passages[0][0] if self.rush.passages else 0.0)
         if self.path is not None and not self._hidden():
-            if at is None:
-                self._open()
-            else:       # several may be passed quickly
-                self._soon = GLib.timeout_add(SOON, self._play_soon, at)
+            self._open()
         self._place()
+
+    @property
+    def media(self):
+        return self.window.items[self.uuid].media
 
     # -- the picture ------------------------------------------------------
 
@@ -158,20 +107,29 @@ class InterviewPage(Gtk.Box):
         return self.media.veiled and self.uuid not in self.window.unveiled
 
     def _picture(self) -> Gtk.Widget:
-        self.frame = Gtk.Overlay(vexpand=True, css_classes=['derush-screen'],
+        self.frame = Gtk.Overlay(hexpand=True, vexpand=True,
+                                 css_classes=['derush-screen'],
                                  overflow=Gtk.Overflow.HIDDEN)
-        self.still = small_picture(self.item, 320, 180)
+        self.still = small_picture(self.item, 96, 54)
         self.still.set_valign(Gtk.Align.FILL)
         if self.media.kind == VIDEO:
             self.frame.set_child(self.still)
-        else:
-            self.frame.set_child(Gtk.Image(
-                icon_name='audio-input-microphone-symbolic', pixel_size=64,
-                css_classes=['dim-label'], height_request=120))
         self.picture = Gtk.Picture(
             content_fit=Gtk.ContentFit.CONTAIN, visible=False,
             css_classes=['media-preview', 'letterbox'])
         self.frame.add_overlay(self.picture)
+        self.told = Gtk.Label(halign=Gtk.Align.START, valign=Gtk.Align.START,
+                              margin_start=12, margin_top=12, visible=False,
+                              css_classes=['derush-said'])
+        self.clock = Gtk.Label(halign=Gtk.Align.END, valign=Gtk.Align.END,
+                               margin_end=12, margin_bottom=12,
+                               css_classes=['derush-said', 'numeric'])
+        self.sync = Gtk.MenuButton(
+            halign=Gtk.Align.START, valign=Gtk.Align.END, margin_start=12,
+            margin_bottom=12, visible=False, focus_on_click=False,
+            css_classes=['derush-sync'])
+        for widget in (self.told, self.clock, self.sync):
+            self.frame.add_overlay(widget)
         if self.path is None:
             self.frame.add_overlay(Gtk.Label(
                 label=_('Not on this computer'), halign=Gtk.Align.CENTER,
@@ -181,7 +139,70 @@ class InterviewPage(Gtk.Box):
                               valign=Gtk.Align.CENTER, css_classes=['pill'])
             show.connect('clicked', self._unveil)
             self.frame.add_overlay(show)
-        return self.frame
+        # Of the shape of the picture: no bars around it.
+        self.shape = Gtk.AspectFrame(
+            child=self.frame, obey_child=False, hexpand=True, vexpand=True,
+            ratio=self.window.shape(self.uuid)
+            if self.media.kind == VIDEO else 16 / 9)
+        return self.shape
+
+    def _buttons(self) -> Gtk.Widget:
+        """What can be done, with its key: to reject, to play and to mark,
+        to keep."""
+        def button(label: str, key: str, action, *classes: str
+                   ) -> Gtk.Button:
+            made = Gtk.Button(child=with_key(label, key),
+                              focus_on_click=False,
+                              valign=Gtk.Align.CENTER,
+                              css_classes=['derush-act', *classes])
+            made.connect('clicked', lambda _b: action())
+            return made
+
+        def turn(icon: str, key: str, by: int, tip: str) -> Gtk.Button:
+            made = button('', key, lambda: self.window.turn(by), 'flat')
+            made.get_child().prepend(Gtk.Image(icon_name=icon))
+            made.set_tooltip_text(tip)
+            made.set_sensitive(bool(self.window.beside(by, self.uuid)))
+            return made
+
+        self.play_button = Gtk.Button(
+            icon_name='media-playback-start-symbolic', focus_on_click=False,
+            tooltip_text=_('Play (Space)'), valign=Gtk.Align.CENTER,
+            css_classes=['circular', 'derush-play'])
+        self.play_button.connect('clicked', lambda _b: self.toggle())
+        self.previous = turn('go-previous-symbolic', '↑', -1,
+                             _('Previous, nothing decided (↑)'))
+        self.following = turn('go-next-symbolic', '↓', 1,
+                              _('Next, nothing decided (↓)'))
+        self.marker_button = button(_('Marker'), 'M', self.mark, 'flat')
+        self.undo_button = button(_('Undo'), 'Z', self.window.undo, 'flat')
+        before = Gtk.Box(spacing=4, halign=Gtk.Align.END, hexpand=True)
+        after = Gtk.Box(spacing=4, halign=Gtk.Align.START, hexpand=True)
+        for box, widgets in (
+                (before, (button(_('In'), 'I', lambda: self.set_end(False),
+                                 'flat'),
+                          button(_('Out'), 'O', lambda: self.set_end(True),
+                                 'flat'), self.previous)),
+                (after, (self.following, self.marker_button,
+                         self.undo_button))):
+            for widget in widgets:
+                box.append(widget)
+        before.prepend(Gtk.Box(hexpand=True))   # against the one that plays
+        middle = Gtk.CenterBox(start_widget=before, end_widget=after,
+                               center_widget=self.play_button, hexpand=True,
+                               margin_start=12, margin_end=12)
+        # The one that plays stays in the middle.
+        line = Gtk.CenterBox(
+            start_widget=button(_('Reject'), 'X',
+                                lambda: self.window.settle(LEFT), 'pill'),
+            center_widget=middle,
+            end_widget=button(_('Keep'), 'P',
+                              lambda: self.window.settle(KEPT), 'pill',
+                              'suggested-action'))
+        halves = self._halves = Gtk.SizeGroup()     # kept with the page
+        halves.add_widget(before)
+        halves.add_widget(after)
+        return line
 
     def _unveil(self, button: Gtk.Button) -> None:
         self.window.unveiled.add(self.uuid)
@@ -195,19 +216,6 @@ class InterviewPage(Gtk.Box):
         if self.media.kind == VIDEO:
             self.player.stream.connect(
                 'invalidate-size', lambda _s: self._show_picture())
-
-    def _open_now(self) -> None:
-        """Without waiting for it to play by itself."""
-        if self._soon:
-            GLib.source_remove(self._soon)
-            self._soon = 0
-            self._open()
-
-    def _play_soon(self, at: float) -> bool:
-        self._soon = 0
-        self._open()
-        self.player.play(at)
-        return GLib.SOURCE_REMOVE
 
     def on_speed(self) -> None:
         """Opened again at the speed asked, where it is."""
@@ -224,14 +232,7 @@ class InterviewPage(Gtk.Box):
 
     def show_words(self) -> None:
         """What is said, once it was written or translated."""
-        self.words_button.offer(self.uuid)
-        old = self.words
-        self.beside.append(self._words())
-        self.words.set_hexpand(old.get_hexpand())
-        self.beside.remove(old)
-        self.sentence_button.set_visible(bool(self.rows))
-        if self.rows:
-            self.frame.set_hexpand(False)
+        self._place_words()
         self.refresh()
 
     def _show_picture(self, stream=None) -> None:
@@ -240,6 +241,9 @@ class InterviewPage(Gtk.Box):
         if stream and stream.get_intrinsic_width() > 0:
             self.picture.set_paintable(stream)
             self.picture.set_visible(True)
+            if stream.get_intrinsic_height() > 0:
+                self.shape.set_ratio(stream.get_intrinsic_width()
+                                     / stream.get_intrinsic_height())
 
     # -- playing ----------------------------------------------------------
 
@@ -253,10 +257,12 @@ class InterviewPage(Gtk.Box):
                 f'.{int(seconds * 10 + 1e-6) % 10}'
         self.clock.set_label(f'{at} / {duration_text(self.length)}')
         self.words.follow(seconds)
+        self._show_line()
 
     def _changed(self) -> None:
-        self.play_button.get_child().get_last_child().set_label(
-            _('Pause') if self.player and self.player.playing else _('Play'))
+        self.play_button.set_icon_name(
+            'media-playback-pause-symbolic' if self.player and
+            self.player.playing else 'media-playback-start-symbolic')
 
     def position(self) -> float:
         return self.strip.position or 0.0
@@ -264,7 +270,6 @@ class InterviewPage(Gtk.Box):
     def seek(self, seconds: float) -> None:
         """Moved there: only the space bar plays."""
         self._stop_excerpt()
-        self._open_now()
         self._rest(max(0.0, min(seconds, self.length)))
 
     def _rest(self, seconds: float) -> None:
@@ -279,7 +284,6 @@ class InterviewPage(Gtk.Box):
         """One frame further or back, or a tenth of a second of a
         sound."""
         self._stop_excerpt()
-        self._open_now()
         if self.player is not None and self.media.kind == VIDEO:
             self.player.step(by, self._rate(), self.position(), self.length)
         else:
@@ -287,7 +291,6 @@ class InterviewPage(Gtk.Box):
 
     def toggle(self) -> None:
         self._stop_excerpt()
-        self._open_now()
         if self.player is None:
             return
         if self.player.playing:
@@ -300,22 +303,79 @@ class InterviewPage(Gtk.Box):
 
     # -- the sentences ----------------------------------------------------
 
-    def _words(self) -> Gtk.Widget:
-        self.words = Words(self.window.said(self.uuid), self.seek,
-                           width_request=300)
-        self.rows, self.list = self.words.rows, self.words.list
-        return self.words
+    def _speech(self) -> Gtk.Widget:
+        """The sentence heard, its translation under it: a click shows all
+        the text. Always as high, for the buttons not to move."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.sentence = Gtk.Label(
+            wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END,
+            justify=Gtk.Justification.CENTER, css_classes=['title-3'])
+        self.translated = Gtk.Label(
+            wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END,
+            justify=Gtk.Justification.CENTER, css_classes=['dim-label'])
+        words.append(self.sentence)
+        words.append(self.translated)
+        self.line = Gtk.Button(
+            child=words, focus_on_click=False, halign=Gtk.Align.CENTER,
+            tooltip_text=_('All the text (W)'),
+            css_classes=['flat', 'derush-line'])
+        self.line.connect('clicked', lambda _b: self.window.read(True))
+        self.words_button = WordsButton(self.window)
+        self.words_button.set_halign(Gtk.Align.CENTER)
+        box.append(self.line)
+        box.append(self.words_button)
+        return Gtk.CenterBox(orientation=Gtk.Orientation.VERTICAL,
+                             center_widget=box, height_request=96,
+                             margin_top=12)
+
+    def _place_words(self) -> None:
+        """All the text: in place of the picture of a sound, else beside
+        when it is asked."""
+        self.words = Words(self.window.said(self.uuid), self.seek)
+        self.rows = self.words.rows
+        self.aside.set_child(None)
+        if self.media.kind == AUDIO:
+            self.frame.set_child(self.words if self.rows else Gtk.Image(
+                icon_name='audio-input-microphone-symbolic', pixel_size=64,
+                css_classes=['dim-label']))
+        else:
+            self.aside.set_child(self.words)
+        self.words_button.offer(self.uuid)
+        self.show_reading()
+
+    def show_reading(self) -> None:
+        aside = bool(self.rows) and self.media.kind == VIDEO
+        self.aside.set_visible(aside and self.window.reading)
+        self.line.set_visible(aside and not self.window.reading)
+        # In a small window, the text takes the room of the piles.
+        tight = self.window.tight and self.aside.get_visible()
+        for pile in (self.rejected, self.kept):
+            pile.set_visible(not tight)
+        self.aside.set_size_request(READING[self.window.tight], -1)
+        room = 0 if self.window.tight else Pile.WIDTH + BESIDE
+        self.under.set_margin_start(room)
+        self.under.set_margin_end(room)
+        self.show_undo()
+        self._show_line()
+
+    def _show_line(self) -> None:
+        if not self.line.get_visible():
+            return
+        row = self._current or self.rows[0]
+        self.sentence.set_label(row.text)
+        self.translated.set_label(row.other)
+        self.translated.set_visible(bool(row.other))
+        (self.line.add_css_class if self._current is not None
+         and rushes.holds(self.rush.passages, row.start, row.end)
+         else self.line.remove_css_class)('kept')
 
     @property
     def _current(self) -> SentenceRow | None:
         return self.words.current
 
     def _step(self, by: int) -> None:
-        """The next or the previous sentence, or shot when nothing is
-        written."""
-        if not self.rows:
-            self.window.turn(by)
-            return
+        """The next or the previous sentence."""
         now = self.position()
         index = self.rows.index(self._current) if self._current else next(
             (i for i, r in enumerate(self.rows) if r.start > now),
@@ -329,58 +389,135 @@ class InterviewPage(Gtk.Box):
         rush = self.rush
         names = self.window.marker_names()
         self.strip.show_choice(rush.passages, rush.markers, names,
-                               self._begun)
+                               self.begun)
         self.words.show_choice(rush.passages)
         for row in self.rows:
             clear_box(row.flags)
-        for index, marker in enumerate(rush.markers):
-            row = next((r for i, r in enumerate(self.rows)
-                        if marker.at < r.end or i == len(self.rows) - 1),
-                       None)
-            if row is not None:
-                row.flags.append(self._flag(index, marker, names))
+        for marker in rush.markers if self.rows else ():
+            row = next((r for r in self.rows if marker.at < r.end),
+                       self.rows[-1])
+            flag = Gtk.Button(
+                label=marker.name or duration_text(marker.at),
+                valign=Gtk.Align.CENTER, tooltip_text=_('Rename or remove'),
+                focus_on_click=False, css_classes=[
+                    'derush-flag', rushes.colour_of(marker.name, names)])
+            flag.connect('clicked', lambda button, m=marker:
+                         self._ask_name(m, False, button))
+            row.flags.append(flag)
         for row in self.rows:
             row.flags.set_visible(row.flags.get_first_child() is not None)
-        if not self.rows:
-            self._list_choices(names)
-            # All to the picture; the strip shows the passages, and a
-            # marker is renamed in the list.
-            self.words.set_visible(bool(rush.markers))
-            self.frame.set_hexpand(not rush.markers)
-        kept = sum(b - a for a, b in rush.passages)
-        self.keep_button.get_child().get_last_child().set_label(
-            _('Keep %s') % duration_text(kept) if kept else _('Keep'))
+        state = self.window.state(self.uuid)
+        self.told.set_label(_('Kept') if state == KEPT else _('Rejected'))
+        (self.told.add_css_class if state == KEPT
+         else self.told.remove_css_class)('kept')
+        self.told.set_visible(bool(state))
+        self.show_undo()
+        self._show_line()
 
-    def _list_choices(self, names: list[str]) -> None:
-        """Without a transcript: the passages and the markers, by time."""
-        clear_box(self.list)
-        told: list[tuple[float, Gtk.Widget]] = [
-            (m.at, self._flag(i, m, names))
-            for i, m in enumerate(self.rush.markers)]
-        for start, end in self.rush.passages:
-            line = Gtk.Box(spacing=6)
+    def show_undo(self) -> None:
+        self.undo_button.set_visible(
+            self.window.can_undo and self.rejected.get_visible())
+
+    def show_piles(self) -> None:
+        for button, by in ((self.previous, -1), (self.following, 1)):
+            button.set_sensitive(bool(self.window.beside(by)))
+        self.rejected.refresh()
+        self.kept.refresh()
+
+    # -- its category and its tags ----------------------------------------
+
+    def categories(self) -> list[str]:
+        found = categories_for([self.media.kind])
+        now = self.media.category
+        return found + [now] if now and now not in found else found
+
+    def show_about(self) -> None:
+        """Its category, then the tags of the reportage: those with a key,
+        and the others it has."""
+        clear_box(self.about)
+        media = self.media
+        self.category = Gtk.MenuButton(
+            child=with_key(category_label(media.category) if media.category
+                           else _('Category'), 'C'),
+            focus_on_click=False, direction=Gtk.ArrowType.UP,
+            css_classes=['flat', 'derush-tag', *(
+                ['on'] if media.category else [])])
+        self.category.set_create_popup_func(
+            lambda button: button.set_popover(self._categories()))
+        self.about.append(self.category)
+        self.about.append(Gtk.Separator(
+            orientation=Gtk.Orientation.VERTICAL, margin_top=8,
+            margin_bottom=8))
+        mine = {fold(tag) for tag in media.tags}
+        for index, tag in enumerate(self.window.known_tags()):
+            on = fold(tag) in mine
+            if index >= TAG_KEYS and not on:
+                continue
+            button = Gtk.Button(
+                child=with_key(tag, str(index + 1) if index < TAG_KEYS
+                               else '', first=True),
+                focus_on_click=False, css_classes=[
+                    'flat', 'derush-tag', *(['on'] if on else [])])
+            button.connect('clicked', lambda _b, t=tag:
+                           self.window.set_tag(self.uuid, t))
+            self.about.append(button)
+        self.more_tags = Gtk.Button(
+            icon_name='list-add-symbolic', tooltip_text=_('Another tag (T)'),
+            focus_on_click=False, css_classes=['flat', 'derush-tag'])
+        self.more_tags.connect('clicked', lambda _b: self.ask_tag())
+        self.about.append(self.more_tags)
+
+    def _categories(self) -> Gtk.Popover:
+        """Each with a key: C, then it."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        popover = Gtk.Popover(child=box)
+        for index, name in enumerate(self.categories()):
+            line = Gtk.Box(spacing=12)
             line.append(Gtk.Label(
-                label=f'{duration_text(start)} – {duration_text(end)}',
-                css_classes=['numeric'], hexpand=True, xalign=0))
-            remove = Gtk.Button(icon_name='user-trash-symbolic',
-                                css_classes=['flat'],
-                                tooltip_text=_('Remove'))
-            remove.connect('clicked', lambda _b, one=(start, end):
-                           self._remove(PASSAGE,
-                                        self.rush.passages.index(one)))
-            line.append(remove)
-            told.append((start, line))
-        for at, widget in sorted(told, key=lambda t: t[0]):
-            widget.set_margin_start(12)
-            widget.set_margin_end(6)
-            widget.set_halign(Gtk.Align.FILL if isinstance(widget, Gtk.Box)
-                              else Gtk.Align.START)
-            row = Gtk.ListBoxRow(child=widget, activatable=False)
-            self.list.append(row)
+                label=str((index + 1) % 10) if index < 10 else '',
+                width_chars=2, css_classes=['dim-label', 'numeric']))
+            line.append(Gtk.Label(label=category_label(name), xalign=0,
+                                  hexpand=True))
+            if name == self.media.category:
+                line.append(Gtk.Image(icon_name='object-select-symbolic'))
+            button = Gtk.Button(child=line, css_classes=[
+                'flat', 'derush-choice'])
+            button.connect('clicked', lambda _b, n=name: self._choose_as(n))
+            box.append(button)
+        return popover
+
+    def _choose_as(self, category: str) -> None:
+        self.category.popdown()
+        self.window.set_category(self.uuid, category)
+
+    @property
+    def choosing(self) -> bool:
+        """Whether the categories are open: the keys are theirs."""
+        return self.category.get_active()
+
+    def on_choosing(self, keyval: int, code: int) -> bool:
+        digit, names = digit_of(keyval, code), self.categories()
+        if digit is not None:
+            index = (digit or 10) - 1
+            if index < len(names):
+                self._choose_as(names[index])
+        elif Gdk.keyval_to_lower(keyval) in (Gdk.KEY_c, Gdk.KEY_Escape):
+            self.category.popdown()
+        else:
+            return Gdk.EVENT_PROPAGATE      # the arrows, Enter
+        return Gdk.EVENT_STOP
+
+    def ask_tag(self) -> None:
+        known = self.window.known_tags()
+        mine = {fold(tag) for tag in self.media.tags}
+        NamePopover(self.more_tags, _('Tag'), [
+            (tag, 'derush-chip') for tag in known if fold(tag) not in mine],
+            lambda tag: self.window.set_tag(self.uuid, tag)).popup()
 
     # -- keeping ----------------------------------------------------------
 
     def _choose(self, passages: list[tuple[float, float]]) -> None:
+        self.window.remember(self.uuid)
         self.window.choose(self.uuid, passages)
         self.refresh()
 
@@ -398,8 +535,8 @@ class InterviewPage(Gtk.Box):
 
     def finish(self) -> None:
         """Kept: a passage that has only begun goes to the end."""
-        if self._begun is not None:
-            begun, self._begun = self._begun, None
+        if self.begun is not None:
+            begun, self.begun = self.begun, None
             self._choose(rushes.keep(self.rush.passages, begun,
                                      self.length))
 
@@ -409,8 +546,8 @@ class InterviewPage(Gtk.Box):
         now = self.position()
         if self.media.kind == VIDEO:
             now = min(rushes.on_frame(now, self._rate(), last), self.length)
-        passages, self._begun = rushes.set_end(
-            self.rush.passages, self._begun, now, last)
+        passages, self.begun = rushes.set_end(
+            self.rush.passages, self.begun, now, last)
         self._choose(passages)
 
     def _trimmed(self, index: int, start: float, end: float) -> None:
@@ -432,7 +569,7 @@ class InterviewPage(Gtk.Box):
         near = min(range(len(markers)), default=-1,
                    key=lambda i: abs(markers[i].at - now))
         index = rushes.here(self.rush.passages, now)
-        if self._begun is not None:
+        if self.begun is not None:
             self._remove(BEGUN, 0)
         elif near >= 0 and abs(markers[near].at - now) <= NEAR_MARKER:
             self._remove(MARKER, near)
@@ -440,111 +577,67 @@ class InterviewPage(Gtk.Box):
             self._remove(PASSAGE, index)
 
     def _remove(self, what: str, index: int) -> None:
-        """Something of the strip; a passage or a marker can come back."""
-        rush = self.rush
+        """Something of the strip; it comes back when it is undone."""
         if what == BEGUN:
-            self._begun = None
+            self.begun = None
+            self.refresh()
         elif what == MARKER:
-            marker = rush.markers.pop(index)
-            self.window.toast(_('Marker removed'),
-                              lambda: self._mark_again(marker))
+            self.window.remember(self.uuid)
+            del self.rush.markers[index]
+            self._marked()
         else:
-            one = rush.passages[index]
-            self.window.toast(_('Passage removed'), lambda: self._choose(
-                rushes.keep(self.rush.passages, *one)))
-            self._choose([p for p in rush.passages if p != one])
-            return
-        self._choose(rush.passages)
-
-    def _mark_again(self, marker: Marker) -> None:
-        self.rush.markers.append(marker)
-        self.rush.markers.sort(key=lambda m: m.at)
-        self._choose(self.rush.passages)
+            self._choose([p for i, p in enumerate(self.rush.passages)
+                          if i != index])
 
     # -- the markers ------------------------------------------------------
 
-    def _flag(self, index: int, marker: Marker,
-              names: list[str]) -> Gtk.Widget:
-        flag = Gtk.Button(
-            label=marker.name or duration_text(marker.at),
-            valign=Gtk.Align.CENTER, tooltip_text=_('Rename or remove'),
-            css_classes=['derush-flag',
-                         rushes.colour_of(marker.name, names)])
-        flag.connect('clicked', lambda button: self._ask_name(
-            button, marker, False))
-        return flag
+    def _marked(self) -> None:
+        self.window.save(self.uuid)
+        self.refresh()
 
     def mark(self) -> None:
         self._stop_excerpt()
         resume = self.player is not None and self.player.playing
         if resume:
             self.player.pause()
-        self._ask_name(self.marker_button, Marker(self.position()), True,
-                       resume)
+        self._ask_name(Marker(self.position()), True, self.marker_button,
+                       resume=resume)
 
-    def _ask_name(self, over: Gtk.Widget, marker: Marker, new: bool,
+    def _rename(self, index: int, place: Gdk.Rectangle) -> None:
+        self._ask_name(self.rush.markers[index], False, self.strip, place)
+
+    def _ask_name(self, marker: Marker, new: bool, over: Gtk.Widget,
+                  place: Gdk.Rectangle | None = None,
                   resume: bool = False) -> None:
-        entry = Gtk.Entry(text=marker.name, placeholder_text=_('Marker'),
-                          activates_default=False, width_chars=24)
-        popover = Gtk.Popover()
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        line = Gtk.Box(spacing=6)
-        line.append(entry)
-        if not new:
-            remove = Gtk.Button(icon_name='user-trash-symbolic',
-                                tooltip_text=_('Remove'),
-                                css_classes=['flat'])
-            line.append(remove)
-        box.append(line)
-
         def settle(name: str) -> None:
+            self.window.remember(self.uuid)
             marker.name = ' '.join(name.split())[:200]
             if new:
-                self.rush.markers = [
-                    m for m in self.rush.markers if m.name != marker.name
-                    or abs(m.at - marker.at) >= SAME_MARKER]
-                self.rush.markers.append(marker)
-                self.rush.markers.sort(key=lambda m: m.at)
-            popover.popdown()
-            changed()
+                self.rush.markers = sorted(
+                    [m for m in self.rush.markers if m.name != marker.name
+                     or abs(m.at - marker.at) >= SAME_MARKER] + [marker],
+                    key=lambda m: m.at)
+            self._marked()
 
-        def changed() -> None:
-            self.window.save(self.uuid)
-            self.refresh()
-
-        def closed(_popover) -> None:
-            GLib.idle_add(popover.unparent)
+        def closed() -> None:
             if resume and self.player is not None and not self._closed:
                 self.player.play()
 
-        used = wrap_box(4, 4)
         known = self.window.marker_names()
-        for name in known[-12:]:
-            chip = Gtk.Button(label=name, css_classes=[
-                'derush-flag', rushes.colour_of(name, known)])
-            chip.connect('clicked', lambda _b, n=name: settle(n))
-            used.append(chip)
-        if known:
-            box.append(used)
-        entry.connect('activate', lambda e: settle(e.get_text()))
-        if not new:
-            def take_away(_button) -> None:
-                popover.popdown()
-                self._remove(MARKER, self.rush.markers.index(marker))
-            remove.connect('clicked', take_away)
-        popover.set_child(box)
-        popover.set_parent(self if not new else over)
-        if not new:         # the flag itself is drawn again
+        if over is not self.strip and not new:
+            # The flag of the sentence is drawn again meanwhile.
             found, area = over.compute_bounds(self)
             if found:
                 place = Gdk.Rectangle()
                 place.x, place.y = int(area.get_x()), int(area.get_y())
                 place.width = int(area.get_width())
                 place.height = int(area.get_height())
-                popover.set_pointing_to(place)
-        popover.connect('closed', closed)
-        popover.popup()
-        entry.grab_focus()
+            over = self
+        NamePopover(over, _('Marker'), [
+            (name, f'derush-flag {rushes.colour_of(name, known)}')
+            for name in known], settle, marker.name, place, closed,
+            None if new else lambda: self._remove(
+                MARKER, self.rush.markers.index(marker))).popup()
 
     # -- the recorder -----------------------------------------------------
 
@@ -593,7 +686,7 @@ class InterviewPage(Gtk.Box):
         return GLib.SOURCE_REMOVE
 
     def _show_sync(self) -> None:
-        clear_box(self.sync)
+        self.sync.set_visible(self.mate is not None)
         if self.mate is None:
             return
         media, _offset = self.mate
@@ -613,21 +706,23 @@ class InterviewPage(Gtk.Box):
         else:
             icon, text, style = 'object-select-symbolic', _('In sync'), \
                 'success'
-        told = Gtk.Box(spacing=6, css_classes=[style],
-                       tooltip_text=Path(media.rel_path).name)
+        told = Gtk.Box(spacing=6, css_classes=[style])
         told.append(Gtk.Image(icon_name=icon))
-        told.append(Gtk.Label(label=text,
-                              ellipsize=Pango.EllipsizeMode.END))
-        self.sync.append(told)
-        if self._placing or self.path is None or \
-                self.window.path_of(media.uuid) is None:
+        told.append(Gtk.Label(label=text))
+        self.sync.set_child(told)
+        self.sync.set_tooltip_text(Path(media.rel_path).name)
+        here = not self._placing and self.path is not None and \
+            self.window.path_of(media.uuid) is not None
+        self.sync.set_sensitive(here)
+        if not here:
             return
+        box = Gtk.Box(spacing=8)
         if self.media.kind == VIDEO:
             hear = Gtk.Button(label=_('Check'), focus_on_click=False,
                               tooltip_text=_('Hear the recorder on the '
                                              'picture'))
             hear.connect('clicked', lambda _b: self._hear())
-            self.sync.append(hear)
+            box.append(hear)
         nudge = Gtk.Box(css_classes=['linked'])
         for label, by, tip in (('−1', -1, _('Recorder one frame earlier')),
                                ('+1', 1, _('Recorder one frame later'))):
@@ -635,7 +730,11 @@ class InterviewPage(Gtk.Box):
                                 focus_on_click=False)
             button.connect('clicked', lambda _b, n=by: self._nudge(n))
             nudge.append(button)
-        self.sync.append(nudge)
+        box.append(nudge)
+        if self.sync.get_popover() is None:
+            self.sync.set_popover(Gtk.Popover(
+                position=Gtk.PositionType.TOP))
+        self.sync.get_popover().set_child(box)
 
     def _nudge(self, frames: int) -> None:
         shift = self._shift()
@@ -705,6 +804,12 @@ class InterviewPage(Gtk.Box):
                 self.seek(self.position() + way)
             else:
                 self.nudge(way)
+
+        def turn(way: int) -> None:
+            if shift:
+                self._step(way)
+            else:
+                self.window.turn(way)
         actions = {
             Gdk.KEY_space: self.toggle, Gdk.KEY_k: self.toggle,
             Gdk.KEY_Right: lambda: move(1),
@@ -713,8 +818,10 @@ class InterviewPage(Gtk.Box):
             Gdk.KEY_x: lambda: self.window.settle(LEFT),
             Gdk.KEY_Return: self.keep_sentence,
             Gdk.KEY_KP_Enter: self.keep_sentence,
-            Gdk.KEY_Down: lambda: self._step(1),
-            Gdk.KEY_Up: lambda: self._step(-1),
+            Gdk.KEY_Down: lambda: turn(1), Gdk.KEY_Up: lambda: turn(-1),
+            Gdk.KEY_Page_Down: lambda: self.window.turn(1),
+            Gdk.KEY_Page_Up: lambda: self.window.turn(-1),
+            Gdk.KEY_c: self.category.popup, Gdk.KEY_t: self.ask_tag,
             Gdk.KEY_m: self.mark,
             Gdk.KEY_BackSpace: self.take_away,
             Gdk.KEY_Delete: self.take_away,
@@ -730,9 +837,6 @@ class InterviewPage(Gtk.Box):
 
     def close(self) -> None:
         self._closed = True
-        if self._soon:
-            GLib.source_remove(self._soon)
-            self._soon = 0
         self._stop_excerpt()
         self.picture.set_paintable(None)
         if self.player is not None:
@@ -742,11 +846,9 @@ class InterviewPage(Gtk.Box):
             shutil.rmtree(self._folder, ignore_errors=True)
 
     @property
-    def title(self) -> str:
-        return who(self.window.page, self.media)
-
-    @property
     def subtitle(self) -> str:
+        """Who, else its file; when and where."""
+        names = self.window.page.protected_names(self.media)
         return ' · '.join(filter(None, (
-            self.media.captured_at[11:16], self.media.place,
-            _('Sound') if self.media.kind == AUDIO else '')))
+            _('Anonymous') if names else who(self.window.page, self.media),
+            self.media.captured_at[11:16], self.media.place)))

@@ -1294,53 +1294,17 @@ button.pitch-choice:checked {
   background-color: black;
   outline: none;
 }
-.derush-window .lighttable-header,
-.derush-bar {
-  background-color: #161616;
+.derush-window .lighttable-header {
+  background-color: transparent;
 }
 .derush-window headerbar.lighttable-header > windowhandle > box {
-  padding: 12px 17px 10px;
+  padding: 10px 14px 6px;
 }
 
 /* Its own space between them is 6 px, that a style cannot change. */
-.derush-window headerbar.lighttable-header button.derush-top {
+.derush-window headerbar.lighttable-header .derush-top {
   margin-left: 3px;
   margin-right: 3px;
-}
-
-.derush-steps {
-  font-weight: 700;
-}
-
-.derush-steps > toggle:checked {
-  background-color: var(--accent-bg-color);
-  color: var(--accent-fg-color);
-}
-
-.derush-window headerbar.lighttable-header windowcontrols.end {
-  margin-left: 3px;
-  margin-right: 3px;
-}
-
-.derush-over-keys toast {
-  margin-bottom: 92px;
-}
-
-.derush-tabs {
-  padding: 4px 20px 14px;
-}
-
-.derush-moment {
-  padding: 16px 18px;
-}
-
-.derush-shot {
-  border-radius: 10px;
-}
-
-.derush-shot.left,
-.derush-interview.left {
-  opacity: 0.4;
 }
 
 .derush-screen {
@@ -1348,53 +1312,120 @@ button.pitch-choice:checked {
   background-color: black;
 }
 
-.derush-interview {
-  padding: 4px 8px;
-  font-weight: normal;
-}
-
-.derush-sound {
-  border-radius: 8px;
-  padding: 0 8px;
-  background-color: alpha(currentColor, 0.07);
-}
-
-.derush-kept {
-  padding: 3px;
-  border-radius: 999px;
-  background-color: #26a269;
-  color: white;
-}
-
 .derush-time,
-.derush-said {
-  padding: 1px 6px;
+.derush-said,
+.derush-sync > button {
+  padding: 1px 7px;
+  min-height: 0;
   border-radius: 6px;
   background-color: alpha(black, 0.65);
   color: white;
-  font-size: 0.8em;
+  font-size: 0.85em;
   font-weight: 700;
 }
 
-.derush-action.keep {
+.derush-sync > button {
+  padding: 3px 9px;
+}
+
+.derush-said.kept {
   background-color: #26734a;
-  color: white;
 }
 
-.derush-action {
-  padding: 12px 4px;
+/* What was kept, and rejected, on both sides of the picture. */
+.derush-pile > menubutton > button {
+  padding: 6px 0;
 }
 
-.derush-action.marker {
-  background-color: #7a3e96;
-  color: white;
+.derush-pile.left .media-thumb {
+  filter: grayscale(1) brightness(0.55);
+}
+
+.derush-pile.kept .media-thumb {
+  box-shadow: 0 3px 0 #26a269;
+}
+
+.derush-edge {
+  border-radius: 6px 6px 0 0;
+  background-color: #4b4b51;
+}
+
+.derush-empty {
+  border: 1px dashed alpha(currentColor, 0.35);
+  border-radius: 8px;
+}
+
+.derush-act {
+  padding: 6px 10px;
+}
+
+.derush-act.pill {
+  padding: 9px 22px;
+}
+
+.derush-play {
+  min-width: 46px;
+  min-height: 46px;
+  background-color: white;
+  color: #161616;
 }
 
 .derush-key {
-  padding: 0 7px;
+  font-size: 0.78em;
+  font-weight: 600;
+  opacity: 0.62;
+}
+
+.derush-line {
+  padding: 5px 16px;
+  font-weight: normal;
+}
+
+.derush-line.kept {
+  box-shadow: inset 0 -2px 0 #26a269;
+}
+
+.derush-tag {
+  padding: 3px 8px;
+  min-height: 24px;
+  border-radius: 0;
+  background: none;
+  font-weight: normal;
+  opacity: 0.62;
+}
+
+.derush-tag:hover {
+  opacity: 1;
+}
+
+.derush-tag.on,
+.derush-tag.on > button {
+  opacity: 1;
+  font-weight: 700;
+}
+
+button.derush-tag.on {
+  box-shadow: inset 0 -2px 0 currentColor;
+}
+
+.derush-chip {
+  padding: 0 8px;
+  min-height: 0;
   border-radius: 6px;
-  background-color: alpha(currentColor, 0.16);
   font-size: 0.85em;
+}
+
+.derush-choice {
+  font-weight: normal;
+}
+
+.derush-scopes {
+  background: none;
+}
+
+.derush-scopes row.now {
+  font-weight: 700;
+  color: var(--accent-color);
 }
 
 .derush-words,
@@ -1437,186 +1468,11 @@ button.pitch-choice:checked {
   font-weight: normal;
 }
 
-/* The story: its lines, and what is not in it yet. A line shows where
-   what is dragged would go, not a frame around it all. */
-.story-board:drop(active),
-.story-tray:drop(active) {
-  box-shadow: none;
-  outline: none;
-  border-color: transparent;
-}
-
-.story-row {
-  padding: 6px 14px 6px 8px;
-}
-
-/* Blue: the segment chosen, on both sides. Orange: the story, as it is
-   played. Not the accent colour, that may be one of them. */
-.story-all,
-.story-playing {
-  background-color: #cc4e00;
-  color: white;
-}
-
-.story-row.chosen,
-.story-segment,
-.story-cover.chosen {
-  box-shadow: 0 0 0 2px #3584e4;
-}
-
-.story-row.chosen.told {
-  box-shadow: 0 0 0 2px #ff7800;
-}
-
-.story-segment {
-  padding: 12px;
-}
-
-.story-number {
-  color: #78aeed;
-  font-weight: 800;
-}
-
-.story-one {
-  background-color: #3584e4;
-  color: white;
-}
-
-.story-out {
-  padding: 2px 10px;
-  min-height: 24px;
-}
-
-.story-playing {
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-weight: 800;
-}
-
-.story-playing.one {
-  background-color: #3584e4;
-  color: white;
-}
-
-.story-block {
-  margin-right: 2px;
-  border-radius: 5px;
-  background-color: black;
-}
-
-.story-block.empty {
-  background-color: transparent;
-  border: 1px dashed alpha(currentColor, 0.3);
-}
-
-.story-part {
-  padding: 4px 6px 0 8px;
-  min-height: 30px;
-}
-
-.story-part.card {
-  padding: 8px 6px 8px 8px;
-}
-
-.story-line {
-  min-height: 3px;
-  border-radius: 2px;
-  background-color: var(--accent-bg-color);
-}
-
-.story-plus {
-  min-height: 24px;
-  padding: 0 14px;
-  border-radius: 999px;
-  background-color: var(--accent-bg-color);
-  color: var(--accent-fg-color);
-  font-size: 0.9em;
-}
-
-.story-add,
-.story-here {
-  border: 2px dashed alpha(currentColor, 0.25);
-  border-radius: 12px;
-}
-
-.story-add {
-  opacity: 0.7;
-}
-
-.story-over {
-  border: 2px dashed #3584e4;
-  border-radius: 8px;
-  background-color: #1b2b42;
-  color: #99c1f1;
-  font-weight: 700;
-}
-
-.story-row.aimed .story-over {
-  border-style: solid;
-  background-color: #3584e4;
-  color: white;
-  font-size: 1.15em;
-}
-
-.derush-window .derush-words {
+.derush-ask {
   background-color: alpha(currentColor, 0.1);
   padding: 2px 12px;
   min-height: 26px;
 }
-
-.story-face,
-.story-sound {
-  border-radius: 8px;
-}
-
-.story-face {
-  color: white;
-  font-size: 1.2em;
-  font-weight: 800;
-}
-
-.story-sound {
-  background-color: alpha(currentColor, 0.09);
-}
-
-.story-tag {
-  padding: 0 6px;
-  border-radius: 5px;
-  background-color: alpha(black, 0.7);
-  color: white;
-  font-size: 0.72em;
-  font-weight: 700;
-}
-
-.story-tag.bare {
-  background-color: #f5c211;
-  color: #241f00;
-}
-
-.story-text {
-  font-size: 1.1em;
-}
-
-.story-tray {
-  padding: 14px 16px 10px 20px;
-}
-
-.story-sentence {
-  padding: 7px 10px;
-}
-
-.story-who-0 { color: #78aeed; }
-.story-who-1 { color: #dc8add; }
-.story-who-2 { color: #57e389; }
-.story-who-3 { color: #f8e45c; }
-.story-who-4 { color: #ffbe6f; }
-.story-who-5 { color: #99c1f1; }
-.story-face-0 { background-color: #3f7fbf; }
-.story-face-1 { background-color: #a4508b; }
-.story-face-2 { background-color: #2b8a57; }
-.story-face-3 { background-color: #857318; }
-.story-face-4 { background-color: #a8622a; }
-.story-face-5 { background-color: #56719b; }
 
 .derush-flag {
   padding: 0 8px;

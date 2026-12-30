@@ -2785,6 +2785,14 @@ class Database:
             'ORDER BY t.name COLLATE NOCASE', (project_id,))
         return [row['name'] for row in rows]
 
+    def media_tags_by_use(self, project_id: int) -> list[str]:
+        """The tags of the media, those most given first."""
+        return [row['name'] for row in self.conn.execute(
+            'SELECT t.name, COUNT(*) AS used FROM media_tags t '
+            'JOIN media m ON m.id = t.media_id WHERE m.project_id = ? '
+            'GROUP BY t.name ORDER BY used DESC, t.name COLLATE NOCASE',
+            (project_id,))]
+
     def media_place_names(self, project_id: int) -> list[str]:
         rows = self.conn.execute(
             "SELECT DISTINCT place FROM media WHERE project_id = ? "

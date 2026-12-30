@@ -7109,13 +7109,6 @@ class _RFolder:
     def GetName(self): return self.name
     def GetSubFolderList(self): return self.subs
     def GetClipList(self): return self.clips
-class _RTimeline:
-    def __init__(self, name): self.name, self.tracks, self.parts, self.marks = name, {'audio': 1, 'video': 1}, [], []
-    def GetName(self): return self.name
-    def GetTrackCount(self, kind): return self.tracks[kind]
-    def AddTrack(self, kind, _sub=''): self.tracks[kind] += 1; return True
-    def AddMarker(self, frame, colour, name, note, length): self.marks.append((frame, name)); return True
-    def GetStartFrame(self): return 90000
 class _RResolve:
     def __init__(self): self.root, self.folder, self.lines, self.now = _RFolder('Master'), None, [], None
     def GetProjectManager(self): return self
@@ -7129,8 +7122,8 @@ class _RResolve:
     def AddSubFolder(self, parent, name): f = _RFolder(name); parent.subs.append(f); return f
     def SetCurrentFolder(self, f): self.folder = f
     def ImportMedia(self, paths): new = [_RItem(p) for p in paths]; self.folder.clips += new; return new
-    def CreateEmptyTimeline(self, name): self.lines.append(_RTimeline(name)); return self.lines[-1]
-    def AppendToTimeline(self, parts): self.now.parts += [(Path(p['mediaPoolItem'].path).name, p.get('mediaType', 0), p['trackIndex'], p['startFrame'], p['endFrame'], p['recordFrame']) for p in parts]; return parts
+    def CreateEmptyTimeline(self, name): self.lines.append(name)
+    def AppendToTimeline(self, parts): self.lines.append(parts)
 _dsm = [_rum('1', '10:00:00', category='interview', people=[1, 2], duration=100.0), _rum('2', '10:00:00', 'audio', duration=200.0), _rum('3', '12:00:00', duration=4.0), _rum('4', '12:01:00')]
 _dsf = {m.uuid: Path('/m') / n for m, n in zip(_dsm, ('C1.MOV', 'Z.WAV', 'C3.MOV', 'C4.MOV'))}
 _dsr = {'1': _ru.Rush('kept', [(10.0, 14.0)], [_ru.Marker(11.0, 'The debt')], {'2': _ru.Shift(-5.0, 0.0, True)}), '3': _ru.Rush('kept'), '4': _ru.Rush('left')}
@@ -7138,67 +7131,63 @@ _dsw = types.SimpleNamespace(db=types.SimpleNamespace(anonymous_people=lambda: {
     page=types.SimpleNamespace(project=Project(None, 'Agadez', '2026-12-27', ''), people_names=lambda: {1: 'Awa', 2: 'Secret'}),
     items={m.uuid: types.SimpleNamespace(media=m) for m in _dsm}, state=lambda u: _ru.state_of(None, _dsr[u]) if u in _dsr else '', rush=lambda u: _dsr.get(u, _ru.Rush()),
     path_of=_dsf.get, marker_names=lambda: ['The debt'], mate_of=lambda u: (_dsm[1], -5.0) if u == '1' else None, said=lambda u: [_ru.Said(9.0, 9.9, 'Before.', 'Me'), _ru.Said(10.0, 13.9, 'I owe him.', 'Anonymous')] if u == '1' else [])
-_dsg = _ds.gather(_dsw); _dsp = _rr.plan(_dsg.project, _dsg.clips, _dsg.timeline)
+_dsg = _ds.gather(_dsw); _dsp = _rr.plan(_dsg.project, _dsg.clips)
 ok([b['name'][:6] for b in _dsp['bins']] == ['Day 02'] and [Path(c['path']).name for c in _dsp['bins'][0]['clips']] == ['C1.MOV', 'Z.WAV', 'C3.MOV'] and 'Secret' not in json.dumps(_dsp), 'resolve: what was kept and its recorder, no name of who asked for anonymity')
 _dsres = _RResolve(); _dssaid = _rr.apply_plan(_dsres, _dsp, lambda _l: None)
-ok(_dssaid == {'count': 3, 'refused': [], 'missing': 0, 'timeline': 'Agadez', 'unplaced': 0} and _dsres.lines[0].parts == [('C1.MOV', 0, 1, 500, 699, 90000), ('Z.WAV', 2, 2, 375, 474, 90000), ('C3.MOV', 0, 1, 0, 199, 90100)], f'resolve: the passages in a timeline, the recorder in its place ({_dssaid}, {_dsres.lines[0].parts})')
+ok(_dssaid == {'count': 3, 'refused': [], 'missing': 0} and _dsres.lines == [], f'resolve: the clips kept, no timeline made ({_dssaid})')
 _dsc = _dsres.root.subs[0].subs[0].clips[0]
 ok([(f, m['color'], m['name'], m['note']) for f, m in sorted(_dsc.markers.items())] == [(500, 'Green', 'Anonymous', 'I owe him.'), (550, 'Sand', 'The debt', '')], f'resolve: the markers, and one over what was kept ({_dsc.markers})')
 _dsc.meta['Description'] = 'My own words'; _dsc.markers[7] = {'color': 'Red', 'name': 'Mine', 'note': '', 'duration': 1, 'customData': ''}; _dsr['1'].markers[0].name = 'Money'; _dsm[0].caption = 'Changed'; _dsg = _ds.gather(_dsw)
-_dssaid = _rr.apply_plan(_dsres, _rr.plan(_dsg.project, _dsg.clips, _dsg.timeline), lambda _l: None)
-ok(_dssaid['timeline'] == 'Agadez 2' and len(_dsres.root.subs[0].subs) == 1 and len(_dsres.root.subs[0].subs[0].clips) == 3 and _dsc.meta['Description'] == 'My own words' and sorted(m['name'] for m in _dsc.markers.values()) == ['Anonymous', 'Mine', 'Money'], f'resolve: sent again, nothing doubled, what was written there kept, a new timeline ({_dssaid}, {_dsc.markers})')
-# a story: its order, a shot over a voice, a voice alone, its parts
-_dsparts = [_st.Part('Gold', [_st.Piece('3', 1.0, 3.0), _st.Piece('1', 10.0, 13.0, over=[_st.Shot('3', 0.0, 1.0), _st.Shot('4', 0.0, 9.0)])]), _st.Part('Debt', [_st.Piece('2', 50.0, 52.0), _st.Piece('gone', 0.0, 2.0)])]
-_dsg = _ds.gather_story(_dsw, 'For AFP', _dsparts); _dsp = _rr.plan(_dsg.project, _dsg.clips, _dsg.timeline, _dsg.title); _dssaid = _rr.apply_plan(_dsres, _dsp, lambda _l: None); _dsl = _dsres.lines[-1]
-ok(_dssaid['timeline'] == 'For AFP' and _dssaid['unplaced'] == 0 and _dsg.away == 1 and _dsl.marks == [(0, 'Gold'), (125, 'Debt')] and _dsl.tracks == {'audio': 2, 'video': 2}, f'resolve: a story is a timeline of its own, its parts as markers ({_dssaid}, {_dsl.marks})')
-ok(_dsl.parts == [('C3.MOV', 0, 1, 50, 149, 90000), ('C1.MOV', 0, 1, 500, 649, 90050), ('Z.WAV', 2, 2, 375, 449, 90050), ('C3.MOV', 1, 2, 0, 49, 90050), ('C4.MOV', 1, 2, 0, 99, 90075), ('Z.WAV', 2, 2, 1250, 1299, 90125)], f'resolve: the shots over a voice above it, without their sound; a voice alone with the recorder ({_dsl.parts})')
+_dssaid = _rr.apply_plan(_dsres, _rr.plan(_dsg.project, _dsg.clips), lambda _l: None)
+ok(_dsres.lines == [] and len(_dsres.root.subs[0].subs) == 1 and len(_dsres.root.subs[0].subs[0].clips) == 3 and _dsc.meta['Description'] == 'My own words' and sorted(m['name'] for m in _dsc.markers.values()) == ['Anonymous', 'Mine', 'Money'], f'resolve: sent again, nothing doubled, what was written there kept ({_dssaid}, {_dsc.markers})')
 _dskeep = _rr.connect
 def _dsno(): raise _rr.ResolveError('Not running')
 _rr.connect = _dsno
 try: _dstold = _ds.send(_dsg)
 finally: _rr.connect = _dskeep
 ok(_dstold.explain.startswith('Not running') and 'Local' in _dstold.explain, 'resolve: not reached, said how')
-# Derush in the whole window: the arrows are for all of it, then the next to see
-from carnet import derush_player as _dpl, derush_window as _dwi
-def _dwfake(states, here):
-    opened = []
-    rush_ = {u: _ru.Rush(state=v) for u, v in states.items()}
-    page_ = types.SimpleNamespace(uuid=here, rush=rush_[here], finish=lambda: opened.append('finish'))
-    return types.SimpleNamespace(interview=page_, _order=list(states), rush=rush_.get, state=lambda u: rush_[u].state, save=lambda u: opened.append(('save', u)), leave_interview=lambda: opened.append('day'), _open_other=opened.append), opened, rush_
-_dww, _dwo, _dwr = _dwfake({'a': '', 'b': '', 'c': 'kept', 'd': ''}, 'b')
-_dwi.DerushWindow.settle(_dww, 'kept')
-ok(_dwr['b'].state == 'kept' and _dwo == ['finish', ('save', 'b'), 'd'], f'derush: kept in the whole window, then the next to see ({_dwo})')
-_dww, _dwo, _dwr = _dwfake({'a': 'left', 'b': ''}, 'b')
-_dwi.DerushWindow.settle(_dww, 'left'); ok(_dwr['b'].state == 'left' and _dwo == [('save', 'b'), 'day'], 'derush: the last one left, back to the day')
-_dww, _dwo, _dwr = _dwfake({'a': 'left', 'b': ''}, 'b')
-[_dwi.DerushWindow.turn(_dww, by) for by in (1, -1)]; ok(_dwo == ['a'], 'derush: up and down go through all of the day, seen or not')
+# Derush: one at a time, decided or only passed
+from carnet import derush_player as _dpl, derush_widgets as _dwg, derush_window as _dwi
+_DwW = _dwi.DerushWindow
+class _DwFake(types.SimpleNamespace):
+    settle, turn, beside, _to_see, remember, undo, choose, pile, known_tags, set_tag, set_category, _change, _in, scopes, show_scope = (getattr(_DwW, n) for n in ('settle', 'turn', 'beside', '_to_see', 'remember', 'undo', 'choose', 'pile', 'known_tags', 'set_tag', 'set_category', '_change', '_in', 'scopes', 'show_scope'))
+    def rush(self, u): return self.rushes[u]
+    def state(self, u): return _ru.state_of(self.items[u].media, self.rushes[u])
+    def save(self, u): self.did.append(('save', u))
+    def say(self): self.did.append('say')
+    def open(self, u): self.did.append(u); self.shot = self.page_of(u)
+    def page_of(self, u): return types.SimpleNamespace(uuid=u, rush=self.rushes[u], begun=None, finish=lambda: self.did.append('finish'), refresh=lambda: None, show_about=lambda: None, show_undo=lambda: None)
+def _dwfake(states, here, media=None):
+    w = _DwFake(rushes={u: _ru.Rush(state=v) for u, v in states.items()}, order=list(states), all=list(states), did=[], _last={}, _undo=[], _tags=[], _changing=False,
+                items={u: types.SimpleNamespace(media=types.SimpleNamespace(rating=0, category='', tags=[], day='2026-12-28', place='', people=[], **{})) for u in states},
+                page=types.SimpleNamespace(project=types.SimpleNamespace(id=1), renew=lambda _i: None, save=lambda _i: None, people_names=lambda: {1: 'Awa', 2: 'Secret'}),
+                db=types.SimpleNamespace(media_tags_by_use=lambda _p: ['Street', 'Hands'], anonymous_people=lambda: {2}))
+    w.shot = w.page_of(here); return w
+_dww = _dwfake({'a': '', 'b': '', 'c': 'kept', 'd': ''}, 'b'); _dww.settle('kept')
+ok(_dww.rushes['b'].state == 'kept' and _dww.did == ['finish', ('save', 'b'), 'd'], f'derush: kept, then the next still to see ({_dww.did})')
+_dww.settle('left'); _dww.settle('left'); ok([_dww.state(u) for u in 'abcd'] == ['left', 'kept', 'kept', 'left'] and _dww.did[-1] == 'say' and _dww.shot.uuid == 'a', 'derush: the last ones, then it stays there')
+ok(_dww.pile('left') == ['a', 'd'] and _dww.pile('kept') == ['b', 'c'], 'derush: on each pile, the last chosen first')
+_dww.undo(); _dww.undo(); ok([_dww.state(u) for u in 'abcd'] == ['', 'kept', 'kept', ''] and _dww.shot.uuid == 'd', 'derush: undone one at a time, and shown')
+_dww.undo(); _dww.undo(); ok([_dww.state(u) for u in 'abcd'] == ['', '', 'kept', ''] and _dww._undo == [], 'derush: undone to the first, nothing after it')
+_dww = _dwfake({'a': 'left', 'b': '', 'c': 'kept'}, 'b'); [_dww.turn(by) for by in (1, 1, -1, -1, -1)]
+ok(_dww.did == ['c', 'b', 'a'] and [_dww.state(u) for u in 'abc'] == ['left', '', 'kept'], f'derush: before and after go through all, seen or not, and decide nothing ({_dww.did})')
+_dww.set_category('b', 'broll'); _dwcat = _dww.items['b'].media.category; _dww.set_category('b', 'broll'); ok((_dwcat, _dww.items['b'].media.category) == ('broll', ''), 'derush: a category given, then taken away')
+_dww.set_tag('b', ' hands '); _dwtag = _dww.items['b'].media.tags; _dww.set_tag('b', 'Hands'); ok((_dwtag, _dww.items['b'].media.tags) == (['Hands'], []), 'derush: a tag given as it is written elsewhere, then taken away')
+_dww.undo(); ok(_dww.items['b'].media.tags == ['Hands'], 'derush: a tag undone')
+_dww.db.media_tags_by_use = lambda _p: ['Night', 'Hands', 'Street']; ok(_dww.known_tags() == ['Street', 'Hands', 'Night'], 'derush: a tag never changes of key')
+ok([_dwg.digit_of(k, c) for k, c in ((0xe9, 11), (0x31, 10), (0xe0, 19), (0xffb3, 81), (0x70, 33))] == [2, 1, 0, 3, None], 'derush: figures without Shift on a French keyboard')
+for _u, _d, _p, _w in (('a', '2026-12-27', 'Agadez', [1]), ('b', '2026-12-28', 'Agadez', [2]), ('c', '2026-12-28', 'Arlit', [1])): vars(_dww.items[_u].media).update(day=_d, place=_p, people=_w)
+_dwsc = _dww.scopes(); ok([(t, [s for s, _n in r]) for t, r in _dwsc] == [('', [('', '')]), ('Days', [('day', '2026-12-27'), ('day', '2026-12-28')]), ('Places', [('place', 'Agadez'), ('place', 'Arlit')]), ('People', [('person', 1), ('person', -1)])] and 'Secret' not in str(_dwsc), f'derush: the reportage, its days, places and people, no name of who asked for anonymity ({_dwsc})')
+_dwso = []
+for _s in (('place', 'Agadez'), ('person', 1), ('person', -1), ('day', '2026-12-28'), ('', '')): _dww.show_scope(_s); _dwso.append(''.join(_dww.order))
+ok(_dwso == ['ab', 'ac', 'b', 'bc', 'abc'], f'derush: only what is of the day, the place or the person ({_dwso})')
 _dpr = _ru.Rush(); _dps = []
 _dpp = types.SimpleNamespace(rush=_dpr, _current=types.SimpleNamespace(start=2.0, end=5.0), _step=_dps.append)
 _dpp._choose = lambda p: setattr(_dpr, 'passages', p)
-_dpl.InterviewPage.keep_sentence(_dpp); _dpk = list(_dpr.passages); _dpl.InterviewPage.keep_sentence(_dpp)
+_dpl.ShotPage.keep_sentence(_dpp); _dpk = list(_dpr.passages); _dpl.ShotPage.keep_sentence(_dpp)
 ok(_dpk == [(2.0, 5.0)] and _dpr.passages == [] and _dps == [1], 'derush: Enter keeps the sentence and goes on, once more it is not kept')
-# a story: all of it, or only what is chosen
-from carnet import derush_story as _dst
-class _DsPage(types.SimpleNamespace):
-    play_story, play_one, toggle, _stopped, seek_story = (getattr(_dst.StoryPage, n) for n in ('play_story', 'play_one', 'toggle', '_stopped', 'seek_story'))
-    def select(self, piece, play=False, offset=0.0, whole=None):
-        self.selected, self.whole = piece, play if whole is None else whole; t = self.teller
-        t.pieces, t.offset, t.over = ([p for q in self.parts for p in q.pieces] if self.whole else [piece]), offset, False; self.did.append((piece.media, offset, len(t.pieces)))
-        if play: t.play()
-def _dspage():
-    t = types.SimpleNamespace(pieces=[], offset=0.0, over=False, playing=False); t.play = lambda: setattr(t, 'playing', True); t.pause = lambda: setattr(t, 'playing', False)
-    q = [_dst.Piece(m, 0.0, 10.0) for m in 'abc']; part = _dst.Part('', q)
-    return _DsPage(whole=False, teller=t, parts=[part], _rows=[types.SimpleNamespace(piece=p) for p in q], selected=None, _extra=None, did=[]), q, t
-_dsv, _dsq, _dst_ = _dspage(); _dsv.select(_dsq[1]); _dsv.play_story(); ok(_dsv.did == [('b', 0.0, 1), ('a', 0.0, 3)] and _dst_.playing, f'story: all of it, from its start, whatever is chosen ({_dsv.did})')
-_dst_.offset = 4.0; _dsv.play_story(); _dsstop = _dst_.playing; _dsv.toggle(); ok(not _dsstop and _dst_.playing and len(_dsv.did) == 2, 'story: stopped, then on from there')
-_dsv.selected = _dsq[2]; _dsv.play_one(); ok(_dsv.did[-1] == ('c', 0.0, 1) and _dst_.playing and not _dsv.whole, 'story: only what is chosen')
-_dst_.offset = 3.0; _dsv.toggle(); _dsv.toggle(); ok(_dst_.playing and len(_dsv.did) == 3, 'story: the space bar goes on with what was stopped'); _dst_.playing, _dst_.over = False, True; _dsv.toggle(); ok(_dsv.did[-1] == ('a', 0.0, 3), 'story: then plays all of it')
-_dst_.playing = False; _dsv.seek_story(14.0); ok(_dsv.did[-1] == ('b', 4.0, 3) and not _dst_.playing, 'story: moved in it, stopped'); _dsv.play_story(); ok(_dst_.playing and len(_dsv.did) == 5, 'story: and played on from there')
-_dsov = types.SimpleNamespace(window=types.SimpleNamespace(items={u: types.SimpleNamespace(media=types.SimpleNamespace(kind=k)) for u, k in (('n', 'audio'), ('v', 'video'), ('i', 'video'))}), is_voice=lambda u: u == 'i')
-ok([_dst.StoryPage._carries(_dsov, _dst.Piece(u, 0.0, 5.0)) for u in 'nvi'] == [True, False, True], 'story: shots are laid over a voice or any sound, not over a shot')
-_dsov.selected = _dst.Piece('n', 0.0, 9.0, over=[_dst.Shot(u, 0.0, 2.0) for u in 'abc']); _dsov.changed = lambda _p: None; _dst.StoryPage._sooner(_dsov, _dsov.selected.over[2]); ok([o.media for o in _dsov.selected.over] == ['a', 'c', 'b'], 'story: a shot over a sound is seen sooner')
 _dtgot = []; _dtp = types.SimpleNamespace(rush=_ru.Rush(passages=[(1.0, 7.0)]), media=types.SimpleNamespace(kind='video'), _rate=lambda: 25.0, length=20.0, _choose=_dtgot.append, seek=lambda s: _dtgot.append(round(s, 3)))
-_dpl.InterviewPage._trimmed(_dtp, 0, 1.0, 8.447); _dpl.InterviewPage._trimmed(_dtp, 0, 2.013, 7.0); ok(_dtgot == [[(1.0, 8.44)], 8.4, [(2.0, 7.0)], 2.0], f'derush: an end drawn is on a frame, which is seen ({_dtgot})')
+_dpl.ShotPage._trimmed(_dtp, 0, 1.0, 8.447); _dpl.ShotPage._trimmed(_dtp, 0, 2.013, 7.0); ok(_dtgot == [[(1.0, 8.44)], 8.4, [(2.0, 7.0)], 2.0], f'derush: an end drawn is on a frame, which is seen ({_dtgot})')
 # what is said: written, then translated, for a video as for its recorder
 _dwjobs = {}; _dwsaid = {'v': types.SimpleNamespace(language='ar', translated=lambda: None), 'r': types.SimpleNamespace(language='ha', translated=lambda: None), 'f': types.SimpleNamespace(language='fr', translated=lambda: None), 't': types.SimpleNamespace(language='ar', translated=lambda: ('fr', []))}
 _dwm = {u: types.SimpleNamespace(uuid=u) for u in 'vrftnmc'}; _dwasked = []
@@ -7229,14 +7218,14 @@ _rum = types.SimpleNamespace(rating=0); _rux = types.SimpleNamespace(rating=dbm.
 ok([_ru.state_of(m, _ru.Rush(state=s, passages=p)) for m, s, p in ((_rum, '', []), (_rum, '', [(0, 1)]), (_rum, 'left', [(0, 1)]), (_rux, '', []), (_rux, '', [(0, 1)]))] == ['', 'kept', 'left', 'left', 'kept'], 'derush: a passage makes it kept, unless it was left')
 def _duchoose(state, before, after):
     r_ = _ru.Rush(state=state, passages=before); said_ = []
-    w_ = types.SimpleNamespace(rush=lambda u: r_, state=lambda u: _ru.state_of(_rum, r_), save=lambda u: said_.append('save'), _fill_days=lambda: said_.append('days'))
+    w_ = types.SimpleNamespace(rush=lambda u: r_, state=lambda u: _ru.state_of(_rum, r_), save=lambda u: said_.append('save'), _last={}, say=lambda: said_.append('days'))
     _dwi.DerushWindow.choose(w_, 'a', after); return w_.state('a'), said_
 ok([_duchoose(*a) for a in (('', [], [(0, 1)]), ('', [(0, 1)], []), ('left', [], [(0, 1)]), ('left', [(0, 1), (2, 3)], [(0, 1)]), ('kept', [(0, 1)], []))] == [('kept', ['save', 'days']), ('', ['save', 'days']), ('kept', ['save', 'days']), ('left', ['save']), ('kept', ['save'])], 'derush: passages set, and without any left it is to see again')
 # the keys: the arrows move, P and X choose
 from gi.repository import Gdk as _DkGdk
-_dkdid = []; _dkp = types.SimpleNamespace(window=types.SimpleNamespace(settle=_dkdid.append), nudge=lambda n: _dkdid.append(('frame', n)), seek=lambda s: _dkdid.append(('to', s)), position=lambda: 10.0, _step=None, toggle=None, keep_sentence=None, mark=None, take_away=None)
-for _k, _sh in ((_DkGdk.KEY_Right, False), (_DkGdk.KEY_Left, False), (_DkGdk.KEY_Right, True), (_DkGdk.KEY_Left, True), (_DkGdk.KEY_p, False), (_DkGdk.KEY_X, False), (_DkGdk.KEY_l, False)): _dpl.InterviewPage.on_key(_dkp, _k, _sh)
-ok(_dkdid == [('frame', 1), ('frame', -1), ('to', 11.0), ('to', 9.0), 'kept', 'left', ('to', 15.0)] and not _dpl.InterviewPage.on_key(_dkp, _DkGdk.KEY_comma), f'derush: arrows to move, P and X to choose ({_dkdid})')
+_dkdid = []; _dkp = types.SimpleNamespace(window=types.SimpleNamespace(settle=_dkdid.append, turn=lambda by: _dkdid.append(('turn', by))), category=types.SimpleNamespace(popup=lambda: _dkdid.append('category')), ask_tag=None, nudge=lambda n: _dkdid.append(('frame', n)), seek=lambda s: _dkdid.append(('to', s)), position=lambda: 10.0, _step=lambda by: _dkdid.append(('sentence', by)), toggle=None, keep_sentence=None, mark=None, take_away=None, set_end=None)
+for _k, _sh in ((_DkGdk.KEY_Right, False), (_DkGdk.KEY_Left, False), (_DkGdk.KEY_Right, True), (_DkGdk.KEY_Left, True), (_DkGdk.KEY_p, False), (_DkGdk.KEY_X, False), (_DkGdk.KEY_l, False), (_DkGdk.KEY_Up, False), (_DkGdk.KEY_Down, False), (_DkGdk.KEY_Down, True), (_DkGdk.KEY_c, False)): _dpl.ShotPage.on_key(_dkp, _k, _sh)
+ok(_dkdid == [('frame', 1), ('frame', -1), ('to', 11.0), ('to', 9.0), 'kept', 'left', ('to', 15.0), ('turn', -1), ('turn', 1), ('sentence', 1), 'category'] and not _dpl.ShotPage.on_key(_dkp, _DkGdk.KEY_comma), f'derush: arrows to move, P and X to choose, C for the category ({_dkdid})')
 # the frame seen is the right one, also before a key frame of an open group
 from carnet import frame_reader as _fr, speed_stream as _frss
 if shutil.which('ffmpeg') and _frss.available():

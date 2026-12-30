@@ -4,15 +4,15 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Derush: the videos and sounds of a day on one page, by moment, to see
-in the evening what is left; each opens in the whole window, to be kept
-or left there (see `derush_player`). At the end of the reportage, all that was
-kept goes to DaVinci Resolve Studio (see `resolve_rushes`)."""
+"""Derush: the videos and sounds of a reportage sorted one at a time, with
+the keys. Each is kept or rejected, all of it or some passages, with
+markers, a category and tags (see `derush_player`); nothing is edited
+here. What was kept then goes to DaVinci Resolve Studio (see
+`resolve_rushes`)."""
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
 from datetime import date
 from gettext import gettext as _
 from gettext import ngettext
@@ -20,161 +20,41 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
-from . import derush_send, rushes, speed_stream, story
-from .checks_window import who
-from .dates import day_label
-from .db import AUDIO, VIDEO, Media, MediaRush, Story
-from .derush_player import InterviewPage
-from .derush_story import StoryPage
-from .derush_widgets import Strip
-from .media import duration_text
-from .media_panel import is_upright
-from .panel_widgets import small_picture
-from .rushes import KEPT, LEFT, Moment, Rush, Said, Shift
+from . import derush_send, rushes, speed_stream
+from .dates import format_date
+from .db import AUDIO, VIDEO, Media, MediaRush
+from .derush_player import ShotPage
+from .derush_widgets import TAG_KEYS, digit_of
+from .rushes import KEPT, LEFT, Rush, Said, Shift
 from .sound_service import Overview
 from .textutils import fold
 from .transcription_service import Job
-from .widgets import clear_box, confirm, follow, wrap_box
-
-SMALL = (142, 84)
-UPRIGHT = (72, 84)
-LEAST = 760
-TWICE = 400                 # ms: the second click of a double one is lost
+from .widgets import confirm, follow, heading, plain_row
 
 
-class ShotCard(Gtk.Box):
-    """A shot or a sound on the page of the day: a click opens it."""
-
-    __gtype_name__ = 'CarnetShotCard'
-
-    def __init__(self, window: DerushWindow, uuid: str):
-        super().__init__(valign=Gtk.Align.CENTER,
-                         css_classes=['derush-shot'])
-        self.window, self.uuid = window, uuid
-        self.item = window.items[uuid]
-        self.media = self.item.media
-        window.page.loader.request(self.item)
-        self._show()
-
-    @property
-    def length(self) -> float:
-        return self.media.duration or 0.01
-
-    def _show(self) -> None:
-        upright = self.window.upright(self.uuid)
-        width, height = UPRIGHT if upright else SMALL
-        if self.media.kind == AUDIO:
-            strip = Strip(height - 24)
-            strip.set_can_target(False)
-            strip.set_hexpand(False)    # the card is as wide as asked
-            strip.show_media(self.length,
-                             [(self.window.db.levels(self.uuid), 0.0)])
-            strip.show_choice(self.window.rush(self.uuid).passages)
-            strip.set_size_request(width * 2, -1)
-            strip.set_valign(Gtk.Align.CENTER)
-            shown = Gtk.Box(css_classes=['derush-sound'],
-                            height_request=height)
-            shown.append(strip)
-        else:
-            shown = small_picture(self.item, width, height)
-        frame = Gtk.Overlay(child=shown)
-        state = self.window.state(self.uuid)
-        if state == KEPT:
-            frame.add_overlay(Gtk.Image(
-                icon_name='object-select-symbolic', halign=Gtk.Align.START,
-                valign=Gtk.Align.START, margin_start=5, margin_top=5,
-                css_classes=['derush-kept']))
-        rush = self.window.rush(self.uuid)
-        length = sum(b - a for a, b in rush.passages) or self.length
-        if len(rush.passages) > 1:
-            frame.add_overlay(Gtk.Label(
-                label=str(len(rush.passages)), halign=Gtk.Align.END,
-                valign=Gtk.Align.START, margin_end=5, margin_top=5,
-                css_classes=['derush-number']))
-        if self.media.kind == VIDEO and not upright:    # no room
-            frame.add_overlay(Gtk.Image(
-                icon_name='media-playback-start-symbolic', pixel_size=12,
-                halign=Gtk.Align.START, valign=Gtk.Align.END,
-                margin_start=5, margin_bottom=5,
-                css_classes=['derush-time']))
-        frame.add_overlay(Gtk.Label(
-            label=duration_text(length), halign=Gtk.Align.END,
-            valign=Gtk.Align.END, margin_end=5, margin_bottom=5,
-            css_classes=['derush-time', 'numeric']))
-        button = Gtk.Button(
-            child=frame, css_classes=['flat', 'check-picture'],
-            focus_on_click=False,
-            tooltip_text=Path(self.media.rel_path).name)
-        button.connect('clicked', lambda _b: self.window.pick(self.uuid))
-        self.append(button)
-        if state:
-            self.add_css_class(state)
+def N_(text: str) -> str:     # translated when shown
+    return text
 
 
-class InterviewCard(Gtk.Button):
-    """An interview on the page of the day: a click opens it."""
-
-    __gtype_name__ = 'CarnetInterviewCard'
-
-    def __init__(self, window: DerushWindow, uuid: str):
-        super().__init__(hexpand=True, focus_on_click=False,
-                         css_classes=['flat', 'derush-interview'])
-        self.uuid = uuid
-        item, media = window.items[uuid], window.items[uuid].media
-        rush, mate = window.rush(uuid), window.mate_of(uuid)
-        window.page.loader.request(item)
-        box = Gtk.Box(spacing=14)
-        box.append(small_picture(item, *(
-            UPRIGHT if window.upright(uuid) else SMALL)))
-        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
-                        hexpand=True, valign=Gtk.Align.CENTER)
-        state = window.state(uuid)
-        told = [ngettext('%d passage', '%d passages', len(rush.passages))
-                % len(rush.passages)] if rush.passages else []
-        if rush.markers:
-            told.append(ngettext('%d marker', '%d markers',
-                                 len(rush.markers)) % len(rush.markers))
-        if state == LEFT:
-            told = [_('Left')]
-        elif not state:
-            told.insert(0, _('To see'))
-        line = Gtk.Box(spacing=8)
-        if state == KEPT:
-            line.append(Gtk.Image(icon_name='object-select-symbolic',
-                                  css_classes=['success']))
-        line.append(Gtk.Label(label=' · '.join(told), xalign=0,
-                              hexpand=True, css_classes=['heading']))
-        shift = rush.shifts.get(mate[0].uuid) if mate else None
-        if shift is not None and shift.sure:
-            line.append(Gtk.Label(label=_('In sync'),
-                                  css_classes=['success', 'caption']))
-        elif mate is not None:
-            line.append(Gtk.Label(label=_('With the recorder'),
-                                  css_classes=['dim-label', 'caption']))
-        line.append(Gtk.Label(label=duration_text(media.duration or 0),
-                              css_classes=['numeric', 'dim-label']))
-        words.append(line)
-        strip = Strip(24, bool(rush.markers))
-        strip.set_can_target(False)
-        lanes = [(window.db.levels(uuid), 0.0)]
-        if mate is not None:
-            lanes.append((window.db.levels(mate[0].uuid),
-                          (shift.offset if shift else mate[1])))
-        strip.show_media(media.duration or 0.01, lanes)
-        strip.show_choice(rush.passages, rush.markers,
-                          window.marker_names())
-        words.append(strip)
-        box.append(words)
-        box.append(Gtk.Image(icon_name='go-next-symbolic',
-                             css_classes=['dim-label']))
-        self.set_child(box)
-        if state == LEFT:
-            self.add_css_class('left')
-        self.connect('clicked', lambda _b: window.pick(uuid))
+LEAST = 960                 # half of a usual screen
+TIGHT = 1300                # under it, all the text takes some room
+WHOLE = ('', '')            # the scope: all the reportage
+SOMEONE = -1                # the scope: who asked for anonymity
+STEPS_BACK = 200            # that can be undone
+KEYS = (
+    ('P', N_('Keep')), ('X', N_('Reject')),
+    ('↑ ↓', N_('Previous, next')), ('Space', N_('Play')),
+    ('← →', N_('One frame')), ('⇧ ← →', N_('One second')),
+    ('J L', N_('Five seconds')), ('I O', N_('In, out')),
+    ('M', N_('Marker')), ('⌫', N_('Remove what is here')),
+    ('C', N_('Category')), ('1 … 9', N_('Tags')), ('T', N_('Another tag')),
+    ('W', N_('All the text')), ('⇧ ↑ ↓', N_('Sentences')),
+    ('⏎', N_('Keep the sentence')), ('S', N_('Speed')), ('Z', N_('Undo')),
+    ('F', N_('Full screen')))
 
 
 class DerushWindow(Adw.Window):
-    """The rushes of a project, a day at a time."""
+    """The rushes of a project, one at a time."""
 
     __gtype_name__ = 'CarnetDerushWindow'
 
@@ -187,93 +67,69 @@ class DerushWindow(Adw.Window):
         self.page, self.db = page, page.db
         self.app = page.window.get_application()
         self.app.guard.watch(self)
-        self.set_size_request(LEAST, 420)
-        self._undoing: Adw.Toast | None = None
+        self.set_size_request(LEAST, 560)
         self.items: dict = {}
         self.unveiled: set[str] = set()
         self._rushes: dict[str, Rush] = {}
         self._said: dict[str, list[Said]] = {}  # read once
-        self._cards: dict[str, ShotCard | InterviewCard] = {}
-        self._order: list[str] = []         # of the day, as shown
-        self._day: str | None = None
-        self._seen = ''                     # the one opened last
-        self.interview: InterviewPage | None = None
-        self._sending = False
-        self._filling = False
+        self.scope: tuple[str, object] | None = None
+        self.order: list[str] = []          # of the scope, by time
+        self._last: dict[str, str] = {}     # state → the one chosen last
+        self._undo: list[tuple] = []
+        self._tags: list[str] = []          # on the keys, never moved
+        self.tight = False
+        self.reading = False                # all the text is seen
+        self.shot: ShotPage | None = None
+        self._sending = self._changing = False
         self.transcribed: set[str] = set()
 
-        self.heading = Adw.WindowTitle(title=_('Derush'))
+        self.heading = Adw.WindowTitle()
         header = Adw.HeaderBar(title_widget=self.heading,
                                css_classes=['lighttable-header'])
-        self.back = Gtk.Button(icon_name='go-previous-symbolic',
-                               tooltip_text=_('Back to the day'),
-                               visible=False)
-        self.back.connect('clicked', lambda _b: self.leave_interview())
-        header.pack_start(self.back)
-        # The two steps: what is kept each day, then the story.
-        self.steps = Adw.ToggleGroup(css_classes=['derush-steps'],
-                                     valign=Gtk.Align.CENTER)
-        self.steps.add(Adw.Toggle(name='days', label=_('Days')))
-        self.steps.add(Adw.Toggle(name='story', label=_('Story')))
-        self.steps.connect('notify::active-name', lambda *_a:
-                           self._on_step())
-        header.pack_start(self.steps)
-        self.send = Gtk.Button(label=_('Open in Resolve'),
-                               css_classes=['suggested-action'])
-        self.send.connect('clicked', lambda _b: self._ask_send())
-        fullscreen = Gtk.Button(icon_name='view-fullscreen-symbolic',
-                                tooltip_text=_('Full screen (F)'))
-        fullscreen.connect('clicked', lambda _b: self._toggle_fullscreen())
-        header.pack_end(fullscreen)
+        self.scope_name = Gtk.Label(ellipsize=Pango.EllipsizeMode.END,
+                                    max_width_chars=24)
+        self.scope_button = Gtk.MenuButton(
+            child=self.scope_name, always_show_arrow=True,
+            focus_on_click=False)
+        self.scope_button.set_create_popup_func(
+            lambda button: button.set_popover(self._scopes()))
+        header.pack_start(self.scope_button)
         self.speed = 1.0
-        self.speed_button = Gtk.Button(
-            label='1×', tooltip_text=_('Speed (S)'), focus_on_click=False,
-            css_classes=['numeric'], visible=speed_stream.available())
-        self.speed_button.connect('clicked', lambda _b: self.next_speed())
-        header.pack_end(self.speed_button)
+        self.speeds = Adw.ToggleGroup(halign=Gtk.Align.CENTER,
+                                      visible=speed_stream.available())
+        for speed in speed_stream.SPEEDS:
+            self.speeds.add(Adw.Toggle(name=f'{speed:g}',
+                                       label=f'{speed:g}×'))
+        self.speeds.set_active_name('1')
+        self.speeds.connect('notify::active-name', lambda group, _p:
+                            self._on_speed(group.get_active_name()))
+        self.more = Gtk.MenuButton(
+            icon_name='view-more-symbolic', tooltip_text=_('Speed, keys'),
+            popover=self._keys(), focus_on_click=False)
+        self.send = Gtk.Button(label=_('Send to Resolve'),
+                               focus_on_click=False)
+        self.send.connect('clicked', lambda _b: self._ask_send())
+        header.pack_end(self.more)
         header.pack_end(self.send)
+        for button in (self.scope_button, self.more, self.send):
+            button.add_css_class('flat')
+            button.add_css_class('derush-top')
 
-        self.days = Adw.ToggleGroup(halign=Gtk.Align.START)
-        self.days.connect('notify::active-name', lambda group, _p:
-                          self._on_day(group.get_active_name()))
-        self.days_bar = Gtk.ScrolledWindow(
-            vscrollbar_policy=Gtk.PolicyType.NEVER, child=self.days)
-        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
-                            margin_start=20, margin_end=20, margin_top=18,
-                            margin_bottom=24)
-        # Never as wide as its widest: the window can be made narrower.
-        self.scroll = Gtk.ScrolledWindow(vexpand=True, child=self.body)
-        self.story_button = Gtk.MenuButton(
-            visible=False, valign=Gtk.Align.START,
-            tooltip_text=_('The stories'), always_show_arrow=True)
-        self.story_button.set_create_popup_func(
-            lambda button: button.set_menu_model(self.story.menu()))
-        self.days_bar.set_hexpand(True)
-        self.tabs = bar = Gtk.Box(
-            spacing=14, css_classes=['derush-bar', 'derush-tabs'])
-        bar.append(self.days_bar)
-        bar.append(self.story_button)
-        self.story = StoryPage(self)
-        self.pages = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
-        self.pages.add_named(self.scroll, 'day')
-        self.pages.add_named(self.story, 'story')
-        day = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        day.append(bar)
-        day.append(self.pages)
-        self.stack = Gtk.Stack(
-            transition_type=Gtk.StackTransitionType.CROSSFADE,
-            hhomogeneous=False)
-        self.stack.add_named(day, 'day')
+        self.room = Adw.Bin()
+        self.stack = Gtk.Stack()
+        self.stack.add_named(self.room, 'shot')
         self.stack.add_named(Adw.StatusPage(
             icon_name='camera-video-symbolic',
             title=_('No video or sound yet')), 'nothing')
         self.toasts = Adw.ToastOverlay(child=self.stack)
         view = Adw.ToolbarView(content=self.toasts)
-        for button in (self.back, self.send,
-                       self.speed_button, fullscreen):
-            button.add_css_class('derush-top')
         view.add_top_bar(header)
         self.set_content(view)
+        small = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(
+            f'max-width: {TIGHT}px'))
+        small.connect('apply', lambda _b: self._fit(True))
+        small.connect('unapply', lambda _b: self._fit(False))
+        self.add_breakpoint(small)
         if page.sounds is not None:
             follow(self, page.sounds, 'changed', lambda *_a: self.reload())
         if self.app.transcriber is not None:
@@ -286,7 +142,6 @@ class DerushWindow(Adw.Window):
         key.connect('key-pressed', self._on_key)
         self.add_controller(key)
         self.connect('close-request', self._on_close)
-        self._wide = 0
         # The project's window closed: this one too.
         self._leaving = page.connect('unrealize', lambda _p: self.close())
         self.reload()
@@ -308,24 +163,170 @@ class DerushWindow(Adw.Window):
 
     def choose(self, uuid: str, passages: list[tuple[float, float]]
                ) -> None:
-        """Its passages. One more, and what was left is so no longer: it
-        is kept (see `rushes.state_of`)."""
+        """Its passages. One more, and what was rejected is so no longer:
+        it is kept (see `rushes.state_of`)."""
         rush, before = self.rush(uuid), self.state(uuid)
         if rush.state == LEFT and len(passages) >= len(rush.passages) \
                 and passages != rush.passages:
             rush.state = ''
         rush.passages = passages
         self.save(uuid)
-        if self.state(uuid) != before:
-            self._fill_days()
+        now = self.state(uuid)
+        if now != before:
+            self._last[now] = uuid
+            self.say()
 
     def keep(self, uuid: str, start: float, end: float) -> None:
         """A sentence kept from its transcript."""
+        self.remember(uuid)
         self.choose(uuid, rushes.keep(self.rush(uuid).passages, start, end))
-        if self.interview is None:
-            self.reload()
-        elif self.interview.uuid == uuid:
-            self.interview.refresh()
+        if self.shot is not None and self.shot.uuid == uuid:
+            self.shot.refresh()
+
+    def settle(self, state: str) -> None:
+        """Keep or reject what is seen, then the next still to see."""
+        page = self.shot
+        if page is None:
+            return
+        self.remember(page.uuid)
+        if state == KEPT:
+            page.finish()
+        page.rush.state = state
+        self.save(page.uuid)
+        self._last[state] = page.uuid
+        following = self._to_see(page.uuid)
+        if following:
+            self.open(following)
+        else:
+            page.refresh()
+            self.say()
+
+    def turn(self, by: int) -> None:
+        """What was taken before or after, whatever was chosen: nothing is
+        decided."""
+        uuid = self.beside(by)
+        if uuid:
+            self.open(uuid)
+
+    def beside(self, by: int, uuid: str = '') -> str:
+        """The one before or after this one, or what is seen."""
+        uuid = uuid or (self.shot.uuid if self.shot is not None else '')
+        if uuid not in self.order:
+            return ''
+        index = self.order.index(uuid) + by
+        return self.order[index] if 0 <= index < len(self.order) else ''
+
+    def _to_see(self, uuid: str = '') -> str:
+        """The next nothing was decided for, after this one, then from the
+        start."""
+        after = self.order.index(uuid) + 1 if uuid in self.order else 0
+        return next((u for u in self.order[after:] + self.order[:after]
+                     if not self.state(u)), '')
+
+    # -- its category and its tags ----------------------------------------
+
+    def _change(self, uuid: str, change) -> None:
+        """A field of a media, saved as the panel of Media does."""
+        item = self.items[uuid]
+        self.remember(uuid)
+        self._changing = True       # it comes back by `reload`
+        try:
+            self.page.renew([item])
+            change(item.media)
+            self.page.save([item])
+        finally:
+            self._changing = False
+        if self.shot is not None and self.shot.uuid == uuid:
+            self.shot.show_about()
+
+    def set_category(self, uuid: str, category: str) -> None:
+        """This one; none when it was."""
+        self._change(uuid, lambda media: setattr(
+            media, 'category',
+            '' if media.category == category else category))
+
+    def set_tag(self, uuid: str, tag: str) -> None:
+        """Given, or taken away when it was."""
+        tag = ' '.join(tag.split())
+        if not tag:
+            return
+        name = next((t for t in self.known_tags() if fold(t) == fold(tag)),
+                    tag)
+
+        def change(media: Media) -> None:
+            without = [t for t in media.tags if fold(t) != fold(name)]
+            media.tags = without if len(without) < len(media.tags) \
+                else [*media.tags, name]
+        self._change(uuid, change)
+
+    def known_tags(self) -> list[str]:
+        """The tags of the reportage; the first nine have their key. Those
+        most used come first, then none ever moves: a key is always the
+        same tag while the window is open."""
+        known = {fold(tag) for tag in self._tags}
+        for tag in self.db.media_tags_by_use(self.page.project.id):
+            if fold(tag) not in known:
+                known.add(fold(tag))
+                self._tags.append(tag)
+        return self._tags
+
+    # -- undoing ----------------------------------------------------------
+
+    def remember(self, uuid: str) -> None:
+        """How a media is now, before something of it is changed."""
+        rush, media = self.rush(uuid), self.items[uuid].media
+        now = (uuid, rush.state, tuple(rush.passages), tuple(
+            (m.at, m.name) for m in rush.markers), media.category,
+            tuple(media.tags))
+        if not self._undo or self._undo[-1] != now:
+            self._undo = [*self._undo[-STEPS_BACK:], now]
+        if self.shot is not None:
+            self.shot.show_undo()
+
+    @property
+    def can_undo(self) -> bool:
+        return bool(self._undo)
+
+    def undo(self) -> None:
+        """The last thing chosen, wherever it was."""
+        if self.shot is not None and self.shot.begun is not None:
+            self.shot.begun = None      # an I, without its O yet
+            self.shot.refresh()
+            return
+        while self._undo:
+            uuid, state, passages, markers, category, tags = \
+                self._undo.pop()
+            if uuid not in self.items:
+                continue
+            rush, media = self.rush(uuid), self.items[uuid].media
+            said = (rush.state, tuple(rush.passages), tuple(
+                (m.at, m.name) for m in rush.markers))
+            about = media.category, tuple(media.tags)
+            if said == (state, passages, markers) and \
+                    about == (category, tags):
+                continue            # nothing came of it
+            if said != (state, passages, markers):
+                rush.state, rush.passages = state, list(passages)
+                rush.markers = [rushes.Marker(*m) for m in markers]
+                self.save(uuid)
+            if about != (category, tags):
+                def change(media: Media) -> None:
+                    media.category, media.tags = category, list(tags)
+                self._change(uuid, change)
+                self._undo.pop()    # undoing is not undone
+            break
+        else:
+            uuid = ''
+        if uuid and (self.shot is None or self.shot.uuid != uuid):
+            self.open(uuid)
+        elif self.shot is not None:
+            self.shot.refresh()
+            self.shot.show_about()
+            self.say()
+        if self.shot is not None:
+            self.shot.show_undo()
+
+    # -- what is known of them --------------------------------------------
 
     def marker_names(self) -> list[str]:
         """The names given in the reportage, in the order of the days."""
@@ -357,18 +358,6 @@ class DerushWindow(Adw.Window):
         return seen.get_intrinsic_width() / seen.get_intrinsic_height() \
             if seen is not None and seen.get_intrinsic_height() else 9 / 16
 
-    def upright(self, uuid: str) -> bool:
-        """Whether a video was filmed upright."""
-        item = self.items.get(uuid)
-        if item is None or item.media.kind != VIDEO:
-            return False
-        videos = self.page.videos
-        found = videos.found(self.page.project).get(uuid) \
-            if videos is not None else None
-        if found is not None and found.width:
-            return found.height > found.width       # as it is seen
-        return is_upright(item.texture)
-
     def mate_of(self, uuid: str):
         """(media, offset) of the recorder that heard the same moment."""
         media = self.items[uuid].media
@@ -394,14 +383,6 @@ class DerushWindow(Adw.Window):
                     self.items[uuid].media.duration or 0.0)
             self._said[uuid] = found
         return found
-
-    def people_of(self, uuid: str) -> str:
-        """Who is in a media; not someone who asked for anonymity."""
-        hidden = self.db.anonymous_people()
-        names = self.page.people_names()
-        return ', '.join(dict.fromkeys(
-            _('Anonymous') if p in hidden else names[p]
-            for p in self.items[uuid].media.people if p in names))
 
     def _transcribed_as(self, uuid: str) -> list[Said]:
         said = self.db.transcript(uuid)
@@ -468,24 +449,44 @@ class DerushWindow(Adw.Window):
         elif said is not None and not said.parts():
             self.toast(_('Nothing said here'))
         self.reload()
-        if self.interview is not None:
-            self.interview.show_words()
+        if self.shot is not None:
+            self.shot.show_words()
 
     def _on_progress(self) -> None:
-        if self.interview is not None:
-            self.interview.words_button.offer(self.interview.uuid)
-        elif self.telling:
-            self.story.offer_words()
+        if self.shot is not None:
+            self.shot.words_button.offer(self.shot.uuid)
 
     def next_speed(self) -> None:
         speeds = speed_stream.SPEEDS
-        self.speed = speeds[(speeds.index(self.speed) + 1) % len(speeds)]
-        self.speed_button.set_label(f'{self.speed:g}×')
-        (self.speed_button.remove_css_class if self.speed == 1.0
-         else self.speed_button.add_css_class)('derush-fast')
-        self.story.teller.set_speed(self.speed)
-        if self.interview is not None:
-            self.interview.on_speed()
+        speed = speeds[(speeds.index(self.speed) + 1) % len(speeds)]
+        self.speeds.set_active_name(f'{speed:g}')
+        self.toast(f'{speed:g}×')
+
+    def _on_speed(self, name: str) -> None:
+        speed = next(s for s in speed_stream.SPEEDS if f'{s:g}' == name)
+        if speed == self.speed:
+            return
+        self.speed = speed
+        (self.more.remove_css_class if speed == 1.0
+         else self.more.add_css_class)('derush-fast')
+        if self.shot is not None:
+            self.shot.on_speed()
+
+    def _keys(self) -> Gtk.Popover:
+        """The speed, the whole screen, and what each key does."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
+                      margin_top=8, margin_bottom=8, margin_start=8,
+                      margin_end=8)
+        box.append(self.speeds)
+        grid = Gtk.Grid(column_spacing=16, row_spacing=6)
+        for row, (key, text) in enumerate(KEYS):
+            half = (len(KEYS) + 1) // 2
+            grid.attach(Gtk.Label(label=key, xalign=1, css_classes=[
+                'dim-label', 'numeric']), row // half * 2, row % half, 1, 1)
+            grid.attach(Gtk.Label(label=_(text), xalign=0),
+                        row // half * 2 + 1, row % half, 1, 1)
+        box.append(grid)
+        return Gtk.Popover(child=box)
 
     def speaker_names(self, said) -> list[str]:
         """Who says each sentence; not someone who asked for
@@ -501,6 +502,8 @@ class DerushWindow(Adw.Window):
 
     def reload(self) -> None:
         """The media and what was chosen, as they are now."""
+        if self._changing:
+            return
         project = self.page.project
         self.items = {i.media.uuid: i for i in self.page.items()
                       if i.media.kind in (VIDEO, AUDIO)}
@@ -508,12 +511,8 @@ class DerushWindow(Adw.Window):
                  for r in self.db.rushes(project.id)}
         self.view = Overview(self.db, project.id,
                              [i.media for i in self.items.values()])
-        if self.interview is not None:
-            if self.interview.uuid not in self.items:
-                self.leave_interview()
-            else:                   # what is open here goes on
-                mine = self.interview.rush
-                fresh[self.interview.uuid] = mine
+        if self.shot is not None and self.shot.uuid in self.items:
+            fresh[self.shot.uuid] = self.shot.rush      # it goes on
         self._rushes, self._said = fresh, {}
         # Listened to and nothing was said: a shot like the others.
         self.transcribed = {
@@ -524,333 +523,182 @@ class DerushWindow(Adw.Window):
             uuid for uuid in self.items if uuid not in self.transcribed
             and (mate := self.mate_of(uuid)) is not None
             and mate[0].uuid in self.transcribed}
-        self.moments: dict[str, list[Moment]] = {}
-        by_day: dict[str, list] = {}
-        for item in self.items.values():
-            by_day.setdefault(item.media.day or '', []).append(item.media)
-        self._mates = {
+        # The recorder of an interview is heard with it, not after it.
+        mates = {
             mate[0].uuid for uuid, item in self.items.items()
             if rushes.is_interview(item.media, self.transcribed)
             and (mate := self.mate_of(uuid)) is not None}
-        for day in sorted(by_day, key=lambda d: (not d, d)):
-            found = rushes.moments(by_day[day], self.transcribed,
-                                   self._mates)
-            if found:
-                self.moments[day] = found
-        if self.interview is None:
-            self.stack.set_visible_child_name(
-                'day' if self.moments else 'nothing')
-        if self._day not in self.moments:
-            days = sorted(self.moments, reverse=True)   # no date: last
-            self._day = next((d for d in days if self._left(d)),
-                             next(iter(days), None))
-        if self.telling and not self._can_tell():
-            self.show_story(False)
-        self._fill_days()
-        self._fill()
-        if self.telling:
-            self.story.reload()
-
-    # -- the story --------------------------------------------------------
-
-    @property
-    def telling(self) -> bool:
-        """Whether the story is seen, and not a day."""
-        return self.pages.get_visible_child_name() == 'story'
-
-    def _can_tell(self) -> bool:
-        return any(self.state(u) == KEPT for u in self.items) or \
-            bool(self.db.stories(self.page.project.id))
-
-    def show_story(self, on: bool) -> None:
-        self.pages.set_visible_child_name('story' if on else 'day')
-        self.story_button.set_visible(on)
-        self._show_steps()
-        if on:
-            self.story.reload()
-            self.set_focus(None)
+        self.all = sorted(
+            (u for u in self.items if u not in mates),
+            key=lambda u: (not self.items[u].media.day,
+                           self.items[u].media.captured_at,
+                           self.items[u].media.rel_path))
+        if self.scope is None:      # the last day with some to see
+            days = sorted({self.items[u].media.day or '' for u in self.all
+                           if not self.state(u)}, reverse=True)
+            self.scope = ('day', days[0]) if days and days[0] else WHOLE
+        if not any(self._in(self.scope, u) for u in self.all):
+            self.scope = WHOLE
+        self.order = [u for u in self.all if self._in(self.scope, u)]
+        self.stack.set_visible_child_name('shot' if self.all else 'nothing')
+        if self.shot is not None and self.shot.uuid in self.items:
+            self.shot.refresh()
+            self.shot.show_about()
+            self.say()
+        elif self.order:
+            self.open(self._to_see() or self.order[0])
         else:
-            self.story.stop()
-        self.story_changed()
+            self._leave()
+            self.say()
 
-    def story_changed(self) -> None:
-        """Its name, its length."""
-        self.story_button.set_label(self.story.title)
-        self._say()
+    def _in(self, scope: tuple[str, object], uuid: str) -> bool:
+        kind, value = scope
+        media = self.items[uuid].media
+        if kind == 'day':
+            return (media.day or '') == value
+        if kind == 'place':
+            return media.place == value
+        if kind == 'person':
+            if value == SOMEONE:
+                return bool(set(media.people)
+                            & self.db.anonymous_people())
+            return value in media.people
+        return True
 
-    def _uuids(self, day: str) -> list[str]:
-        return [m.uuid for moment in self.moments.get(day, ())
-                for m in moment.media]
+    def scopes(self) -> list[tuple[str, list[tuple[tuple, str]]]]:
+        """What can be sorted at once: (heading, [(scope, its name)])."""
+        media = [self.items[u].media for u in self.all]
+        hidden, names = self.db.anonymous_people(), self.page.people_names()
+        people = {p for m in media for p in m.people}
+        found = [
+            (_('Days'), [(('day', d), format_date(date.fromisoformat(d))
+                          if d else _('No date'))
+                         for d in sorted({m.day or '' for m in media},
+                                         key=lambda d: (not d, d))]),
+            (_('Places'), [(('place', p), p) for p in sorted(
+                {m.place for m in media if m.place}, key=fold)]),
+            (_('People'), [(('person', p), names[p]) for p in sorted(
+                (p for p in people if p in names and p not in hidden),
+                key=lambda p: fold(names[p]))] + (
+                    [(('person', SOMEONE), _('Anonymous'))]
+                    if people & hidden else []))]
+        return [('', [(WHOLE, _('Whole reportage'))]),
+                *[(title, rows) for title, rows in found if rows]]
 
-    def _left(self, day: str) -> list[str]:
-        """Those still to see."""
-        return [u for u in self._uuids(day) if not self.state(u)]
+    def _scopes(self) -> Gtk.Popover:
+        rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
+                           css_classes=['derush-scopes'])
+        titles: dict[Gtk.ListBoxRow, str] = {}
+        for title, scopes in self.scopes():
+            for index, (scope, name) in enumerate(scopes):
+                left = sum(not self.state(u) for u in self.all
+                           if self._in(scope, u))
+                row = plain_row(name)
+                row.set_activatable(True)
+                row.scope = scope
+                if scope == self.scope:
+                    row.add_css_class('now')
+                row.add_suffix(Gtk.Label(
+                    label=str(left), css_classes=['dim-label', 'numeric'],
+                    tooltip_text=_('Left to see')) if left else Gtk.Image(
+                        icon_name='object-select-symbolic',
+                        tooltip_text=_('All seen'),
+                        css_classes=['dim-label']))
+                if title and not index:
+                    titles[row] = title
+                rows.append(row)
+        rows.set_header_func(lambda row, _before: row.set_header(
+            heading(titles[row], margin_top=12, margin_bottom=4,
+                    margin_start=12) if row in titles else None))
+        popover = Gtk.Popover(child=Gtk.ScrolledWindow(
+            child=rows, hscrollbar_policy=Gtk.PolicyType.NEVER,
+            propagate_natural_height=True, max_content_height=560,
+            width_request=300))
 
-    def _fill_days(self) -> None:
-        """One a day; ticked once all of it was seen."""
-        self._filling = True
-        self.days.remove_all()
-        for day in self.moments:
-            label = date.fromisoformat(day).strftime('%a %-d') if day \
-                else _('No date')
-            if not self._left(day):
-                label = f'✓ {label}'
-            toggle = Adw.Toggle(name=day or 'none', label=label)
-            toggle.set_tooltip(day_label(
-                day or None, self.page.project.start_date,
-                self.page.project.end_date))
-            self.days.add(toggle)
-        if self._day is not None:
-            self.days.set_active_name(self._day or 'none')
-        self._show_steps()
-        self._filling = False
-        self._say()
+        def chosen(_list, row) -> None:
+            popover.popdown()
+            self.show_scope(row.scope)
+        rows.connect('row-activated', chosen)
+        return popover
 
-    def _show_steps(self) -> None:
-        was, self._filling = self._filling, True
-        self.steps.set_active_name('story' if self.telling else 'days')
-        self._filling = was
-        self.steps.set_visible(self.interview is None and self._can_tell())
-        self.days_bar.set_visible(not self.telling and len(self.moments) > 1)
-        self.tabs.set_visible(self.telling or len(self.moments) > 1)
+    def show_scope(self, scope: tuple[str, object]) -> None:
+        self.scope = scope
+        self.order = [u for u in self.all if self._in(scope, u)]
+        self.open(self._to_see() or self.order[0])
 
-    def _on_step(self) -> None:
-        story = self.steps.get_active_name() == 'story'
-        if not self._filling and story != self.telling:
-            self.show_story(story)
-
-    def _on_day(self, name: str) -> None:
-        day = '' if name == 'none' else name
-        if self._filling or day not in self.moments or day == self._day:
+    def open(self, uuid: str) -> None:
+        """Seen in the window; it waits to be played."""
+        if self.shot is not None and self.shot.uuid == uuid:
             return
-        self._day = day
-        self._fill()
-        self._say()
-        self.scroll.get_vadjustment().set_value(0)
+        if uuid not in self.order:      # undone, or taken in a pile
+            self.scope, self.order = WHOLE, list(self.all)
+            if uuid not in self.order:
+                return
+        self._leave()
+        self.shot = ShotPage(self, uuid)
+        self.room.set_child(self.shot)
+        self.set_focus(None)
+        self.say()
+        self._get_ready(uuid)
 
-    def _say(self) -> None:
-        """What is left to see, and what can be sent."""
-        if self.interview is None and self.telling:
-            self.heading.set_title(_('Derush'))
-            self.heading.set_subtitle(
-                f'{self.story.title} · {duration_text(self.story.length)}')
-        elif self.interview is None and self._day is not None:
-            left = self._left(self._day)
-            length = sum(self.items[u].media.duration or 0 for u in left)
-            self.heading.set_title(_('Derush'))
-            self.heading.set_subtitle(
-                _('%(count)d to see · %(length)s') % {
-                    'count': len(left), 'length': duration_text(length)}
-                if left else _('All seen'))
-        self.send.set_visible(self.interview is None and (any(
-            self.state(u) == KEPT for u in self.items)
-            or self.telling and self.story.length > 0))
+    def _leave(self) -> None:
+        page, self.shot = self.shot, None
+        if page is not None:
+            page.close()
+            self.room.set_child(None)
 
-    def _fill(self) -> None:
-        place = self.scroll.get_vadjustment().get_value()
-        clear_box(self.body)
-        self._cards, self._order = {}, self._uuids(self._day or '')
-        # How each is to be played is known before it is asked.
-        paths = [path for u in self._order
-                 if self.items[u].media.kind == VIDEO
-                 and (path := self.path_of(u)) is not None]
+    def _get_ready(self, uuid: str) -> None:
+        """How the next ones are to be played, known before it is asked."""
+        at = self.order.index(uuid)
+        paths = []
+        for one in self.order[at:at + 4]:
+            self.page.loader.request(self.items[one])
+            if self.items[one].media.kind == VIDEO and \
+                    (path := self.path_of(one)) is not None:
+                paths.append(path)
         threading.Thread(target=lambda: [
             speed_stream.is_deep(path) for path in paths],
             daemon=True).start()
-        for moment in self.moments.get(self._day or '', ()):
-            self.body.append(self._row(moment))
-        if self._day is not None and self._can_tell() and \
-                not self._left(self._day):
-            on = Gtk.Button(
-                child=Adw.ButtonContent(icon_name='go-next-symbolic',
-                                        label=_('Story')),
-                halign=Gtk.Align.CENTER, focus_on_click=False,
-                css_classes=['pill', 'suggested-action'])
-            on.connect('clicked', lambda _b: self.show_story(True))
-            self.body.append(on)
-        GLib.idle_add(lambda: self.scroll.get_vadjustment().set_value(place))
 
-    def _row(self, moment: Moment) -> Gtk.Widget:
-        first = moment.media[0]
-        about = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
-                        width_request=112, valign=Gtk.Align.CENTER)
-        about.append(Gtk.Label(label=first.captured_at[11:16], xalign=0,
-                               css_classes=['title-4', 'numeric']))
-        if moment.interview:
-            name = who(self.page, first)
-            kind = _('Interview') if first.uuid in self.transcribed or \
-                first.category == 'interview' else first.place
-        else:
-            name = first.place
-            sounds = sum(m.kind == AUDIO for m in moment.media)
-            shots = len(moment.media) - sounds
-            kind = ', '.join(filter(None, (
-                ngettext('%d video', '%d videos', shots) % shots
-                if shots else '',
-                ngettext('%d sound', '%d sounds', sounds) % sounds
-                if sounds else '')))
-        for text, style in ((name, 'body'), (kind, 'dim-label')):
-            if text:
-                about.append(Gtk.Label(
-                    label=text, xalign=0, wrap=True, lines=2,
-                    width_chars=11, max_width_chars=14,
-                    ellipsize=Pango.EllipsizeMode.END, css_classes=[style]))
-        row = Gtk.Box(spacing=14, css_classes=['card', 'derush-moment'])
-        row.append(about)
-        if moment.interview:
-            card = self._cards[first.uuid] = InterviewCard(self, first.uuid)
-            row.append(card)
-            return row
-        box = wrap_box(8, 8, hexpand=True, valign=Gtk.Align.CENTER)
-        for media in moment.media:
-            card = self._cards[media.uuid] = ShotCard(self, media.uuid)
-            box.append(card)
-        row.append(box)
-        return row
+    def pile(self, state: str) -> list[str]:
+        """Those kept or rejected in the scope, the last chosen first."""
+        found = [u for u in reversed(self.order) if self.state(u) == state]
+        last = self._last.get(state, '')
+        return sorted(found, key=lambda u: u != last)
 
-    # -- in the whole window ----------------------------------------------
-
-    def _show_card(self, uuid: str) -> bool:
-        card = self._cards.get(uuid)
-        if card is not None:
-            found, area = card.compute_bounds(self.body)
-            if found:
-                place = self.scroll.get_vadjustment()
-                place.clamp_page(area.get_y() - 14, area.get_y()
-                                 + area.get_height() + 14)
-        return GLib.SOURCE_REMOVE
-
-    def pick(self, uuid: str) -> None:
-        """Clicked on the page of the day. The second click of a double
-        one must not fall on a button of what opens."""
-        if self.interview is not None:
-            return
-        self.open(uuid)
-        self.stack.set_can_target(False)
-        GLib.timeout_add(TWICE, lambda: self.stack.set_can_target(True))
-
-    def open(self, uuid: str) -> None:
-        """A shot plays at once, an interview waits."""
-        self._forget()
-        passages = self.rush(uuid).passages
-        self.interview = InterviewPage(
-            self, uuid, None if isinstance(self._cards.get(uuid),
-                                           InterviewCard)
-            else passages[0][0] if passages else 0.0)
-        self._seen = uuid
-        self.stack.add_named(self.interview, 'interview')
-        self.stack.set_visible_child_name('interview')
-        self.back.set_visible(True)
-        self.heading.set_title(self.interview.title)
-        self.heading.set_subtitle(self.interview.subtitle)
-        self._show_steps()
-        self._say()
-        self.set_focus(None)
-
-    def settle(self, state: str) -> None:
-        """Keep or leave what is open, then see the next of the day."""
-        page = self.interview
-        if page is None:
-            return
-        if state == KEPT:
-            page.finish()
-        page.rush.state = state
-        self.save(page.uuid)
-        after = self._order.index(page.uuid) + 1 \
-            if page.uuid in self._order else 0
-        following = next((u for u in self._order[after:]
-                          + self._order[:after] if not self.state(u)), '')
-        if following:
-            self._open_other(following)
-        else:
-            self.leave_interview()
-
-    def turn(self, by: int) -> None:
-        """What was taken before or after, in the whole window too."""
-        if self.interview is not None and \
-                self.interview.uuid in self._order:
-            index = self._order.index(self.interview.uuid) + by
-            if 0 <= index < len(self._order):
-                self._open_other(self._order[index])
-
-    def _open_other(self, uuid: str) -> None:
-        page, self.interview = self.interview, None
-        page.close()
-        self.stack.remove(page)
-        self.open(uuid)
-
-    def leave_interview(self) -> None:
-        page, self.interview = self.interview, None
-        if page is None:
-            return
-        page.close()
-        self._forget()
-        self.stack.set_visible_child_name('day')
-        self.stack.remove(page)
-        self.back.set_visible(False)
-        self.reload()
-        GLib.timeout_add(60, self._show_card, self._seen)
+    def say(self) -> None:
+        """What is sorted, what is left, and what can be sent."""
+        self.scope_name.set_label(next(
+            (name for _title, rows in self.scopes() for scope, name in rows
+             if scope == self.scope), _('Whole reportage')))
+        left = sum(not self.state(u) for u in self.order)
+        self.heading.set_title(
+            _('%d left') % left if left else _('All seen'))
+        self.heading.set_subtitle(self.shot.subtitle if self.shot else '')
+        self.send.set_visible(any(self.state(u) == KEPT for u in self.items))
+        if self.shot is not None:
+            self.shot.show_piles()
 
     # -- to Resolve -------------------------------------------------------
 
     def _ask_send(self) -> None:
-        """A story, or all that was kept."""
-        told = [one for one in self.db.stories(self.page.project.id)
-                if story.pieces(story.parse(one.content))]
-        if not told:
-            self._confirm_send(None)
-            return
-        dialog = Adw.AlertDialog(heading=_('Open in Resolve'))
-        now = self.story.record.uuid if self.telling and self.story.record \
-            else ''
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        choices: list[tuple[Gtk.CheckButton, Story | None]] = []
-        for one in [*told, None]:
-            seconds = story.length(story.parse(one.content)) if one else 0
-            button = Gtk.CheckButton(
-                label=f'{one.title or _("Story")} · '
-                f'{duration_text(seconds)}' if one
-                else _('All that was kept, by day'),
-                group=choices[0][0] if choices else None)
-            choices.append((button, one))
-            box.append(button)
-        next((b for b, one in choices if one and one.uuid == now),
-             choices[0 if self.telling else -1][0]).set_active(True)
-        dialog.set_extra_child(box)
-        dialog.add_response('cancel', _('Cancel'))
-        dialog.add_response('open', _('Open'))
-        dialog.set_response_appearance('open',
-                                       Adw.ResponseAppearance.SUGGESTED)
-        dialog.set_default_response('open')
-        dialog.set_close_response('cancel')
-        dialog.connect('response', lambda _d, answer: self._confirm_send(
-            next(one for button, one in choices if button.get_active()))
-            if answer == 'open' else None)
-        dialog.present(self)
-
-    def _confirm_send(self, told: Story | None) -> None:
-        sent = {shot.media for piece in story.pieces(story.parse(
-            told.content)) for shot in (piece, *piece.over)} if told else {
-                u for u in self.items if self.state(u) == KEPT}
-        hidden = sum(self.items[u].media.veiled for u in sent
-                     if u in self.items)
+        hidden = sum(self.items[u].media.veiled for u in self.items
+                     if self.state(u) == KEPT)
         if hidden:
             confirm(self, ngettext('%d of them is hidden',
                                    '%d of them are hidden', hidden) % hidden,
                     _('Hidden only in Carnet: seen as they are in Resolve.'),
-                    _('Go on'), lambda: self._send(told))
+                    _('Go on'), self._send)
         else:
-            self._send(told)
+            self._send()
 
-    def _send(self, told: Story | None) -> None:
+    def _send(self) -> None:
         if self._sending:
             return
         self._sending = True
         self.send.set_sensitive(False)
-        gathered = derush_send.gather(self) if told is None else \
-            derush_send.gather_story(self, told.title or _('Story'),
-                                     story.parse(told.content))
-        task = self.app.activity.add(_('Opening in DaVinci Resolve'))
+        gathered = derush_send.gather(self)
+        task = self.app.activity.add(_('Sending to DaVinci Resolve'))
 
         def work() -> None:
             told = derush_send.send(gathered)
@@ -872,37 +720,9 @@ class DerushWindow(Adw.Window):
 
     # -- the window -------------------------------------------------------
 
-    def toast(self, text: str, undo: Callable[[], None] | None = None
-              ) -> None:
-        toast = Adw.Toast(title=text, use_markup=False)
-        if undo is not None:
-            # Only the last thing removed: those before do not wait.
-            if self._undoing is not None:
-                self._undoing.dismiss()
-            self._undoing = toast
-            toast.set_button_label(_('Undo'))
-            toast.connect('button-clicked', lambda _t: undo())
-        # Over the wave of an interview, not over its keys.
-        (self.toasts.add_css_class if self.interview is not None
-         else self.toasts.remove_css_class)('derush-over-keys')
-        self.toasts.add_toast(toast)
-
-    def _forget(self) -> None:
-        """What was removed in a page is brought back in it only."""
-        toast, self._undoing = self._undoing, None
-        if toast is not None:
-            toast.dismiss()
-
-    def do_size_allocate(self, width: int, height: int,
-                         baseline: int) -> None:
-        Adw.Window.do_size_allocate(self, width, height, baseline)
-        if width != self._wide:
-            self._wide = width
-            GLib.idle_add(self._on_width)
-
-    def _on_width(self) -> bool:
-        self.story.on_width()
-        return GLib.SOURCE_REMOVE
+    def toast(self, text: str) -> None:
+        self.toasts.add_toast(Adw.Toast(title=text, use_markup=False,
+                                        timeout=3))
 
     def _toggle_fullscreen(self) -> None:
         if self.is_fullscreen():
@@ -910,49 +730,61 @@ class DerushWindow(Adw.Window):
         else:
             self.fullscreen()
 
-    def _on_key(self, _controller, keyval, _code, state) -> bool:
+    def _on_key(self, _controller, keyval, code, state) -> bool:
         if isinstance(self.get_focus(), Gtk.Editable) or \
                 self.get_visible_dialog() is not None:
             return Gdk.EVENT_PROPAGATE
-        if self.telling and self.interview is None and \
-                self.story.on_key(keyval, state):
+        lower = Gdk.keyval_to_lower(keyval)
+        if state & Gdk.ModifierType.CONTROL_MASK and lower == Gdk.KEY_z:
+            self.undo()
             return Gdk.EVENT_STOP
         if state & (
                 Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
             return Gdk.EVENT_PROPAGATE
-        if keyval in (Gdk.KEY_F11, Gdk.KEY_f, Gdk.KEY_F):
-            self._toggle_fullscreen()
+        if self.shot is not None and self.shot.choosing:
+            return self.shot.on_choosing(keyval, code)
+        if self.scope_button.get_active() or self.more.get_active():
+            return Gdk.EVENT_PROPAGATE      # the arrows are theirs
+        digit = digit_of(keyval, code)
+        if digit is not None and self.shot is not None:
+            known = self.known_tags()[:TAG_KEYS]
+            if 1 <= digit <= len(known):
+                self.set_tag(self.shot.uuid, known[digit - 1])
             return Gdk.EVENT_STOP
-        if keyval in (Gdk.KEY_s, Gdk.KEY_S) and \
-                self.speed_button.get_visible():
-            self.next_speed()
+        if keyval == Gdk.KEY_Escape and self.reading:
+            self.read(False)
             return Gdk.EVENT_STOP
-        if keyval == Gdk.KEY_Escape:
-            if self.interview is not None:
-                self.leave_interview()
-            elif self.is_fullscreen():
-                self.unfullscreen()
-            else:
-                self.close()
+        action = {
+            Gdk.KEY_F11: self._toggle_fullscreen,
+            Gdk.KEY_f: self._toggle_fullscreen,
+            Gdk.KEY_z: self.undo,
+            Gdk.KEY_w: lambda: self.read(not self.reading),
+            Gdk.KEY_s: self.next_speed if speed_stream.available()
+            else lambda: None,
+            Gdk.KEY_Escape: self.unfullscreen if self.is_fullscreen()
+            else self.close}.get(lower)
+        if action is not None:
+            action()
             return Gdk.EVENT_STOP
-        if self.interview is not None:
-            return self.interview.on_key(
+        if self.shot is not None:
+            return self.shot.on_key(
                 keyval, bool(state & Gdk.ModifierType.SHIFT_MASK))
-        if not self.telling and self.get_focus() is None and keyval in (
-                Gdk.KEY_space, Gdk.KEY_Return, Gdk.KEY_KP_Enter):
-            left = self._left(self._day or '')
-            if left:
-                self.open(left[0])
-            return Gdk.EVENT_STOP
         return Gdk.EVENT_PROPAGATE
+
+    def read(self, on: bool) -> None:
+        """All that is said beside the picture, or its sentence only."""
+        self.reading = on
+        if self.shot is not None:
+            self.shot.show_reading()
+
+    def _fit(self, tight: bool) -> None:
+        self.tight = tight
+        if self.shot is not None:
+            self.shot.show_reading()
 
     def _on_close(self, _window) -> bool:
         if self._leaving:
             self.page.disconnect(self._leaving)
             self._leaving = 0
-        self.story.stop()
-        if self.interview is not None:
-            self.interview.close()
-        return GLib.SOURCE_REMOVE
-
-
+        self._leave()
+        return Gdk.EVENT_PROPAGATE

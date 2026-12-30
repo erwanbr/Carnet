@@ -15,11 +15,14 @@ import math
 from collections.abc import Callable
 from gettext import gettext as _
 
-from gi.repository import Gtk, Pango, PangoCairo
+from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo
 
+from .media import duration_text
+from .panel_widgets import small_picture
 from .rushes import COLOURS, SHORTEST, Marker, Said, colour_of, holds
 from .sound_check import RATE
-from .widgets import wrap_box
+from .textutils import fold
+from .widgets import clear_box, wrap_box
 
 FLAGS = 18                  # the height of the names of the markers
 GAP = 4
@@ -33,13 +36,39 @@ ORANGE = (0.90, 0.38, 0.0)      # a passage that has only begun
 # What can be removed on the strip: the I without its O, a passage, a marker.
 BEGUN, PASSAGE, MARKER = 'begun', 'passage', 'marker'
 CROSS = 9                   # the radius of its ×
+TAG_KEYS = 9                # the tags given with a figure
+
+
+def digit_of(keyval: int, code: int) -> int | None:
+    """The figure of a key: of the row above the letters also when it
+    writes something else without Shift (« é » on a French keyboard), or
+    of the numeric pad."""
+    for first in (Gdk.KEY_0, Gdk.KEY_KP_0):
+        if first <= keyval <= first + 9:
+            return keyval - first
+    return (code - 9) % 10 if 10 <= code <= 19 else None
+
+
+def with_key(label: str, key: str, first: bool = False) -> Gtk.Box:
+    """What a button does, and its key in small."""
+    box = Gtk.Box(spacing=7, halign=Gtk.Align.CENTER)
+    if label:
+        box.append(Gtk.Label(
+            label=label, max_width_chars=24,
+            ellipsize=Pango.EllipsizeMode.END if len(label) > 24
+            else Pango.EllipsizeMode.NONE))
+    if key:
+        small = Gtk.Label(label=key, css_classes=['derush-key'])
+        (box.prepend if first else box.append)(small)
+    return box
 
 
 class Strip(Gtk.DrawingArea):
     """`seek`: called with the seconds clicked; `trimmed`: with (which
     passage, start, end) once drawn; `whole`: without any passage, the
     ends of the media can be drawn (it is then the passage 0); `removed`:
-    with (what, which one) once its × is clicked, shown under the mouse."""
+    with (what, which one) once its × is clicked, shown under the mouse;
+    `named`: with (which marker, where) once its name is clicked."""
 
     __gtype_name__ = 'CarnetRushStrip'
 
@@ -47,7 +76,9 @@ class Strip(Gtk.DrawingArea):
                  seek: Callable[[float], None] | None = None,
                  trimmed: Callable[[int, float, float], None] | None = None,
                  whole: bool = False,
-                 removed: Callable[[str, int], None] | None = None):
+                 removed: Callable[[str, int], None] | None = None,
+                 named: Callable[[int, Gdk.Rectangle], None] | None = None
+                 ):
         super().__init__(hexpand=True)
         self._lane, self._flags = lane, flags
         self._seek, self._trimmed, self._whole = seek, trimmed, whole
@@ -60,7 +91,8 @@ class Strip(Gtk.DrawingArea):
         self.position: float | None = None
         self._bars: dict[tuple[int, int], list[float]] = {}
         self._held: tuple[int, int] | None = None   # (passage, end) drawn
-        self._removed = removed
+        self._removed, self._named = removed, named
+        self._name: int | None = None       # the marker pressed
         self._over: tuple[str, int] | None = None   # what has its ×
         self._pressed: tuple[str, int] | None = None
         self._labels: dict[int, float] = {}         # how wide each flag is
@@ -170,6 +202,11 @@ class Strip(Gtk.DrawingArea):
         self._pressed = self._over if self._on_cross(x, y) else None
         if self._pressed is not None:
             return
+        under = self._under(x, y) if self._named is not None else None
+        self._name = under[1] if under is not None and \
+            under[0] == MARKER else None
+        if self._name is not None:
+            return
         if self._trimmed is not None:
             near = [(abs(end / self.length * self.get_width() - x),
                      index, side)
@@ -181,7 +218,7 @@ class Strip(Gtk.DrawingArea):
             self._seek(self._seconds(x))
 
     def _on_move(self, _gesture, dx: float, _dy: float) -> None:
-        if self._pressed is not None:
+        if self._pressed is not None or self._name is not None:
             return
         now = self._seconds(self._from + dx)
         if self._held is None:
@@ -209,6 +246,15 @@ class Strip(Gtk.DrawingArea):
             if abs(dx) + abs(dy) <= CROSS:
                 self._over = None
                 self._removed(*pressed)
+            return
+        name, self._name = self._name, None
+        if name is not None:
+            place = Gdk.Rectangle()
+            place.x = int(self.markers[name].at * self.get_width()
+                          / self.length)
+            place.width = int(self._labels.get(name, 2))
+            place.height = FLAGS
+            self._named(name, place)
             return
         held, self._held = self._held, None
         if held is None:
@@ -367,6 +413,7 @@ class SentenceRow(Gtk.ListBoxRow):
     def __init__(self, said: Said, speaker: str):
         super().__init__(css_classes=['derush-sentence'])
         self.start, self.end, self.text = said.start, said.end, said.text
+        self.other = said.other
         self.flags = wrap_box(4, 4)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
                       margin_top=6, margin_bottom=6, margin_start=10,
@@ -407,7 +454,7 @@ class WordsButton(Gtk.Button):
     def __init__(self, window):
         super().__init__(visible=False, focus_on_click=False,
                          valign=Gtk.Align.CENTER, halign=Gtk.Align.START,
-                         css_classes=['derush-words'])
+                         css_classes=['derush-ask'])
         self._window, self._uuid = window, ''
         self.connect('clicked', self._on_clicked)
 
@@ -498,3 +545,150 @@ class Words(Gtk.ScrolledWindow):
                     f'{row.number.get_label()}, {index + 1}'
                     if row.number.get_visible() else str(index + 1))
                 row.number.set_visible(True)
+
+
+class Pile(Gtk.Box):
+    """What was kept, or rejected, beside the picture: the last one over
+    the others, its name and how many. A click shows them all, to see one
+    again."""
+
+    __gtype_name__ = 'CarnetPile'
+    WIDTH, HEIGHT = 112, 63
+    THUMB = (144, 81)
+
+    def __init__(self, window, state: str, name: str):
+        super().__init__(valign=Gtk.Align.CENTER, width_request=self.WIDTH,
+                         css_classes=['derush-pile', state])
+        self._window, self._state, self._name = window, state, name
+        self._shown: tuple | None = None
+        self.set_hexpand(False)     # whatever the button asks
+        self.button = Gtk.MenuButton(
+            focus_on_click=False, hexpand=True,
+            css_classes=['flat'], direction=Gtk.ArrowType.RIGHT
+            if state == 'left' else Gtk.ArrowType.LEFT)
+        self.button.set_create_popup_func(
+            lambda button: button.set_popover(self._all()))
+        self.append(self.button)
+
+    def refresh(self) -> None:
+        found = self._window.pile(self._state)
+        shown = found[:1], len(found)
+        if shown == self._shown:
+            return
+        self._shown = shown
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        for index in range(2):      # the edges of those under it
+            box.append(Gtk.Box(
+                css_classes=['derush-edge'], height_request=5,
+                margin_start=14 - 7 * index, margin_end=14 - 7 * index,
+                opacity=0.0 if len(found) < 3 - index else
+                0.5 + 0.5 * index))
+        if found:
+            item = self._window.items[found[0]]
+            self._window.page.loader.request(item)
+            box.append(small_picture(item, self.WIDTH, self.HEIGHT))
+        else:
+            box.append(Gtk.Box(height_request=self.HEIGHT,
+                               css_classes=['derush-empty']))
+        box.append(Gtk.Label(label=self._name, margin_top=10,
+                             css_classes=['heading']))
+        box.append(Gtk.Label(label=str(len(found)),
+                             css_classes=['dim-label', 'numeric']))
+        self.button.set_child(box)
+        self.button.set_sensitive(bool(found))
+
+    def _all(self) -> Gtk.Popover:
+        popover = Gtk.Popover()
+        flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
+                           min_children_per_line=2, max_children_per_line=4,
+                           column_spacing=8, row_spacing=8,
+                           homogeneous=True)
+        shown = set(self._window.pile(self._state))
+        for uuid in (u for u in self._window.order if u in shown):
+            item = self._window.items[uuid]
+            self._window.page.loader.request(item)
+            picture = Gtk.Overlay(child=small_picture(item, *self.THUMB))
+            picture.add_overlay(Gtk.Label(
+                label=duration_text(item.media.duration or 0),
+                halign=Gtk.Align.END, valign=Gtk.Align.END, margin_end=5,
+                margin_bottom=5, css_classes=['derush-time', 'numeric']))
+            button = Gtk.Button(child=picture, tooltip_text=' · '.join(
+                filter(None, (item.media.captured_at[11:16],
+                              item.media.place))),
+                css_classes=['flat', 'check-picture'])
+
+            def again(_button, one=uuid) -> None:
+                popover.popdown()
+                GLib.idle_add(self._window.open, one)
+            button.connect('clicked', again)
+            flow.append(button)
+        popover.set_child(Gtk.ScrolledWindow(
+            child=flow, hscrollbar_policy=Gtk.PolicyType.NEVER,
+            propagate_natural_height=True, propagate_natural_width=True,
+            max_content_height=460))
+        return popover
+
+
+class NamePopover(Gtk.Popover):
+    """Asks a name: written, or taken among those known (`known`: with
+    their style), which follow what is written. `settle` hears it."""
+
+    __gtype_name__ = 'CarnetNamePopover'
+    MOST = 12
+
+    def __init__(self, over: Gtk.Widget, what: str,
+                 known: list[tuple[str, str]],
+                 settle: Callable[[str], None], name: str = '',
+                 place: Gdk.Rectangle | None = None,
+                 closed: Callable[[], None] | None = None,
+                 remove: Callable[[], None] | None = None):
+        super().__init__()
+        self._known, self._settle, self._done = known, settle, closed
+        self.entry = Gtk.Entry(text=name, placeholder_text=what,
+                               width_chars=24, hexpand=True)
+        self.entry.connect('activate', lambda e: self._take(e.get_text()))
+        line = Gtk.Box(spacing=6)
+        line.append(self.entry)
+        if remove is not None:
+            button = Gtk.Button(icon_name='user-trash-symbolic',
+                                tooltip_text=_('Remove'),
+                                css_classes=['flat'])
+
+            def take_away(_button) -> None:
+                self.popdown()
+                remove()
+            button.connect('clicked', take_away)
+            line.append(button)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.append(line)
+        self._chips = wrap_box(4, 4)
+        if known:
+            box.append(self._chips)
+            self.entry.connect('changed', lambda _e: self._offer())
+        self._written = name
+        self._offer()
+        self.set_child(box)
+        self.set_parent(over)
+        if place is not None:
+            self.set_pointing_to(place)
+        self.connect('closed', self._on_closed)
+        self.connect('map', lambda _p: self.entry.grab_focus())
+
+    def _offer(self) -> None:
+        clear_box(self._chips)
+        text = self.entry.get_text()
+        wanted = '' if text == self._written else fold(text.strip())
+        for name, style in [k for k in self._known
+                            if wanted in fold(k[0])][:self.MOST]:
+            chip = Gtk.Button(label=name, css_classes=style.split())
+            chip.connect('clicked', lambda _b, n=name: self._take(n))
+            self._chips.append(chip)
+
+    def _take(self, name: str) -> None:
+        self.popdown()
+        self._settle(name)
+
+    def _on_closed(self, _popover) -> None:
+        GLib.idle_add(self.unparent)
+        if self._done is not None:
+            self._done()

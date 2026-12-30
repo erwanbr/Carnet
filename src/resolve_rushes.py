@@ -10,9 +10,7 @@ A bin a day (videos and sounds), each clip with what Carnet knows: its
 caption (Description), tags (Keywords), people (People), place and kind
 of shot (Comments), stars (Rating), Good Take, its colour label as a
 flag, and markers: those put in Derush, and one over each passage kept,
-with what is said. A timeline holds the passages one after the other in
-the order of the days, the sound of the recorder in its place under that
-of the camera; sent again, it is a new timeline, the others stay.
+with what is said. No timeline is made: editing is done in Resolve.
 
 Carnet drives Resolve through its scripting API while it is running
 (Resolve Studio: Preferences › System › General › External scripting
@@ -51,15 +49,9 @@ class ResolveError(Exception):
 
 # -- the plan -----------------------------------------------------------------
 
-def plan(project, items: list[dict], timeline: list[dict] = (),
-         title: str = '') -> dict:
+def plan(project, items: list[dict]) -> dict:
     """What Resolve will hold: `items` are clips {path, day, kind,
-    metadata, flag, markers}; the bins are the days. `timeline`: passages
-    {path, start, end, video, sound, sound_start}, in seconds; `sound`:
-    the file of the recorder. Those of a story (`title`, the name of its
-    timeline) also have `over`: shots {path, after, start, end} seen above
-    it, `part`: the title that starts there, `alone`: a voice without a
-    picture, put with the recorder."""
+    metadata, flag, markers}; the bins are the days."""
     from .dates import format_date
     days: dict[str, list[dict]] = {}
     for item in items:
@@ -77,8 +69,7 @@ def plan(project, items: list[dict], timeline: list[dict] = (),
                 number > 0 else label
         bins.append({'name': name, 'clips': days[day]})
     return {'format': 'carnet-resolve', 'version': 1,
-            'project': project.title, 'fields': list(FIELDS), 'bins': bins,
-            'title': title or project.title, 'timeline': list(timeline)}
+            'project': project.title, 'fields': list(FIELDS), 'bins': bins}
 
 
 def clip(media, path: Path, people: list[str], markers=(),
@@ -112,9 +103,8 @@ def apply_plan(resolve, data: dict, log: Callable[[str], None] = print,
                ) -> dict:
     """Make the bins and clips of a plan in Resolve's current project, or
     bring them up to date. Returns {'count': clips, 'refused': fields
-    Resolve did not take, 'missing': files it did not import, 'timeline':
-    its name, 'unplaced': passages it did not take}. Only speaks
-    to Resolve."""
+    Resolve did not take, 'missing': files it did not import}. Only
+    speaks to Resolve."""
     project = resolve.GetProjectManager().GetCurrentProject()
     if project is None:
         raise RuntimeError('open a project in DaVinci Resolve first')
@@ -215,71 +205,10 @@ def apply_plan(resolve, data: dict, log: Callable[[str], None] = print,
                                marker['note'],
                                max(1, int(marker['length'] * rate)), key)
                 taken.add(frame)
-    # The passages kept, one after the other.
-    name, unplaced = '', 0
-    parts = [p for p in data['timeline'] if p['path'] in there]
-    extra = [p['sound'] for p in parts if p['sound']]
-    if any(path not in there for path in extra):
-        add(list(dict.fromkeys(extra)), folder_in(top, 'Sound'))
-    pool.SetCurrentFolder(top)
-    if parts:
-        taken = {project.GetTimelineByIndex(i + 1).GetName()
-                 for i in range(int(project.GetTimelineCount() or 0))}
-        name, again = data['title'], 2
-        while name in taken:
-            name, again = f'{data["title"]} {again}', again + 1
-        timeline = pool.CreateEmptyTimeline(name)
-        if timeline is None:
-            raise RuntimeError('no timeline could be made')
-        project.SetCurrentTimeline(timeline)
-        for kind, asked, more in (
-                ('audio', any(p['sound'] or p.get('alone') for p in parts),
-                 ('stereo',)),
-                ('video', any(p.get('over') for p in parts), ())):
-            while asked and (timeline.GetTrackCount(kind) or 0) < 2:
-                if not timeline.AddTrack(kind, *more):
-                    break
-        first = at = int(timeline.GetStartFrame() or 0)
-
-        def place(path, start, length, kind, track, at):
-            item = there.get(path)
-            if item is None:
-                return False
-            own = rate_of(item)
-            begun = int(round(max(0.0, start) * own))
-            entry = {'mediaPoolItem': item, 'startFrame': begun,
-                     'endFrame': begun + max(1, int(round(length * own))) - 1,
-                     'trackIndex': track, 'recordFrame': at}
-            if kind:
-                entry['mediaType'] = kind
-            return bool(pool.AppendToTimeline([entry]))
-
-        title = ''              # a part whose first piece was not taken
-        for part in parts:
-            title = part.get('part') or title
-            length = part['end'] - part['start']
-            if not place(part['path'], part['start'], length,
-                         0 if part['video'] else 2,
-                         2 if part.get('alone') else 1, at):
-                unplaced += 1
-                log(f'not placed: {part["path"]}')
-                continue
-            if part['sound']:
-                place(part['sound'], part['sound_start'], length, 2, 2, at)
-            for shot in part.get('over') or ():     # seen, not heard
-                if not place(shot['path'], shot['start'],
-                             shot['end'] - shot['start'], 1, 2,
-                             at + int(round(shot['after'] * usual))):
-                    unplaced += 1
-            if title:
-                timeline.AddMarker(at - first, 'Yellow', title, '', 1)
-                title = ''
-            at += max(1, int(round(length * usual)))
     log(f'{count} clips in {data["project"]}')
     if refused:
         log(f'not taken by Resolve: {", ".join(sorted(refused))}')
-    return {'count': count, 'refused': sorted(refused), 'missing': missing,
-            'timeline': name, 'unplaced': unplaced}
+    return {'count': count, 'refused': sorted(refused), 'missing': missing}
 
 
 def connect():

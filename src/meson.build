@@ -70,8 +70,6 @@ carnet_sources = [
   'delivery.py',
   'derush_player.py',
   'derush_send.py',
-  'derush_story.py',
-  'derush_teller.py',
   'derush_widgets.py',
   'derush_window.py',
   'disks.py',

@@ -100,8 +100,9 @@ images.
   quotes go to the day's notes, subtitles can also be exported as SRT.
 - **Search** by the words and by their meaning, in the open project: the
   interviews, notes and captions nearest a question, in any language.
-- **Derush**: keep the best of the day's videos and sounds, put it in the
-  order of the story, then open it in DaVinci Resolve Studio.
+- **Derush**: sort the videos and sounds from the keyboard, one at a time:
+  kept or rejected, in and out, markers, category and tags, with what is
+  said and its translation; then send them to DaVinci Resolve Studio.
 
 ## In your workflow
 
