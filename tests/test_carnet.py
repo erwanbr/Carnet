@@ -3660,6 +3660,15 @@ _stm = lambda at, la, lo, place='': _TSN(media=_TSN(captured_at=f'2026-12-03T{at
 _sts, _sta = _stp.find_stops([_stm('12:00', 16.98, 8.0, 'Agadez'), _stm('08:00', 16.97, 7.99), _stm('09:30', 16.9705, 7.9905), _stm('12:20', 16.9801, 8.0001, 'Agadez'), _stm('18:00', 16.9702, 7.9901), _stm('15:00', 17.2, 8.3), _stm('16:00', None, None)])
 ok([(s.hours, len(s.items), s.place) for s in _sts] == [(('08:00', '18:00'), 3, ''), (('12:00', '12:20'), 2, 'Agadez')] and [i.media.captured_at[11:16] for i in _sta] == ['15:00'], f'stops: photos at one place, by their first hour; one alone is no stop ({[(s.hours, len(s.items)) for s in _sts]})')
 _stn = [_stm(f'{n % 24:02d}:00', 48 + (n // 2) * .01, 179.9 + (n % 2) * 1e-4) for n in range(4000)]
+# the line drawn of a track: few points, none far from the real one
+import math as _slm, time as _slt
+from carnet import geo as _slg
+_slp = [(16.9 + n * 2e-6, 8 + .01 * _slm.sin(n / 4000)) for n in range(40000)]; _sl0 = _slt.monotonic(); _sls = _slg.simplified(_slp, 15); _sl0 = _slt.monotonic() - _sl0
+def _sloff(p):
+    return min(_slm.hypot((p[0] - a[0] - t * (b[0] - a[0])) * 111320, (p[1] - a[1] - t * (b[1] - a[1])) * 106500) for a, b in zip(_sls, _sls[1:]) for t in [max(0, min(1, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2)))])
+ok(len(_sls) < 200 and _sls[0] == _slp[0] and _sls[-1] == _slp[-1] and max(map(_sloff, _slp[::97])) < 25 and _sl0 < 5, f'track drawn: {len(_slp)} points in {len(_sls)}, at most {max(map(_sloff, _slp[::97])):.0f} m away')
+ok(_slg.simplified([(1, 2)] * 5, 5) == [(1, 2)] * 2 and _slg.simplified([], 5) == [] and _slg.simplified([(1, 2)], 5) == [(1, 2)], 'track drawn: one that never moved, an empty one')
+ok(len(_stp.find_stops([_stm('08:00', 16.97, 7.99), _stm('09:00', 16.98, 7.99)], 2)[0]) == 1 and not _stp.find_stops([_stm('08:00', 16.97, 7.99), _stm('09:00', 16.98, 7.99)])[0], 'stops: seen from afar, media further apart are one')
 import time as _stt; _st0 = _stt.monotonic(); ok([len(_stp.find_stops(x)[k]) for x, k in ((_stn, 0), (_stn, 1), ([], 0))] == [2000, 0, 0] and _stt.monotonic() - _st0 < 5, 'stops: thousands of media, quickly')
 # the daily check of the server: what it found, or why it failed, is told
 from carnet import cloud_page as _vpg
@@ -5266,16 +5275,14 @@ if Gtk.init_check():
     from carnet import map_page as _mp6
     _m6 = lambda u, la=None, day='2026-12-22': _SN(raw=None, media=_SN(uuid=u, day=day, latitude=la, longitude=la))
     def _summary6(items, day='2026-12-22'):
-        said = []
         shown = [i for i in items if i.media.latitude is not None and day in (None, i.media.day)]
         page = _SN(db=_SN(get_setting=lambda *_a: '0'), map=_SN(set_map_source=lambda _s: None), offline=_SN(set_revealed=lambda _r: None),
                    _fill_photos=lambda: None, _fill_pins=lambda: None, _fill_tracks=lambda: None, _fill_lists=lambda: None, _photo_items=shown, panel=None, _source=None, viewport=_SN(set_reference_map_source=lambda _s: None),
-                   _pins=[], _tracks=[], day=day, window=_SN(media=_SN(_items=items)), summary=_SN(set_label=said.append), locate=_SN(set_sensitive=lambda _s: None))
+                   _pins=[], _tracks=[], day=day, window=_SN(media=_SN(_items=items)), _stored_tracks=lambda: [], locate=_SN(set_sensitive=lambda _s: None))
         _mp6.MapPage._fill(page)
-        return said[0]
+        return page.waiting
     _i6 = [_m6('a', 47.5), _m6('b', 47.5), _m6('c'), _m6('d', day='2026-12-21')]
-    ok(_summary6(_i6).startswith('2 located media that day · 1 without a position · ') and _summary6(_i6, None).startswith('2 located media · 2 without a position · ')
-       and 'without' not in _summary6(_i6[:2]), f'map: the media without a position are told beside those located ({_summary6(_i6)})')
+    ok(_summary6(_i6) == 1 and _summary6(_i6, None) == 2 and _summary6(_i6[:2]) == 0, f'map: the media without a position are counted ({_summary6(_i6)})')
     _said6 = []
     _g6 = tmp / 'evening6.gpx'
     _g6.write_text('<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="47.648" lon="-2.916"><time>2026-12-22T17:01:06Z</time></trkpt></trkseg></trk></gpx>')
@@ -5561,7 +5568,7 @@ else:
 # sending followed live, the page lent and taken back, nothing left behind
 if Gtk.init_check():
     _shome = tmp / 'storage_cloud'; _shome.mkdir()
-    _senv = {**os.environ, 'HOME': str(_shome), 'CARNET_DB': str(_shome / 'carnet.db'), 'LANGUAGE': 'en', 'GSETTINGS_BACKEND': 'memory',
+    _senv = {**os.environ, 'HOME': str(_shome), 'CARNET_DB': str(_shome / 'carnet.db'), 'LANGUAGE': 'en', 'GSETTINGS_BACKEND': 'memory', 'GSK_RENDERER': 'cairo',
              'TMPDIR': str(_shome), 'PYTHONPATH': os.pathsep.join(p for p in sys.path if p),
              **{f'XDG_{k}_HOME': str(_shome / k.lower()) for k in ('DATA', 'CACHE', 'CONFIG')}}
     _s = subprocess.run([sys.executable, str(Path(__file__).with_name('storage_cloud.py'))], env=_senv, capture_output=True, text=True, timeout=120)
@@ -5573,7 +5580,7 @@ else:
 # the Dashboard, the Maps tab and the dialogs of the people and documents
 if Gtk.init_check():
     _shome = tmp / 'dashboard_maps'; _shome.mkdir()
-    _senv = {**os.environ, 'HOME': str(_shome), 'CARNET_DB': str(_shome / 'carnet.db'), 'LANGUAGE': 'en', 'GSETTINGS_BACKEND': 'memory',
+    _senv = {**os.environ, 'HOME': str(_shome), 'CARNET_DB': str(_shome / 'carnet.db'), 'LANGUAGE': 'en', 'GSETTINGS_BACKEND': 'memory', 'GSK_RENDERER': 'cairo',
              'TMPDIR': str(_shome), 'PYTHONPATH': os.pathsep.join(p for p in sys.path if p),
              **{f'XDG_{k}_HOME': str(_shome / k.lower()) for k in ('DATA', 'CACHE', 'CONFIG')}}
     _s = subprocess.run([sys.executable, str(Path(__file__).with_name('dashboard_maps.py'))], env=_senv, capture_output=True, text=True, timeout=120)
@@ -5916,7 +5923,7 @@ if _ccgui:
     _bdd.first.set_text('a long passphrase'); _bdd.again.set_text('a long passphrase')
     ok(_bdbefore == _bdstate() == [(True, False)] * 2 and _bdd.go.get_sensitive(), f'border mode: the decoy passphrase stays there, greyed until a project is chosen ({_bdbefore}, {_bdstate()})')
     _bdd.decoy_row.set_selected(1)
-    ok(_bdstate() == [(True, True)] * 2 and not _bdd.go.get_sensitive(), 'border mode: a project chosen, its passphrase is asked for')
+    ok(_bdstate() == [(True, True)] * 2 and not _bdd.go.get_sensitive() and _bdd.decoy_more.get_value() == 'Harmless' and _bdd.decoy_more.get_subtitle(), 'border mode: a project chosen, its passphrase is asked for')
     for _r in _bdrows:
         _r.set_text('the decoy passphrase')
     ok(_bdd.go.get_sensitive() and _bdd._decoy().title == 'Harmless', 'border mode: ready with its decoy')
@@ -6371,14 +6378,15 @@ if Gtk.init_check():
     _wfpage.window.destroy()
     ok(_wfopen == [('WallWindow', True), ('LightTable', True)], f'wall, light table: opened in full screen ({_wfopen})')
 # the project's card of the dashboard: what it holds
-from carnet.dashboard import contents_text as _ctext
+from carnet.dashboard import contents_of as _cof
+def _ctext(media, files): return ' · '.join(t for _i, t in _cof(media, files))
 def _cmedia(kind, name, size):
     return dbm.Media(None, 1, kind, name, name, size, '', captured_at='2026-12-01T10:00:00')
 _citems = [_cmedia('photo', 'a.nef', 30_000_000), _cmedia('photo', 'a.jpg', 10_000_000), _cmedia('photo', 'b.jpg', 5_000_000), _cmedia('video', 'c.mov', 900_000_000), _cmedia('audio', 'd.wav', 50_000_000)]
 for _cn, _ci in enumerate(_citems):
     _ci.uuid = f'c{_cn}'
 _cgot = _ctext(_citems, [types.SimpleNamespace(size=5_000_000)]).replace('\xa0', ' ')
-ok(_cgot.endswith(' · 2 photos · 1 video · 1 sound') and _cgot.startswith('1'), f'dashboard: what the project holds, RAW+JPEG once, both weighed ({_cgot})')
+ok(_cgot.startswith('2 photos · 1 video · 1 sound · 1'), f'dashboard: what the project holds, RAW+JPEG once, both weighed ({_cgot})')
 ok(_ctext([], []) == '' and 'video' not in _ctext(_citems[:1], []), 'dashboard: nothing said of what the project has none of')
 # a note's name: someone of People is chosen in a list, or found by name
 if Gtk.init_check():

@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from gettext import gettext as _
 from gettext import ngettext
 
-from gi.repository import Gtk, Pango
+from gi.repository import Adw, Gtk, Pango
 
 from . import day_report
 from .calendar_view import MonthCalendar
@@ -88,18 +88,30 @@ class RoutePanel(Gtk.Box):
         for widget in (titles, self.steps, self.chooser):
             top.append(widget)
         self.append(top)
+        # The media the map cannot show, and what to do about them.
+        self.lost = Adw.ActionRow(use_markup=False, activatable=True)
+        self.lost.add_prefix(Gtk.Image(icon_name='dialog-warning-symbolic',
+                                       css_classes=['warning']))
+        self.lost.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
+        self.lost.connect('activated', lambda _r: self._place())
+        self.lost_box = Gtk.ListBox(
+            css_classes=['boxed-list', 'route-lost'], margin_start=16,
+            margin_end=16, margin_bottom=14,
+            selection_mode=Gtk.SelectionMode.NONE)
+        self.lost_box.append(self.lost)
+        self.append(self.lost_box)
         self.route = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                              margin_start=16, margin_end=16,
-                             margin_bottom=8)
+                             margin_bottom=16)
         self.append(Gtk.ScrolledWindow(
             child=self.route, vexpand=True, min_content_height=120,
             hscrollbar_policy=Gtk.PolicyType.NEVER))
-        foot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                       css_classes=['route-foot'])
-        foot.append(page.summary)
-        page.locate.set_halign(Gtk.Align.START)
-        foot.append(page.locate)
-        self.append(foot)
+
+    def _place(self) -> None:
+        if self.page.on_track:
+            self.page.locate.emit('clicked')
+        else:
+            self.page.choose_gpx()
 
     def _go(self, day: date) -> None:
         """The day is one for the whole project: the Dashboard's."""
@@ -127,6 +139,13 @@ class RoutePanel(Gtk.Box):
         self.calendar.select(date.fromisoformat(page.its_day), emit=False)
         self.steps.set_visible(page.day is not None)
         self.chooser.set_visible(page.day is not None)
+        self.lost_box.set_visible(page.waiting > 0)
+        self.lost.set_title(ngettext(
+            '%d media without a position', '%d media without a position',
+            page.waiting) % page.waiting)
+        self.lost.set_subtitle(
+            _('Locate with the GPS track') if page.on_track
+            else _('Import a track to locate them'))
         if page.day is None:
             self._fill_days(days)
         else:
@@ -143,7 +162,6 @@ class RoutePanel(Gtk.Box):
             self._nothing(_('No media has a position yet.'))
             return
         box = Gtk.ListBox(css_classes=['boxed-list'], margin_top=2,
-                          margin_bottom=2, margin_start=2, margin_end=2,
                           selection_mode=Gtk.SelectionMode.NONE)
         for iso in sorted(days):
             day = date.fromisoformat(iso)
@@ -219,18 +237,16 @@ class RoutePanel(Gtk.Box):
         if not last:
             line.append(Gtk.Box(css_classes=['route-line'], vexpand=True,
                                 halign=Gtk.Align.CENTER))
-        head = Gtk.Box(spacing=8)
-        head.append(Gtk.Label(label=page.stop_name(stop), xalign=0,
-                              hexpand=True, css_classes=['heading'],
-                              ellipsize=Pango.EllipsizeMode.END))
         first, until = stop.hours
-        head.append(Gtk.Label(
-            label=first if first == until else f'{first}–{until}',
-            css_classes=['numeric', 'dim-label']))
+        hours = first if first == until else f'{first}–{until}'
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        words.append(head)
-        words.append(Gtk.Label(label=count_text(stop.items), xalign=0,
-                               css_classes=['dim-label', 'caption']))
+        words.append(Gtk.Label(label=page.stop_name(stop), xalign=0,
+                               css_classes=['heading'],
+                               ellipsize=Pango.EllipsizeMode.END))
+        words.append(Gtk.Label(
+            label=' · '.join(t for t in (hours, count_text(stop.items))
+                             if t), xalign=0,
+            css_classes=['dim-label', 'caption', 'numeric']))
         there = Gtk.Button(child=words, hexpand=True,
                            css_classes=['flat', 'route-stop'],
                            tooltip_text=_('Show on the map'))

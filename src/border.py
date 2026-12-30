@@ -31,6 +31,7 @@ from .media import (Placement, default_kind_roots, restore_roots,
                     restored_folder, set_restored_roots)
 from .sync_service import forget_cache, sync_destination
 from .thumbnails import thumbnail_file
+from .widgets import MoreRow
 from .vault import (MINIMUM_PASSPHRASE, SUFFIX, VaultContent, VaultError,
                     open_vault, project_files, temporary_dir,
                     write_vault)
@@ -75,8 +76,7 @@ class BorderDialog(Adw.Dialog):
     """Put the project of a window away, in an encrypted vault."""
 
     def __init__(self, window):
-        super().__init__(title=_('Border mode'), content_width=520,
-                         content_height=720)
+        super().__init__(title=_('Border mode'), content_width=480)
         self.window = window
         db, project = window.db, window.project
         self._files = project_files(db, project)
@@ -94,54 +94,74 @@ class BorderDialog(Adw.Dialog):
         header.pack_end(self.go)
 
         page = Adw.PreferencesPage()
-        page.add(Adw.PreferencesGroup(description=_(
-            'Before a border or a checkpoint: “%s” is written into one '
-            'encrypted file, checked, then removed from this computer. With '
-            'the file and its passphrase, “Open a border vault…” in the '
-            'project list brings it back.') % project.title))
-        secret = Adw.PreferencesGroup(
-            title=_('Passphrase'),
-            description=_('At least %d characters; several words are best. '
-                          'Without it the vault cannot be opened: nobody can '
-                          'find it again.') % MINIMUM_PASSPHRASE)
-        self.first = Adw.PasswordEntryRow(title=_('Passphrase'))
+        secret = Adw.PreferencesGroup(description=_(
+            '“%s” goes into one encrypted file, then leaves this computer. '
+            'Only this passphrase brings it back.')
+            % project.title)
+        self.first = Adw.PasswordEntryRow(
+            title=_('Passphrase (%d characters or more)')
+            % MINIMUM_PASSPHRASE)
         self.again = Adw.PasswordEntryRow(title=_('Passphrase again'))
         for row in (self.first, self.again):
             row.connect('changed', lambda _r: self._validate())
             secret.add(row)
         page.add(secret)
 
-        what = Adw.PreferencesGroup(title=_('What goes'))
+        what = Adw.PreferencesGroup()
         self.media_row = Adw.SwitchRow(
             title=_('The photos and videos too'),
             subtitle=ngettext(
-                '%(count)d file on this computer (%(size)s), with its XMP',
-                '%(count)d files on this computer (%(size)s), with their '
-                'XMP', len(self._files)) % {
+                '%(count)d file, %(size)s', '%(count)d files, %(size)s',
+                len(self._files)) % {
                 'count': len(self._files), 'size': GLib.format_size(size)}
             if self._files else _('None of them is on this computer'),
             active=bool(self._files), sensitive=bool(self._files))
         what.add(self.media_row)
         self.place_row = Adw.ActionRow(
-            title=_('Vault saved in'), subtitle=self._folder,
+            title=_('Saved in'), subtitle=self._folder,
             activatable=True, use_markup=False)
         self.place_row.add_suffix(Gtk.Image(icon_name='folder-open-symbolic'))
         self.place_row.connect('activated', lambda _r: self._choose_place())
         what.add(self.place_row)
+        self.decoy_more = MoreRow(_('Decoy'), _('None'))
+        self.decoy_more.connect('activated', lambda _r: self.pages.push(
+            self.decoy_page))
+        what.add(self.decoy_more)
         page.add(what)
 
-        # Under pressure, another passphrase opens a harmless project.
+        known = [_('Your other computers keep this project.')]
+        if sync_destination(db) is not None:
+            known.append(_('Synchronisation is paused here until it is '
+                           'brought back.'))
+        known.append(_('Erased files can sometimes be recovered: encrypt '
+                       'the disk too.'))
+        group = Adw.PreferencesGroup()
+        group.add(Gtk.Label(label=' '.join(known), wrap=True, xalign=0,
+                            css_classes=['caption', 'dim-label']))
+        page.add(group)
+
+        view = Adw.ToolbarView(content=page)
+        view.add_top_bar(header)
+        self.pages = Adw.NavigationView()
+        self.pages.add(Adw.NavigationPage(title=_('Border mode'),
+                                          child=view))
+        self.decoy_page = self._build_decoy()
+        self.set_child(self.pages)
+        self.set_focus(self.first)
+        self._validate()
+
+    def _build_decoy(self) -> Adw.NavigationPage:
+        """Under pressure, another passphrase opens a harmless project."""
+        db, project = self.window.db, self.window.project
         self._decoys = [p for p in db.list_projects() if p.id != project.id]
-        decoy = Adw.PreferencesGroup(
-            title=_('Decoy'),
-            description=_('If someone forces you to open the vault, give '
-                          'this other passphrase: it opens a harmless '
-                          'project instead (without its media). Every '
-                          'vault looks the same, with or without a decoy.'))
+        decoy = Adw.PreferencesGroup(description=_(
+            'If someone forces you to open the vault, give this other '
+            'passphrase: it opens a harmless project instead, without its '
+            'media. Nothing shows that a vault has a decoy.'))
         self.decoy_row = Adw.ComboRow(
             title=_('Project it opens'),
-            subtitle=_('Choose one to set the decoy passphrase')
-            if self._decoys else _('There is no other project to show'),
+            subtitle='' if self._decoys
+            else _('There is no other project to show'),
             model=Gtk.StringList.new(
                 [_('None')] + [p.title for p in self._decoys]),
             sensitive=bool(self._decoys))
@@ -157,32 +177,11 @@ class BorderDialog(Adw.Dialog):
         self.decoy_status = Gtk.Label(wrap=True, xalign=0, margin_top=6,
                                       css_classes=['caption', 'error'])
         decoy.add(self.decoy_status)
+        page = Adw.PreferencesPage()
         page.add(decoy)
-
-        warnings = [
-            _('The other computers keep this project; synchronisation '
-              'leaves it alone on this one until it is brought back.'),
-            _('Erased files can sometimes be recovered from a disk: full '
-              'disk encryption protects them too.'),
-        ]
-        if sync_destination(db) is not None:
-            warnings.insert(0, _(
-                'This computer keeps a copy of what the other computers '
-                'synchronise, this project included: Carnet empties it and '
-                'pauses automatic synchronisation, until the project is '
-                'brought back.'))
-        group = Adw.PreferencesGroup(title=_('Good to know'))
-        for text in warnings:
-            group.add(Gtk.Label(label=text, wrap=True, xalign=0,
-                                margin_bottom=8,
-                                css_classes=['caption']))
-        page.add(group)
-
-        toolbar = Adw.ToolbarView(content=page)
-        toolbar.add_top_bar(header)
-        self.set_child(toolbar)
-        self.set_focus(self.first)
-        self._validate()
+        view = Adw.ToolbarView(content=page)
+        view.add_top_bar(Adw.HeaderBar(show_end_title_buttons=False))
+        return Adw.NavigationPage(title=_('Decoy'), child=view)
 
     def _decoy(self):
         index = self.decoy_row.get_selected()
@@ -210,6 +209,11 @@ class BorderDialog(Adw.Dialog):
         self.decoy_status.set_visible(bool(problem) and bool(
             self.decoy_first.get_text()))
         self.go.set_sensitive(ok and not problem)
+        # Seen from the first page too: why it cannot be put away yet.
+        self.decoy_more.set_value(self._decoy().title if decoy
+                                  else _('None'))
+        self.decoy_more.set_subtitle(problem)
+        self.decoy_more.warning.set_visible(bool(problem))
 
     def _choose_place(self) -> None:
         dialog = Gtk.FileDialog(title=_('Vault saved in'))

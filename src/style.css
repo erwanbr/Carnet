@@ -672,7 +672,8 @@ menubutton.menu-arrow > button {
   background-color: alpha(#e01b24, 0.45);
 }
 button.route-stop {
-  padding: 0 6px;
+  padding: 2px 8px;
+  margin: -2px 0 0 -8px;              /* its text above its photos */
   font-weight: normal;
 }
 button.route-photo,
@@ -683,9 +684,8 @@ menubutton.map-stop > button {
   background: none;
   font-weight: normal;
 }
-.route-foot {
-  padding: 12px 16px 16px;
-  border-top: 1px solid alpha(currentColor, 0.12);
+.route-lost {
+  background-color: alpha(var(--warning-bg-color), 0.18);
 }
 
 .report-link {

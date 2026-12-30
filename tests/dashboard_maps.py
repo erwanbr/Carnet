@@ -140,8 +140,7 @@ class App(CarnetApplication):
         ok('Call' in texts(page.todo) and 'Bus' in texts(page.coming),
            'today: the tasks and what is coming')
         page.evening_changed(['a', 'b'])
-        ok(page._evening[1].get_label() == '2'
-           and page._evening[2].get_label() == 'to do tonight',
+        ok(page._evening[2].get_label() == '2 to do tonight',
            'today: what is left tonight')
         page.evening_changed([])
         ok(page._evening[2].get_label() == 'Day closed', 'the day closed')
@@ -174,8 +173,9 @@ class App(CarnetApplication):
         ok([len(s.items) for s in page.stops] == [2]
            and len(page.singles) == 1 and 'The well' in texts(page.panel),
            'maps: a stop where two photos are, named by the pin there')
-        ok('without a position' in page.summary.get_label(),
-           f'maps: {page.summary.get_label()}')
+        ok(page.panel.lost_box.get_visible()
+           and page.panel.lost.get_title() == '1 media without a position',
+           f'maps: {page.panel.lost.get_title()}')
         page.panel._go(TODAY)
         spin(0.3)
         ok(calendar.selected == TODAY and page.day == iso(),
@@ -192,6 +192,13 @@ class App(CarnetApplication):
         ok(len([b for b in every(button.get_popover(), Gtk.Button)]) >= 2,
            'maps: a stop opens into its photos')
         button.popdown()
+        page.viewport.set_zoom_level(5)
+        spin(0.5)
+        ok(len(page._marks) == 1, 'maps: seen from afar, one mark for all')
+        page.viewport.set_zoom_level(15)
+        page.map.get_map().center_on(40, 40)
+        spin(0.5)
+        ok(not page._marks, 'maps: nothing drawn away from what is seen')
         page.days.set_active_name('one')
         spin(0.2)
         window.stack.set_visible_child_name('dashboard')

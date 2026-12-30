@@ -50,16 +50,17 @@ class Stop:
         self.items.append(item)
 
 
-def find_stops(items: Iterable) -> tuple[list[Stop], list]:
+def find_stops(items: Iterable, near_km: float = NEAR_KM
+               ) -> tuple[list[Stop], list]:
     """(the stops, by the hour of their first media; the media taken
     alone somewhere). A place come back to is one stop: the first time
-    counts."""
+    counts. `near_km`: further apart, on a map seen from afar."""
     ordered = sorted((i for i in items if i.media.latitude is not None
                       and i.media.longitude is not None),
                      key=lambda i: i.media.captured_at or '~')
-    # Squares as wide as NEAR_KM: a place near is in one of the nine
+    # Squares as wide as near_km: a place near is in one of the nine
     # around, whatever the number of media.
-    high = NEAR_KM / 111.0
+    high = near_km / 111.0
     squares: dict[tuple[int, int], list[Stop]] = {}
     found: list[Stop] = []
     for item in ordered:
@@ -74,7 +75,7 @@ def find_stops(items: Iterable) -> tuple[list[Stop], list]:
         near = [(distance_km(lat, lon, s.latitude, s.longitude), n)
                 for n, s in enumerate(around)]
         best = min(near, default=None)
-        if best is not None and best[0] <= NEAR_KM:
+        if best is not None and best[0] <= near_km:
             around[best[1]].add(item)
             continue
         stop = Stop(lat, lon, [item])

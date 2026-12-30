@@ -63,8 +63,9 @@ def _open(widget: Gtk.Widget, path: Path) -> None:
 
 
 class ExportCard(Gtk.Box):
-    """The dashboard's menu: the people, the documents, the copies, the
-    exports (in a menu of their own, with their settings), border mode.
+    """The dashboard's menu: the people, the documents, the copies,
+    border mode; `export`, a card apart, opens the exports and their
+    settings.
     'told' is emitted when what is said of the copies changed.
     'retouched' is emitted when the developed photos are no longer the
     same (one more, or exported again): see `retouch`."""
@@ -98,6 +99,7 @@ class ExportCard(Gtk.Box):
 
         def rows(entries, then=lambda: None) -> Gtk.ListBox:
             box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
+                              hexpand=True,
                               css_classes=['navigation-sidebar',
                                            'project-menu'])
             for key, icon, title, action in entries:
@@ -118,10 +120,13 @@ class ExportCard(Gtk.Box):
              lambda: window.dashboard.open_documents()),
             ('copies', 'drive-harddisk-symbolic', _('Storage & Cloud'),
              lambda: window.dashboard.open_storage()),
-            ('export', 'document-send-symbolic', _('Export'), None),
             ('border', 'channel-secure-symbolic', _('Border mode'),
              lambda: window.activate_action('win.border')))))
-        # What reaches the others: photos, a PDF, an agency.
+        # What reaches the others, apart: photos, a PDF, an agency.
+        self.export = Gtk.Box(css_classes=['card'],
+                              overflow=Gtk.Overflow.HIDDEN)
+        self.export.append(rows((
+            ('export', 'document-send-symbolic', _('Export'), None),)))
         self.menu = Gtk.Popover(width_request=330)
         self.menu.set_child(rows((
             ('deliver', 'document-send-symbolic', _('Deliver the photos…'),
@@ -528,15 +533,10 @@ class ExportCard(Gtk.Box):
                 ('agency', agency, _('Add the FTP server of your agency in '
                                      'Preferences › Cloud › Agencies.'))):
             self.card_rows[key].set_subtitle('' if usable else why)
-        # In the menu of the dashboard: how many are ready.
-        parts = []
-        if ready:
-            parts.append(ngettext('%d photo ready', '%d photos ready',
-                                  len(ready)) % len(ready))
-        if missing and self._folder() is not None:
-            parts.append(ngettext('%d to develop', '%d to develop',
-                                  len(missing)) % len(missing))
-        self.card_rows['export'].set_subtitle(', '.join(parts) or deliver)
+        # How many are ready, else nothing: the settings say the rest.
+        self.card_rows['export'].set_subtitle(
+            ngettext('%d photo ready', '%d photos ready', len(ready))
+            % len(ready) if ready else '')
 
     def show_agencies(self) -> None:
         """An agency was added or removed in the preferences."""

@@ -452,6 +452,53 @@ def bounds(coordinates: list[tuple[float, float]],
     return min(lats), min(lons), max(lats), max(lons)
 
 
+METRE = 1 / 111_320                 # in degrees of latitude
+
+
+def simplified(points: list[tuple[float, float]],
+               metres: float) -> list[tuple[float, float]]:
+    """The same line drawn with fewer points, none further than about
+    `metres` from it: a track has one point a second, a map draws them
+    all again at each frame."""
+    if len(points) < 3:
+        return list(points)
+    wide = math.cos(math.radians(points[0][0]))
+    line = [(lon * wide, lat) for lat, lon in points]
+    limit = (metres * METRE) ** 2
+    # First those at the same place (a stop), then those on the way of
+    # a straight line (Douglas-Peucker, without recursion).
+    kept = [0]
+    for n in range(1, len(line) - 1):
+        x, y = line[kept[-1]]
+        if (line[n][0] - x) ** 2 + (line[n][1] - y) ** 2 > limit / 4:
+            kept.append(n)
+    kept.append(len(line) - 1)
+    wanted = {kept[0], kept[-1]}
+    parts = [(0, len(kept) - 1)]
+    while parts:
+        first, last = parts.pop()
+        ax, ay = line[kept[first]]
+        dx, dy = line[kept[last]][0] - ax, line[kept[last]][1] - ay
+        whole = dx * dx + dy * dy
+        far, at = limit, 0
+        for n in range(first + 1, last):
+            px, py = line[kept[n]][0] - ax, line[kept[n]][1] - ay
+            along = min(1.0, max(0.0, (px * dx + py * dy) / whole)) \
+                if whole else 0.0
+            away = (px - along * dx) ** 2 + (py - along * dy) ** 2
+            if away > far:
+                far, at = away, n
+        if at:
+            wanted.add(kept[at])
+            parts += [(first, at), (at, last)]
+    return [points[n] for n in sorted(wanted)]
+
+
+def km_per_pixel(latitude: float, zoom: float) -> float:
+    """How much ground a pixel of the map covers."""
+    return 40_075 * math.cos(math.radians(latitude)) / (256 * 2 ** zoom)
+
+
 def zoom_for(box: tuple[float, float, float, float], width: int,
              height: int) -> float:
     """The map zoom level that shows a box in a widget of this size."""
