@@ -512,3 +512,20 @@ class TranscriptWindow(Adw.Window):
 def open_transcript(page, item) -> None:
     """Show the transcript window of a media item of the Media tab."""
     TranscriptWindow(page, item.media, item.path).present()
+
+
+def open_source(window, source: str, ref: str, at_ms: int = 0) -> None:
+    """Where something was said (the interview, at its sentence) or
+    written (the note)."""
+    if source == 'note':
+        window.show_record('note', ref)
+        window.present()
+        return
+    media_page = window.media
+    item = next((i for i in media_page._items if i.media.uuid == ref),
+                None)
+    if item is None:
+        return
+    transcript = TranscriptWindow(media_page, item.media, item.path)
+    transcript.present()
+    transcript.show_at(at_ms)

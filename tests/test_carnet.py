@@ -3740,13 +3740,8 @@ finally:
     if _cuaway.exists():
         _cuaway.rename(_ccroot)
     _custate(_cuall)
-# the facts to check, in what was said and written
-from carnet import facts as _fc
+# what was said and written: a project with an interview and notes
 from carnet.db import FactCheck as _FCk, Transcript as _FTr, Note as _FNo
-_fs1 = 'The union says three hundred tricycles work in town, forty more than in 2023.'
-ok([_fs1[a:b] for a, b in _fc.marks_of(_fs1)] == ['three hundred', 'forty', '2023'] and _fc.marks_of('I think it is OK. Ali came.') == [], 'facts: numbers in words and figures, not a shout')
-_fs2 = 'Le prix a doublé depuis janvier, selon le PAM : 12 500 FCFA.'
-ok([_fs2[a:b] for a, b in _fc.marks_of(_fs2)] == ['doublé', 'janvier', 'PAM', '12 500 FCFA'], 'facts: in French, months, acronyms and amounts')
 _fdb = Database(tmp / 'fc' / 'carnet.db')
 _fpr = _fdb.save_project(Project(None, 'Agadez', '2026-11-28', '2026-12-08'))
 _fdb.save_media(_Media(None, _fpr.id, 'audio', 'Audio/ZOOM1.WAV', 'ZOOM1.WAV', 1, 'z', captured_at='2026-12-03T11:40:00', uuid='fa1'))
@@ -3755,31 +3750,22 @@ _ftr.set_parts([(0, 4000, 'We are three hundred drivers now.'), (4000, 9000, 'No
 _fdb.save_transcript(_ftr)
 _fdb.save_note(_FNo(None, _fpr.id, '2026-12-03', 'Quotes — ZOOM1.WAV', '> We are three hundred drivers now.', body_format='markdown'))
 _fdb.save_note(_FNo(None, _fpr.id, '2026-12-03', 'Prices', 'Millet up by a third since the border closed.', body_format='markdown'))
-_fg = _fc.gather(_fdb, _fpr)
-ok([(c.source, c.text, c.who, c.at_ms) for c in _fg] == [('transcript', 'We are three hundred drivers now.', 'Ibrahim Moussa', 0), ('transcript', 'The UNHCR said so in March.', 'Speaker 2', 4000), ('note', 'Millet up by a third since the border closed.', '', 0)], f'facts: the sentences of the interviews (who, when), then of the notes, a quote once ({[(c.source, c.text, c.who) for c in _fg]})')
-ok(_fc.gather(_fdb, _fpr)[0].key == _fg[0].key == _fc.key_of(_fpr.uuid, 'transcript', 'fa1', 'We are  three hundred drivers now.'), 'facts: a sentence keeps its key')
-# quoted into the notes as the transcript does it: neither twice, nor its signature
-from carnet.transcript_window import quote_markdown as _fqm
-_fqm1 = _FNo(None, _fpr.id, '2026-12-03', 'Q', _fqm('We are three hundred  drivers now.', 'Speaker 1', 32000) + '\n\n' + _fqm('Nous sommes trois cents.', 'Speaker 2', 0, 'en') + '\n\n' + _fqm('Il y en a mille.', 'Speaker 1', 3723000) + '\n\nOn 3 December, 10:30', body_format='markdown', role='quotes:fa1')
-_fqn = _fdb.save_note(_fqm1); _fqg = _fc.gather(_fdb, _fpr); _fqnew = [c.text for c in _fqg if c.key not in {o.key for o in _fg}]
-ok(_fqnew == ['« Il y en a mille.', 'On 3 December, 10:30'], f'facts: a quote of an interview is not listed again, translated or not, nor who said it ({_fqnew})')
-_fdb.delete_note(_fqm1.id)
-ok([c.key for c in _fc.gather(_fdb, _fpr)] == [c.key for c in _fg], 'facts: the others keep their key')
-_fdb.save_fact_check(_FCk(None, _fpr.id, 'wrong', 'The union says 240', _fg[0].key))
+# the facts checked in earlier versions: no longer shown, never lost
+_fdb.save_fact_check(_FCk(None, _fpr.id, 'wrong', 'The union says 240', 'f1' * 16))
 _fbz = tmp / 'facts.zip'; backup.export_backup(_fdb, _fbz, [_fpr.id])
 _fdb2 = Database(tmp / 'fc2' / 'carnet.db'); backup.import_backup(_fdb2, _fbz)
-ok([(c.uuid, c.state, c.note) for c in _fdb2.fact_checks(_fdb2.list_projects()[0].id)] == [(_fg[0].key, 'wrong', 'The union says 240')], 'facts: what was checked, backed up')
+ok([(c.uuid, c.state, c.note) for c in _fdb2.fact_checks(_fdb2.list_projects()[0].id)] == [('f1' * 16, 'wrong', 'The union says 240')], 'facts: what was checked, backed up')
 _fsh = Path(tempfile.mkdtemp()); _fdb3 = Database(tmp / 'fc3' / 'carnet.db')
 sync.synchronize(_fdb, _fsh); sync.synchronize(_fdb3, _fsh)
 ok([c.state for c in _fdb3.fact_checks(_fdb3.find_project_by_uuid(_fpr.uuid).id)] == ['wrong'], 'facts: what was checked, synchronised')
-from carnet import facts as _fx
-_fx_all = _fx.gather(_fdb, _fpr); _fx_done = {c.uuid for c in _fdb.fact_checks(_fpr.id) if c.state}
-_fx_before = _fx.to_check(_fdb, _fpr)
-_fx_one = next(c for c in _fx_all if c.key not in _fx_done)
-_fdb.save_fact_check(_FCk(None, _fpr.id, uuid=_fx_one.key, state=_fx.IRRELEVANT))
-ok(_fx_before == len([c for c in _fx_all if c.key not in _fx_done]) and _fx.to_check(_fdb, _fpr) == _fx_before - 1, 'facts: how many to check; one said irrelevant is no longer to check')
 # what was said, searched by its meaning (the vectors without the model)
 from carnet import meaning as _mn
+ok(_mn.key_of('p', 'transcript', 'fa1', 'We are  three hundred Déjà.') == 'cb4759c0c5164e4f9e9590ec214e4804' and _mn.sentences('Nobody knows why. The\nUNHCR said so') == ['Nobody knows why.', 'The UNHCR said so'], 'meaning: a sentence keeps the key its vector is kept by')
+from carnet.transcript_window import open_source as _mopen, quote_markdown as _mquote
+_mwent = []; _mopen(type('_W', (), {'show_record': lambda _s, *a: _mwent.append(a), 'present': lambda _s: _mwent.append('shown')})(), 'note', 'n1')
+_mopen(type('_W', (), {'media': type('_P', (), {'_items': []})()})(), 'transcript', 'gone')
+ok(_mwent == [('note', 'n1'), 'shown'], 'meaning: a passage found leads to its note; an interview gone opens nothing')
+ok(_mquote('Il y en a mille.', 'Speaker 1', 3723000).count('Il y en a mille.') == 1 and '1:02:03' in _mquote('Il y en a mille.', 'Speaker 1', 3723000), 'transcript: a quote says its words and when')
 _mp = _mn.passages(_fdb, _fpr)
 ok([(p.source, p.who, p.at_ms) for p in _mp][:2] == [('transcript', 'Ibrahim Moussa', 0), ('transcript', 'Speaker 2', 4000)] and any(p.source == 'note' and 'Millet' in p.text for p in _mp), 'meaning: the passages of the interviews (who, when) and notes')
 _mmedia = _fdb.media(_fpr.id)[0]; _mmedia.caption = 'Camels  resting by the well'; _mmedia.place = 'Agadez'; _mmedia.tags = ['market']; _fdb.save_media(_mmedia)
@@ -5933,27 +5919,21 @@ ok(_wlday.photos == 2 and _wlday.veiled == 1 and [m.uuid for m in _wlday.best] =
 ok(_wleod.sorting([_wla, _wlb, _wlc], '2026-12-03', 3).photos == 2, 'end of the day: a note is not to sort')
 if Gtk.init_check():
     # the report of the day: photos without stars never under « Nothing »
-    from carnet import day_report_ui as _lfu, facts as _lff, dashboard as _lfd
+    from carnet import day_report_ui as _lfu, dashboard as _lfd
     def _lfsay(rated, tasks=()):
         card = types.SimpleNamespace(
-            window=types.SimpleNamespace(project=types.SimpleNamespace(id=1), db=types.SimpleNamespace(fact_checks=lambda _p: [])),
             items={str(n): types.SimpleNamespace(media=Media(None, 1, PHOTO, f'LF{n}.JPG', f'LF{n}.JPG', 5, f'lf{n}', uuid=f'lf{n}', captured_at=f'2026-12-03T10:0{n}:00', rating=r)) for n, r in enumerate(rated)},
-            day='2026-12-03', kept_from=lambda: 3, _undone_tasks=lambda: list(tasks), _light_table=None, _title=_lfu.DayReportCard._title,
-            dashboard=types.SimpleNamespace(exports=types.SimpleNamespace(_facts=None)))
+            day='2026-12-03', kept_from=lambda: 3, _undone_tasks=lambda: list(tasks), _light_table=None, _title=_lfu.DayReportCard._title)
         found = []
         def walk(w):
             if isinstance(w, Gtk.Label): found.append(w.get_label())
             c = w.get_first_child()
             while c is not None: walk(c); c = c.get_next_sibling()
         walk(_lfu.DayReportCard._left(card)); return found[1:]
-    _lfgather = _lff.gather; _lff.gather = lambda *_a: []
-    try:
-        _lftask = types.SimpleNamespace(title='Call the fixer', kind='task')
-        ok(_lfsay([4, 0, 0]) == ['Nothing'], 'day report: sorted, « Nothing » alone, not the photos left without stars')
-        ok(_lfsay([0, 0]) == ['2 photos left without stars'], 'day report: photos not sorted are something left')
-        ok(_lfsay([4, 0, 0], [_lftask]) == ['Call the fixer', '2 photos left without stars'], 'day report: the photos without stars said beside what is left')
-    finally:
-        _lff.gather = _lfgather
+    _lftask = types.SimpleNamespace(title='Call the fixer', kind='task')
+    ok(_lfsay([4, 0, 0]) == ['Nothing'], 'day report: sorted, « Nothing » alone, not the photos left without stars')
+    ok(_lfsay([0, 0]) == ['2 photos left without stars'], 'day report: photos not sorted are something left')
+    ok(_lfsay([4, 0, 0], [_lftask]) == ['Call the fixer', '2 photos left without stars'], 'day report: the photos without stars said beside what is left')
     _lfseen = []
     _lfpage = types.SimpleNamespace(_showing=lambda: True, evening_changed=lambda: _lfseen.append('evening'), report=types.SimpleNamespace(show_day=_lfseen.append),
                                     calendar=types.SimpleNamespace(selected=__import__('datetime').date(2026, 12, 3)))

@@ -12,7 +12,7 @@ to unfold it; unfolded, the whole day as a page of a journal: the best
 photo large with its caption, the numbers, the people, the spending,
 the copies and the Cloud (what of that day is sent, what is left, at
 what speed, what exists in one place only) and what is still left from
-it (tasks not done, photos to sort, facts to check).
+it (tasks not done, photos to sort).
 """
 
 from __future__ import annotations
@@ -771,8 +771,7 @@ class DayReportCard(Gtk.Box):
 
     def _left(self) -> Gtk.Widget:
         """What is still left from that day."""
-        from . import end_of_day, facts
-        window = self.window
+        from . import end_of_day
         media = [item.media for item in self.items.values()]
         rows = []
         for task in self._undone_tasks():
@@ -790,14 +789,6 @@ class DayReportCard(Gtk.Box):
                 '%d photos left without stars', sorted_.unrated)
                 % sorted_.unrated, self._light_table)
             (quiet if sorted_.done else rows).append(line)
-        done = {c.uuid for c in window.db.fact_checks(window.project.id)
-                if c.state}
-        todo = sum(1 for claim in facts.gather(window.db, window.project)
-                   if claim.day == self.day and claim.key not in done)
-        if todo:
-            rows.append(('dialog-question-symbolic', ngettext(
-                '%d fact to check', '%d facts to check', todo) % todo,
-                self.dashboard.exports._facts))
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         box.append(self._title(_('Left from that day')))
         if not rows:

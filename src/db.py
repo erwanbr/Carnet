@@ -468,8 +468,8 @@ MIGRATIONS = [
         updated_at TEXT NOT NULL DEFAULT ''
     );
     """,
-    # The facts said or written, checked: see `facts` (the uuid is the
-    # sentence's key).
+    # The facts said or written, checked, in earlier versions: no longer
+    # shown, kept, backed up and synchronised as they were.
     """
     CREATE TABLE fact_checks (
         id INTEGER PRIMARY KEY,
@@ -932,12 +932,12 @@ class PersonalDocument:
 
 @dataclass
 class FactCheck:
-    """What the reporter found of a sentence to check (see `facts`):
-    its uuid is the sentence's key."""
+    """What the reporter found of a sentence to check, in an earlier
+    version (its uuid is the sentence's key): kept, no longer shown."""
 
     id: int | None
     project_id: int
-    state: str = ''             # facts.CHECKED, facts.WRONG or ''
+    state: str = ''             # 'checked', 'wrong', … or ''
     note: str = ''
     uuid: str = ''
     updated_at: str = ''

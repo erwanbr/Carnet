@@ -20,10 +20,12 @@ each sentence is computed once. This module does not import GTK.
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import math
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -36,7 +38,6 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .facts import key_of, sentences
 from .textutils import fold
 from .transcription import Model
 
@@ -55,6 +56,22 @@ START_TIMEOUT = 60
 
 class MeaningError(Exception):
     pass
+
+
+_SENTENCE = re.compile(r'[^.!?…]+[.!?…]*["»”]?')
+
+
+def sentences(text: str) -> list[str]:
+    return [s.strip() for s in _SENTENCE.findall(text.replace('\n', ' '))
+            if s.strip()]
+
+
+def key_of(project: str, source: str, ref: str, sentence: str) -> str:
+    """The same for a sentence of the same place and words, always: the
+    vectors are kept by it."""
+    words = ' '.join(fold(sentence).split())
+    return hashlib.sha1(f'{project}\n{source}\n{ref}\n{words}'.encode()
+                        ).hexdigest()[:32]
 
 
 def program() -> str | None:

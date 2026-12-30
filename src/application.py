@@ -307,7 +307,7 @@ class CarnetApplication(Adw.Application):
         if window is None:
             return
         if passage.source == 'transcript':
-            from .facts_window import open_source
+            from .transcript_window import open_source
             GLib.idle_add(lambda: open_source(
                 window, 'transcript', passage.ref, passage.at_ms)
                 and False)

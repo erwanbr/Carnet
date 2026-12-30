@@ -15,8 +15,8 @@ Export is what leaves Carnet for others:
 - A PDF to offer the reportage to an editor (see `pitch` and
   `pitch_dialog`).
 
-Actions, above it, is the rest: the facts to check, the copies of the
-media, the border mode.
+Actions, above it, is the rest: the copies of the media, the border
+mode.
 
 The cards have one line per entry; the settings of the exports (which
 photos, where the developed ones are, the PDF's summary and contact)
@@ -125,8 +125,6 @@ class ExportCard(Gtk.Box):
                      lambda: self.warn_veiled(lambda: SendDialog(
                          self).present(self.window))))),
                 (self.actions, (
-                    ('facts', 'object-select-symbolic',
-                     _('Facts to check…'), self._facts),
                     ('copies', 'drive-harddisk-symbolic',
                      _('Copies of the media…'),
                      lambda: self.window.dashboard._open_copies()),
@@ -158,28 +156,15 @@ class ExportCard(Gtk.Box):
             self.alone) % self.alone if self.alone else '', self.alone > 0)
 
     def update_actions(self) -> None:
-        """Grey out what has nothing to work on yet: the copies without
-        media, the facts without anything said or written to read; say
-        how many facts are to check, how many media in one place only."""
-        from . import facts
-        db, project = self.db, self.project
-        has_media = bool(db.media(project.id))
-        claims = facts.gather(db, project)
-        has_facts = bool(claims)
-        done = {c.uuid for c in db.fact_checks(project.id) if c.state}
-        todo = sum(1 for claim in claims if claim.key not in done)
-        self._row_note('facts', ngettext('%d to check', '%d to check',
-                                         todo) % todo if todo else '',
-                       todo > 0)
+        """Grey out the copies without media; say how many media are in
+        one place only."""
         self.show_alone()
-        for key, usable, why in (
-                ('copies', has_media, _('No media in this project yet')),
-                ('facts', has_facts, _('No figure, date or institution in '
-                                       'the transcripts and notes'))):
-            row = self.card_rows.get(key)
-            if row is not None:
-                row.set_sensitive(usable)
-                row.set_tooltip_text(None if usable else why)
+        row = self.card_rows.get('copies')
+        if row is not None:
+            usable = bool(self.db.media(self.project.id))
+            row.set_sensitive(usable)
+            row.set_tooltip_text(
+                None if usable else _('No media in this project yet'))
 
     def _row_note(self, key: str, text: str, warn: bool) -> None:
         """A row of Actions says what waits there (a count, in colour)."""
@@ -921,12 +906,6 @@ class ExportCard(Gtk.Box):
         toast.connect('button-clicked', lambda _t: _open(self, target))
         self._tell(toast, over)
         return GLib.SOURCE_REMOVE
-
-    # -- other exports ----------------------------------------------------
-
-    def _facts(self) -> None:
-        from .facts_window import FactsWindow
-        FactsWindow(self.window).present()
 
 
 def _jpeg(path: Path | None) -> Path | None:

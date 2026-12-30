@@ -83,8 +83,6 @@ carnet_sources = [
   'export_page.py',
   'faces.py',
   'faces_service.py',
-  'facts.py',
-  'facts_window.py',
   'files_page.py',
   'files_store.py',
   'folder_watch.py',

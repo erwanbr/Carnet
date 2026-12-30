@@ -98,8 +98,6 @@ images.
   quotes go to the day's notes, subtitles can also be exported as SRT.
 - **Search** by the words and by their meaning, in the open project: the
   interviews, notes and captions nearest a question, in any language.
-- **Facts to check**: the figures, dates and institutions mentioned in
-  speech or writing, to tick before writing.
 - **Derush**: keep the best of the day's videos and sounds, put it in the
   order of the story, then open it in DaVinci Resolve Studio.
 
