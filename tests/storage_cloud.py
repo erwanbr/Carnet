@@ -14,6 +14,11 @@ def spin(s):
     end=time.monotonic()+s
     while time.monotonic()<end:
         GLib.MainContext.default().iteration(False); time.sleep(0.002)
+def until(seen, most=5):
+    """An animation lasts longer on a busy computer."""
+    begun=time.monotonic()
+    while not seen() and time.monotonic()-begun<most: spin(.05)
+    return time.monotonic()-begun
 R=[]
 def ok(c,m): R.append(bool(c)); print('PASS' if c else 'FAIL', m, flush=True)
 class App(CarnetApplication):
@@ -48,9 +53,9 @@ class App(CarnetApplication):
         ok(g.server_row.get_visible() and g.server_row.get_title()=='Not copied to a server' and not g.add_server.get_visible(),'a server to choose')
         db.set_setting(f'cloud:{p.uuid}',json.dumps({'destination':'nas','auto':True})); d.servers_changed(); spin(.2)
         ok(g.server_row.get_title()=='attic' and g.server_held.get_label()=='0 of 4' and g.server_row.get_subtitle().startswith('5 files left'),f'to send {g.server_row.get_subtitle()!r}')
-        g.server_row.emit('activated'); spin(.5); ok(g.nav.get_visible_page().get_title()=='attic' and w.cloud.get_mapped(),'the page of the server opens')
-        g.nav.pop(); spin(.5)
-        ok(w.cloud.watched and not w.cloud.get_mapped(),'back to the list, still followed')
+        g.server_row.emit('activated'); until(w.cloud.get_mapped); ok(g.nav.get_visible_page().get_title()=='attic' and w.cloud.get_mapped(),'the page of the server opens')
+        g.nav.pop(); took=until(lambda:not w.cloud.get_mapped())
+        ok(w.cloud.watched and not w.cloud.get_mapped(),f'back to the list, still followed ({took:.1f} s)')
         # a sending starts, moves, stops, seen in the list and on the row
         c=self.cloud; looks=[]; import carnet.copies_dialog as cd; lk=cd.look_at; cd.look_at=lambda *a,**k:(looks.append(1),lk(*a,**k))[1]
         def start():
@@ -104,7 +109,17 @@ class App(CarnetApplication):
         part=f/'media'/'.P2.NEF.part'; part.write_bytes(b'x'); w.cloud._sender=lambda:'laptop'; w.media.refresh(); spin(1.5); w.cloud.refresh(); spin(.5)
         ok(note()==('Receiving from laptop…',False,False,True),f'mirror receiving {note()}')
         d.open_storage(); spin(.4); g=d.copies_dialog
-        ok(say()==('Receiving from laptop…','2 media to come') and g.server_row.get_title()=='This computer' and g.server_row.get_subtitle()=='Mirror of laptop' and g.server_held.get_label()=='2 of 4',f'mirror, the window {say()} {g.server_held.get_label()}')
+        ok(say()==('Receiving from laptop…','2 media to come') and g.server_row.get_title()=='laptop' and g.server_row.get_subtitle()=='Sends its media here' and g._server_page.get_title()=='laptop' and g.server_held.get_label()=='2 of 4',f'mirror, the window {say()} {g.server_held.get_label()}')
+        w.cloud._sender=lambda:''; w.cloud.refresh(); spin(.3); ok(g.server_row.get_title()=='Another computer' and g._server_page.get_title()=='Cloud','mirror of an unknown computer'); w.cloud._sender=lambda:'laptop'; w.cloud.refresh()
+        (root/m[2].rel_path).write_bytes(b'photo'); w.media.refresh(); spin(1.5); w.cloud.refresh(); spin(.5); g.show()
+        def texts(top):
+            kid=top.get_first_child()
+            while kid is not None:
+                if isinstance(kid,Gtk.Label): yield kid.get_label()
+                yield from texts(kid); kid=kid.get_next_sibling()
+        here=list(texts(g._disks))
+        ok(g.server_held.get_label()=='2 of 4' and 'This computer' in here and '3 of 4' in here,f'mirror: what came, and what is here {g.server_held.get_label()} {here}')
+        (root/m[2].rel_path).unlink(); w.media.refresh(); spin(1.5); w.cloud.refresh(); spin(.3)
         part.unlink(); os.utime(f/'manifest',(time.time()-900,)*2); spin(4)
         ok(note()==('2 media not received yet',False,True,False) and say()[0]=='2 media not received yet',f'mirror: the end seen by itself {note()} {say()}'); g=None
         d.close_storage(); spin(.2); start(); d.open_storage(); spin(.2)

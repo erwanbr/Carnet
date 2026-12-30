@@ -277,8 +277,8 @@ class StorageDialog(Adw.Dialog):
         return group
 
     def _show_server_row(self) -> None:
-        """The server of the project, or this computer when another one
-        sends it here; without any, how to have one."""
+        """The server of the project, or the computer that sends it here
+        (this one is among the disks); without any, how to have one."""
         view = self._view
         service = self.cloud.service
         some = service is not None and bool(service.destinations())
@@ -286,12 +286,12 @@ class StorageDialog(Adw.Dialog):
         self.server_row.set_visible(bool(view.server) or here or some
                                     or view.sending)
         self.add_server.set_visible(not self.server_row.get_visible())
-        self._server_page.set_title(view.server or _('Cloud'))
+        self._server_page.set_title(
+            view.server or here and view.sender or _('Cloud'))
         media = {m.uuid for m in self._looked.media}
         if here:
-            title, line = _('This computer'), \
-                _('Mirror of %s') % view.sender if view.sender \
-                else _('Mirror of another computer')
+            title = view.sender or _('Another computer')
+            line = _('Sends its media here')
             self.server_held.set_label(self._held(len(media & view.came)))
         elif view.server or view.sending:
             title, line = view.server or _('Server'), view.line
@@ -307,7 +307,7 @@ class StorageDialog(Adw.Dialog):
         wrong = bool(view.failing) and not view.sending
         self.server_icon.set_from_icon_name(
             'dialog-error-symbolic' if wrong else
-            'computer-symbolic' if here else 'network-server-symbolic')
+            'network-server-symbolic')
         self.server_icon.set_css_classes(['error'] if wrong else [])
         self.server_alert.set_visible(bool(view.check))
         self.server_alert.set_tooltip_text(view.check or None)
