@@ -19,7 +19,7 @@ from gettext import gettext as _
 
 from pathlib import Path
 
-from gi.repository import Adw, Gio, GLib, Gtk, Pango
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import documents, roles
 from .datepicker import DateRow
@@ -171,42 +171,39 @@ def _expiry(document) -> str:
         document.expires).strftime('%x')
 
 
-def warning_box(warning: documents.Warning) -> Gtk.Box:
-    """A red (or orange) line saying what fails."""
-    box = Gtk.Box(spacing=10, css_classes=[
-        'anonymity-banner' if warning.serious else 'document-notice'])
-    box.append(Gtk.Image(icon_name='dialog-warning-symbolic',
-                         valign=Gtk.Align.START))
-    box.append(Gtk.Label(label=warning.text, xalign=0, wrap=True,
-                         hexpand=True, wrap_mode=Pango.WrapMode.WORD_CHAR))
-    return box
+def project_warnings(window) -> list[documents.Warning]:
+    """What would fail the reportage: its documents, and one's own."""
+    db, project = window.db, window.project
+    return documents.warnings(
+        [*db.documents(project.id), *db.personal_documents()],
+        project.start_date, project.end_date)
 
 
-class DocumentsCard(Gtk.Box):
-    """The dashboard's documents: the reportage's and one's own."""
+class DocumentsDialog(Adw.Dialog):
+    """The documents of the reportage and one's own; `changed` is called
+    when one is added, changed or removed."""
 
-    def __init__(self, window, alerts: Gtk.Box):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL,
-                         css_classes=['card'], overflow=Gtk.Overflow.HIDDEN)
+    def __init__(self, window, changed: Callable[[], None]):
+        super().__init__(title=_('Documents'), content_width=520,
+                         content_height=460)
         self.window = window
-        # What fails is said at the top of the dashboard, not down here.
-        self.alerts = alerts
-        top = Gtk.Box(spacing=6, margin_start=14, margin_end=8,
-                      margin_top=10, margin_bottom=4)
-        top.append(Gtk.Label(label=_('Documents'), xalign=0, hexpand=True,
-                             css_classes=['heading']))
+        self.changed = changed
         add = Gtk.Button(icon_name='list-add-symbolic',
                          tooltip_text=_('Add a document of this reportage '
-                                        '(visa, accreditation…)'),
-                         css_classes=['flat'])
+                                        '(visa, accreditation…)'))
         add.connect('clicked', lambda _b: self._edit(
             Document(None, self.project.id, 'visa')))
-        top.append(add)
-        self.append(top)
+        header = Adw.HeaderBar()
+        header.pack_start(add)
         self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
-                                css_classes=['navigation-sidebar'],
-                                margin_bottom=6)
-        self.append(self.list)
+                                css_classes=['boxed-list'],
+                                valign=Gtk.Align.START, margin_top=12,
+                                margin_bottom=24, margin_start=18,
+                                margin_end=18)
+        view = Adw.ToolbarView(content=Gtk.ScrolledWindow(
+            child=self.list, hscrollbar_policy=Gtk.PolicyType.NEVER))
+        view.add_top_bar(header)
+        self.set_child(view)
         self.refresh()
 
     @property
@@ -217,19 +214,9 @@ class DocumentsCard(Gtk.Box):
     def project(self):
         return self.window.project
 
-    def warnings(self) -> list[documents.Warning]:
-        project = self.project
-        return documents.warnings(
-            [*self.db.documents(project.id), *self.db.personal_documents()],
-            project.start_date, project.end_date)
-
     def refresh(self) -> None:
-        clear_box(self.alerts)
-        warned = self.warnings()
-        for warning in warned:
-            self.alerts.append(warning_box(warning))
-        self.alerts.set_visible(bool(warned))
-        failing = {id(w.document) for w in warned}
+        warned = {(type(w.document), w.document.id): w.text
+                  for w in project_warnings(self.window)}
         clear_box(self.list)
         own = self.db.documents(self.project.id)
         mine = self.db.personal_documents()
@@ -238,14 +225,16 @@ class DocumentsCard(Gtk.Box):
             subtitle = _expiry(document)
             if personal:
                 subtitle = _('Mine') + ' · ' + subtitle
+            why = warned.get((type(document), document.id))
+            if why:
+                subtitle += '\n' + why
             row = Adw.ActionRow(title=documents.title_of(document),
                                 subtitle=subtitle, use_markup=False,
                                 activatable=True)
             row.add_prefix(Gtk.Image(icon_name=documents.KINDS.get(
                 document.kind, documents.KINDS['other'])[1]))
-            if id(document) in failing:
-                row.add_suffix(Gtk.Image(icon_name='dialog-warning-symbolic',
-                                         css_classes=['error']))
+            if why:
+                row.add_css_class('action-warning')
             scan = scan_path(self.db, document)
             if scan is not None:
                 row.add_suffix(scan_button(self, scan))
@@ -256,6 +245,10 @@ class DocumentsCard(Gtk.Box):
                 title=_('No document yet'),
                 subtitle=_('Visa, accreditation… and your passport '
                            '(Preferences › Safety)')))
+
+    def _refresh(self) -> None:
+        self.refresh()
+        self.changed()
 
     def _edit(self, document) -> None:
         personal = isinstance(document, PersonalDocument)
@@ -286,19 +279,19 @@ class DocumentsCard(Gtk.Box):
         elif scan == '':
             document.scan = ''          # the file stays in Files
         self.db.save_document(document)
-        self.refresh()
+        self._refresh()
 
     def _delete(self, document: Document) -> None:
         self.db.delete_document(document.id)
-        self.refresh()
+        self._refresh()
 
     def _save_personal(self, answer: tuple) -> None:
         save_personal(self.db, answer)
-        self.refresh()
+        self._refresh()
 
     def _delete_personal(self, document: PersonalDocument) -> None:
         self.db.delete_personal_document(document.id)
-        self.refresh()
+        self._refresh()
 
 
 class PersonalDocumentsGroup(Adw.PreferencesGroup):

@@ -66,7 +66,7 @@ def _distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 6371.0 * 2 * math.asin(min(1.0, math.sqrt(a)))
 
 
-def _km(points: list[tuple[float, float]]) -> float:
+def length_km(points: list[tuple[float, float]]) -> float:
     """The length of a track. A move counts once it is JITTER_KM away
     from the last place counted: standing still, the GPS wanders a few
     metres around, which would add up over a day."""
@@ -201,5 +201,5 @@ def report(day: str, media: Iterable, transactions: Iterable,
     zones: dict = {}
     points = sorted((t, lat, lon) for t, lat, lon in track
                     if geo.local_day(t, lat, lon, zones, country_at) == day)
-    found.km = _km([(lat, lon) for _t, lat, lon in points])
+    found.km = length_km([(lat, lon) for _t, lat, lon in points])
     return found

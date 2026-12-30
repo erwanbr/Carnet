@@ -4,7 +4,9 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The Dashboard tab: the project at a glance, its calendar and agenda."""
+"""The Dashboard tab: the project at a glance, its calendar, the day
+shown (its light, its agenda, its figures), the report of a day gone by,
+and a menu to what has no tab of its own."""
 
 from __future__ import annotations
 
@@ -14,15 +16,16 @@ from datetime import date, datetime, timedelta, timezone
 from gettext import gettext as _
 from gettext import ngettext
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, GLib, Gtk, Pango
 
-from . import geo, geonames, sun, weather
+from . import documents, geo, geonames, sun, weather
+from .alerts_card import Alert, AlertsCard
 from .geonames import Gazetteer
 from .places import place_text
 
 from .export_page import ExportCard
 from .day_report_ui import DayReportCard
-from .map_page import MapPage
+from .day_band import DayBand, Sky, hour_of
 from .calendar_view import MonthCalendar
 from .covers import CoverArt
 from .datepicker import DateRow, TimeRow
@@ -30,12 +33,14 @@ from .dates import (day_number, default_day, format_date, format_day,
                     format_period, upper_first)
 from .db import (AUDIO, EVENT, PHOTO, TASK, VIDEO, AgendaItem, Media,
                  StoredFile)
-from .documents_ui import DocumentsCard
+from .documents_ui import DocumentsDialog, project_warnings
 from .media import one_each
 from .widgets import (RecordDialog, SplitColumns, clear_box, follow,
                       heading, plain_row, status_badge, when_closed, wrap_box)
 
 SAVE_DELAY_MS = 600     # wait for a pause in typing before saving
+TILES = 5               # figures in a row
+COVER = 84              # px, the height of the cover
 EVENING_HOUR = 18       # from then the end of the day is put forward
 
 
@@ -100,7 +105,8 @@ def sort_tasks(tasks: list[AgendaItem], shown: str, today: str) \
 
 
 class DashboardPage(Gtk.ScrolledWindow):
-    """Metadata and calendar on the left, the agenda on the right."""
+    """The project on top; the calendar and the menu on the left, the
+    day on the right."""
 
     def __init__(self, window, **kwargs):
         super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER, **kwargs)
@@ -108,12 +114,11 @@ class DashboardPage(Gtk.ScrolledWindow):
         self._save_source = 0
         self._items: list[AgendaItem] = []
 
-        self.info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                            css_classes=['card'], overflow=Gtk.Overflow.HIDDEN)
+        self.info = Gtk.Box(spacing=18, css_classes=['card', 'project-head'])
         self.calendar = MonthCalendar(margin_top=12, margin_bottom=12,
                                       margin_start=12, margin_end=12)
         self.calendar.connect('day-selected', lambda _cal: self._show_day())
-        self._evening = (None, None)
+        self._evening = None
         # Tonight's count: again when the Dashboard is shown, and after
         # a sending (see `evening_changed`).
         window.stack.connect('notify::visible-child',
@@ -132,58 +137,42 @@ class DashboardPage(Gtk.ScrolledWindow):
         calendar_card = Gtk.Box(css_classes=['card'])
         calendar_card.append(self.calendar)
 
-        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
-                       width_request=320)
-        side.append(self.info)
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         side.append(calendar_card)
-        # The actions; then the deliveries, the PDF for an editor.
+        # What has no tab: the people, the documents, the copies, the
+        # exports, border mode.
         self.exports = ExportCard(window)
-        side.append(self.exports.actions)
+        self.exports.connect('told', lambda _c: self._tell_alerts())
         side.append(self.exports)
-        # Visa, accreditation, one's passport: what would fail.
-        self.alerts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                              spacing=6, margin_top=24, margin_start=24,
-                              margin_end=24, visible=False)
-        self.documents = DocumentsCard(window, self.alerts)
-        side.append(self.documents)
+        self._damaged = ''
+        self.alerts = AlertsCard()
 
         self.day_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                                 spacing=12, css_classes=['card',
+                                 spacing=14, css_classes=['card',
                                                           'day-panel'])
         self.todo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                             spacing=12)
-        self._unfolded: set[tuple[str, str]] = set()
         self.coming = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                               spacing=12)
-        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24,
+        self.agenda = Gtk.Box(spacing=18, homogeneous=True)
+        self.agenda.append(self.todo)
+        self.agenda.append(self.coming)
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20,
                        hexpand=True)
-        # Located media, pins and GPS tracks (the whole map: a button).
-        self.map = MapPage(window, compact=True, css_classes=['card'],
-                           overflow=Gtk.Overflow.HIDDEN)
-        # What a day gone by gave: a line, unfolded into the whole day.
         self.report = DayReportCard(self)
         self.alone: set[str] = set()
-        for widget in (self.day_panel, self.report, self.todo, self.coming,
-                       self.map):
+        for widget in (self.alerts, self.day_panel, self.report,
+                       self.agenda):
             main.append(widget)
 
         # 30 % for the project, 70 % for the day; in a narrow
         # window, one above the other.
-        side.set_size_request(-1, -1)
         self.side, self.main = side, main
-        self.columns = SplitColumns(side, main, 0.30, 24, margin_top=24,
-                                    margin_bottom=24, margin_start=24,
-                                    margin_end=24)
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        page.append(self.alerts)        # documents that would fail
-        # Files no longer what was imported (Media checks them).
-        self.integrity = Gtk.Box(spacing=10, margin_top=6, margin_start=24,
-                                 margin_end=24, visible=False,
-                                 css_classes=['anonymity-banner'])
-        self.integrity.append(Gtk.Image(icon_name='dialog-warning-symbolic'))
-        self.integrity_label = Gtk.Label(xalign=0, wrap=True, hexpand=True)
-        self.integrity.append(self.integrity_label)
-        page.append(self.integrity)
+        self.columns = SplitColumns(side, main, 0.30, 24)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20,
+                       margin_top=24, margin_bottom=24, margin_start=24,
+                       margin_end=24)
+        page.append(self.info)
         page.append(self.columns)
         # The threshold at the maximum: below it, the width would also
         # depend on what the cards contain.
@@ -202,17 +191,55 @@ class DashboardPage(Gtk.ScrolledWindow):
 
     def _on_map(self) -> None:
         self.exports.show_alone()
+        self._tell_documents()      # one's own: also in Preferences
         self.window.cloud.watch('dashboard')
 
     @property
     def db(self):
         return self.window.db
 
-    def show_integrity(self, text: str, serious: bool = True) -> None:
-        self.integrity_label.set_label(text)
-        self.integrity.set_css_classes(['anonymity-banner' if serious
-                                        else 'document-notice'])
-        self.integrity.set_visible(bool(text))
+    # -- what is to look at -----------------------------------------------
+
+    def show_integrity(self, text: str) -> None:
+        """Files no longer what was imported (Media checks them)."""
+        self._damaged = text
+        self._tell_alerts()
+
+    def _tell_documents(self) -> None:
+        db = self.db
+        self._warned = project_warnings(self.window)
+        self.exports.show_documents(self._warned, len(
+            db.documents(self.project.id)) + len(db.personal_documents()))
+        self._tell_alerts()
+
+    def _tell_alerts(self) -> None:
+        """All of them in one line: damaged files, documents that would
+        fail, copies missing or failing."""
+        found = []
+        if self._damaged:
+            found.append(Alert(
+                _('%s since the import (Checks)') % self._damaged,
+                self._damaged, True, self.window.media.open_checks))
+        for warning in getattr(self, '_warned', []):
+            found.append(Alert(
+                warning.text, documents.title_of(warning.document),
+                warning.serious, self.open_documents))
+        note = self.exports.note
+        if note is not None and note.style:
+            found.append(Alert(note.text, note.text, note.style == 'error',
+                               self.open_storage))
+        self.alerts.tell(found)
+
+    def open_documents(self) -> None:
+        self.documents_dialog = DocumentsDialog(self.window,
+                                                self._tell_documents)
+        self.documents_dialog.present(self.window)
+
+    def close_documents(self) -> None:
+        dialog = getattr(self, 'documents_dialog', None)
+        if dialog is not None:
+            dialog.force_close()
+            self.documents_dialog = None
 
     def show_copies(self) -> None:
         """How many media exist in one place only (on the row of the
@@ -310,15 +337,16 @@ class DashboardPage(Gtk.ScrolledWindow):
     def set_narrow(self, narrow: bool) -> None:
         """In one column, the agenda of the day comes first."""
         self.columns.set_stacked(narrow)
-        if getattr(self, '_narrow', None) != narrow:
+        if getattr(self, '_narrow', False) != narrow:
             self._narrow = narrow
             self.report.set_narrow(narrow)
-            self._orient_day_top()
+            self.agenda.set_orientation(
+                Gtk.Orientation.VERTICAL if narrow
+                else Gtk.Orientation.HORIZONTAL)
+            self.agenda.set_homogeneous(not narrow)
+            self._show_day()
 
-    def _orient_day_top(self) -> None:
-        self._day_top.set_orientation(
-            Gtk.Orientation.VERTICAL if getattr(self, '_narrow', False)
-            else Gtk.Orientation.HORIZONTAL)
+    _narrow = False
 
     @property
     def project(self):
@@ -329,8 +357,8 @@ class DashboardPage(Gtk.ScrolledWindow):
     def refresh(self) -> None:
         """Rebuild everything from the database."""
         self._build_info()
-        if hasattr(self, 'documents'):
-            self.documents.refresh()
+        self._tell_documents()
+        self.exports.show_people()
         project = self.project
         self.calendar.set_period(
             date.fromisoformat(project.start_date)
@@ -342,54 +370,37 @@ class DashboardPage(Gtk.ScrolledWindow):
     def _build_info(self) -> None:
         clear_box(self.info)
         project = self.project
-        cover = CoverArt()
-        cover.set_cover(project.cover_path)
-        self.info.append(cover)
-
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                       margin_top=14, margin_bottom=16,
-                       margin_start=16, margin_end=16)
-        title = Gtk.Label(label=project.title, xalign=0, wrap=True,
-                          css_classes=['title-2'])
-        body.append(title)
-
-        line = Gtk.Box(spacing=12)
+        if project.cover_path:
+            cover = CoverArt(COVER, width_request=COVER * 3 // 2,
+                             valign=Gtk.Align.CENTER)
+            cover.set_cover(project.cover_path)
+            self.info.append(cover)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+                       hexpand=True, valign=Gtk.Align.CENTER)
+        body.append(Gtk.Label(label=project.title, xalign=0, wrap=True,
+                              css_classes=['title-1']))
+        # When and where, on one line; what it holds, on another.
+        line = wrap_box(12, 2)
         badge = status_badge(project.status())
         if badge is not None:
             line.append(badge)
         period = format_period(project.start_date, project.end_date)
-        line.append(Gtk.Label(label=period or _('No dates yet'),
-                              css_classes=['dim-label']))
+        for text in (period or _('No dates yet'),
+                     ', '.join(project.places)):
+            if text:
+                line.append(Gtk.Label(label=text, xalign=0, wrap=True))
         body.append(line)
-
         self.contents = Gtk.Label(
             xalign=0, wrap=True, css_classes=['dim-label', 'numeric'],
             tooltip_text=_('Imported media and the project’s files, even '
                            'when their disk is not plugged in'))
         self._show_contents()
         body.append(self.contents)
-
-        for names, icon in ((project.places, 'mark-location-symbolic'),
-                            (project.tags, None)):
-            if not names:
-                continue
-            wrap = wrap_box(6, 4)
-            for name in names:
-                if icon:
-                    chip = Gtk.Box(spacing=4, css_classes=['dim-label'])
-                    chip.append(Gtk.Image(icon_name=icon, pixel_size=12))
-                    chip.append(Gtk.Label(label=name))
-                else:
-                    chip = Gtk.Label(label=f'#{name}',
-                                     css_classes=['accent', 'caption'])
-                wrap.append(chip)
-            body.append(wrap)
-
-        edit = Gtk.Button(label=_('Edit project…'), halign=Gtk.Align.START,
-                          action_name='win.edit-project',
-                          margin_top=4)
-        body.append(edit)
         self.info.append(body)
+        self.info.append(Gtk.Button(
+            icon_name='document-edit-symbolic', valign=Gtk.Align.CENTER,
+            tooltip_text=_('Edit project…'), action_name='win.edit-project',
+            css_classes=['flat', 'circular']))
 
     def _show_contents(self) -> None:
         text = contents_text(self.db.media(self.project.id),
@@ -416,27 +427,19 @@ class DashboardPage(Gtk.ScrolledWindow):
     def _show_day(self) -> None:
         day = self.calendar.selected
         iso = day.isoformat()
-        self._build_day_panel(day, [i for i in self._items if i.day == iso])
-        self.report.show_day(iso)
+        self._build_day_panel(day)
+        self.report.show_day(iso)       # then `day_told`
         self._build_todo(iso)
         self._build_coming(iso)
-        self.map.set_day(iso)           # the media of that day
-        # A day gone by: what it gave first, its agenda greyed; what is
-        # coming only from today on.
-        past = day < date.today()
-        if past:
-            self.main.reorder_child_after(self.report, None)
-        else:
-            self.main.reorder_child_after(self.report, self.day_panel)
-        for widget in (self.day_panel, self.todo):
-            if past:
-                widget.add_css_class('day-gone')
-            else:
-                widget.remove_css_class('day-gone')
+        self.window.map.follow_day(iso)
+        # What is coming only from today on.
         self.coming.set_visible(
-            not past and self.coming.get_first_child() is not None)
+            day >= date.today()
+            and self.coming.get_first_child() is not None)
+        self.agenda.set_visible(self.todo.get_visible()
+                                or self.coming.get_visible())
 
-    def _build_day_panel(self, day: date, items: list[AgendaItem]) -> None:
+    def _build_day_panel(self, day: date) -> None:
         panel = self.day_panel
         clear_box(panel)
         is_today = day == date.today()
@@ -447,7 +450,8 @@ class DashboardPage(Gtk.ScrolledWindow):
 
         titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
                          hexpand=True)
-        overline = _('Today') if is_today else ''
+        overline = {0: _('Today'), -1: _('Yesterday'),
+                    1: _('Tomorrow')}.get((day - date.today()).days, '')
         number = day_number(day, self.project.start_date)
         if number is not None and (not self.project.end_date
                                    or day.isoformat()
@@ -460,6 +464,11 @@ class DashboardPage(Gtk.ScrolledWindow):
         titles.append(Gtk.Label(label=upper_first(format_day(day)),
                                 xalign=0, wrap=True,
                                 css_classes=['title-1']))
+        # What the day gave, then its light, its weather.
+        self._given = Gtk.Label(xalign=0, wrap=True, visible=False,
+                                css_classes=['dim-label'])
+        titles.append(self._given)
+        self._sun: Sky | None = None
         sky = self._sky(day)
         if sky is not None:
             titles.append(sky)
@@ -501,29 +510,85 @@ class DashboardPage(Gtk.ScrolledWindow):
         buttons.append(add_task)
         buttons.append(tools)
 
-        # Tonight's list on the right, under the buttons, beside the
-        # weather.
-        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                        valign=Gtk.Align.START)
-        right.append(buttons)
-        if is_today:
-            right.append(self._evening_button())
-        else:
-            self._evening = (None, None)
-
         # In a narrow window, the buttons go under the title.
-        top = self._day_top = Gtk.Box(spacing=12)
-        self._orient_day_top()
+        top = Gtk.Box(spacing=12, orientation=Gtk.Orientation.VERTICAL
+                      if self._narrow else Gtk.Orientation.HORIZONTAL)
         top.append(titles)
-        top.append(right)
+        top.append(buttons)
         panel.append(top)
+        self._light = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                              spacing=8)
+        panel.append(self._light)
+        self._tiles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        panel.append(self._tiles)
+        self._evening = self._evening_tile() if is_today else None
+        if is_today:
+            self.evening_changed()
 
-        if not items:
-            panel.append(Gtk.Label(
+    def day_told(self) -> None:
+        """The report read the day shown: its band and its figures."""
+        day = self.calendar.selected
+        iso = day.isoformat()
+        said = self.report.said
+        text = self.report.sentence(said) \
+            if said is not None and day < date.today() else ''
+        self._given.set_label(text)
+        self._given.set_visible(bool(text))
+        events = [i for i in self._items
+                  if i.kind == EVENT and i.day == iso]
+        clear_box(self._light)
+        if not self._narrow:
+            media = getattr(self.window, 'media', None)
+            self._light.append(DayBand(
+                day, self._sun, events,
+                [i for i in getattr(media, '_items', [])
+                 if i.raw is None and i.media.day == iso],
+                getattr(media, 'loader', None),
+                lambda e: self._open_dialog(e, EVENT), self._show_media))
+            events = [e for e in events if not e.start_time]
+        if events and self._narrow:
+            self._light.append(self._item_list(events, show_day=False))
+        elif events:
+            whole = wrap_box(6, 6)      # at no hour: under the band
+            for event in events:
+                button = Gtk.Button(
+                    label=_('All day') + ' · ' + event.title,
+                    tooltip_text='\n'.join(
+                        t for t in (event.location, event.details) if t)
+                    or None, css_classes=['report-link'])
+                button.connect('clicked', lambda _b, e=event:
+                               self._open_dialog(e, EVENT))
+                whole.append(button)
+            self._light.append(whole)
+        if day >= date.today() and not any(i.day == iso
+                                           for i in self._items):
+            self._light.append(Gtk.Label(
                 label=_('Nothing planned for this day.'), xalign=0,
                 css_classes=['dim-label']))
-            return
-        panel.append(self._item_list(items, show_day=False))
+        self._show_tiles()
+
+    def _show_media(self, uuid: str) -> None:
+        self.window.stack.set_visible_child_name('media')
+        self.window.media.select_uuid(uuid, on_its_day=True)
+
+    def _show_tiles(self) -> None:
+        """The figures of the day, and tonight's list."""
+        clear_box(self._tiles)
+        tiles = [_tile(*figure) for figure in self.report.figures()]
+        if self._evening is not None:
+            tiles.append(self._evening[0])
+        self._tiles.set_visible(bool(tiles))
+        across = 2 if self._narrow else TILES
+        self._tiles.set_spacing(8)
+        for start in range(0, len(tiles), across):
+            row = Gtk.Box(spacing=8, homogeneous=True)
+            for tile in tiles[start:start + across]:
+                row.append(tile)
+            # As wide as those above, when there are fewer.
+            for _missing in range(across - len(tiles) + start
+                                  if start or len(tiles) < 3 else 0):
+                row.append(Gtk.Box())
+            self._tiles.append(row)
 
     def _write_note(self) -> None:
         """A new note, ready to be written in the Notes tab."""
@@ -627,44 +692,33 @@ class DashboardPage(Gtk.ScrolledWindow):
                 if geonames.available(folder) else None
         return self._gazetteer_cache
 
-    def _evening_button(self) -> Gtk.Button:
-        """The end of the day: what is left tonight, checked now. Apart
-        from the buttons above and larger: clicked every evening."""
-        # Two lines beside a large icon: the day's last thing to click.
-        content = Gtk.Box(spacing=12)
-        content.append(Gtk.Image(icon_name='weather-clear-night-symbolic',
-                                 pixel_size=32))
-        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                        valign=Gtk.Align.CENTER)
-        words.append(Gtk.Label(label=_('End of the day'), xalign=0,
-                               css_classes=['evening-title']))
-        state = Gtk.Label(label=_('Close the day'), xalign=0,
-                          css_classes=['evening-state'])
-        words.append(state)
-        content.append(words)
-        button = Gtk.Button(child=content, halign=Gtk.Align.END,
-                            margin_top=12, css_classes=['evening-pill'],
-                            tooltip_text=_('Copies, sorting, sending, the '
-                                           'day written down'))
-        button.connect('clicked', lambda _b: self.open_evening())
-        self._evening = (button, state)
-        self.evening_changed()
-        return button
+    def _evening_tile(self) -> tuple[Gtk.Button, Gtk.Label, Gtk.Label]:
+        """The end of the day, among its figures: what is left tonight,
+        checked now."""
+        tile = _tile('weather-clear-night-symbolic', '', '',
+                     _('End of the day'), self.open_evening)
+        tile.set_tooltip_text(_('Copies, sorting, sending, the day '
+                                'written down'))
+        tile.add_css_class('evening')
+        return tile, tile.number, tile.what
 
     def _showing(self) -> bool:
         stack = getattr(self.window, 'stack', None)
         return stack is not None and stack.get_visible_child() is self
 
     def media_sorted(self) -> None:
-        """A photo became a note, or no longer is one: counted again."""
+        """A photo became a note, or no longer is one, or media came or
+        went: counted again."""
         self.report.show_day(self.calendar.selected.isoformat())
         self.evening_changed()
+
+    media_changed = media_sorted
 
     def veiled_changed(self) -> None:
         """A photo was veiled or shown: the report of the day and the
         map draw theirs again."""
         self.report.show_day(self.calendar.selected.isoformat())
-        self.map.refresh()
+        self.window.map.refresh()
 
     def evening_changed(self, todo: list[str] | None = None) -> None:
         """Tonight's state shown on the button (and highlighted in the
@@ -672,9 +726,11 @@ class DashboardPage(Gtk.ScrolledWindow):
         of the day just found it; else checked again here (the disks as
         last seen), only while the Dashboard is shown: hidden, it is
         checked again once it is shown (see `shown`)."""
-        button, state = getattr(self, '_evening', (None, None))
-        if button is None:
+        if getattr(self, '_evening', None) is None:
+            if self._showing():
+                self._show_contents()       # media or files came or went
             return
+        tile, number, what = self._evening
         today = date.today().isoformat()
         if todo is None:
             if not self._showing():
@@ -684,13 +740,12 @@ class DashboardPage(Gtk.ScrolledWindow):
             from .end_of_day_window import left_to_do
             todo = left_to_do(self.window, today)
             remember(self.db, self.project.uuid, Evening(today, todo))
-        from .end_of_day_window import evening_label
-        state.set_label(evening_label(todo))
-        late = datetime.now().hour >= EVENING_HOUR
-        if late and todo:
-            button.add_css_class('suggested-action')
+        number.set_label(str(len(todo)) if todo else '✓')
+        what.set_label(_('to do tonight') if todo else _('Day closed'))
+        if datetime.now().hour >= EVENING_HOUR and todo:
+            tile.add_css_class('late')
         else:
-            button.remove_css_class('suggested-action')
+            tile.remove_css_class('late')
 
     def shown(self) -> None:
         """The Dashboard is shown again: tonight's count, checked again
@@ -718,8 +773,8 @@ class DashboardPage(Gtk.ScrolledWindow):
         EndOfDayDialog(self.window).present(self.window)
 
     def _sky(self, day: date) -> Gtk.Widget | None:
-        """Sunrise, sunset, the golden hour and, if allowed, the weather
-        forecast: under the day's title."""
+        """The golden hour and, if allowed, the weather forecast, under
+        the day's title; the hours of the sun are for the band."""
         where = self._where(day)
         if where is None:
             return None
@@ -742,14 +797,20 @@ class DashboardPage(Gtk.ScrolledWindow):
         def hour(moment) -> str:
             return moment.strftime('%H:%M')
 
+        if times.polar:
+            self._sun = Sky(polar=times.polar)
+        else:
+            self._sun = Sky(*(
+                hour_of(t, day) if t is not None else None for t in (
+                    times.sunrise, times.sunset, times.golden_until,
+                    times.golden_from)))
         if times.polar == 'day':
             part('weather-clear-symbolic', _('The sun does not set'))
         elif times.polar == 'night':
             part('weather-clear-night-symbolic', _('The sun does not rise'))
         else:
-            part('daytime-sunrise-symbolic', hour(times.sunrise))
-            part('daytime-sunset-symbolic', hour(times.sunset))
-            if times.golden_from is not None:
+            # Of a day gone by, the band is enough.
+            if times.golden_from is not None and day >= date.today():
                 golden = {'morning': hour(times.golden_until),
                           'evening': hour(times.golden_from)}
                 part('camera-photo-symbolic',
@@ -806,102 +867,75 @@ class DashboardPage(Gtk.ScrolledWindow):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _map_of(self, iso: str) -> None:
-        """The big map, on the media and track of a day."""
-        from .map_page import MapWindow
-        window = MapWindow(self.window)
-        window.page.set_day(iso)
-        window.present()
-
     def _build_todo(self, iso: str) -> None:
         clear_box(self.todo)
-        # Another day shown: its lines are folded again.
-        self._unfolded = {key for key in self._unfolded if key[1] == iso}
-        tasks = [i for i in self._items if i.kind == TASK and i.day != iso]
         today = date.today().isoformat()
+        its = [i for i in self._items if i.kind == TASK and i.day == iso]
+        others = [i for i in self._items
+                  if i.kind == TASK and i.day != iso]
         # Seen from a day to come, nothing is said overdue: what is late
-        # is told on today and the days gone by.
+        # is told on today.
         self._mark_late = iso <= today
         late, open_tasks, earlier, later, done = sort_tasks(
-            tasks, iso, today)
+            others, iso, today)
+        if iso < today:
+            # A day gone by: what was done; its report tells the rest.
+            late = open_tasks = earlier = later = []
+            done += [t for t in its if t.done]
+            its = [] if self.report.get_visible() else [
+                t for t in its if not t.done]
+        its = sorted(its, key=lambda t: t.done)
+        if iso > today:
+            groups = [(_('Tasks for that day'), its),
+                      (_('Tasks due earlier'), earlier),
+                      (_('Tasks without a date'), open_tasks)]
+        else:
+            groups = [(_('Tasks'), late + its + open_tasks)]
+        groups += [(_('Tasks coming up'), later), (_('Tasks done'), done)]
+        groups = [(title, items) for title, items in groups if items]
         # Empty, it would still take the space between two sections.
-        self.todo.set_visible(bool(
-            late or open_tasks or earlier or later or done))
-        if not self.todo.get_visible():
-            return
-        if late:
-            # Not done in time: first, in red, before what is to come.
-            title = Gtk.Box(spacing=6)
-            title.append(Gtk.Image(icon_name='dialog-warning-symbolic',
-                                   css_classes=['error']))
-            title.append(Gtk.Label(
-                label=ngettext('%d task overdue', '%d tasks overdue',
-                               len(late)) % len(late),
-                xalign=0, css_classes=['heading', 'error']))
-            self.todo.append(title)
-            self.todo.append(self._item_list(late, show_day=True,
-                                             css_classes=['boxed-list',
-                                                          'overdue-list']))
-        if open_tasks:
-            self.todo.append(heading(_('To do'),
-                                     margin_top=12 if late else 0))
-            self.todo.append(self._item_list(open_tasks, show_day=True))
-        if earlier:
-            self._folded(self.todo, 'earlier', iso, ngettext(
-                '%d task due earlier', '%d tasks due earlier',
-                len(earlier)) % len(earlier), earlier)
-        if later:
-            self._folded(self.todo, 'later', iso, ngettext(
-                '%d task coming up', '%d tasks coming up',
-                len(later)) % len(later), later)
-        if done:
-            self._folded(self.todo, 'done', iso, ngettext(
-                '%d task done', '%d tasks done', len(done)) % len(done),
-                done)
+        self.todo.set_visible(bool(groups))
+        for title, items in groups:
+            self._group(self.todo, title, items, iso)
 
-    def _folded(self, into: Gtk.Box, name: str, iso: str, label: str,
-                items: list[AgendaItem]) -> None:
-        """Events or tasks under a line to unfold. Once unfolded it stays
-        so while that day is shown: ticking a task builds the lists again.
-        """
-        expander = Gtk.Expander(label=label,
-                                expanded=(name, iso) in self._unfolded,
-                                margin_top=12 if into.get_first_child()
-                                else 0)
-        expander.set_child(self._item_list(items, show_day=True,
-                                           margin_top=12))
-
-        def on_expanded(*_args) -> None:
-            if expander.get_expanded():
-                self._unfolded.add((name, iso))
-            else:
-                self._unfolded.discard((name, iso))
-
-        expander.connect('notify::expanded', on_expanded)
-        into.append(expander)
+    def _group(self, into: Gtk.Box, title: str, items: list[AgendaItem],
+               iso: str) -> None:
+        into.append(heading(title, margin_top=8 if into.get_first_child()
+                            else 0))
+        into.append(self._item_list(items, show_day=True, its_day=iso))
 
     def _build_coming(self, iso: str) -> None:
         clear_box(self.coming)
         events = [i for i in self._items
                   if i.kind == EVENT and i.day and i.day > iso]
         if events:
-            self._folded(self.coming, 'events', iso, ngettext(
-                '%d event coming up', '%d events coming up',
-                len(events)) % len(events), events)
+            self._group(self.coming, _('Coming up'), events, iso)
 
     def _item_list(self, items: list[AgendaItem], show_day: bool,
-                   **props) -> Gtk.ListBox:
+                   its_day: str = '', **props) -> Gtk.ListBox:
+        """`its_day`: the day shown, not said again on its tasks."""
         props.setdefault('css_classes', ['boxed-list'])
         box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, **props)
         for item in items:
-            box.append(self._item_row(item, show_day))
+            box.append(self._item_row(
+                item, show_day and item.day != its_day))
         return box
 
     def _item_row(self, item: AgendaItem, show_day: bool) -> Adw.ActionRow:
         details = [d for d in (item.location, item.details) if d]
+        coming = item.kind == EVENT and show_day and item.day
+        if coming:      # its day and its hour, under its name
+            details.insert(0, date.fromisoformat(item.day).strftime(
+                # Translators: strftime format of the day of an event to
+                # come: 'Thu 31 Dec'.
+                _('%a %-d %b')) + (
+                f', {_time_span(item)}' if item.start_time else ''))
         row = plain_row(item.title, ' · '.join(details), subtitle_lines=2,
                         activatable=True)
-        if item.kind == TASK:
+        if coming:
+            row.add_prefix(Gtk.Image(icon_name='x-office-calendar-symbolic',
+                                     css_classes=['accent']))
+        elif item.kind == TASK:
             check = Gtk.CheckButton(active=item.done,
                                     valign=Gtk.Align.CENTER,
                                     tooltip_text=_('Done'))
@@ -913,7 +947,7 @@ class DashboardPage(Gtk.ScrolledWindow):
             row.add_prefix(Gtk.Label(label=_time_span(item), xalign=0,
                                      width_chars=11,
                                      css_classes=['numeric', 'event-time']))
-        if show_day and item.day:
+        if show_day and item.day and item.kind == TASK:
             when = date.fromisoformat(item.day)
             label = Gtk.Label(label=format_date(
                 when, with_year=when.year != date.today().year),
@@ -926,8 +960,7 @@ class DashboardPage(Gtk.ScrolledWindow):
                     label=ngettext('%d day late', '%d days late', days)
                     % days, valign=Gtk.Align.CENTER,
                     tooltip_text=format_date(when),
-                    css_classes=['overdue-pill', 'numeric'])
-                row.add_css_class('overdue')
+                    css_classes=['overdue-text', 'numeric'])
             row.add_suffix(label)
         row.add_suffix(Gtk.Image(icon_name='go-next-symbolic',
                                  css_classes=['dim-label']))
@@ -973,6 +1006,29 @@ class DashboardPage(Gtk.ScrolledWindow):
         self._reload_agenda()
         self.window.toast(_('Event deleted') if item.kind == EVENT
                           else _('Task deleted'))
+
+
+def _tile(icon: str, number: str, what: str, under: str,
+          action: Callable[[], None]) -> Gtk.Button:
+    """A figure of the day; a click goes to what it counts."""
+    words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    labels = [Gtk.Label(label=text, xalign=0,
+                        ellipsize=Pango.EllipsizeMode.END,
+                        css_classes=[style])
+              for text, style in ((number, 'report-number'),
+                                  (what, 'report-what'),
+                                  (under, 'report-under'))]
+    for label in labels:
+        words.append(label)
+    content = Gtk.Box(spacing=10)
+    content.append(Gtk.Image(icon_name=icon, valign=Gtk.Align.START,
+                             margin_top=7, css_classes=['dim-label']))
+    content.append(words)
+    tile = Gtk.Button(child=content, css_classes=['report-tile'],
+                      tooltip_text=under or None)
+    tile.connect('clicked', lambda _b: action())
+    tile.number, tile.what = labels[:2]
+    return tile
 
 
 class AgendaDialog(RecordDialog):

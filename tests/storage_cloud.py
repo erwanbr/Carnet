@@ -48,7 +48,7 @@ class App(CarnetApplication):
         d.open_storage(); spin(.4); g=d.copies_dialog
         ok(say()==('4 media in one place only','Add a server or a backup disk'),f'alone, nothing set up {say()}')
         # the report of a past day (the first of these media): its copies
-        rep=d.report; rep.unfolded=True; d.calendar.selected=date(2026,12,1); rep.show_day('2026-12-01')
+        rep=d.report; d.calendar.selected=date(2026,12,1); rep.show_day('2026-12-01')
         def texts(top):
             kid=top.get_first_child()
             while kid is not None:

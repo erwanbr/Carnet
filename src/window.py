@@ -22,6 +22,7 @@ from .dashboard import DashboardPage
 from .db import (AgendaItem, Database, Media, Note, Project, StoredFile,
                  Transaction)
 from .files_page import FilesPage
+from .map_page import MapPage
 from .media_page import MediaPage
 from .notes_page import NotesPage
 from .people_page import PeoplePage
@@ -30,7 +31,7 @@ from .project_dialog import ProjectDialog
 
 @Gtk.Template(resource_path='/io/github/erwanbr/Carnet/window.ui')
 class CarnetWindow(Adw.ApplicationWindow):
-    """The project window: Dashboard, Media, Budget, Notes, People, Files.
+    """The project window: Dashboard, Media, Maps, Budget, Notes, Files.
 
     Alt+1 to Alt+6 switch between the tabs.
     """
@@ -47,6 +48,7 @@ class CarnetWindow(Adw.ApplicationWindow):
     def __init__(self, project: Project, **kwargs):
         super().__init__(**kwargs)
         self.project = project
+        self._people_dialog: Adw.Dialog | None = None
         self.set_title(project.title)
         app = self.get_application()
         if getattr(app, 'activity', None) is not None:
@@ -56,10 +58,10 @@ class CarnetWindow(Adw.ApplicationWindow):
         self.notes = NotesPage(self)
         self.files = FilesPage(self)
         self.media = MediaPage(self)
-        self.people = PeoplePage(self)
-        # After the media: its map shows them.
+        self.people = PeoplePage(self)      # in a dialog (open_people)
+        # After the media: it shows them, on the day of the dashboard.
+        self.map = MapPage(self)
         self.dashboard = DashboardPage(self)
-        self.map = self.dashboard.map
         self.export = self.dashboard.exports
         # Shown from the dashboard (Storage & Cloud).
         self.cloud = CloudPage(self)
@@ -68,9 +70,9 @@ class CarnetWindow(Adw.ApplicationWindow):
             (self.dashboard, 'dashboard', _('Dashboard'),
              'view-grid-symbolic'),
             (self.media, 'media', _('Media'), 'camera-photo-symbolic'),
+            (self.map, 'maps', _('Maps'), 'mark-location-symbolic'),
             (self.budget, 'budget', _('Budget'), 'carnet-wallet-symbolic'),
             (self.notes, 'notes', _('Notes'), 'document-edit-symbolic'),
-            (self.people, 'people', _('People'), 'system-users-symbolic'),
             (self.files, 'files', _('Files'), 'folder-symbolic'),
         )
         shortcuts = Gtk.ShortcutController(
@@ -85,10 +87,9 @@ class CarnetWindow(Adw.ApplicationWindow):
 
         # Narrow window: the dashboard shows its two columns one above the
         # other (and the switcher moves to the bottom, see window.ui).
-        self.narrow.connect('apply',
-                            lambda _bp: self.dashboard.set_narrow(True))
-        self.narrow.connect('unapply',
-                            lambda _bp: self.dashboard.set_narrow(False))
+        for signal, narrow in (('apply', True), ('unapply', False)):
+            self.narrow.connect(signal, lambda _bp, n=narrow: (
+                self.dashboard.set_narrow(n), self.map.set_narrow(n)))
 
         edit = Gio.SimpleAction(name='edit-project')
         edit.connect('activate', lambda *_args: self.edit_project())
@@ -175,10 +176,35 @@ class CarnetWindow(Adw.ApplicationWindow):
             if item is not None:
                 self.media.select_uuid(uuid)
         elif kind == 'person':
-            self.stack.set_visible_child_name('people')
+            self.open_people()
             self.people.edit_uuid(uuid)
 
+    def show_on_map(self, day: str | None) -> None:
+        """The Maps tab, on a day (None: every day)."""
+        self.stack.set_visible_child_name('maps')
+        self.map.set_day(day)
+
+    def open_people(self) -> None:
+        """The people of the project, over any tab."""
+        if self.people.get_root() is not None:
+            return                      # already shown
+        view = Adw.ToolbarView(content=self.people)
+        view.add_top_bar(Adw.HeaderBar())
+        dialog = self._people_dialog = Adw.Dialog(
+            title=_('People'), content_width=760, content_height=640,
+            child=view)
+        # The page outlives the dialog: it is taken back.
+        dialog.connect('closed', lambda _d: view.set_content(None))
+        dialog.present(self)
+
+    def close_people(self) -> None:
+        if self._people_dialog is not None:
+            self._people_dialog.force_close()
+            self._people_dialog = None
+
     def show_person(self, person_id: int) -> None:
+        """The media where someone appears."""
+        self.close_people()
         self.stack.set_visible_child_name('media')
         self.media.show_person(person_id)
 

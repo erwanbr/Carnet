@@ -122,21 +122,10 @@ row.project-row .compact button.tag-button {
   color: @accent_color;
 }
 
-/* Tasks not done in time: a red edge and how late they are. */
-.overdue-list {
-  box-shadow: inset 0 0 0 1px alpha(var(--destructive-color), 0.6);
-}
-row.overdue {
-  background-color: alpha(var(--destructive-bg-color), 0.10);
-  box-shadow: inset 4px 0 var(--destructive-color);
-}
-.overdue-pill {
-  color: var(--destructive-fg-color);
-  background-color: var(--destructive-bg-color);
-  border-radius: 999px;
-  padding: 2px 9px;
+/* How late a task is. */
+.overdue-text {
+  color: var(--destructive-color);
   font-weight: bold;
-  font-size: 0.9em;
 }
 
 row.task-done .title {
@@ -571,14 +560,6 @@ gridview.lighttable-grid > child:selected .print {
   font-weight: bold;
 }
 
-/* A document to look at before leaving (not yet failing). */
-.document-notice {
-  color: var(--warning-fg-color);
-  background-color: var(--warning-bg-color);
-  border-radius: 12px;
-  padding: 10px 12px;
-}
-
 /* Menus in parts (sectioned_model): the headers are only a line. */
 popover listview > header {
   padding: 0;
@@ -608,8 +589,105 @@ row.sentence button.flat.circular {
 .speaker-chip.speaker-4 { color: #c01c28; }
 .speaker-chip.speaker-5 { color: #986a44; }
 
-/* The dashboard: a day gone by, its agenda behind; the report's links. */
-.day-gone { opacity: 0.55; }
+/* The dashboard: the project on top, its menu, what is to look at. */
+.project-head {
+  padding: 14px 18px 14px 14px;
+}
+.project-head .cover-art {
+  border-radius: 8px;
+}
+.project-menu {
+  padding: 6px;
+}
+.project-menu row {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+button.menu-arrow,
+menubutton.menu-arrow > button {
+  min-width: 16px;
+  padding: 0;
+  background: none;
+}
+.alerts-card {
+  background-color: alpha(var(--warning-bg-color), 0.18);
+}
+
+/* The band of the day: always in the light of its hours, whatever the
+   style, so its colours are its own. */
+.day-band {
+  border-radius: 12px;
+}
+.day-band button.band-event {
+  padding: 4px 10px;
+  border-radius: 9px;
+  border-left: 4px solid #3584e4;
+  background-color: rgba(255, 255, 255, 0.93);
+  background-image: none;
+  color: #222222;
+  font-weight: normal;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+.day-band button.band-event:hover {
+  background-color: white;
+}
+.day-band button.band-event .caption {
+  color: rgba(0, 0, 0, 0.62);
+}
+.band-sun {
+  color: rgba(255, 255, 255, 0.92);
+}
+.band-now {
+  padding: 1px 7px;
+  border-radius: 99px;
+  background-color: #e01b24;
+  color: white;
+  font-size: 0.78em;
+  font-weight: 700;
+}
+.day-report {
+  padding: 18px;
+}
+
+/* The Maps tab: the route of a day beside the map. */
+.maps-page {
+  padding: 20px;
+}
+.route-number,
+.stop-count {
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 99px;
+  background-color: #e01b24;
+  color: white;
+  font-weight: 800;
+  box-shadow: 0 0 0 2px white, 0 1px 5px rgba(0, 0, 0, 0.4);
+}
+.stop-count {
+  background-color: #1c5fb4;
+}
+.route-line {
+  min-width: 3px;
+  border-radius: 3px;
+  background-color: alpha(#e01b24, 0.45);
+}
+button.route-stop {
+  padding: 0 6px;
+  font-weight: normal;
+}
+button.route-photo,
+menubutton.map-stop > button {
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  background: none;
+  font-weight: normal;
+}
+.route-foot {
+  padding: 12px 16px 16px;
+  border-top: 1px solid alpha(currentColor, 0.12);
+}
+
 .report-link {
   padding: 2px 10px;
   min-height: 0;
@@ -621,48 +699,25 @@ row.sentence button.flat.circular {
   border-radius: 8px;
   background: alpha(currentColor, 0.06);
 }
-/* Dark beside the photo: its caption is white. */
-.report-large { background-color: #1e1e1e; }
-/* Folded: a line and a strip, the whole card a way to unfold it. */
-button.report-summary {
-  padding: 14px 18px 16px;
-  border-radius: 0;
-  font-weight: normal;
-}
-button.report-summary.unfolded { padding-bottom: 12px; }
-.report-more {
-  color: var(--accent-color);
-  font-weight: bold;
-  font-size: 0.9em;
-  padding: 2px 10px;
-  border-radius: 999px;
-  background: alpha(var(--accent-bg-color), 0.12);
-}
-.report-thumb {
-  border-radius: 6px;
-  background: alpha(currentColor, 0.06);
-}
 .report-rest {
   border-radius: 6px;
   background: alpha(var(--accent-bg-color), 0.1);
   color: var(--accent-color);
 }
-/* Unfolded: the day as a page of a journal. */
-.report-hero {
-  padding: 28px 16px 12px;
-  background: linear-gradient(to bottom, transparent,
-                              rgba(0, 0, 0, 0.65));
-  color: white;
-}
-.report-hero-when { font-size: 0.85em; opacity: 0.85; }
-.report-hero-caption { font-size: 1.15em; font-weight: bold; }
 button.report-tile {
   padding: 10px 12px;
   border-radius: 10px;
-  background: alpha(currentColor, 0.06);
+  background: @card_bg_color;
+  box-shadow: 0 0 0 1px alpha(currentColor, 0.1);
   font-weight: normal;
 }
-button.report-tile:hover { background: alpha(currentColor, 0.1); }
+button.report-tile:hover {
+  background: mix(@card_bg_color, currentColor, 0.07);
+}
+button.report-tile.evening.late {
+  background: @accent_bg_color;
+  color: @accent_fg_color;
+}
 .report-number { font-size: 1.45em; font-weight: 800; }
 .report-what { font-size: 0.9em; }
 .report-under { font-size: 0.85em; opacity: 0.6; }
@@ -702,21 +757,6 @@ button.memo-play {
 
 .memo-recording {
   color: var(--destructive-color);
-}
-
-/* The end of the day, under the date of today. */
-/* The end of the day, under the date of today: easy to find. */
-button.evening-pill {
-  padding: 10px 22px 10px 18px;
-}
-
-button.evening-pill .evening-title {
-  font-size: 1.2em;
-  font-weight: bold;
-}
-
-button.evening-pill .evening-state {
-  font-weight: normal;
 }
 
 /* The interpreter: the translation large, for the other person. */
@@ -770,11 +810,6 @@ row.action-warning .subtitle {
 row.action-error .subtitle {
   color: @error_color;
   opacity: 1;
-}
-
-/* The tools of the Dashboard's map: an icon, its name under it. */
-button.map-tool {
-  padding: 4px 8px;
 }
 
 /* Offer to an editor: a layout chosen by its pictogram. */

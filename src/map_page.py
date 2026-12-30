@@ -34,12 +34,17 @@ from gi.repository import (Adw, Gdk, GLib, Gtk,  # noqa: E402
 from . import exif, geo, roles  # noqa: E402
 from .gear import gear_name  # noqa: E402
 from .dates import format_date, format_day, upper_first  # noqa: E402
-from .db import PHOTO, TRACK, Pin  # noqa: E402
+from .db import AUDIO, PHOTO, TRACK, Pin  # noqa: E402
 from .files_store import add_file  # noqa: E402
+from .geonames import distance_km  # noqa: E402
+from .route_panel import PANEL_WIDTH, RoutePanel  # noqa: E402
+from .route_panel import best_of, count_text  # noqa: E402
+from .stops import NEAR_KM, Stop, find_stops  # noqa: E402
 from .places import country_names  # noqa: E402
 from .widgets import (PhotoThumb, RecordDialog, clear_box,  # noqa: E402
                       heading, photo_ratio, plain_row,
-                      section_separators, sectioned_model, veil)
+                      section_separators, sectioned_model, veil,
+                      wrap_box)
 
 USER_AGENT = 'Carnet/0.1 (GNOME; reportage notebook)'
 TRACK_COLOURS = ('#e01b24', '#3584e4', '#2ec27e', '#e66100', '#9141ac')
@@ -117,28 +122,33 @@ class SmallMap(Gtk.Overlay):
 
 
 class MapPage(Gtk.Box):
-    """The map, and beside it the pins and tracks of the project.
+    """The Maps tab: the route of a day (`RoutePanel`) beside the map,
+    or the media of every day.
 
-    `compact`: the card of the dashboard, a small toolbar above the map
-    and a button opening the whole map in its own window. `pick`: the
-    map alone, a click gives its position to `pick(lat, lon)` (placing
-    media by hand, `PlaceDialog`).
+    `pick`: the map alone, a click gives its position to
+    `pick(lat, lon)` (placing media by hand, `PlaceDialog`).
     """
 
-    def __init__(self, window, compact: bool = False,
+    def __init__(self, window,
                  pick: Callable[[float, float], None] | None = None,
                  **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL
-                         if compact or pick else Gtk.Orientation.HORIZONTAL,
+                         if pick else Gtk.Orientation.HORIZONTAL,
                          **kwargs)
         self.window = window
-        self.compact = compact
         self.pick = pick
         self.focus: tuple[float, float, float] | None = None
         self.day: str | None = None     # only the media of that day
+        # The day the Dashboard shows: the one shown again after them all.
+        self.its_day = date.today().isoformat()
         self._adding = False
         self._fitted = False
+        self._stale = False             # changed while it was hidden
         self._tracks: list[tuple[object, geo.Track]] = []
+        self._photo_items: list = []
+        self._pins: list[Pin] = []
+        self.stops: list[Stop] = []
+        self.singles: list = []         # media taken alone somewhere
         Shumate.set_user_agent(USER_AGENT)
 
         self.map = Shumate.SimpleMap(hexpand=True, vexpand=True)
@@ -162,92 +172,82 @@ class MapPage(Gtk.Box):
         self.map.get_map().add_controller(click)
         self.offline = Adw.Banner(
             title=_('Map tiles are switched off (Preferences › Safety)'))
-
-        # The side: what is on the map, and what can be added.
-        def button(icon: str, label: str, tip: str = '',
-                   toggle: bool = False, short: str = '') -> Gtk.Button:
-            kind = Gtk.ToggleButton if toggle else Gtk.Button
-            if compact:
-                return kind(child=_tool(icon, short or label),
-                            tooltip_text=tip or label,
-                            css_classes=['flat', 'map-tool'])
-            return kind(child=Adw.ButtonContent(icon_name=icon, label=label),
-                        tooltip_text=tip or None)
-
-        self.add_pin = button('mark-location-symbolic', _('Add a pin'),
-                              _('Add a pin, then click on the map'), True,
-                              _('Pin'))
-        self.add_pin.connect('toggled', self._on_add_toggled)
-        import_track = button('document-open-symbolic',
-                              _('Import a GPS track…'),
-                              short=_('Import track'))
-        import_track.connect('clicked', lambda _b: self._choose_gpx())
-        self.locate = button(
-            'find-location-symbolic', _('Locate the media…'),
-            short=_('Locate'), tip=_(
-                'Place the photos, videos and sounds recorded without GPS, '
-                'with the tracks of the phone, and write their position '
-                'into the files'))
-        self.locate.connect('clicked', lambda _b: self._locate_dialog())
-        self.summary = Gtk.Label(xalign=0, wrap=True,
+        self.summary = Gtk.Label(xalign=0, wrap=True, max_width_chars=36,
                                  css_classes=['dim-label', 'caption'])
         self.lists = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                              spacing=12)
+        self.connect('map', lambda _w: self._on_shown())
+
+        def button(icon: str, label: str, tip: str = '',
+                   toggle: bool = False) -> Gtk.Button:
+            kind = Gtk.ToggleButton if toggle else Gtk.Button
+            return kind(child=Adw.ButtonContent(icon_name=icon, label=label),
+                        tooltip_text=tip or None)
+
+        self.locate = button(
+            'find-location-symbolic', _('Locate the media…'), tip=_(
+                'Place the photos, videos and sounds recorded without GPS, '
+                'with the tracks of the phone, and write their position '
+                'into the files'))
         if pick is not None:
+            self.panel = None
             self.choice_layer = Shumate.MarkerLayer.new(self.viewport)
             self.map.add_overlay_layer(self.choice_layer)
             self.map.get_map().set_cursor_from_name('crosshair')
             self.append(self.offline)
             self.append(self.map)
-            self.connect('map', lambda _w: self._fit_once())
             self.refresh()
             return
-        if compact:
-            expand = Gtk.Button(child=_tool('view-fullscreen-symbolic',
-                                            _('Enlarge')),
-                                tooltip_text=_('The whole map'),
-                                css_classes=['flat', 'map-tool'])
-            expand.connect('clicked', lambda _b: self._expand())
-            bar = Gtk.Box(spacing=2, margin_start=12, margin_end=6,
-                          margin_top=6, margin_bottom=6)
-            titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                             hexpand=True, valign=Gtk.Align.CENTER)
-            titles.append(Gtk.Label(label=_('Map'), xalign=0,
-                                    css_classes=['heading']))
-            self.summary.set_wrap(False)
-            self.summary.set_ellipsize(Pango.EllipsizeMode.END)
-            titles.append(self.summary)
-            bar.append(titles)
-            for widget in (self.add_pin, import_track, self.locate, expand):
-                bar.append(widget)
-            self.map.set_size_request(-1, 280)
-            self.map.set_vexpand(True)
-            self.append(bar)
-            self.append(self.offline)
-            self.append(self.map)
-            self.connect('map', lambda _w: self._fit_once())
-            self.refresh()
-            return
-        buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        for widget in (self.add_pin, import_track, self.locate):
-            buttons.append(widget)
-        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
-                       margin_top=18, margin_bottom=18, margin_start=18,
-                       margin_end=18)
-        for widget in (buttons, self.summary, self.lists):
-            side.append(widget)
-        side_scroll = Gtk.ScrolledWindow(
-            child=side, width_request=300,
-            hscrollbar_policy=Gtk.PolicyType.NEVER)
-        map_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                          hexpand=True)
-        map_box.append(self.offline)
-        map_box.append(self.map)
-        self.append(side_scroll)
-        self.append(Gtk.Separator())
-        self.append(map_box)
-        self.connect('map', lambda _w: self._fit_once())
+        self.add_css_class('maps-page')
+        self.set_spacing(24)
+        self.locate.connect('clicked', lambda _b: self._locate_dialog())
+        self.add_pin = button('mark-location-symbolic', _('Add a pin'),
+                              _('Add a pin, then click on the map'), True)
+        self.add_pin.connect('toggled', self._on_add_toggled)
+        import_track = button('document-open-symbolic',
+                              _('Import a track…'))
+        import_track.connect('clicked', lambda _b: self._choose_gpx())
+        self.days = Adw.ToggleGroup()
+        self.days.add(Adw.Toggle(name='one', label=_('One day')))
+        self.days.add(Adw.Toggle(name='all', label=_('Every day')))
+        self.days.set_active_name('all')
+        self.days.connect('notify::active-name', lambda *_a: self.set_day(
+            self.its_day if self.days.get_active_name() == 'one' else None))
+        self.lists.set_size_request(320, -1)
+        for side in ('top', 'bottom', 'start', 'end'):
+            self.lists.set_property(f'margin-{side}', 12)
+        kept = Gtk.MenuButton(
+            child=Adw.ButtonContent(icon_name='view-list-symbolic',
+                                    label=_('Pins and tracks')),
+            popover=Gtk.Popover(child=Gtk.ScrolledWindow(
+                child=self.lists, propagate_natural_height=True,
+                propagate_natural_width=True, max_content_height=460,
+                hscrollbar_policy=Gtk.PolicyType.NEVER)))
+        self._kept = kept
+        bar = wrap_box(6, 6)
+        for widget in (self.days, self.add_pin, import_track, kept):
+            bar.append(widget)
+        self.panel = RoutePanel(self)
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                       css_classes=['card'], overflow=Gtk.Overflow.HIDDEN,
+                       vexpand=True)
+        card.append(self.offline)
+        card.append(self.map)
+        self.side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                            spacing=12, hexpand=True)
+        self.side.append(bar)
+        self.side.append(card)
+        self.append(self.panel)
+        self.append(self.side)
         self.refresh()
+
+    def set_narrow(self, narrow: bool) -> None:
+        """In a narrow window, the map above the route."""
+        self.set_orientation(Gtk.Orientation.VERTICAL if narrow
+                             else Gtk.Orientation.HORIZONTAL)
+        self.set_spacing(12 if narrow else 24)
+        self.reorder_child_after(self.panel, self.side if narrow else None)
+        self.panel.set_size_request(-1 if narrow else PANEL_WIDTH, -1)
 
     @property
     def db(self):
@@ -260,11 +260,26 @@ class MapPage(Gtk.Box):
     # -- content --------------------------------------------------------
 
     def refresh(self) -> None:
+        """What it shows changed; hidden, it is filled once shown."""
+        if self.get_mapped() or self.pick is not None:
+            self._fill()
+        else:
+            self._stale = True
+
+    def _on_shown(self) -> None:
+        if self._stale:
+            self._fill()
+        self._fit_once()
+
+    def _fill(self) -> None:
+        self._stale = False
         online = self.db.get_setting('map_tiles', '1') == '1'
         self.map.set_map_source(self._source if online else None)
+        # Without tiles, the media and the tracks are still in place.
+        self.viewport.set_reference_map_source(self._source)
         self.offline.set_revealed(not online)
+        self._fill_pins()               # they name the stops
         self._fill_photos()
-        self._fill_pins()
         self._fill_tracks()
         located = len(self._photo_items)
         media = (ngettext('%d located media that day',
@@ -290,9 +305,12 @@ class MapPage(Gtk.Box):
         self.summary.set_label(f'{media} · {pins} · {tracks}')
         self.locate.set_sensitive(bool(self._tracks))
         self._fill_lists()
+        if self.panel is not None:
+            self.panel.fill()
 
     def _fill_photos(self) -> None:
-        """Every located media (photos, videos, sounds), as a thumbnail."""
+        """Every located media (photos, videos, sounds): a thumbnail
+        for one taken alone somewhere, one for all those of a stop."""
         self.photo_layer.remove_all()
         self._release_textures()
         self._photo_items = [
@@ -301,26 +319,108 @@ class MapPage(Gtk.Box):
             and item.media.latitude is not None
             and item.media.longitude is not None
             and (self.day is None or item.media.day == self.day)]
-        for item in self._photo_items:
-            picture = PhotoThumb(44, item.texture,
-                                 photo_ratio(item.media))
-            veil(picture, item.media.veiled)
-            frame = Gtk.Box(css_classes=['map-photo'],
-                            overflow=Gtk.Overflow.HIDDEN,
-                            tooltip_text=Path(item.media.rel_path).name)
-            frame.append(picture)
-            self._texture_handlers.append((item, item.connect(
-                'notify::texture', lambda i, _p, pic=picture:
-                pic.set_paintable(i.texture))))
-            self.window.media.loader.request(item)
-            marker = Shumate.Marker(child=frame)
-            marker.set_location(item.media.latitude, item.media.longitude)
+        self.stops, self.singles = find_stops(self._photo_items) \
+            if self.pick is None else ([], self._photo_items)
+        for item in self.singles:
+            frame = self.thumb(item, 44)
             if self.pick is None:
                 click = Gtk.GestureClick()
                 click.connect('released', lambda *_a, uuid=item.media.uuid:
                               self._show_photo(uuid))
                 frame.add_controller(click)
-            self.photo_layer.add_marker(marker)
+            self._mark(frame, item.media.latitude, item.media.longitude)
+        for number, stop in enumerate(self.stops, start=1):
+            # Of one day, its number on the route; else how many media.
+            badge = Gtk.Label(
+                label=str(number if self.day else len(stop.items)),
+                halign=Gtk.Align.START, valign=Gtk.Align.START,
+                css_classes=['numeric', 'route-number' if self.day
+                             else 'stop-count'])
+            over = Gtk.Overlay(child=self.thumb(best_of(stop.items), 44))
+            over.add_overlay(badge)
+            button = Gtk.MenuButton(
+                child=over, css_classes=['flat', 'map-stop'],
+                tooltip_text=self.stop_text(stop))
+            button.set_create_popup_func(
+                lambda b, s=stop: b.set_popover(self._stop_popover(s)))
+            if self.named(stop):        # above its pin, not under it
+                button.set_margin_bottom(96)
+            self._mark(button, stop.latitude, stop.longitude)
+
+    def _mark(self, child: Gtk.Widget, lat: float, lon: float) -> None:
+        marker = Shumate.Marker(child=child)
+        marker.set_location(lat, lon)
+        self.photo_layer.add_marker(marker)
+
+    def thumb(self, item, size: int) -> Gtk.Widget:
+        """A media as a small print, its picture as soon as it is there."""
+        if item.media.kind == AUDIO:
+            picture = Gtk.Image(icon_name='audio-input-microphone-symbolic',
+                                width_request=size, height_request=size)
+        else:
+            picture = PhotoThumb(size, item.texture,
+                                 photo_ratio(item.media), size * 2)
+            veil(picture, item.media.veiled)
+            self._texture_handlers.append((item, item.connect(
+                'notify::texture', lambda i, _p, pic=picture:
+                pic.set_paintable(i.texture))))
+            self.window.media.loader.request(item)
+        frame = Gtk.Box(css_classes=['map-photo'], halign=Gtk.Align.CENTER,
+                        valign=Gtk.Align.CENTER,
+                        overflow=Gtk.Overflow.HIDDEN,
+                        tooltip_text=Path(item.media.rel_path).name)
+        frame.append(picture)
+        return frame
+
+    def thumb_button(self, item, size: int) -> Gtk.Button:
+        """The same, opening the media in Media."""
+        button = Gtk.Button(child=self.thumb(item, size),
+                            valign=Gtk.Align.CENTER,
+                            css_classes=['flat', 'route-photo'])
+        button.connect('clicked', lambda _b, uuid=item.media.uuid:
+                       self._show_photo(uuid))
+        return button
+
+    def stop_name(self, stop: Stop) -> str:
+        """The pin beside it, else the place its media are at."""
+        near = [(distance_km(stop.latitude, stop.longitude, pin.latitude,
+                             pin.longitude), pin.title)
+                for pin in self._pins if pin.title]
+        found = min(near, default=(1.0, ''))
+        if found[0] <= NEAR_KM:
+            return found[1]
+        return stop.place.split(',')[0] or _('Unnamed place')
+
+    def named(self, stop: Stop) -> bool:
+        """Whether a pin names it."""
+        return any(pin.title and distance_km(
+            stop.latitude, stop.longitude, pin.latitude,
+            pin.longitude) <= NEAR_KM for pin in self._pins)
+
+    def name_stop(self, stop: Stop) -> None:
+        """Name a stop: a pin put there."""
+        PinDialog(Pin(None, self.project.id, stop.latitude,
+                      stop.longitude), self._save_pin,
+                  None).present(self.get_root())
+
+    def stop_text(self, stop: Stop) -> str:
+        return self.stop_name(stop) + ' · ' + count_text(stop.items)
+
+    def _stop_popover(self, stop: Stop) -> Gtk.Popover:
+        """All the media of a stop, each a way to Media."""
+        wrap = wrap_box(6, 6)
+        wrap.set_natural_line_length(330)
+        for item in stop.items:
+            wrap.append(self.thumb_button(item, 64))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                      margin_top=8, margin_bottom=8, margin_start=8,
+                      margin_end=8)
+        box.append(Gtk.Label(label=self.stop_text(stop), xalign=0,
+                             wrap=True, css_classes=['heading']))
+        box.append(Gtk.ScrolledWindow(
+            child=wrap, propagate_natural_height=True, width_request=330,
+            max_content_height=320, hscrollbar_policy=Gtk.PolicyType.NEVER))
+        return Gtk.Popover(child=box)
 
     def _release_textures(self) -> None:
         for item, handler in self._texture_handlers:
@@ -411,18 +511,38 @@ class MapPage(Gtk.Box):
 
     def set_day(self, day: str | None) -> None:
         """Show only the media (and track) of a day, and go there (a day
-        without any: to the area of the reportage)."""
+        without any: to the area of the reportage); None: every day."""
+        if day is not None:
+            self.its_day = day
         if day == self.day:
             return
         self.day = day
+        if self.panel is not None:
+            self.days.set_active_name('one' if day else 'all')
         self.refresh()
-        if self.get_mapped():
-            self._fit(self._area())
+        self._fit_again()
+
+    def follow_day(self, day: str) -> None:
+        """The Dashboard shows another day: this one too, unless every
+        day is shown."""
+        if self.day is None:
+            self.its_day = day
         else:
-            self._fitted = False
+            self.set_day(day)
+
+    def day_track(self, day: str) -> list[tuple]:
+        """The points of the project's GPS tracks recorded on `day`
+        (where they were); the files are read once, until they change."""
+        points = []
+        for _stored, track in self._stored_tracks(day):
+            points += track.points
+        return points
 
     def _fill_lists(self) -> None:
         clear_box(self.lists)
+        if not self._pins and not self._tracks:
+            self.lists.append(Gtk.Label(
+                label=_('No pin and no track'), css_classes=['dim-label']))
         if self._pins:
             self.lists.append(heading(_('Pins')))
             box = Gtk.ListBox(css_classes=['boxed-list'],
@@ -465,9 +585,11 @@ class MapPage(Gtk.Box):
     def _coordinates(self) -> list[tuple[float, float]]:
         found = [(i.media.latitude, i.media.longitude)
                  for i in self._photo_items]
-        found += [(p.latitude, p.longitude) for p in self._pins]
         for _stored, track in self._tracks:
             found += [(p[1], p[2]) for p in track.points]
+        # Of one day, the pins of the others are not what to look at.
+        if self.day is None or not found:
+            found += [(p.latitude, p.longitude) for p in self._pins]
         return found
 
     def _area(self) -> list[tuple[float, float]]:
@@ -492,6 +614,12 @@ class MapPage(Gtk.Box):
         lat, lon = place[0], place[1]
         return [(lat - PLACE_SPAN, lon - PLACE_SPAN),
                 (lat + PLACE_SPAN, lon + PLACE_SPAN)]
+
+    def _fit_again(self) -> None:
+        """Something else to look at; hidden, once it is shown."""
+        self._fitted = self.get_mapped()
+        if self._fitted:
+            self._fit(self._area())
 
     def _fit_once(self) -> None:
         if not self._fitted:
@@ -525,15 +653,7 @@ class MapPage(Gtk.Box):
         self.window.present()
 
     def _toast(self, message: str) -> None:
-        """In the window the map is in (the big map's, or the project's).
-        """
-        root = self.get_root()
-        target = root if hasattr(root, 'toast') else self.window
-        target.toast(message)
-
-    def _expand(self) -> None:
-        """The whole map, with its pins and tracks, in a window."""
-        MapWindow(self.window).present()
+        self.window.toast(message)
 
     # -- pins -----------------------------------------------------------
 
@@ -612,22 +732,8 @@ class MapPage(Gtk.Box):
             then()
 
     def day_points(self, day: str) -> int:
-        """How many points of the project's GPS tracks were recorded on
-        `day` (where they were); the files are read once, until they
-        change."""
-        tracks = roles.folder_ids(self.db, self.project.id, roles.GPS)
-        count = 0
-        for stored in self.db.files(self.project.id):
-            if stored.folder_id not in tracks and \
-                    not stored.name.lower().endswith('.gpx'):
-                continue
-            path = self.db.stored_path(stored)
-            if path is None or not path.is_file():
-                continue
-            track = self._track(path, day)
-            if track is not None:
-                count += len(track.points)
-        return count
+        """How many points of the tracks were recorded on `day`."""
+        return len(self.day_track(day))
 
     def _country_at(self, latitude: float, longitude: float) -> str:
         dashboard = getattr(self.window, 'dashboard', None)
@@ -683,10 +789,7 @@ class MapPage(Gtk.Box):
                           % count, timeout=10)
         toast.connect('button-clicked', lambda _t: self.locate_dialog()
                       .present(self.get_root() or self.window))
-        # In the window the map is in (the big map's, or the project's).
-        root = self.get_root()
-        overlay = getattr(root, 'toasts', None) or self.window.toast_overlay
-        overlay.add_toast(toast)
+        self.window.toast_overlay.add_toast(toast)
 
     def locate_dialog(self, day: str = '') -> 'LocateDialog':
         """The dialog placing the media (`day`: those of that day only)
@@ -695,8 +798,10 @@ class MapPage(Gtk.Box):
         return LocateDialog(self, [t for _s, t in self._stored_tracks()],
                             day)
 
-    def _stored_tracks(self) -> list[tuple[object, geo.Track]]:
-        """The project's GPS tracks (files) and what they hold."""
+    def _stored_tracks(self, day: str | None = None
+                       ) -> list[tuple[object, geo.Track]]:
+        """The project's GPS tracks (files) and what they hold (`day`:
+        of that day)."""
         tracks = roles.folder_ids(self.db, self.project.id, roles.GPS)
         found = []
         for stored in self.db.files(self.project.id):
@@ -706,7 +811,7 @@ class MapPage(Gtk.Box):
             path = self.db.stored_path(stored)
             if path is None or not path.is_file():
                 continue
-            track = self._track(path, None)
+            track = self._track(path, day)
             if track is not None:
                 found.append((stored, track))
         return found
@@ -771,7 +876,7 @@ class MapPage(Gtk.Box):
             self.db.save_pin(Pin(None, project.id, lat, lon, name))
         self.window.files.refresh()
         self.refresh()
-        self._fit(self._area())
+        self._fit_again()
         dashboard = getattr(self.window, 'dashboard', None)
         if dashboard is not None:
             dashboard.evening_changed()     # today's track
@@ -802,7 +907,7 @@ class MapPage(Gtk.Box):
             self.window.media.fill_places([item.media for item in items])
             self.window.media.save(items, write=True)
         self.refresh()
-        self._fit(self._area())
+        self._fit_again()
         self._toast(ngettext('%d media located and written',
                              '%d media located and written',
                              len(items)) % len(items))
@@ -1050,41 +1155,10 @@ class LocateDialog(RecordDialog):
         return self._found()
 
 
-def _tool(icon: str, label: str) -> Gtk.Widget:
-    """A tool of the Dashboard's map: its icon, its name under it."""
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-    box.append(Gtk.Image(icon_name=icon, pixel_size=16))
-    box.append(Gtk.Label(label=label, css_classes=['caption']))
-    return box
-
-
 def _utc(minutes: int) -> str:
     sign = '+' if minutes >= 0 else '−'
     hours, rest = divmod(abs(minutes), 60)
     return f'UTC {sign}{hours}' + (f':{rest:02d}' if rest else '')
-
-
-class MapWindow(Adw.Window):
-    """The project's map, large, beside its pins and tracks."""
-
-    def toast(self, message: str) -> None:
-        self.toasts.add_toast(Adw.Toast(title=message))
-
-    def __init__(self, window):
-        super().__init__(application=window.get_application(),
-                         transient_for=window, modal=False,
-                         default_width=1100, default_height=760,
-                         title=_('Map of %s') % window.project.title)
-        self.window = window
-        self.page = MapPage(window, vexpand=True)
-        view = Adw.ToolbarView(content=self.page)
-        view.add_top_bar(Adw.HeaderBar())
-        self.toasts = Adw.ToastOverlay(child=view)
-        self.set_content(self.toasts)
-        window.get_application().guard.watch(self)
-        # What changed here shows on the dashboard's map.
-        self.connect('close-request', lambda _w: (
-            window.dashboard.map.refresh(), False)[1])
 
 
 class PlaceDialog(Adw.Dialog):

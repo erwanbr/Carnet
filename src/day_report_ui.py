@@ -4,15 +4,15 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The report of a day gone by, on the Dashboard above its greyed
-agenda (`day_report` gathers it).
+"""The report of a day gone by, on the Dashboard under its band
+(`day_report` gathers it).
 
-Folded, it is one sentence and a strip of the best photos, with a way
-to unfold it; unfolded, the whole day as a page of a journal: the best
-photo large with its caption, the numbers, the people, the spending,
-the copies and the Cloud (what of that day is sent, what is left, at
-what speed, what exists in one place only) and what is still left from
-it (tasks not done, photos to sort).
+The day as a page of a journal: the best photo large with its caption,
+the others, the people, the spending, the copies and the Cloud (what of
+that day is sent, what is left, at what speed, what exists in one place
+only) and what is still left from it (tasks not done, photos to sort).
+Its sentence and its figures are the dashboard's to place (`sentence`,
+`figures`), those of today too.
 """
 
 from __future__ import annotations
@@ -23,66 +23,69 @@ from datetime import date
 from gettext import gettext as _
 from gettext import ngettext
 
-from gi.repository import Adw, Gdk, GLib, Graphene, Gtk, Pango
+from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from . import culling, day_report, disks, images
-from .budget import category_label, format_amount
+from .budget import (SYMBOLS, ZERO_DECIMALS, category_label,
+                     format_amount, format_number)
 from .cloud import same_signature
 from .db import AUDIO, EXPENSE, PHOTO, VIDEO
 from .media import duration_text
 from .thumbnails import thumbnail_file
-from .widgets import clear_box, wrap_box
+from .widgets import PhotoThumb, clear_box, photo_ratio, wrap_box
 
 
 # Photos measured for sharpness at most, for the report of a day.
 MEASURED_AT_MOST = 60
 
-BEST = 5            # photos in the strip; the first is the large one
-STRIP_HEIGHT = 78   # px
-HERO_HEIGHT = 300   # px
+BEST = 5            # photos shown; the first is the large one
+SMALL_HEIGHT = 62   # px, the others
+SMALL_WIDEST = 130  # px, a panorama is less high
+HERO_HEIGHT = 420   # px, at most
 HERO_SIDE = 1600    # px, the large photo loaded from the file
 # The colours of the spending bar, the largest first.
 SPENDING_COLOURS = ('#c64600', '#e66100', '#f5a26b', '#f9c9a5', '#deddda')
 
 
 class WholePicture(Gtk.Widget):
-    """A picture at a given height, whole, in the middle of the width
-    there is (a Gtk.Picture asks for the whole size of its image)."""
+    """A picture, whole, as wide as the room there is and at most
+    `height` high; `ratio`: its height over its width."""
 
     __gtype_name__ = 'CarnetWholePicture'
 
-    def __init__(self, height: int, paintable=None, **props):
-        super().__init__(overflow=Gtk.Overflow.HIDDEN, hexpand=True,
-                         **props)
+    def __init__(self, height: int, ratio: float, paintable=None, **props):
+        super().__init__(overflow=Gtk.Overflow.HIDDEN,
+                         halign=Gtk.Align.START, **props)
         self.height = height
+        self.ratio = ratio
         self.paintable = paintable
 
     def set_paintable(self, paintable) -> None:
         self.paintable = paintable
         self.queue_draw()
 
-    def do_measure(self, orientation, _for_size):
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def do_measure(self, orientation, for_size):
+        widest = round(self.height / self.ratio)
         if orientation == Gtk.Orientation.HORIZONTAL:
-            return 24, self.height, -1, -1
-        return self.height, self.height, -1, -1
+            return min(120, widest), widest, -1, -1
+        wide = min(for_size, widest) if for_size > 0 else widest
+        height = max(1, round(wide * self.ratio))
+        # At no width given, it may be as low as its narrowest.
+        least = height if for_size > 0 else max(1, round(
+            min(120, widest) * self.ratio))
+        return least, height, -1, -1
 
     def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
-        width, height = self.get_width(), self.get_height()
-        if self.paintable is None:
-            return
-        own_w = self.paintable.get_intrinsic_width() or width
-        own_h = self.paintable.get_intrinsic_height() or height
-        scale = min(width / own_w, height / own_h)
-        shown_w, shown_h = own_w * scale, own_h * scale
-        snapshot.save()
-        snapshot.translate(Graphene.Point().init((width - shown_w) / 2,
-                                                 (height - shown_h) / 2))
-        self.paintable.snapshot(snapshot, shown_w, shown_h)
-        snapshot.restore()
+        if self.paintable is not None:
+            self.paintable.snapshot(snapshot, self.get_width(),
+                                    self.get_height())
 
 
 class DayReportCard(Gtk.Box):
-    """The report of a day gone by, folded or unfolded."""
+    """The report of a day gone by."""
 
     def __init__(self, dashboard):
         super().__init__(orientation=Gtk.Orientation.VERTICAL,
@@ -92,92 +95,51 @@ class DayReportCard(Gtk.Box):
         self.day = ''
         self.said: day_report.DayReport | None = None
         self.items: dict = {}
-        self.unfolded = False
         self.narrow = False
         self._built_for = ''        # the day the journal was made for
-
-        self.card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                            css_classes=['card', 'day-report'],
-                            overflow=Gtk.Overflow.HIDDEN)
+        self.journal = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                               spacing=18, css_classes=['card',
+                                                        'day-report'])
         # Shown softly, each time another day comes.
         self.fade = Gtk.Revealer(
-            child=self.card, reveal_child=True,
+            child=self.journal, reveal_child=True,
             transition_type=Gtk.RevealerTransitionType.CROSSFADE,
             transition_duration=280)
         self.append(self.fade)
 
-        # Folded: a sentence and a strip; all of it unfolds the day.
-        self.summary = Gtk.Button(css_classes=['flat', 'report-summary'])
-        self.summary.connect('clicked', lambda _b: self.toggle())
-        top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        line = Gtk.Box(spacing=12)
-        self.sentence = Gtk.Label(xalign=0, wrap=True, hexpand=True,
-                                  wrap_mode=Pango.WrapMode.WORD_CHAR)
-        line.append(self.sentence)
-        self.more = Gtk.Box(spacing=6, valign=Gtk.Align.START,
-                            css_classes=['report-more'])
-        self.more_label = Gtk.Label()
-        self.more_icon = Gtk.Image()
-        self.more.append(self.more_label)
-        self.more.append(self.more_icon)
-        line.append(self.more)
-        top.append(line)
-        self.strip = Gtk.Box(spacing=6, homogeneous=True)
-        top.append(self.strip)
-        self.veiled = Gtk.Label(xalign=0, wrap=True, visible=False,
-                                css_classes=['caption', 'dim-label'])
-        top.append(self.veiled)
-        self.summary.set_child(top)
-        self.card.append(self.summary)
-
-        # Unfolded: the whole day.
-        self.journal = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                               spacing=18, margin_start=18, margin_end=18,
-                               margin_bottom=18)
-        self.unfold = Gtk.Revealer(
-            child=self.journal, reveal_child=False,
-            transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,
-            transition_duration=250)
-        self.card.append(self.unfold)
-
     # -- the day ----------------------------------------------------------
 
     def show_day(self, iso: str) -> None:
+        """Read a day; a day gone by is told, of today only the figures
+        are."""
         window = self.window
         media_page = getattr(window, 'media', None)
-        if media_page is None or iso >= date.today().isoformat():
+        today = date.today().isoformat()
+        self.said = None
+        if media_page is None or iso > today:
             self.set_visible(False)
             self.day = ''
+            self.dashboard.day_told()
             return
         db, project = window.db, window.project
         self.items = {item.media.uuid: item for item in media_page._items
                       if item.raw is None}
-        track = [point for _stored, t in
-                 getattr(self.dashboard.map, '_tracks', [])
-                 for point in t.points]
-        scores, todo = self._sharpness(iso)
-        said = day_report.report(
+        scores, todo = self._sharpness(iso) if iso < today else ({}, [])
+        said = self.said = day_report.report(
             iso, [item.media for item in self.items.values()],
             db.transactions(project.id), db.notes(project.id),
-            media_page.people_names(), track,
+            media_page.people_names(), window.map.day_track(iso),
             db.transcribed(project.id), self.kept_from(), best=BEST,
             scores=scores, country_at=self.dashboard.country_at)
-        if said.empty:
-            self.set_visible(False)
-            self.day = ''
-            return
         another = iso != self.day
-        self.day, self.said = iso, said
+        self.day = iso
+        self.dashboard.day_told()
+        if said.empty or iso == today:
+            self.set_visible(False)
+            self._built_for = ''
+            return
         self._files = None          # of that day, for its server
-        self._built_for = ''
-        self.sentence.set_markup(self._sentence(said))
-        self._fill_strip(said)
-        self.veiled.set_label(ngettext(
-            '%d hidden photo of this day is not shown here',
-            '%d hidden photos of this day are not shown here',
-            said.veiled) % said.veiled)
-        self.veiled.set_visible(said.veiled > 0)
-        self._show_fold()
+        self._build_journal()
         self.set_visible(True)
         if another:
             self.fade.set_reveal_child(False)
@@ -266,42 +228,17 @@ class DayReportCard(Gtk.Box):
     def set_narrow(self, narrow: bool) -> None:
         if narrow != self.narrow:
             self.narrow = narrow
-            self._built_for = ''
-            if self.unfolded and self.day:
+            if self._built_for:
                 self._build_journal()
-
-    def toggle(self) -> None:
-        self.unfolded = not self.unfolded
-        self._show_fold()
 
     def kept_from(self) -> int:
         from .end_of_day import kept_from
         return kept_from(self.window.db, self.window.project.uuid)
 
-    def _show_fold(self) -> None:
-        """Folded or unfolded; the journal made when first unfolded."""
-        if self.unfolded and self._built_for != self.day:
-            self._build_journal()
-        self.more_label.set_label(_('Less') if self.unfolded
-                                  else _('Examine the report'))
-        self.more_icon.set_from_icon_name(
-            'pan-up-symbolic' if self.unfolded else 'pan-down-symbolic')
-        self.summary.set_tooltip_text(
-            None if self.unfolded else _('Unfold the report of the day'))
-        # Unfolded, the large photo and the others take the strip's place.
-        self.strip.set_visible(not self.unfolded)
-        self.unfold.set_reveal_child(self.unfolded)
-        if self.unfolded:
-            self.summary.add_css_class('unfolded')
-        else:
-            self.summary.remove_css_class('unfolded')
-
-    # -- folded -----------------------------------------------------------
-
     @staticmethod
-    def _sentence(said) -> str:
-        """« Day report — 5 photos, 4 kept, 1 interview, 2 people met,
-        12,500 FCFA spent in Agadez. »"""
+    def sentence(said) -> str:
+        """« 5 photos, 4 kept, 1 interview, 2 people met in Agadez »
+        (what is spent and the distance are among the figures)."""
         parts = []
         if said.photos:
             parts.append(ngettext('%d photo', '%d photos', said.photos)
@@ -321,44 +258,11 @@ class DayReportCard(Gtk.Box):
         if said.people:
             parts.append(ngettext('%d person met', '%d people met',
                                   len(said.people)) % len(said.people))
-        if said.spent:
-            parts.append(_('%s spent') % ' + '.join(
-                format_amount(cents, currency) for currency, cents
-                in sorted(said.spent.items(), key=lambda kv: -kv[1])))
-        if said.km >= 0.1 and not said.photos:
-            parts.append(_('%.1f km') % said.km)
         text = ', '.join(parts)
         if said.places:
             text = _('%(what)s in %(where)s') % {
                 'what': text, 'where': said.places[0].split(',')[0]}
-        return '<b>%s</b>   %s' % (
-            GLib.markup_escape_text(_('Day report')),
-            GLib.markup_escape_text(text))
-
-    def _fill_strip(self, said) -> None:
-        clear_box(self.strip)
-        for found in said.best:
-            picture = WholePicture(STRIP_HEIGHT, self._thumbnail(found),
-                                   css_classes=['report-thumb'])
-            self.strip.append(picture)
-        # The strip is always five wide; the first place left says
-        # there is more than this.
-        if said.best and len(said.best) < BEST:
-            rest = said.photos + said.videos + said.sounds - len(said.best)
-            more = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                           valign=Gtk.Align.CENTER, spacing=2)
-            if rest > 0:
-                more.append(Gtk.Label(label='+%d' % rest,
-                                      css_classes=['report-number']))
-            more.append(Gtk.Label(label=_('more'),
-                                  css_classes=['report-under']))
-            tile = Gtk.Box(css_classes=['report-rest'])
-            more.set_hexpand(True)
-            tile.append(more)
-            self.strip.append(tile)
-            for _missing in range(BEST - len(said.best) - 1):
-                self.strip.append(Gtk.Box())
-        self.strip.set_visible(bool(said.best) and not self.unfolded)
+        return text
 
     def _thumbnail(self, media) -> Gdk.Texture | None:
         """The thumbnail of a media, even before Media has loaded it."""
@@ -373,37 +277,34 @@ class DayReportCard(Gtk.Box):
         except GLib.Error:
             return None
 
-    # -- unfolded ---------------------------------------------------------
+    # -- the journal ------------------------------------------------------
 
     def _build_journal(self) -> None:
         clear_box(self.journal)
         self._built_for = self.day
         said = self.said
-        if said.best:
-            self.journal.append(self._photos(said.best))
-        tiles = self._tiles(said)
-        if tiles is not None:
-            self.journal.append(tiles)
-        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
-                       hexpand=True)
         right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
                         hexpand=True)
-        for part in (self._people(said),
-                     self._places_and_notes(said), self._spending(said)):
-            if part is not None:
-                left.append(part)
         self._copies = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self._show_copies()
-        right.append(self._copies)
-        right.append(self._left())
-        columns = Gtk.Box(spacing=32, homogeneous=not self.narrow,
+        for part in (self._people(said), self._places_and_notes(said),
+                     self._copies, self._left(), self._spending(said)):
+            if part is not None:
+                right.append(part)
+        columns = Gtk.Box(spacing=18 if self.narrow else 26,
+                          homogeneous=bool(said.best) and not self.narrow,
                           orientation=Gtk.Orientation.VERTICAL
                           if self.narrow else Gtk.Orientation.HORIZONTAL)
-        for column in (left, right):
-            if column.get_first_child() is not None:
-                columns.append(column)
-        if columns.get_first_child() is not None:
-            self.journal.append(columns)
+        if said.best:
+            columns.append(self._photos(said.best))
+        columns.append(right)
+        self.journal.append(columns)
+        if said.veiled:
+            self.journal.append(Gtk.Label(label=ngettext(
+                '%d hidden photo of this day is not shown here',
+                '%d hidden photos of this day are not shown here',
+                said.veiled) % said.veiled, xalign=0, wrap=True,
+                css_classes=['caption', 'dim-label']))
 
     def _show_copies(self, again: bool = False) -> None:
         clear_box(self._copies)
@@ -444,76 +345,71 @@ class DayReportCard(Gtk.Box):
         return button
 
     def _photos(self, best: list) -> Gtk.Widget:
-        """The best photo large, its caption on it; the others under."""
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        """The best photo large, its caption under it, then the others:
+        each whole."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         first = best[0]
-        hero = WholePicture(HERO_HEIGHT if not self.narrow
-                            else HERO_HEIGHT * 2 // 3,
-                            self._thumbnail(first),
-                            css_classes=['report-large'])
-        overlay = Gtk.Overlay(child=hero)
-        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
-                        valign=Gtk.Align.END, css_classes=['report-hero'])
-        when = []
-        if len(first.captured_at) >= 16:
-            when.append(first.captured_at[11:16])
-        if first.place:
-            when.append(first.place)
-        if first.rating > 0:
-            when.append('★' * first.rating)
-        if when:
-            words.append(Gtk.Label(label='  ·  '.join(when), xalign=0,
-                                   css_classes=['report-hero-when']))
-        if first.caption:
-            words.append(Gtk.Label(
-                label=first.caption, xalign=0, wrap=True, lines=2,
-                ellipsize=Pango.EllipsizeMode.END,
-                css_classes=['report-hero-caption']))
-        if words.get_first_child() is not None:
-            overlay.add_overlay(words)
-        button = Gtk.Button(child=overlay,
+        hero = WholePicture(HERO_HEIGHT, photo_ratio(first),
+                            self._thumbnail(first))
+        button = Gtk.Button(child=hero, halign=Gtk.Align.START,
                             css_classes=['flat', 'report-photo'],
                             overflow=Gtk.Overflow.HIDDEN,
                             tooltip_text=_('Show in Media'))
         button.connect('clicked', lambda _b, u=first.uuid: self._select(u))
         box.append(button)
+        if hero.paintable is None:
+            self._await(first, hero)
         self._load_large(first, hero)
-        if len(best) > 1:
-            row = Gtk.Box(spacing=6, homogeneous=True)
+        if first.caption:
+            box.append(Gtk.Label(
+                label=first.caption, xalign=0, wrap=True, lines=3,
+                margin_top=4, ellipsize=Pango.EllipsizeMode.END,
+                css_classes=['heading']))
+        when = [first.captured_at[11:16]] \
+            if len(first.captured_at) >= 16 else []
+        if first.place:
+            when.append(first.place)
+        if first.rating > 0:
+            when.append('★' * first.rating)
+        if when:
+            box.append(Gtk.Label(label=' · '.join(when), xalign=0, wrap=True,
+                                 css_classes=['dim-label', 'caption']))
+        said = self.said
+        rest = said.photos + said.videos + said.sounds - len(best)
+        if len(best) > 1 or rest > 0:
+            row = wrap_box(6, 6, margin_top=6)
             for found in best[1:]:
-                picture = WholePicture(STRIP_HEIGHT + 20,
-                                       self._thumbnail(found))
+                picture = PhotoThumb(SMALL_HEIGHT, self._thumbnail(found),
+                                     photo_ratio(found), SMALL_WIDEST)
+                if picture.paintable is None:
+                    self._await(found, picture)
                 small = Gtk.Button(
-                    child=picture, overflow=Gtk.Overflow.HIDDEN,
+                    child=picture,
+                    overflow=Gtk.Overflow.HIDDEN, valign=Gtk.Align.CENTER,
                     css_classes=['flat', 'report-photo'],
                     tooltip_text='★' * found.rating or None)
                 small.connect('clicked',
                               lambda _b, u=found.uuid: self._select(u))
                 row.append(small)
-            self._all_media(row, best)
+            if rest > 0:
+                more = Gtk.Button(label='+%d' % rest, width_request=54,
+                                  height_request=SMALL_HEIGHT,
+                                  css_classes=['flat', 'report-rest'],
+                                  tooltip_text=_('All the media'))
+                more.connect('clicked', lambda _b: self._go_media())
+                row.append(more)
             box.append(row)
         return box
 
-    def _all_media(self, row: Gtk.Box, best: list) -> None:
-        """The places left in the row: the first a way to all the media
-        of the day."""
-        said = self.said
-        rest = said.photos + said.videos + said.sounds - len(best)
-        left = BEST - len(best)
-        if left and rest > 0:
-            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                              valign=Gtk.Align.CENTER, spacing=2)
-            content.append(Gtk.Label(label='+%d' % rest,
-                                     css_classes=['report-number']))
-            content.append(Gtk.Label(label=_('All the media'),
-                                     css_classes=['report-under']))
-            button = Gtk.Button(child=content,
-                                css_classes=['flat', 'report-rest'])
-            button.connect('clicked', lambda _b: self._go_media())
-            row.append(button)
-            left -= 1
-        for _missing in range(left):
-            row.append(Gtk.Box())
+    def _await(self, media, picture: Gtk.Widget) -> None:
+        """Its thumbnail is not made yet: shown once it is."""
+        item = self.items.get(media.uuid)
+        if item is None:
+            return
+        handler = item.connect('notify::texture', lambda i, _p: (
+            i.disconnect(handler), picture.paintable
+            or picture.set_paintable(i.texture)))
+        self.window.media.loader.request(item)
 
     def _load_large(self, media, picture: WholePicture) -> None:
         """The photo itself, at the size of the card (the thumbnail is
@@ -534,69 +430,65 @@ class DayReportCard(Gtk.Box):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _tiles(self, said) -> Gtk.Widget | None:
-        """The day in numbers, each a way to what it counts."""
-        tiles = []
+    def figures(self) -> list[tuple]:
+        """The day in numbers, each a way to what it counts: (icon,
+        number, what, under, action)."""
+        said = self.said
+        if said is None:
+            return []
+        found = []
+        today = self.day == date.today().isoformat()
         if said.photos:
-            under = [ngettext('%d kept', '%d kept', said.kept) % said.kept]
+            under = [ngettext('%d kept', '%d kept', said.kept) % said.kept] \
+                if said.kept or not today else []
             if said.rejected:
                 under.append(ngettext('%d rejected', '%d rejected',
                                       said.rejected) % said.rejected)
-            tiles.append((str(said.photos), ngettext(
-                'photo', 'photos', said.photos), ' · '.join(under),
-                self._light_table))
+            found.append((
+                'camera-photo-symbolic', str(said.photos),
+                ngettext('photo', 'photos', said.photos),
+                ' · '.join(under), self._light_table))
         if said.videos:
-            tiles.append((duration_text(said.video_seconds), ngettext(
-                'of video', 'of video', said.videos), ngettext(
-                '%d clip', '%d clips', said.videos) % said.videos,
+            found.append((
+                'camera-video-symbolic', duration_text(said.video_seconds),
+                ngettext('of video', 'of video', said.videos),
+                ngettext('%d clip', '%d clips', said.videos) % said.videos,
                 lambda: self._go_media(VIDEO)))
         if said.sounds:
-            tiles.append((duration_text(said.sound_seconds), _('of sound'),
-                          ngettext('%d transcribed', '%d transcribed',
-                                   said.transcribed) % said.transcribed
-                          if said.transcribed else
-                          ngettext('%d recording', '%d recordings',
-                                   said.sounds) % said.sounds,
-                          lambda: self._go_media(AUDIO)))
+            found.append((
+                'audio-input-microphone-symbolic',
+                duration_text(said.sound_seconds), _('of sound'),
+                ngettext('%d transcribed', '%d transcribed',
+                         said.transcribed) % said.transcribed
+                if said.transcribed else
+                ngettext('%d recording', '%d recordings',
+                         said.sounds) % said.sounds,
+                lambda: self._go_media(AUDIO)))
         if said.km >= 0.1:
-            tiles.append(('%.1f' % said.km, _('km of track'), '',
-                          lambda: self.dashboard._map_of(self.day)))
+            found.append(('mark-location-symbolic', '%.1f' % said.km,
+                          _('km of track'), _('See the map'),
+                          lambda: self.window.show_on_map(self.day)))
         if said.spent:
             currency, cents = max(said.spent.items(), key=lambda kv: kv[1])
             others = len(said.spent) - 1
-            tiles.append((format_amount(cents, currency), _('spent'),
-                          ngettext('and %d other currency',
-                                   'and %d other currencies', others)
-                          % others if others else '',
-                          lambda: self.window.stack.set_visible_child_name(
-                              'budget')))
-        if not tiles:
-            return None
-        box = Gtk.Box(spacing=8, homogeneous=True)
-        for number, what, under, action in tiles:
-            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                              spacing=0)
-            content.append(Gtk.Label(label=number, xalign=0,
-                                     ellipsize=Pango.EllipsizeMode.END,
-                                     css_classes=['report-number']))
-            content.append(Gtk.Label(label=what, xalign=0,
-                                     ellipsize=Pango.EllipsizeMode.END,
-                                     css_classes=['report-what']))
-            if under:
-                content.append(Gtk.Label(
-                    label=under, xalign=0, ellipsize=Pango.EllipsizeMode.END,
-                    css_classes=['report-under']))
-            tile = Gtk.Button(child=content, css_classes=['report-tile'])
-            tile.connect('clicked', lambda _b, a=action: a())
-            box.append(tile)
-        if self.narrow and len(tiles) > 3:
-            box.set_homogeneous(False)
-            flow = wrap_box(8, 8)
-            while (child := box.get_first_child()) is not None:
-                box.remove(child)
-                flow.append(child)
-            return flow
-        return box
+            found.append((
+                'carnet-wallet-symbolic',
+                format_number(cents, currency not in ZERO_DECIMALS),
+                # Translators: under an amount: '€ spent'.
+                _('%s spent') % SYMBOLS.get(currency, currency), ngettext(
+                    'and %d other currency', 'and %d other currencies',
+                    others) % others if others else ', '.join(
+                    category_label(EXPENSE, c)
+                    for c, _cents in said.by_category[:2]),
+                lambda: self.window.stack.set_visible_child_name('budget')))
+        if said.notes:
+            count = len(said.notes)
+            found.append((
+                'document-edit-symbolic', str(count),
+                ngettext('note', 'notes', count), said.notes[0],
+                lambda u=said.note_uuids[0]: self.window.show_record(
+                    'note', u)))
+        return found
 
     def _people(self, said) -> Gtk.Widget | None:
         if not said.people:

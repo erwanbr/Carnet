@@ -691,7 +691,7 @@ class MediaPage(Gtk.Stack):
         self._follow_wall()
         dashboard = getattr(self.window, 'dashboard', None)
         if dashboard is not None:
-            dashboard.evening_changed()     # today's media
+            dashboard.media_changed()       # those of the day shown
 
     # -- faces ------------------------------------------------------------
 
@@ -1280,9 +1280,7 @@ class MediaPage(Gtk.Stack):
         damaged = len(self.broken)
         text = ngettext('%d file is damaged', '%d files are damaged',
                         damaged) % damaged if damaged else ''
-        self.window.dashboard.show_integrity(
-            _('%s since the import (Checks)') % text if damaged else '',
-            serious=True)
+        self.window.dashboard.show_integrity(text)
 
     def accept_file(self, uuid: str) -> Callable[[], None] | None:
         """The damaged file as it is now becomes the reference, that of
@@ -1832,7 +1830,7 @@ class MediaPage(Gtk.Stack):
         self._refilter()
 
     def show_person(self, person_id: int) -> None:
-        """Show the media where a person appears (from the People tab)."""
+        """Show the media where a person appears (from the people)."""
         self._day = None
         self._select_day_row()
         self._clear_filters()
@@ -2287,19 +2285,14 @@ class MediaPage(Gtk.Stack):
         self.fill_places([item.media for item in items])
         self.save(items, write=True)
         self.panel.show(self.selected_items())
-        dashboard = getattr(self.window, 'dashboard', None)
-        if dashboard is not None:
-            dashboard.map.refresh()
+        self.window.map.refresh()
         self.window.toast(ngettext('%d media placed on the map',
                                    '%d media placed on the map',
                                    len(items)) % len(items))
 
     def _show_on_map(self, item: MediaItem) -> None:
-        from .map_page import MapWindow
-        window = MapWindow(self.window)
-        window.page.set_day(item.media.day or None)
-        window.present()
-        GLib.timeout_add(300, lambda: window.page._go_to(
+        self.window.show_on_map(item.media.day or None)
+        GLib.timeout_add(300, lambda: self.window.map._go_to(
             item.media.latitude, item.media.longitude, 15) or False)
 
     def selected_items(self) -> list[MediaItem]:

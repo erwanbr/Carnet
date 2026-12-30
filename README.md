@@ -51,10 +51,12 @@ images.
   copied to GNOME Calendar and its task list, with reminders (an event
   moved or a task ticked there, or on the phone, changes here too); the
   sun, the golden hour and, if you turn it on, the weather; a
-  **report** of each day past, with its best photos.
+  **report** of each day past, with its best photos. The day is drawn hour by
+  hour, from its photos, events and light.
 - **End of the day**: a checklist of what is left to do before you sleep.
-- **Map** with categorised pins (meeting points, checkpoints, lodging,
-  danger…) and the GPS tracks of the trip.
+- **Maps**: the route of each day, stop by stop where several photos were
+  taken, with the GPS tracks and categorised pins (meeting points,
+  checkpoints, lodging, danger…).
 - **Budget** in any currency, with receipts attached and an expense report.
 - **Notes** in rich text, tied to a day, and **voice memos** transcribed on
   the computer; a note can be exported for LibreOffice or as Markdown.

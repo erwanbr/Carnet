@@ -236,7 +236,10 @@ class CarnetApplication(Adw.Application):
         for window in old_windows:
             dashboard = getattr(window, 'dashboard', None)
             if dashboard is not None:
-                dashboard.close_storage()   # else it alone would close
+                # A dialog left open would close alone, not its window.
+                dashboard.close_storage()
+                dashboard.close_documents()
+                window.close_people()
             window.close()
 
     def open_project(self, project: Project) -> None:

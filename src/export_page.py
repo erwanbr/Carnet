@@ -44,13 +44,14 @@ from .agency import load_agencies
 from .agency_send import SendDialog
 from .dates import format_month, upper_first
 from .db import LABELS, PHOTO, Media
+from .documents import title_of
 from .lighttable import label_name
 from .media import author_name, developed_folder, is_raw, one_each, pairs
 from .pitch import (FULL, PORTRAIT, UNDER, Photo, Pitch,
                     write_pitch)
 from .pitch_dialog import PitchDialog
 from .xmp import fields_for, split_place, strip_sorting
-from .widgets import anonymity_sign
+from .widgets import anonymity_sign, plain_row
 from .xmp import write as write_xmp
 
 JPEG = {'.jpg', '.jpeg'}
@@ -62,16 +63,16 @@ def _open(widget: Gtk.Widget, path: Path) -> None:
 
 
 class ExportCard(Gtk.Box):
-    """The dashboard's card of exports, and its settings dialog.
-
-    `actions` is the card of the other actions, for the dashboard to
-    place: its rows are kept here with those of the exports.
+    """The dashboard's menu: the people, the documents, the copies, the
+    exports (in a menu of their own, with their settings), border mode.
+    'told' is emitted when what is said of the copies changed.
     'retouched' is emitted when the developed photos are no longer the
     same (one more, or exported again): see `retouch`."""
 
     __gsignals__ = {
         'retouched': (GObject.SignalFlags.RUN_FIRST, None, ()),
         'choice': (GObject.SignalFlags.RUN_FIRST, None, ()),
+        'told': (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
     def __init__(self, window, **kwargs):
@@ -93,74 +94,96 @@ class ExportCard(Gtk.Box):
         self.connect('map', lambda _w: self.refresh())
 
     def _build_card(self) -> None:
-        top = Gtk.Box(spacing=6, margin_start=14, margin_end=8,
-                      margin_top=10, margin_bottom=4)
-        top.append(Gtk.Label(label=_('Export'), xalign=0, hexpand=True,
-                             css_classes=['heading']))
-        tune = Gtk.Button(icon_name='emblem-system-symbolic',
-                          tooltip_text=_('Delivery settings'),
-                          css_classes=['flat'])
-        tune.connect('clicked', lambda _b: self.open_settings())
-        top.append(tune)
-        self.append(top)
         self.card_rows = {}
-        self.actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                               css_classes=['card'],
-                               overflow=Gtk.Overflow.HIDDEN)
-        self.actions.append(Gtk.Label(label=_('Actions'), xalign=0,
-                                      margin_start=14, margin_end=14,
-                                      margin_top=14, margin_bottom=8,
-                                      css_classes=['heading']))
-        # What reaches the others (photos, a PDF), then the rest.
-        for card, entries in (
-                (self, (
-                    ('deliver', 'document-send-symbolic',
-                     _('Deliver the photos…'),
-                     lambda: self.deliver()),
-                    ('pitch', 'x-office-document-symbolic',
-                     _('Offer to an editor…'),
-                     lambda: self.offer()),
-                    ('agency', 'network-transmit-symbolic',
-                     _('Send to an agency…'),
-                     lambda: self.warn_veiled(lambda: SendDialog(
-                         self).present(self.window))))),
-                (self.actions, (
-                    ('copies', 'drive-harddisk-symbolic',
-                     GLib.markup_escape_text(_('Storage & Cloud…')),
-                     lambda: self.window.dashboard.open_storage()),
-                    ('border', 'channel-secure-symbolic', _('Border mode…'),
-                     lambda: self.window.activate_action('win.border'))))):
-            rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
-                               css_classes=['navigation-sidebar'],
-                               margin_bottom=6)
+
+        def rows(entries, then=lambda: None) -> Gtk.ListBox:
+            box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
+                              css_classes=['navigation-sidebar',
+                                           'project-menu'])
             for key, icon, title, action in entries:
-                row = Adw.ActionRow(title=title, activatable=True)
+                row = plain_row(title, activatable=True)
                 row.add_prefix(Gtk.Image(icon_name=icon))
-                row.connect('activated', lambda _r, a=action: a())
-                rows.append(row)
+                if action is not None:
+                    row.connect('activated',
+                                lambda _r, a=action: (then(), a()))
+                box.append(row)
                 self.card_rows[key] = row
-            card.append(rows)
+            return box
+
+        window = self.window
+        self.append(rows((
+            ('people', 'system-users-symbolic', _('People'),
+             lambda: window.open_people()),
+            ('documents', 'folder-documents-symbolic', _('Documents'),
+             lambda: window.dashboard.open_documents()),
+            ('copies', 'drive-harddisk-symbolic', _('Storage & Cloud'),
+             lambda: window.dashboard.open_storage()),
+            ('export', 'document-send-symbolic', _('Export'), None),
+            ('border', 'channel-secure-symbolic', _('Border mode'),
+             lambda: window.activate_action('win.border')))))
+        # What reaches the others: photos, a PDF, an agency.
+        self.menu = Gtk.Popover(width_request=330)
+        self.menu.set_child(rows((
+            ('deliver', 'document-send-symbolic', _('Deliver the photos…'),
+             lambda: self.deliver()),
+            ('pitch', 'x-office-document-symbolic',
+             _('Offer to an editor…'), lambda: self.offer()),
+            ('agency', 'network-transmit-symbolic',
+             _('Send to an agency…'),
+             lambda: self.warn_veiled(lambda: SendDialog(
+                 self).present(self.window))),
+            ('settings', 'emblem-system-symbolic', _('Delivery settings'),
+             lambda: self.open_settings())), self.menu.popdown))
+        opener = Gtk.MenuButton(icon_name='pan-down-symbolic',
+                                popover=self.menu, valign=Gtk.Align.CENTER,
+                                css_classes=['flat', 'menu-arrow'])
+        self.card_rows['export'].add_suffix(opener)
+        self.card_rows['export'].set_activatable_widget(opener)
         self.working = Adw.Spinner(width_request=16, height_request=16,
                                    valign=Gtk.Align.CENTER, visible=False)
         self.card_rows['copies'].add_suffix(self.working)
+        for key in ('people', 'documents', 'copies', 'border'):
+            self.card_rows[key].add_suffix(Gtk.Image(
+                icon_name='go-next-symbolic', css_classes=['dim-label']))
+        self.card_rows['border'].set_subtitle(_('Before a checkpoint'))
         self.show_alone()
-        self.card_rows['border'].set_subtitle(
-            _('Encrypt and hide it before a checkpoint'))
+
+    def show_people(self) -> None:
+        count = len(self.db.project_people(self.project.id))
+        self.card_rows['people'].set_subtitle(
+            ngettext('%d person', '%d people', count) % count
+            if count else _('Nobody yet'))
+
+    def show_documents(self, warned: list, count: int) -> None:
+        """`warned`: what the documents are warned of."""
+        row = self.card_rows['documents']
+        if warned:
+            row.set_subtitle(_('%s to look at') % title_of(
+                warned[0].document) if len(warned) == 1 else ngettext(
+                '%d to look at', '%d to look at', len(warned))
+                % len(warned))
+            row.add_css_class('action-warning')
+        else:
+            row.set_subtitle(ngettext('%d document', '%d documents', count)
+                             % count if count else _('No document yet'))
+            row.remove_css_class('action-warning')
 
     alone = 0               # media in one place only (dashboard)
+    note = None             # what is said of the copies
 
     def show_alone(self) -> None:
         """What is wrong or under way, on the row of Storage & Cloud."""
         from .copies_dialog import note_of
-        note = note_of(self.window, self.alone)
+        note = self.note = note_of(self.window, self.alone)
         row = self.card_rows['copies']
-        row.set_subtitle(GLib.markup_escape_text(note.text))
+        row.set_subtitle(note.text)
         for style in ('error', 'warning'):
             if note.style == style:
                 row.add_css_class(f'action-{style}')
             else:
                 row.remove_css_class(f'action-{style}')
         self.working.set_visible(note.busy)
+        self.emit('told')
 
     def open_settings(self, over: Adw.Window | None = None) -> None:
         self.refresh()          # the folder may have changed since
@@ -499,12 +522,21 @@ class ExportCard(Gtk.Box):
         else:
             deliver = pitch = _('None of the chosen photos is developed '
                                 'yet')
-        # No subtitle (the column is narrow): why it cannot, as a tip.
+        # Under each: why it cannot, when it cannot.
         for key, usable, why in (
                 ('deliver', ready, deliver), ('pitch', ready, pitch),
                 ('agency', agency, _('Add the FTP server of your agency in '
                                      'Preferences › Cloud › Agencies.'))):
-            self.card_rows[key].set_tooltip_text(None if usable else why)
+            self.card_rows[key].set_subtitle('' if usable else why)
+        # In the menu of the dashboard: how many are ready.
+        parts = []
+        if ready:
+            parts.append(ngettext('%d photo ready', '%d photos ready',
+                                  len(ready)) % len(ready))
+        if missing and self._folder() is not None:
+            parts.append(ngettext('%d to develop', '%d to develop',
+                                  len(missing)) % len(missing))
+        self.card_rows['export'].set_subtitle(', '.join(parts) or deliver)
 
     def show_agencies(self) -> None:
         """An agency was added or removed in the preferences."""

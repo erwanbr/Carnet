@@ -24,6 +24,7 @@ src/backup_service.py
 src/copies.py
 src/copies_dialog.py
 src/dashboard.py
+src/alerts_card.py
 src/day_report_ui.py
 src/datepicker.py
 src/dates.py
@@ -49,6 +50,7 @@ src/lighttable.py
 src/lock_window.py
 src/manager_window.py
 src/map_page.py
+src/route_panel.py
 src/media.py
 src/media_filter_bar.py
 src/media_question.py

@@ -3611,16 +3611,56 @@ ok(_tds('2026-12-01') == [['late'], ['today', 'undated'], [], ['soon', 'far'], [
 from types import SimpleNamespace as _TSN
 from gi.repository import Gtk as _TGtk
 if _TGtk.init_check():
-    _tdl = []; _tdp = _TSN(coming=_TGtk.Box(), _unfolded=set(), _item_list=lambda items, **_k: (_tdl.append([e.title for e in items]), _TGtk.Box())[1])
-    _tdp._items = [AgendaItem(None, 1, dbm.EVENT, f'e{_i}', f'2026-12-{20 + _i}') for _i in range(9)] + _tdt
-    _tdp._folded = lambda *a: _tda.DashboardPage._folded(_tdp, *a)
-    def _tdc(iso):
-        _tda.DashboardPage._build_coming(_tdp, iso); return _tdp.coming.get_first_child()
-    _tde = _tdc('2026-12-20')
-    ok(_tde.get_label().startswith('8 ') and not _tde.get_expanded() and _tdl == [[f'e{_i}' for _i in range(1, 9)]], 'events to come: all of them, folded, without the tasks')
-    _tde.set_expanded(True)
-    ok(_tdc('2026-12-20').get_expanded() and not _tdc('2026-12-21').get_expanded(), 'events to come: unfolded, the line stays so for that day only')
-    ok(_tdc('2026-12-28') is None, 'events to come: no line when there are none')
+    _tdl = []; _tdp = _TSN(coming=_TGtk.Box(), todo=_TGtk.Box(), report=_TSN(get_visible=lambda: False), _item_list=lambda items, **_k: (_tdl.append([e.title for e in items]), _TGtk.Box())[1])
+    _tdp._items = [AgendaItem(None, 1, dbm.EVENT, f'e{_i}', f'2026-12-{20 + _i}') for _i in range(9)]
+    _tdp._group = lambda *a: _tda.DashboardPage._group(_tdp, *a)
+    def _tdnames(box):
+        found, kid = [], box.get_first_child()
+        while kid is not None:
+            if isinstance(kid, _TGtk.Label): found.append(kid.get_label())
+            kid = kid.get_next_sibling()
+        return found
+    _tda.DashboardPage._build_coming(_tdp, '2026-12-20')
+    ok(_tdnames(_tdp.coming) == ['Coming up'] and _tdl == [[f'e{_i}' for _i in range(1, 9)]], f'events to come: all of them under their title, none folded ({_tdl})')
+    _tda.DashboardPage._build_coming(_tdp, '2026-12-28'); ok(_tdp.coming.get_first_child() is None, 'events to come: no title when there are none')
+    from datetime import date as _tddate, timedelta as _tddelta
+    _tdday = lambda n: (_tddate.today() + _tddelta(days=n)).isoformat()
+    _tdp._items = [AgendaItem(None, 1, dbm.TASK, *x) for x in (('late', _tdday(-2)), ('today', _tdday(0)), ('soon', _tdday(2)), ('far', _tdday(9)), ('undated', None))]
+    _tdl.clear(); _tda.DashboardPage._build_todo(_tdp, _tdday(0))
+    ok(_tdnames(_tdp.todo) == ['Tasks', 'Tasks coming up'] and _tdl == [['late', 'today', 'undated'], ['soon', 'far']], f'tasks of today: the late ones first ({_tdl})')
+    _tdl.clear(); _tda.DashboardPage._build_todo(_tdp, _tdday(2))
+    ok(_tdnames(_tdp.todo) == ['Tasks for that day', 'Tasks due earlier', 'Tasks without a date', 'Tasks coming up'] and _tdl == [['soon'], ['late', 'today'], ['undated'], ['far']], f'tasks of a day to come: each group under its title ({_tdl})')
+    _tdl.clear(); _tda.DashboardPage._build_todo(_tdp, _tdday(-2))
+    ok(_tdnames(_tdp.todo) == ['Tasks'] and _tdl == [['late']], f'tasks of a day gone by: its own only ({_tdl})')
+# the band of a day: its hours, its lines, its photos put together
+from carnet import day_band as _bd
+ok(_bd.span(None, []) == (5, 21) and _bd.span(_bd.Sky(4.6, 22.3), []) == (3, 24) and _bd.span(None, [2.5, 23.2]) == (2, 24), 'day band: from before the sun to after it, and all the day holds')
+ok(_bd.lanes([(0, 100), (50, 150), (104, 200), (120, 210)]) == [0, 1, 0, 2] and _bd.lanes([]) == [], 'day band: events at the same hour one under the other')
+ok(_bd.group([8.0, 8.4, 9.1, 12.0], 1.0) == [[0, 1], [2], [3]] and _bd.hours('08:30') == 8.5 and _bd.hours('') is None and _bd.hours(None) is None, 'day band: photos taken around the same time are one')
+if _TGtk.init_check():
+    from datetime import date as _bdd
+    _bdo = []
+    _bdm = lambda at, kind='photo', **k: _TSN(texture=None, connect=lambda *_a: 1, disconnect=lambda _h: None, media=_TSN(uuid=at, kind=kind, captured_at=f'2026-12-03T{at}:00' if at else '', rating=0, veiled=False, width=3, height=2, caption='', place='', **k))
+    _bde = [AgendaItem(None, 1, dbm.EVENT, 'late', '2026-12-03', '23:30'), AgendaItem(None, 1, dbm.EVENT, 'all day', '2026-12-03'), AgendaItem(None, 1, dbm.EVENT, 'early', '2026-12-03', '02:00', '03:00'), AgendaItem(None, 1, dbm.EVENT, 'too', '2026-12-03', '02:30')]
+    _bdb = _bd.DayBand(_bdd(2026, 12, 3), None, _bde, [_bdm('10:00'), _bdm(''), _bdm('09:00', 'audio')], None, _bdo.append, None)
+    ok([e.title for e in _bdb.events] == ['early', 'too', 'late'] and _bdb.span == (2, 24) and _bdb.times == [9.0, 10.0], 'day band: whatever the hour, an event is in it; what has no hour is not')
+    ok(all(0 <= a < b <= 500 for a, b in _bdb._boxes(500)) and _bdb.measure(_TGtk.Orientation.VERTICAL, 500)[0] == _bd.SUN_LINE + _bd.HOURS + 2 * _bd.LANE + _bd.PRINTS, f'day band: nothing cut at its ends, as high as its lines ({_bdb._boxes(500)})')
+    _bdb._buttons[0].emit('clicked'); ok(_bdo == [_bde[2]], 'day band: a click opens the event')
+    from carnet.alerts_card import Alert as _Al, AlertsCard as _AlC
+    _alc = _AlC(); _alg = []
+    _alc.tell([_Al('Passport expires', 'Passport', action=lambda: _alg.append('p'))]); _alone = _alc.get_row_at_index(0); _alone.emit('activated')
+    ok(_alc.get_visible() and _alone.get_title() == 'Passport expires' and _alg == ['p'], 'alerts: the only one said as it is, a click goes there')
+    _alc.tell([_Al('Passport expires', 'Passport'), _Al('2 files are damaged', '2 files', True)]); _alone = _alc.get_row_at_index(0)
+    ok(_alone.get_title() == '2 to look at' and _alone.get_subtitle() == 'Passport · 2 files' and _alc.get_row_at_index(1) is None, 'alerts: several in one line'); _alone.set_expanded(True)
+    _alc.tell([_Al('Passport expires', 'Passport'), _Al('3 files are damaged', '3 files', True)]); ok(_alc.get_row_at_index(0).get_expanded(), 'alerts: unfolded, it stays so')
+    _alc.tell([]); ok(not _alc.get_visible(), 'alerts: nothing without any')
+# the stops of a day: where several photos were taken at one place
+from carnet import stops as _stp
+_stm = lambda at, la, lo, place='': _TSN(media=_TSN(captured_at=f'2026-12-03T{at}:00', latitude=la, longitude=lo, place=place))
+_sts, _sta = _stp.find_stops([_stm('12:00', 16.98, 8.0, 'Agadez'), _stm('08:00', 16.97, 7.99), _stm('09:30', 16.9705, 7.9905), _stm('12:20', 16.9801, 8.0001, 'Agadez'), _stm('18:00', 16.9702, 7.9901), _stm('15:00', 17.2, 8.3), _stm('16:00', None, None)])
+ok([(s.hours, len(s.items), s.place) for s in _sts] == [(('08:00', '18:00'), 3, ''), (('12:00', '12:20'), 2, 'Agadez')] and [i.media.captured_at[11:16] for i in _sta] == ['15:00'], f'stops: photos at one place, by their first hour; one alone is no stop ({[(s.hours, len(s.items)) for s in _sts]})')
+_stn = [_stm(f'{n % 24:02d}:00', 48 + (n // 2) * .01, 179.9 + (n % 2) * 1e-4) for n in range(4000)]
+import time as _stt; _st0 = _stt.monotonic(); ok([len(_stp.find_stops(x)[k]) for x, k in ((_stn, 0), (_stn, 1), ([], 0))] == [2000, 0, 0] and _stt.monotonic() - _st0 < 5, 'stops: thousands of media, quickly')
 # the daily check of the server: what it found, or why it failed, is told
 from carnet import cloud_page as _vpg
 _vst = {'destination': 'd', 'sent': {'a': 1, 'b': 1}}; _vstop = [False]
@@ -4601,7 +4641,7 @@ class _CrRow:
     def __getattr__(self, _name): return lambda *_a: None
 def _crshow(developed, photos, wanted=True):
     card = types.SimpleNamespace(db=_prdb, project=_prp, _expanded=[], _developed=developed, _camera_jpegs={}, with_camera=wanted, _finding=False, _folder=lambda: Path('/'), chosen=lambda *_a: photos, _selection=lambda: _PrSel(),
-                                 **{n: _CrRow() for n in ('chosen_row', 'found_row', 'camera_row', 'missing_row')}, card_rows={k: _CrRow() for k in ('deliver', 'pitch', 'agency')})
+                                 **{n: _CrRow() for n in ('chosen_row', 'found_row', 'camera_row', 'missing_row')}, card_rows={k: _CrRow() for k in ('deliver', 'pitch', 'agency', 'export')})
     card._developed_jpegs = lambda m, p: _PrExport._developed_jpegs(card, m, p)
     import carnet.export_page as page
     whole, page.Adw = page.Adw, types.SimpleNamespace(ActionRow=lambda **_k: None)
@@ -5229,9 +5269,9 @@ if Gtk.init_check():
         said = []
         shown = [i for i in items if i.media.latitude is not None and day in (None, i.media.day)]
         page = _SN(db=_SN(get_setting=lambda *_a: '0'), map=_SN(set_map_source=lambda _s: None), offline=_SN(set_revealed=lambda _r: None),
-                   _fill_photos=lambda: None, _fill_pins=lambda: None, _fill_tracks=lambda: None, _fill_lists=lambda: None, _photo_items=shown,
+                   _fill_photos=lambda: None, _fill_pins=lambda: None, _fill_tracks=lambda: None, _fill_lists=lambda: None, _photo_items=shown, panel=None, _source=None, viewport=_SN(set_reference_map_source=lambda _s: None),
                    _pins=[], _tracks=[], day=day, window=_SN(media=_SN(_items=items)), summary=_SN(set_label=said.append), locate=_SN(set_sensitive=lambda _s: None))
-        _mp6.MapPage.refresh(page)
+        _mp6.MapPage._fill(page)
         return said[0]
     _i6 = [_m6('a', 47.5), _m6('b', 47.5), _m6('c'), _m6('d', day='2026-12-21')]
     ok(_summary6(_i6).startswith('2 located media that day · 1 without a position · ') and _summary6(_i6, None).startswith('2 located media · 2 without a position · ')
@@ -5530,6 +5570,18 @@ if Gtk.init_check():
     ok('DONE' in _s.stdout and 'Traceback' not in _s.stderr, f"storage: to its end, no error {'' if 'DONE' in _s.stdout else _s.stdout[-500:]}{_s.stderr[-2000:] if 'Traceback' in _s.stderr else ''}")
 else:
     print('SKIP storage and cloud (no display)')
+# the Dashboard, the Maps tab and the dialogs of the people and documents
+if Gtk.init_check():
+    _shome = tmp / 'dashboard_maps'; _shome.mkdir()
+    _senv = {**os.environ, 'HOME': str(_shome), 'CARNET_DB': str(_shome / 'carnet.db'), 'LANGUAGE': 'en', 'GSETTINGS_BACKEND': 'memory',
+             'TMPDIR': str(_shome), 'PYTHONPATH': os.pathsep.join(p for p in sys.path if p),
+             **{f'XDG_{k}_HOME': str(_shome / k.lower()) for k in ('DATA', 'CACHE', 'CONFIG')}}
+    _s = subprocess.run([sys.executable, str(Path(__file__).with_name('dashboard_maps.py'))], env=_senv, capture_output=True, text=True, timeout=120)
+    for _line in _s.stdout.splitlines():
+        if _line.startswith(('PASS ', 'FAIL ')): ok(_line.startswith('PASS'), 'dashboard: ' + _line[5:])
+    ok('DONE' in _s.stdout and 'Traceback' not in _s.stderr, f"dashboard: to its end, no error {'' if 'DONE' in _s.stdout else _s.stdout[-500:]}{_s.stderr[-2000:] if 'Traceback' in _s.stderr else ''}")
+else:
+    print('SKIP dashboard and maps (no display)')
 # a window closed while its media wait to be copied onto a backup disk: the
 # copy under way ends, those of the other window follow
 if Gtk.init_check():

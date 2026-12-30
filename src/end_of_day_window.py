@@ -426,11 +426,3 @@ def left_to_do(window, day: str, scan: bool = False) -> list[str]:
     """The things left to do on `day` (the keys of `end_of_day.left`),
     checked now: the same checks as the list."""
     return end_of_day.left(check(window, day, scan=scan))
-
-
-def evening_label(todo: list[str]) -> str:
-    """The Dashboard's words for tonight."""
-    if not todo:
-        return _('Day closed')
-    left = len(todo)
-    return ngettext('%d to do', '%d to do', left) % left
