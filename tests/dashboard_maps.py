@@ -83,8 +83,8 @@ class App(CarnetApplication):
                        people=[who] if n == 0 else [])
                  for day in (-1, 0) for n, (at, lat, lon) in
                  enumerate(spots)]
-        root = Path(db.media_root(project.uuid))
-        root.mkdir(parents=True, exist_ok=True)
+        root = Path(tempfile.mkdtemp())
+        db.set_media_root(project.uuid, str(root))
         for item in media:
             (root / item.rel_path).write_bytes(b'photo')
         db.save_media(media)

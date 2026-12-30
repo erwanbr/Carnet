@@ -138,10 +138,10 @@ class App(CarnetApplication):
         ok(say()==('Receiving from laptop…','2 media to come') and g.server_row.get_title()=='laptop' and g.server_row.get_subtitle()=='Sends its media here' and g._server_page.get_title()=='laptop' and g.server_held.get_label()=='2 of 4',f'mirror, the window {say()} {g.server_held.get_label()}')
         w.cloud._sender=lambda:''; w.cloud.refresh(); spin(.3); ok(g.server_row.get_title()=='Another computer' and g._server_page.get_title()=='Cloud','mirror of an unknown computer'); w.cloud._sender=lambda:'laptop'; w.cloud.refresh()
         (root/m[2].rel_path).write_bytes(b'photo'); w.media.refresh(); spin(1.5); w.cloud.refresh(); spin(.5); g.show()
-        here=list(texts(g._disks))
+        until(lambda:(g.show(),'3 of 4' in list(texts(g._disks)))[1],10); here=list(texts(g._disks))
         ok(g.server_held.get_label()=='2 of 4' and 'This computer' in here and '3 of 4' in here,f'mirror: what came, and what is here {g.server_held.get_label()} {here}')
         (root/m[2].rel_path).unlink(); w.media.refresh(); spin(1.5); w.cloud.refresh(); spin(.3)
-        part.unlink(); os.utime(f/'manifest',(time.time()-900,)*2); spin(4)
+        part.unlink(); os.utime(f/'manifest',(time.time()-900,)*2); until(lambda:note()[0]=='2 media not received yet',15)
         ok(note()==('2 media not received yet',False,True,False) and say()[0]=='2 media not received yet',f'mirror: the end seen by itself {note()} {say()}'); g=None
         d.close_storage(); spin(.2); start(); d.open_storage(); spin(.2)
         page=w.cloud; self.show_manager(); spin(.5)
