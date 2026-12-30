@@ -170,10 +170,7 @@ class AgenciesGroup(Adw.PreferencesGroup):
     """The list of agencies, with + to add one."""
 
     def __init__(self, dialog):
-        super().__init__(
-            title=_('Agencies'),
-            description=_('FTP servers where the chosen photos are sent '
-                          'from the field (Dashboard › Export).'))
+        super().__init__(title=_('Agencies'))
         self.dialog = dialog
         self.db = dialog.db
         self._rows: list[Gtk.Widget] = []
@@ -198,9 +195,9 @@ class AgenciesGroup(Adw.PreferencesGroup):
             self._rows.append(row)
         for agency in agencies:
             row = Adw.ActionRow(title=agency.name, use_markup=False,
-                                subtitle=f'{agency.uri} · '
-                                f'{size_label(agency.longest)}',
-                                activatable=True)
+                                subtitle=cloud.short_address(agency.uri)
+                                + f' · {size_label(agency.longest)}',
+                                tooltip_text=agency.uri, activatable=True)
             row.add_prefix(Gtk.Image(icon_name='document-send-symbolic'))
             row.connect('activated', lambda _r, a=agency: AgencyDialog(
                 self, self._saved, a).present(self.dialog))

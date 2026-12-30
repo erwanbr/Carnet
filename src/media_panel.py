@@ -421,7 +421,7 @@ class MediaPanel(Gtk.Box):
 
     def _small_map(self, items: list[MediaItem]) -> list[Gtk.Widget]:
         """The map of the media that have a position; none without, nor
-        when the maps are not loaded (Preferences › Privacy)."""
+        when the maps are not loaded (Preferences › Safety)."""
         located = [i for i in items if i.media.latitude is not None
                    and i.media.longitude is not None]
         if not located or \

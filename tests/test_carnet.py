@@ -4777,7 +4777,7 @@ if Gtk.init_check():
     ok(isinstance(_pd.currency_row, _CR) and _pd.currency_row.code == 'CHF', 'new project: its currency chosen in the list, the one of Preferences first')
     _pd2 = _PD(_pdb, lambda p: None, project=_pdb.save_project(Project(None, 'Kyiv', currency='UAH')))
     ok(_pd2.currency_row.code == 'UAH', 'edit project: its currency selected in the list')
-    # Preferences › General: the folder and names of each kind, folded
+    # Preferences › General: the folder and names of each kind, apart
     from carnet.preferences import PreferencesDialog as _PrefD
     class _Prefs(_PrefD):       # its General page alone, no service
         def __init__(self, db):
@@ -4791,18 +4791,38 @@ if Gtk.init_check():
             yield from _under(c, kind)
             c = c.get_next_sibling()
     _gdb = Database(tmp / 'prefs_general' / 'carnet.db'); _gd = _Prefs(_gdb)
-    _gk = _gd.kinds_row
-    ok(not _gk.get_expanded() and all(r.is_ancestor(_gk) for r in _gd.default_templates.values()) and not _gd.base_row.is_ancestor(_gk) and not _gd.developed_row.is_ancestor(_gk), 'preferences: folders and names of each kind folded, the base directory and the exported JPEGs always seen')
-    ok([g.get_title() for g in _under(_gd.get_visible_page(), Adw.PreferencesGroup)][-1] == 'Budget', 'preferences: Budget at the bottom of General')
-    class _Privacy(_PrefD):     # its Privacy page alone, no service
+    _gk = _gd.kinds_row; _gpage = _gd.get_visible_page()
+    ok(_gd.base_row.is_ancestor(_gpage) and _gd.developed_row.is_ancestor(_gpage) and _gk.is_ancestor(_gpage) and len(_gd.default_templates) == 3 and not any(r.is_ancestor(_gpage) for r in _gd.default_templates.values()), 'preferences: folders and names of each kind on a page of their own, the media folder and the exported JPEGs always seen')
+    ok([g.get_title() for g in _under(_gd.get_visible_page(), Adw.PreferencesGroup)][-1] == 'Defaults' and _gd.default_currency.is_ancestor(_gpage), 'preferences: the currency at the bottom of General')
+    class _Privacy(_PrefD):     # its Safety page alone, no service
         def __init__(self, db):
             Adw.PreferencesDialog.__init__(self); self.db = db
-            self.app = types.SimpleNamespace(guard=types.SimpleNamespace(enabled=False))
-            self.add(self._privacy_page())
+            self.app = types.SimpleNamespace(guard=types.SimpleNamespace(enabled=False), calendar=types.SimpleNamespace(last_error='', last_report={}, target=lambda _k: ''))
+            self.add(self._safety_page())
         def _load_calendars(self):
             pass
     _vd = _Privacy(_gdb)
-    ok([[g.get_title() for g in _under(p.get_visible_page(), Adw.PreferencesGroup)].count('GNOME Calendar') for p in (_gd, _vd)] == [0, 1], 'preferences: GNOME Calendar in Privacy, no longer in General')
+    ok(_vd.calendar_row.is_ancestor(_vd.get_visible_page()) and not _vd.calendar_name.is_ancestor(_vd.get_visible_page()), 'preferences: GNOME Calendar in Safety, on a page of its own')
+    ok([g.get_title() for g in _under(_vd.get_visible_page(), Adw.PreferencesGroup)] == ['Lock', 'Online', 'My documents'] and not _vd.change_button.get_visible() and not _vd.screen_row.get_sensitive(), 'preferences: password, internet and documents in Safety')
+    _vd._show_calendar('no answer')
+    ok(_vd.calendar_row.get_subtitle() == 'no answer' and _vd.calendar_row.has_css_class('error') and _vd._chosen_group.get_visible(), 'preferences: an error of the calendar shows without opening its page')
+    _vd._show_calendar(); ok(not _vd.calendar_row.get_subtitle() and not _vd.calendar_row.has_css_class('error'), 'preferences: and goes with it')
+    class _Meta(_PrefD):        # its Metadata page alone, no service
+        def __init__(self, db):
+            Adw.PreferencesDialog.__init__(self); self.db = db
+            self.add(self._author_page())
+    _md5 = _Meta(_gdb)
+    ok(_md5.form_row.get_selected() == 0 and not _md5.template_row.get_visible() and not _md5.fields_row.get_visible(), 'captions: a usual format, its template not shown')
+    _md5.form_row.set_selected(3); _md5.template_row.set_text('{caption}, {date}'); _md5.template_row.set_position(3); _md5._insert_field('city')
+    ok(_md5.template_row.get_visible() and _md5.template_row.get_text() == '{caption}{city}, {date}', 'captions: one\'s own format: a field put after the one the cursor is in, never inside')
+    _md5.template_row.set_text('{caption}')
+    ok(_md5.form_row.get_selected() == 3 and _md5.template_row.get_visible(), 'captions: typing a usual format does not hide the template')
+    _md5.template_row.set_text('{date}: {caption}'); _md5._keep_template(); _md6 = _Meta(_gdb)
+    ok(_md6.form_row.get_selected() == 3 and _md6.template_row.get_text() == '{date}: {caption}', 'captions: one\'s own format found again')
+    _md6.form_row.set_selected(2); ok(not _md6.template_row.get_visible() and _gdb.get_setting('caption_template') == '{caption}', 'captions: back to a usual format, kept')
+    _md6._set_code('pm', 'Prime Minister'); ok(_md6.codes_row.get_value() == '1' and len(_md6._code_rows) == 1, 'captions: the shortcuts counted on their row')
+    from carnet.cloud import short_address as _short
+    ok([_short(u) for u in ('sftp://me@home.example/srv/M', 'ftp://ftp.example:2121/in', 'file:///mnt/My%20NAS')] == ['home.example', 'ftp.example:2121', '/mnt/My NAS'], 'cloud: a server told by its name alone')
     # Preferences › AI models: one row for each use
     from carnet import cohere as _mco, gemma as _mgm, models_page as _mpg
     from carnet.transcription_service import TranscriptionService as _MSv
@@ -4826,16 +4846,16 @@ if Gtk.init_check():
     ok(list(_mdir.iterdir()) == [], 'AI models: a use removed with all its files')
     _mrow['GeoNames'].download.emit('clicked')
     ok(_mask == [_mpg.GEONAMES, _mpg.MAPS], 'AI models: the files of a use asked for together')
-    ok(not _gd.kinds_warning.get_visible() and 'usual' in _gk.get_subtitle(), 'preferences: nothing of its own, the folded row says so')
+    ok(not _gd.kinds_row.warning.get_visible() and 'usual' in _gk.get_subtitle(), 'preferences: nothing of its own, its row says so')
     _glib = tmp / 'R&D <lib>'; _glib.mkdir()
-    next(r for r in _under(_gk, Adw.ActionRow) if r.get_title() == 'Photos folder').set_path(str(_glib))
-    ok(_gdb.get_setting('default_folder_photo') == str(_glib) and _gk.get_subtitle() == f'Photos: {_glib}' and not _gd.kinds_warning.get_visible(), 'preferences: a folder of its own shows on the folded row')
+    _gd.default_templates['photo'].get_prev_sibling().set_path(str(_glib))
+    ok(_gdb.get_setting('default_folder_photo') == str(_glib) and _gk.get_subtitle() == f'Photos: {_glib}' and not _gd.kinds_row.warning.get_visible(), 'preferences: a folder of its own shows on its row')
     _gd.default_templates['video'].set_text('rush/{name}{ext}'); _gd._on_template(_gd.default_templates['video'], 'video')
-    ok(_gk.get_subtitle().endswith('Videos: file names changed'), 'preferences: file names of its own show on the folded row')
+    ok(_gk.get_subtitle().endswith('Videos: file names changed'), 'preferences: file names of its own show on its row')
     _glib.rmdir(); _gd._show_kinds()
-    ok(_gd.kinds_warning.get_visible() and _gk.get_subtitle().startswith('The folder of the media is not there') and str(_glib) in _gk.get_subtitle(), 'preferences: a folder that is not there is told on the folded row')
+    ok(_gd.kinds_row.warning.get_visible() and _gk.get_subtitle().startswith('The folder of the media is not there') and str(_glib) in _gk.get_subtitle(), 'preferences: a folder that is not there is told on its row')
     _gd2 = _Prefs(_gdb)
-    ok(not _gd2.kinds_row.get_expanded() and _gd2.kinds_warning.get_visible(), 'preferences: opened again, folded, and still told')
+    ok(_gd2.kinds_row.warning.get_visible(), 'preferences: opened again, still told')
     _gdb.close()
 else:
     print('SKIP currency lists and preferences (no display)')
@@ -5725,7 +5745,18 @@ if _ccgui:
     _bdapp = types.SimpleNamespace(sync=_bdsync, cloud=types.SimpleNamespace(destinations=lambda: [_bdone]), db=_bddb)
     _bdcp = _BdCP(types.SimpleNamespace(app=_bdapp, db=_bddb)); _bdcp._sync_group(); _bdcp._show_sync()
     _bdoff = _bdcp.sync_row.get_subtitle(); _bdsync.automatic = True; _bdcp._show_sync()
-    ok('still sent' in _bdoff and 'vault' not in _bdoff and not _bdcp.sync_row.get_subtitle(), 'cloud: synchronisation off, the page says the media are still sent (never a vault)')
+    ok('still sent' in _bdoff and 'vault' not in _bdoff and 'still sent' not in _bdcp.sync_row.get_subtitle(), 'cloud: synchronisation off, the page says the media are still sent (never a vault)')
+    import carnet.cloud_prefs as _bdcps
+    from carnet.sync import Device as _BdDevice, host_name as _bdhost
+    _bdlist = _bdcps.list_devices; _bdcps.list_devices = lambda *_a: [_BdDevice('x', 'home', '2026-12-29T22:41:00Z')]
+    _bdcp.show_status(); _bdcp.show_status(); _bdcps.list_devices = _bdlist
+    _bdrows = [r.get_title() for r in _under(_bdcp.sync_group, Adw.PreferencesRow)]
+    ok(_bdrows[-3:] == [_bdhost(), 'home', 'Send the thumbnails too'], f'cloud: this computer among the others ({_bdrows})')
+    _bdcp.save_name(' bag '); _bdnamed = _bdcp.own_row.get_title(), _bddb.get_setting('device_name'); _bdcp.save_name('')
+    ok(_bdnamed == ('bag', 'bag') and _bdcp.own_row.get_title() == _bdhost(), 'cloud: this computer renamed, and its own name again when emptied')
+    _bdsync.last_error = 'no route'; _bdcp.show_status()
+    ok('no route' in _bdcp.sync_row.get_subtitle() and _bdcp.sync_row.has_css_class('error'), 'cloud: a synchronisation that failed is told on its row')
+    _bdsync.last_error = ''
     from carnet.panel_widgets import Preview as _PwPreview, WidthHandle as _PwHandle
     _pwshape = lambda w, h: _PwPreview(paintable=Gdk.Paintable.new_empty(w, h))
     _pwhigh = lambda w, h: _pwshape(w, h).measure(Gtk.Orientation.VERTICAL, 300)[1]

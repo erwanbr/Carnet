@@ -142,6 +142,15 @@ class Destination:
         return Gio.File.new_for_uri(self.uri.rstrip('/') + '/' + ROOT)
 
 
+def short_address(uri: str) -> str:
+    """The server of an address (the folder, if it is on this
+    computer): what is enough to tell it from another."""
+    parts = urlsplit(uri)
+    if parts.scheme == 'file':
+        return unquote(parts.path)
+    return parts.netloc.rpartition('@')[2] or uri
+
+
 def mirror_root(top: Path) -> Path:
     """Where the projects are in a mirror that is a folder of this
     computer: in it if it is a Carnet's hidden one, else in Carnet/."""

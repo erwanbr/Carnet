@@ -305,12 +305,7 @@ class PersonalDocumentsGroup(Adw.PreferencesGroup):
     """Preferences › Safety: the reporter's own documents."""
 
     def __init__(self, dialog):
-        super().__init__(
-            title=_('My documents'),
-            description=_('Checked for every reportage: Carnet says what '
-                          'would expire before the end of the field work, '
-                          'and a passport valid less than six months after '
-                          'the return.'))
+        super().__init__(title=_('My documents'))
         self.dialog = dialog
         self.db = dialog.db
         self._rows: list[Gtk.Widget] = []

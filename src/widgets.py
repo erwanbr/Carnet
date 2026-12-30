@@ -17,7 +17,7 @@ from gi.repository import (Adw, Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk,
                            Pango)
 
 from .dates import format_date
-from .db import AUDIO, FINISHED, IN_PROGRESS, PHOTO, UPCOMING, VIDEO
+from .db import FINISHED, IN_PROGRESS, UPCOMING
 from .search import status_label
 
 # Status -> (icon, style class). The style class gives the colour.
@@ -260,9 +260,27 @@ class RecordDialog(Adw.Dialog):
         self._on_delete()
 
 
-def kind_folder_title(kind: str) -> str:
-    return {PHOTO: _('Photos folder'), VIDEO: _('Videos folder'),
-            AUDIO: _('Sounds folder')}[kind]
+class MoreRow(Adw.ActionRow):
+    """A row that opens a page, with what is set there on its right."""
+
+    def __init__(self, title: str, value: str = ''):
+        super().__init__(title=title, use_markup=False, activatable=True)
+        self._value = Gtk.Label(css_classes=['dim-label'], xalign=1,
+                                ellipsize=Pango.EllipsizeMode.END)
+        # Something wrong on that page.
+        self.warning = Gtk.Image(icon_name='dialog-warning-symbolic',
+                                 css_classes=['warning'], visible=False)
+        self.add_suffix(self._value)
+        self.add_suffix(self.warning)
+        self.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
+        self.set_value(value)
+
+    def get_value(self) -> str:
+        return self._value.get_text()
+
+    def set_value(self, value: str) -> None:
+        self._value.set_text(value)
+        self._value.set_visible(bool(value))
 
 
 class FolderRow(Adw.ActionRow):

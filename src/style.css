@@ -1713,3 +1713,11 @@ scale.thumb-size {
   font-weight: normal;
   opacity: 0.75;
 }
+
+/* The fields of a caption template, put in it by a click. */
+button.field-chip {
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  font-weight: normal;
+}

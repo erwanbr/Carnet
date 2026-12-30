@@ -161,7 +161,7 @@ class MapPage(Gtk.Box):
         click.connect('released', self._on_map_click)
         self.map.get_map().add_controller(click)
         self.offline = Adw.Banner(
-            title=_('Map tiles are switched off (Preferences › Privacy)'))
+            title=_('Map tiles are switched off (Preferences › Safety)'))
 
         # The side: what is on the map, and what can be added.
         def button(icon: str, label: str, tip: str = '',

@@ -345,6 +345,8 @@ class CloudPrefs:
         self.db = dialog.db
         self._server_rows: list[Gtk.Widget] = []
         self._device_rows: list[Gtk.Widget] = []
+        self._devices: list[tuple[str, str]] = []
+        self._ids: list[str] = []
         self._waiting_row: Gtk.Widget | None = None
         self._placing_handler = 0
         self._loading = False
@@ -354,11 +356,7 @@ class CloudPrefs:
     def page(self) -> Adw.PreferencesPage:
         page = Adw.PreferencesPage(title=_('Cloud'),
                                    icon_name='network-server-symbolic')
-        self.servers = Adw.PreferencesGroup(
-            title=_('Servers'),
-            description=_('A copy of your projects elsewhere than on the '
-                          'disk you carry. Each project chooses its server '
-                          'in its Cloud tab.'))
+        self.servers = Adw.PreferencesGroup(title=_('Servers'))
         add = Gtk.Button(icon_name='list-add-symbolic',
                          tooltip_text=_('Add a server'),
                          css_classes=['flat'], valign=Gtk.Align.CENTER)
@@ -367,60 +365,57 @@ class CloudPrefs:
         self.servers.set_header_suffix(add)
         page.add(self.servers)
         page.add(self._sync_group())
-        page.add(self._options_group())
-        # Sending photos to an agency has nothing to do with the copies
-        # above: apart, under a line.
-        line = Adw.PreferencesGroup()
-        line.add(Gtk.Separator(margin_top=6, margin_bottom=6))
-        page.add(line)
+        page.add(self._connection_group())
         page.add(AgenciesGroup(self.dialog))
         self.show()
         return page
 
     def _sync_group(self) -> Adw.PreferencesGroup:
-        group = Adw.PreferencesGroup(
-            title=_('My computers'),
-            description=_('The same reportages on each of your computers, '
-                          'through one of the servers above: notes, '
-                          'agenda, budget… and, through a mirror, the '
-                          'media.'))
-        self.sync_row = Adw.SwitchRow(title=_('Synchronise my computers'))
-        self.sync_row.connect('notify::active', lambda *_a: self._on_sync())
+        group = Adw.PreferencesGroup(title=_('My computers'))
+        self.sync_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        self.sync_switch.connect('notify::active',
+                                 lambda *_a: self._on_sync())
+        self.spinner = Adw.Spinner(visible=False)
+        self.now_button = Gtk.Button(icon_name='view-refresh-symbolic',
+                                     tooltip_text=_('Synchronise now'),
+                                     valign=Gtk.Align.CENTER,
+                                     css_classes=['flat'])
+        self.now_button.connect('clicked', lambda _b: self.app.sync.run())
+        self.sync_row = Adw.ActionRow(title=_('Synchronise'),
+                                      use_markup=False,
+                                      activatable_widget=self.sync_switch)
+        for suffix in (self.spinner, self.now_button, self.sync_switch):
+            self.sync_row.add_suffix(suffix)
         group.add(self.sync_row)
         self.through_row = Adw.ComboRow(title=_('Through'))
         self.through_row.connect('notify::selected',
                                  lambda *_a: self._on_through())
         group.add(self.through_row)
-        self.status_row = Adw.ActionRow(title=_('Last synchronisation'),
-                                        css_classes=['property'])
-        self.spinner = Adw.Spinner(visible=False)
-        self.now_button = Gtk.Button(label=_('Synchronise now'),
-                                     valign=Gtk.Align.CENTER)
-        self.now_button.connect('clicked', lambda _b: self.app.sync.run())
-        self.status_row.add_suffix(self.spinner)
-        self.status_row.add_suffix(self.now_button)
-        group.add(self.status_row)
-        self.name_row = Adw.EntryRow(title=_('Name of this computer'),
-                                     show_apply_button=True)
-        self.name_row.set_text(device_name(self.db))
-        self.name_row.connect('apply', lambda _r: self.save_name())
-        reset = Gtk.Button(icon_name='edit-undo-symbolic',
-                           valign=Gtk.Align.CENTER, css_classes=['flat'],
-                           tooltip_text=_('Use the computer’s name (%s)')
-                           % host_name())
-        reset.connect('clicked', lambda _b: (
-            self.db.set_setting('device_name', ''),
-            self.name_row.set_text(host_name())))
-        self.name_row.add_suffix(reset)
-        group.add(self.name_row)
+        # This computer among the others, then (`_show_devices`) those.
+        self.own_row = Adw.ActionRow(title=device_name(self.db),
+                                     subtitle=_('This computer'),
+                                     use_markup=False)
+        self.own_row.add_prefix(Gtk.Image(icon_name='computer-symbolic'))
+        rename = Gtk.Button(icon_name='document-edit-symbolic',
+                            tooltip_text=_('Name of this computer'),
+                            valign=Gtk.Align.CENTER, css_classes=['flat'])
+        rename.connect('clicked', lambda _b: self._rename())
+        self.own_row.add_suffix(rename)
+        group.add(self.own_row)
+        self.thumbs_row = Adw.SwitchRow(
+            title=_('Send the thumbnails too'),
+            active=self.db.get_setting('sync_thumbnails') == '1')
+        self.thumbs_row.connect(
+            'notify::active', lambda r, _p: self.db.set_setting(
+                'sync_thumbnails', '1' if r.get_active() else '0'))
+        group.add(self.thumbs_row)
         self.sync_group = group
         return group
 
-    def _options_group(self) -> Adw.PreferencesGroup:
-        group = Adw.PreferencesGroup(title=_('Options'))
+    def _connection_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title=_('Connection'))
         metered = Adw.SwitchRow(
             title=_('Also on metered connections'),
-            subtitle=_('A phone’s hotspot, a satellite link'),
             active=self.db.get_setting('cloud_metered', '0') == '1')
         metered.connect('notify::active', lambda r, _p: (
             self.db.set_setting('cloud_metered',
@@ -434,13 +429,6 @@ class CloudPrefs:
         limit.connect('notify::selected', lambda r, _p: self.db.set_setting(
             'cloud_limit', str(LIMITS[r.get_selected()])))
         group.add(limit)
-        thumbs = Adw.SwitchRow(
-            title=_('Send the thumbnails to my other computers'),
-            subtitle=_('They show the media before having them'),
-            active=self.db.get_setting('sync_thumbnails') == '1')
-        thumbs.connect('notify::active', lambda r, _p: self.db.set_setting(
-            'sync_thumbnails', '1' if r.get_active() else '0'))
-        group.add(thumbs)
         return group
 
     # -- showing ----------------------------------------------------------
@@ -451,11 +439,11 @@ class CloudPrefs:
 
     def _describe(self, destination: Destination) -> str:
         if destination.encrypt:
-            return _('Encrypted · %s') % destination.uri
+            return _('Encrypted · %s') % cloud.short_address(destination.uri)
         here = self.app.cloud.mirror_folder(destination)
         if here:
             return _('Mirror · on this computer: %s') % here
-        return _('Mirror · %s') % destination.uri
+        return _('Mirror · %s') % cloud.short_address(destination.uri)
 
     def _show_servers(self) -> None:
         for row in self._server_rows:
@@ -472,6 +460,7 @@ class CloudPrefs:
         for destination in destinations:
             row = Adw.ActionRow(title=destination.name, use_markup=False,
                                 subtitle=self._describe(destination),
+                                tooltip_text=destination.uri,
                                 subtitle_lines=2)
             row.add_prefix(Gtk.Image(
                 icon_name='channel-secure-symbolic' if destination.encrypt
@@ -560,59 +549,67 @@ class CloudPrefs:
         service = self.app.sync
         current = service.destination
         self._loading = True
-        self.sync_row.set_active(current is not None
-                                 and service.automatic)
+        self.sync_switch.set_active(current is not None
+                                    and service.automatic)
         self.sync_row.set_sensitive(bool(destinations))
-        # Never why it is off: a border vault must not be told here.
-        self.sync_row.set_subtitle(
-            _('Add a server first') if not destinations
-            else '' if self.sync_row.get_active()
-            else _('Off: notes, agenda, budget… stay on this computer. '
-                   'Media are still sent, as each project’s Cloud tab '
-                   'says.'))
         self._ids = [d.id for d in destinations]
         self.through_row.set_model(Gtk.StringList.new(
             [d.name for d in destinations]))
         if current is not None and current.id in self._ids:
             self.through_row.set_selected(self._ids.index(current.id))
         self._loading = False
-        on = self.sync_row.get_active()
+        on = self.sync_switch.get_active()
         self.through_row.set_visible(on and len(destinations) > 1)
-        self.status_row.set_visible(on)
-        self.name_row.set_visible(on)
+        self.own_row.set_visible(on)
+        self.thumbs_row.set_visible(on)
         self.show_status()
 
     def show_status(self) -> None:
         service = self.app.sync
-        self.spinner.set_visible(service.running)
-        self.now_button.set_sensitive(not service.running)
-        last = self.db.get_setting('last_sync')
-        if service.running:
+        on = self.sync_switch.get_active()
+        self.spinner.set_visible(on and service.running)
+        self.now_button.set_visible(on and not service.running)
+        error = on and not service.running and service.last_error
+        # Never why it is off: a border vault must not be told here.
+        if not self._ids:
+            text = _('Add a server first')
+        elif not on:
+            text = _('Off: only the media are still sent')
+        elif service.running:
             text = _('Synchronising…')
-        elif service.last_error:
-            text = _('Failed: %s') % service.last_error
+        elif error:
+            text = _('Failed: %s') % error
         else:
-            text = when_text(last) or _('Never')
-        self.status_row.set_subtitle(text)
-        if service.last_error:
-            self.status_row.add_css_class('error')
+            last = when_text(self.db.get_setting('last_sync'))
+            text = _('Last: %s') % last if last else _('Never')
+        self.sync_row.set_subtitle(text)
+        if error:
+            self.sync_row.add_css_class('error')
         else:
-            self.status_row.remove_css_class('error')
-        for row in self._device_rows:
+            self.sync_row.remove_css_class('error')
+        self._show_devices(on)
+
+    def _show_devices(self, on: bool) -> None:
+        """The other computers, under this one."""
+        destination = self.app.sync.destination
+        devices = [(device.name, when_text(device.written_at) or '—')
+                   for device in list_devices(
+                       cloud_sync.cache_dir(destination),
+                       device_id(self.db))
+                   ] if on and destination is not None else []
+        if devices == self._devices:
+            return
+        self._devices = devices
+        for row in (*self._device_rows, self.thumbs_row):
             self.sync_group.remove(row)
         self._device_rows = []
-        destination = service.destination
-        if destination is None or not self.sync_row.get_active():
-            return
-        for device in list_devices(cloud_sync.cache_dir(destination),
-                                   device_id(self.db)):
-            row = Adw.ActionRow(
-                title=device.name, use_markup=False,
-                subtitle=_('Last change sent: %s')
-                % (when_text(device.written_at) or '—'))
+        for name, when in devices:
+            row = Adw.ActionRow(title=name, use_markup=False,
+                                subtitle=_('Last change sent: %s') % when)
             row.add_prefix(Gtk.Image(icon_name='computer-symbolic'))
             self.sync_group.add(row)
             self._device_rows.append(row)
+        self.sync_group.add(self.thumbs_row)        # stays the last
 
     # -- changes ----------------------------------------------------------
 
@@ -620,7 +617,7 @@ class CloudPrefs:
         if self._loading:
             return
         service = self.app.sync
-        if self.sync_row.get_active():
+        if self.sync_switch.get_active():
             ids = self._ids
             if not ids:
                 return
@@ -645,10 +642,36 @@ class CloudPrefs:
         self.app.sync.run()
         self._show_sync()
 
-    def save_name(self) -> None:
-        name = self.name_row.get_text().strip()
-        if name and name != device_name(self.db):
-            self.db.set_setting('device_name', name)
+    def _rename(self) -> None:
+        """The name the other computers see; that of the computer itself
+        when emptied."""
+        dialog = Adw.AlertDialog(heading=_('Name of this computer'))
+        entry = Adw.EntryRow(title=_('Name'), activates_default=True)
+        entry.set_text(device_name(self.db))
+        reset = Gtk.Button(icon_name='edit-undo-symbolic',
+                           valign=Gtk.Align.CENTER, css_classes=['flat'],
+                           tooltip_text=_('Use the computer’s name (%s)')
+                           % host_name())
+        reset.connect('clicked', lambda _b: entry.set_text(host_name()))
+        entry.add_suffix(reset)
+        box = Adw.PreferencesGroup()
+        box.add(entry)
+        dialog.set_extra_child(box)
+        dialog.add_response('cancel', _('Cancel'))
+        dialog.add_response('save', _('Save'))
+        dialog.set_response_appearance('save',
+                                       Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('save')
+        dialog.connect('response', lambda _d, response: (
+            self.save_name(entry.get_text()) if response == 'save'
+            else None))
+        dialog.present(self.dialog)
+
+    def save_name(self, name: str) -> None:
+        name = name.strip()
+        self.db.set_setting('device_name',
+                            '' if name == host_name() else name)
+        self.own_row.set_title(device_name(self.db))
 
     def _choose_local(self, destination: Destination) -> None:
         """A mirror reached by the network that is also a folder here

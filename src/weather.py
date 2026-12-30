@@ -7,7 +7,7 @@
 """The weather forecast of the days to come, where the reporter is.
 
 From Open-Meteo (open-meteo.com: free, without an account), and only
-when the reporter turned it on (Preferences › Privacy): the service
+when the reporter turned it on (Preferences › Safety): the service
 then receives a position rounded to a tenth of a degree (about 10 km),
 and nothing else. A forecast is kept for three hours (`fresh`). This
 module does not import GTK.
