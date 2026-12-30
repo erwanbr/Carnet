@@ -122,8 +122,11 @@ class DateButton(Gtk.MenuButton):
     __gsignals__ = {'changed': (GObject.SignalFlags.RUN_LAST, None, ())}
 
     def __init__(self, value: date | None = None, allow_none: bool = False,
+                 text: Callable[[date | None], str] | None = None,
                  **kwargs):
+        """`text`: how the day is written, without the icon."""
         super().__init__(**kwargs)
+        self._text = text
         self._value = value
         self._updating = False
         self.calendar = Gtk.Calendar()
@@ -150,6 +153,9 @@ class DateButton(Gtk.MenuButton):
             self._updating = True
             self.calendar.select_day(to_datetime(value))
             self._updating = False
+        if self._text is not None:
+            self.set_child(Gtk.Label(label=self._text(value)))
+            return
         content = Adw.ButtonContent(icon_name='x-office-calendar-symbolic',
                                     label=(format_date(value) if value
                                            else _('No date')))

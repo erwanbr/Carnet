@@ -34,6 +34,7 @@ class MemoVoices:
         self.names: dict[int, str] = {}     # line -> who speaks
         self._heads: list[int] = []         # where the memos start
         self._shown = False
+        self._alone = False     # one memo, its first line not shown
         self._source = 0
         self.popover: Gtk.Popover | None = None
         for index, colour in enumerate(COLOURS):
@@ -48,9 +49,12 @@ class MemoVoices:
         motion.connect('motion', self._on_motion)
         view.add_controller(motion)
 
-    def show(self, note: Note | None) -> None:
-        """The note now in the view."""
-        self._shown = note is not None and roles.is_of(note, roles.VOICE)
+    def show(self, note: Note | None, alone: bool = False) -> None:
+        """The note now in the view; `alone`: a memo or a conversation
+        without its first line (see `notes_page`)."""
+        self._shown = note is not None and (
+            alone or roles.is_of(note, roles.VOICE))
+        self._alone = alone
         self._later()
 
     def _later(self) -> None:
@@ -59,7 +63,7 @@ class MemoVoices:
 
     def _sync(self) -> bool:
         self._source = 0
-        self.names, self._heads = {}, []
+        self.names, self._heads = {}, [0] if self._alone else []
         buffer = self.view.buffer
         for index in range(len(COLOURS)):
             buffer.remove_tag_by_name(f'voice-{index}', *buffer.get_bounds())

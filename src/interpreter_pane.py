@@ -1,21 +1,23 @@
-# interpreter_window.py
+# interpreter_pane.py
 #
 # Copyright 2026 Erwan Briand
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The pocket interpreter (see `interpreter`): a button that listens to
-the whole conversation, two others, one for each person, where it is
-noisy, and the translation in large letters, to turn the screen towards
-the other."""
+"""The pocket interpreter (see `interpreter`), in the Notes: a button
+that listens to the whole conversation, two others, one for each person,
+where it is noisy, and the translation in large letters, to turn the
+screen towards the other. The conversation is written in a note of its
+own as it goes."""
 
 from __future__ import annotations
 
 import shutil
 import tempfile
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from gettext import gettext as _
 from pathlib import Path
 
@@ -29,6 +31,7 @@ from .media import author_name
 from .richtext import MARKDOWN
 from .transcript_window import language_name
 from .transcription import TranscriptionError, transcribe
+from .widgets import clear_box, confirm
 
 LANGUAGES = tuple(translation.NAMES)
 SOUNDS = 10         # the last sentences, which may be heard again
@@ -44,29 +47,34 @@ class Sentence:
     instead: Turn | None = None     # heard in the wrong language
 
 
-class InterpreterWindow(Adw.Window):
-    """A conversation between the reporter and someone met."""
+class InterpreterPane(Gtk.Box):
+    """A conversation between the reporter and someone met. `ended` is
+    called with its note, or None, each time one is over: the pane, and
+    the model loaded, may serve again until `quit`."""
 
-    def __init__(self, window, person=None):
+    def __init__(self, window, ended: Callable[[Note | None], None],
+                 person=None):
         """`person`: someone of the project (a row of `project_people`),
         whose language is used and learnt, and who is named."""
-        # One of the application's windows: hidden with the others when
-        # Carnet is locked (what is said there must not stay on screen).
-        super().__init__(title=_('Interpreter'), default_width=900,
-                         default_height=720, transient_for=window,
-                         application=window.get_application())
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                         css_classes=['note-pane'])
         self.window = window
+        self.project = window.project
+        self._ended = ended
         self.person = person
         self.them = first_name(person['name']) if person is not None \
             else ''
-        app = window.get_application()
-        self.service = app.transcriber
+        self.app = window.get_application()
+        self.service = self.app.transcriber
         self.turns: list[Turn] = []
-        self._kept = 0                  # turns already in the notes
+        self.note: Note | None = None           # of this conversation
         self.server: interpreter.Server | None = None
         self.recorder: voice_memo.Recorder | None = None
         self.listener: Listener | None = None   # a conversation
         self._stopping = False                  # its last sentence
+        self._finishing = False                 # then it is over
+        self._stay = False          # over only if something was said
+        self._ignore = False        # the sentence on its way: discarded
         self._waiting_sentences: list[Sentence] = []
         self._awake = 0                         # the screen stays on
         self._who = ME
@@ -80,36 +88,50 @@ class InterpreterWindow(Adw.Window):
             self.mine = 'en'
         self.theirs = self._their_language()
 
-        # header: their language, keep, full screen
-        self.title = Adw.WindowTitle(
-            title=_('Interpreter'),
-            subtitle=person['name'] if person is not None else '')
-        bar = Adw.HeaderBar(title_widget=self.title)
+        # Their language, who they are; over, discarded, full screen.
         names = [language_name(code) for code in LANGUAGES]
         self.language = Gtk.DropDown(
             model=Gtk.StringList.new(names), enable_search=True,
+            expression=Gtk.PropertyExpression.new(
+                Gtk.StringObject, None, 'string'),
             tooltip_text=_('The language of the person you talk with'))
         self.language.set_selected(LANGUAGES.index(self.theirs))
         self._language_handler = self.language.connect(
             'notify::selected', self._on_language)
-        bar.pack_start(self.language)
-        self.keep = Gtk.Button(
-            child=Adw.ButtonContent(icon_name='document-edit-symbolic',
-                                    label=_('Keep in the notes')),
-            sensitive=False,
-            tooltip_text=_('The conversation in the day’s note '
-                           '“Conversations”'))
-        self.keep.connect('clicked', lambda _b: self._keep())
-        full = Gtk.ToggleButton(icon_name='view-fullscreen-symbolic',
-                                tooltip_text=_('Full screen (F11)'))
-        full.connect('toggled', lambda b: self.fullscreen()
-                     if b.get_active() else self.unfullscreen())
-        self.full = full
-        bar.pack_end(full)
-        bar.pack_end(self.keep)
+        self.people = Gtk.DropDown(
+            tooltip_text=_('Who you talk with'))
+        self._people_handler = self.people.connect(
+            'notify::selected', self._on_person)
+        self.done = Gtk.Button(label=_('Done'), visible=False)
+        self.done.connect('clicked', lambda _b: self.finish())
+        discard = Gtk.Button(icon_name='user-trash-symbolic',
+                             tooltip_text=_('Discard'),
+                             css_classes=['flat', 'dim-label'])
+        discard.connect('clicked', lambda _b: self._ask_discard())
+        self.full = Gtk.ToggleButton(
+            icon_name='view-fullscreen-symbolic',
+            tooltip_text=_('Full screen (F11)'),
+            css_classes=['flat', 'dim-label'])
+        self.full.connect('toggled', lambda b: window.notes.fill_screen(
+            b.get_active()))
+        top = Gtk.Box(spacing=6)
+        top.append(self.language)
+        top.append(self.people)
+        top.append(Gtk.Box(hexpand=True))
+        for widget in (self.done, discard, self.full):
+            top.append(widget)
 
         self.banner = Adw.Banner()
-        # the last sentence, large
+        # What was said before, in the reporter's language.
+        self.history = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                               spacing=6, valign=Gtk.Align.END)
+        self.scroller = Gtk.ScrolledWindow(
+            child=self.history, max_content_height=130, visible=False,
+            propagate_natural_height=True,
+            hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.scroller.get_vadjustment().connect(
+            'changed', lambda a: a.set_value(a.get_upper()))
+        # The last sentence, large.
         # Selectable, but never focused: no caret before the sentence.
         self.big = Gtk.Label(wrap=True, selectable=True, focusable=False,
                              justify=Gtk.Justification.CENTER,
@@ -118,70 +140,192 @@ class InterpreterWindow(Adw.Window):
                               justify=Gtk.Justification.CENTER,
                               css_classes=['interpreter-said', 'dim-label'])
         self.other = Gtk.Button(halign=Gtk.Align.CENTER, visible=False,
-                                css_classes=['pill'])
+                                css_classes=['flat', 'accent'])
         self.other.connect('clicked', lambda _b: self._hear_again(
             self.turns[-1]) if self.turns else None)
         self.spinner = Adw.Spinner(visible=False, width_request=32,
                                    height_request=32)
         stage = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
-                        valign=Gtk.Align.CENTER, vexpand=True,
-                        margin_start=36, margin_end=36)
-        for widget in (self.spinner, self.big, self.said, self.other):
+                        valign=Gtk.Align.CENTER, vexpand=True)
+        for widget in (self.scroller, self.spinner, self.big, self.said,
+                       self.other):
             stage.append(widget)
+        self.scroller.set_margin_bottom(18)
 
-        # what was said before
-        self.history = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
-                                   css_classes=['boxed-list'])
-        scroller = Gtk.ScrolledWindow(
-            child=self.history, min_content_height=150,
-            max_content_height=220, propagate_natural_height=True,
-            hscrollbar_policy=Gtk.PolicyType.NEVER, margin_start=24,
-            margin_end=24)
-        self.scroller = scroller
-        scroller.set_visible(False)
-
-        # the whole conversation; the two voices, and typing
-        self.talk_content = Adw.ButtonContent()
-        self.talk = Gtk.Button(child=self.talk_content, sensitive=False,
-                               margin_start=24, margin_end=24,
-                               css_classes=['pill', 'interpreter-voice'])
+        # The whole conversation; each voice where it is noisy; typing.
+        self.talk_icon = Gtk.Image(pixel_size=26)
+        self.talk = Gtk.Button(child=self.talk_icon, sensitive=False,
+                               valign=Gtk.Align.CENTER,
+                               css_classes=['circular', 'mic-button'])
         self.talk.connect('clicked', lambda _b: self._talk())
         self.buttons = {}
-        voices = Gtk.Box(spacing=12, homogeneous=True, margin_start=24,
-                         margin_end=24)
         for who in (ME, THEM):
             content = Adw.ButtonContent(
                 icon_name='audio-input-microphone-symbolic')
-            button = Gtk.Button(child=content,
-                                css_classes=['pill', 'interpreter-voice'])
+            button = Gtk.Button(child=content, valign=Gtk.Align.CENTER,
+                                css_classes=['pill', 'flat'])
             button.connect('clicked', lambda _b, w=who: self._voice(w))
-            voices.append(button)
             self.buttons[who] = (button, content)
+        voices = Gtk.CenterBox(
+            start_widget=self.buttons[ME][0], center_widget=self.talk,
+            end_widget=self.buttons[THEM][0])
         self.typed = Gtk.Entry(hexpand=True,
-                               placeholder_text=_('Or type, then Enter'))
+                               placeholder_text=_('Type, then Enter'))
         self.typed.connect('activate', lambda _e: self._typed())
         self.writer = Gtk.DropDown(model=self._writers())
-        typing = Gtk.Box(spacing=6, margin_start=24, margin_end=24,
-                         margin_bottom=18)
+        typing = Gtk.Box(spacing=6)
         typing.append(self.writer)
         typing.append(self.typed)
-
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        for widget in (self.banner, stage, scroller, self.talk, voices,
-                       typing):
-            body.append(widget)
-        view = Adw.ToolbarView(content=body)
-        view.add_top_bar(bar)
-        self.set_content(view)
-        keys = Gtk.EventControllerKey()
-        keys.connect('key-pressed', self._on_key)
-        self.add_controller(keys)
-        self.connect('close-request', self._on_close)
-        # Hidden when Carnet is locked: nobody is listened to then.
-        self.connect('notify::visible', self._on_visible)
+        reveal = Gtk.Revealer(child=typing)
+        type_button = Gtk.ToggleButton(
+            label=_('Type instead'), halign=Gtk.Align.CENTER,
+            css_classes=['flat', 'dim-label'])
+        type_button.connect('toggled', lambda b: (
+            reveal.set_reveal_child(b.get_active()),
+            self.typed.grab_focus() if b.get_active() else None))
+        for widget in (top, self.banner, stage, voices, type_button,
+                       reveal):
+            self.append(widget)
+        self._show_people()
         self._labels()
         self._show_last()
         self._start()
+
+    # -- the conversation -----------------------------------------------
+
+    @property
+    def listening(self) -> bool:
+        """The microphone is open."""
+        return self.listener is not None or self.recorder is not None
+
+    @property
+    def going(self) -> bool:
+        """Something is said, or was, and is not over."""
+        return bool(self.turns) or self.listening or \
+            bool(self._waiting_sentences)
+
+    @property
+    def name(self) -> str:
+        return self.person['name'] if self.person is not None \
+            else _('Conversation')
+
+    def _show_people(self) -> None:
+        """Those of the project, and nobody in particular."""
+        rows = self.window.db.project_people(self.project.id)
+        self._rows = [None, *rows]
+        chosen = next((n for n, row in enumerate(self._rows)
+                       if row is not None and self.person is not None
+                       and row['id'] == self.person['id']), 0)
+        with self.people.handler_block(self._people_handler):
+            self.people.set_model(Gtk.StringList.new(
+                [_('Someone'), *(row['name'] for row in rows)]))
+            self.people.set_selected(chosen)
+        self.people.set_visible(bool(rows))
+
+    def _on_person(self, dropdown, _param) -> None:
+        """Said once the conversation has started too: it takes their
+        name."""
+        index = dropdown.get_selected()
+        if index >= len(self._rows):
+            return
+        self._name(self._rows[index])
+        if self.turns:
+            self._learn()
+            self._save()
+            self._show_last()
+        elif not self.going:
+            self._speak(self._their_language())
+        self.window.notes.show_live()
+
+    def _name(self, person) -> None:
+        self.person = person
+        self.them = first_name(person['name']) if person is not None \
+            else ''
+        self.writer.set_model(self._writers())
+        self._labels()
+
+    def _speak(self, language: str) -> None:
+        self.theirs = language
+        with self.language.handler_block(self._language_handler):
+            self.language.set_selected(LANGUAGES.index(language))
+        self._labels()
+        self._prepare()
+
+    def begin(self, person=None) -> None:
+        """Another conversation, the model still loaded."""
+        self._name(person)
+        self._show_people()
+        self._speak(self._their_language())
+        self._show_last()
+
+    def finish(self, now: bool = False) -> None:
+        """The conversation is over: the last sentence is waited for,
+        unless `now`."""
+        self._finishing, self._stay = True, False
+        self._stop_talk(now=now)
+        if now:
+            self._drop()
+        self._over()
+
+    def _drop(self) -> None:
+        """What is being recorded or translated is not wanted."""
+        if self.recorder is not None:
+            self.recorder.cancel()
+            self._recorded()
+        self._ignore = self._busy
+        self._waiting_sentences.clear()
+
+    def _over(self) -> None:
+        """Told once nothing is on its way."""
+        if not self._finishing or self.listening or \
+                self._waiting_sentences or self._busy and not self._ignore:
+            return
+        self._finishing = False
+        if self._stay and not self.turns:
+            return                      # nothing was heard yet
+        note = self.note
+        self._forget()
+        self._ended(note)
+
+    def _forget(self) -> None:
+        self.turns, self.note = [], None
+        self._finishing = False
+        self.full.set_active(False)
+        self._show_history()
+        self.banner.set_revealed(False)
+        self._sensitive(not self._busy and self.server is not None)
+        self._labels()
+        self._show_last()
+
+    def _ask_discard(self) -> None:
+        if not self.turns:
+            self.discard()
+            return
+        confirm(self.window, _('Discard this conversation?'),
+                _('What was said is deleted for good.'), _('Discard'),
+                self.discard)
+
+    def discard(self) -> None:
+        self._stop_talk(now=True)
+        self._drop()
+        if self.note is not None:
+            self.window.db.delete_note(self.note.id)
+        self._forget()
+        self._ended(None)
+
+    def _save(self) -> None:
+        """Written in its note after each sentence: nothing is lost."""
+        db = self.window.db
+        names = {ME: author_name(db) or _('Me')}
+        if self.person is not None:
+            names[THEM] = self.person['name']
+        if self.note is None:
+            day = self.turns[0].at.date().isoformat()
+            self.note = Note(None, self.project.id, day,
+                             body_format=MARKDOWN, role=roles.CONVERSATIONS)
+        self.note.title = self.name
+        self.note.body = interpreter.entry(self.turns, names)
+        self.note = db.save_note(self.note)
 
     # -- languages --------------------------------------------------------
 
@@ -220,52 +364,29 @@ class InterpreterWindow(Adw.Window):
             [_('I write'), _('%s writes') % self.them if self.them
              else _('They write')])
 
-    def set_person(self, person) -> None:
-        """Talk with someone else, the model still loaded (what was said
-        before is kept or lost first: see `open_interpreter`)."""
-        self._stop_talk(now=True)
-        self.person = person
-        self.them = first_name(person['name']) if person is not None \
-            else ''
-        self.title.set_subtitle(person['name'] if person is not None
-                                else '')
-        self.writer.set_model(self._writers())
-        self.theirs = self._their_language()
-        with self.language.handler_block(self._language_handler):
-            self.language.set_selected(LANGUAGES.index(self.theirs))
-        self.turns = []
-        self._kept = 0
-        self.history.remove_all()
-        self.scroller.set_visible(False)
-        self.keep.set_sensitive(False)
-        self._labels()
-        self._show_last()
-        self._prepare()
-
     def _labels(self) -> None:
         if self.listener is None:
-            self.talk_content.set_icon_name(
-                'microphone-sensitivity-high-symbolic')
-            self.talk_content.set_label(_('Conversation'))
+            self.talk_icon.set_from_icon_name(
+                'audio-input-microphone-symbolic')
             self.talk.set_tooltip_text(
                 _('Listens to both of you until you stop it')
                 if not cohere.missing(self.service.models_folder) else
                 _('Download Cohere Nano in Preferences › AI models.'))
         else:
-            self.talk_content.set_icon_name('media-playback-stop-symbolic')
-            self.talk_content.set_label(
-                _('Stop') + ' · ' + _('the microphone is open')
-                if not self._stopping else _('The last sentence…'))
-            self.talk.set_tooltip_text(None)
-        self._classes(self.talk, ['destructive-action']
-                      if self.listener is not None else [])
+            self.talk_icon.set_from_icon_name(
+                'media-playback-stop-symbolic')
+            self.talk.set_tooltip_text(_('Stop'))
+        self._classes(self.talk, ['circular', 'mic-button'] + (
+            ['destructive-action'] if self.listener is not None
+            else ['suggested-action']))
+        self.done.set_visible(bool(self.turns) and not self.listening)
         for who, code in ((ME, self.mine), (THEM, self.theirs)):
             button, content = self.buttons[who]
             if self.recorder is not None and who == self._who:
                 content.set_icon_name('media-playback-stop-symbolic')
                 content.set_label(_('Stop') + ' · ' + voice_memo.length_text(
                     self.recorder.seconds))
-                self._classes(button, ['destructive-action'])
+                self._classes(button, ['pill', 'destructive-action'])
                 continue
             if who == ME:
                 label = _('I speak · %s') % language_name(code)
@@ -276,14 +397,12 @@ class InterpreterWindow(Adw.Window):
                 label = _('They speak · %s') % language_name(code)
             content.set_icon_name('audio-input-microphone-symbolic')
             content.set_label(label)
-            self._classes(button, ['suggested-action'] if who == ME
-                          else [])
+            self._classes(button, ['pill', 'flat'])
 
     @staticmethod
-    def _classes(button: Gtk.Button, extra: list[str]) -> None:
+    def _classes(button: Gtk.Button, classes: list[str]) -> None:
         """Only when they change: set again four times a second, the
         colour's transition starts over and the button stays pale."""
-        classes = ['pill', 'interpreter-voice'] + extra
         if set(button.get_css_classes()) != set(classes):
             button.set_css_classes(classes)
 
@@ -423,11 +542,7 @@ class InterpreterWindow(Adw.Window):
     def _stop_recording(self) -> None:
         recorder, who = self.recorder, self._who
         target = self._target
-        self.recorder = None
-        if self._tick:
-            GLib.source_remove(self._tick)
-            self._tick = 0
-        self._labels()
+        self._recorded()
         for button in (*(b for b, _c in self.buttons.values()), self.talk):
             button.set_sensitive(False)
         self._busy = True
@@ -440,6 +555,14 @@ class InterpreterWindow(Adw.Window):
             self._write_down(target, who)
 
         recorder.stop(finished)
+
+    def _recorded(self) -> None:
+        self.recorder = None
+        if self._tick:
+            GLib.source_remove(self._tick)
+            self._tick = 0
+        self._labels()
+        self.window.notes.show_live()
 
     def _write_down(self, target: Path, who: str, sound: bytes = b'',
                     instead: Turn | None = None) -> None:
@@ -467,7 +590,9 @@ class InterpreterWindow(Adw.Window):
         def heard(text: str, failure: str) -> bool:
             if self._closing:
                 return GLib.SOURCE_REMOVE
-            if failure or not text:
+            if self._ignore:
+                self._finish(None, '')
+            elif failure or not text:
                 self._finish(None, failure or _('Nothing was heard'))
             else:
                 self._translate(text, who, sound, instead)
@@ -479,6 +604,7 @@ class InterpreterWindow(Adw.Window):
 
     def _talk(self) -> None:
         if self.listener is not None:
+            self._finishing = self._stay = True
             self._stop_talk()
             return
         if self._busy or self.server is None or self.recorder is not None:
@@ -492,12 +618,13 @@ class InterpreterWindow(Adw.Window):
             return
         self.banner.set_revealed(False)
         # Nobody touches the computer while they talk.
-        self._awake = self.get_application().inhibit(
-            self, Gtk.ApplicationInhibitFlags.IDLE |
+        self._awake = self.app.inhibit(
+            self.window, Gtk.ApplicationInhibitFlags.IDLE |
             Gtk.ApplicationInhibitFlags.SUSPEND, _('Conversation'))
         self._sensitive(True)
         self._labels()
         self._show_last()
+        self.window.notes.show_live()
 
     def _stop_talk(self, now: bool = False) -> None:
         """The microphone closed; what was being said is still
@@ -519,7 +646,7 @@ class InterpreterWindow(Adw.Window):
         self.listener = None
         self._stopping = False
         if self._awake:
-            self.get_application().uninhibit(self._awake)
+            self.app.uninhibit(self._awake)
             self._awake = 0
         self._sensitive(not self._busy and self.server is not None)
         self._labels()
@@ -527,6 +654,10 @@ class InterpreterWindow(Adw.Window):
             self._show_last()
         if error:
             self._problem(error)
+            self._finishing = False
+        self.window.notes.show_live()
+        # The last sentence, if there is one, was given before.
+        self._over()
 
     def _on_heard(self, what: dict) -> None:
         if 'language' in what:
@@ -566,10 +697,6 @@ class InterpreterWindow(Adw.Window):
         self._waiting_sentences.insert(0, Sentence(
             THEM if turn.who == ME else ME, None, turn.sound, turn))
         self._next()
-
-    def _on_visible(self, _window, _param) -> None:
-        if not self.get_visible():
-            self._stop_talk(now=True)
 
     def _typed(self) -> None:
         text = ' '.join(self.typed.get_text().split())
@@ -615,11 +742,13 @@ class InterpreterWindow(Adw.Window):
             return GLib.SOURCE_REMOVE
         self._busy = False
         self.spinner.set_visible(False)
-        self._sensitive(True)
+        self._sensitive(self.server is not None)
+        if self._ignore:                # discarded, or over, meanwhile
+            self._ignore = False
+            self._show_last()
+            return GLib.SOURCE_REMOVE
         place = next((n for n, t in enumerate(self.turns)
                       if t is instead), None)
-        if instead is not None and not instead.sound:
-            turn = None                 # kept in the notes meanwhile
         if turn is not None:
             if place is None:
                 self.turns.append(turn)
@@ -630,11 +759,14 @@ class InterpreterWindow(Adw.Window):
             self._show_history()
             self.banner.set_revealed(False)
             self._learn()
+            self._save()
         elif error:
             self._problem(error)
-        self.keep.set_sensitive(len(self.turns) > self._kept)
+        self._labels()
         self._show_last()
+        self.window.notes.show_live()
         self._next()
+        self._over()
         return GLib.SOURCE_REMOVE
 
     # -- what is shown --------------------------------------------------
@@ -642,7 +774,8 @@ class InterpreterWindow(Adw.Window):
     def _show_last(self) -> None:
         last = self.turns[-1] if self.turns else None
         self.other.set_visible(last is not None and bool(last.sound))
-        if last is None and self.listener is not None:
+        if last is None and (self.listener is not None or not
+                             cohere.missing(self.service.models_folder)):
             self.big.set_label(_('Speak, each in turn'))
             self.said.set_label(_('The translation comes after a second '
                                   'of silence.'))
@@ -662,132 +795,34 @@ class InterpreterWindow(Adw.Window):
         return _('It was in %s') % language_name(turn.target)
 
     def _show_history(self) -> None:
-        self.history.remove_all()
-        for turn in self.turns:
-            self._add_row(turn)
+        """All but the last sentence, shown large."""
+        clear_box(self.history)
+        for turn in self.turns[:-1]:
+            self.history.append(self._line(turn))
+        self.scroller.set_visible(len(self.turns) > 1)
 
-    def _add_row(self, turn: Turn) -> None:
-        who = _('Me') if turn.who == ME else self.them or _('Them')
-        row = Adw.ActionRow(title=turn.said, subtitle=turn.translated,
-                            use_markup=False, subtitle_lines=4,
-                            title_lines=4)
-        row.add_prefix(Gtk.Label(label=who, width_chars=6,
-                                 max_width_chars=10, xalign=0,
-                                 ellipsize=Pango.EllipsizeMode.END,
-                                 css_classes=['caption-heading']))
+    def _line(self, turn: Turn) -> Gtk.Box:
+        mine = turn.said if turn.who == ME else turn.translated
+        line = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
+        line.append(Gtk.Label(
+            label=mine, wrap=True, justify=Gtk.Justification.CENTER,
+            css_classes=['dim-label'] if turn.who == ME else ['heading']))
         if turn.sound:
             again = Gtk.Button(icon_name='view-refresh-symbolic',
                                valign=Gtk.Align.CENTER,
                                tooltip_text=self._it_was(turn),
-                               css_classes=['flat'])
+                               css_classes=['flat', 'dim-label',
+                                            'hear-again'])
             again.connect('clicked', lambda _b: self._hear_again(turn))
-            row.add_suffix(again)
-        row.add_suffix(Gtk.Label(label=turn.at.strftime('%H:%M'),
-                                 css_classes=['dim-label', 'numeric']))
-        self.history.prepend(row)
-        self.scroller.set_visible(len(self.turns) > 1)
+            line.append(again)
+        return line
 
-    # -- keeping --------------------------------------------------------
-
-    def _keep(self) -> None:
-        window = self.window
-        db, project = window.db, window.project
-        turns = self.turns[self._kept:]
-        if not turns:
-            return
-        day = date.today().isoformat()
-        names = {ME: author_name(db) or _('Me')}
-        if self.person is not None:
-            names[THEM] = self.person['name']
-        text = interpreter.entry(turns, names)
-        note = roles.note_of(db, project.id, day, roles.CONVERSATIONS)
-        if note is None:
-            note = Note(None, project.id, day,
-                        roles.note_title(roles.CONVERSATIONS), text,
-                        body_format=MARKDOWN, role=roles.CONVERSATIONS)
-        else:
-            note.body = interpreter.add_to_body(note.body, text)
-        note = db.save_note(note)
-        self._kept = len(self.turns)
-        for turn in self.turns:
-            turn.sound = b''        # written in the notes as they are
-        self._show_history()
-        if not self._busy:
-            self._show_last()
-        self.keep.set_sensitive(False)
-        window.notes.refresh(select_id=note.id)
-        toast = Adw.Toast(title=_('Conversation kept in the notes'))
-        window.toast_overlay.add_toast(toast)
-
-    # -- keys and closing -----------------------------------------------
-
-    def _on_key(self, _controller, keyval, _code, _state) -> bool:
-        from gi.repository import Gdk
-        if keyval == Gdk.KEY_F11:
-            self.full.set_active(not self.full.get_active())
-            return True
-        if keyval == Gdk.KEY_Escape and self.full.get_active():
-            self.full.set_active(False)
-            return True
-        return False
-
-    def _on_close(self, _window) -> bool:
+    def quit(self) -> None:
+        """The model leaves the memory."""
         self._stop_talk(now=True)
-        if len(self.turns) > self._kept and not self._closing:
-            dialog = Adw.AlertDialog(
-                heading=_('Keep the conversation?'),
-                body=_('It goes into the day’s note “Conversations”. '
-                       'Otherwise it is lost.'))
-            dialog.add_response('lose', _('Lose it'))
-            dialog.add_response('keep', _('Keep in the notes'))
-            dialog.set_response_appearance(
-                'lose', Adw.ResponseAppearance.DESTRUCTIVE)
-            dialog.set_response_appearance(
-                'keep', Adw.ResponseAppearance.SUGGESTED)
-            dialog.set_default_response('keep')
-            dialog.set_close_response('cancel')
-            dialog.connect('response', self._on_answer)
-            dialog.present(self)
-            return True
-        self._quit()
-        return False
-
-    def _on_answer(self, _dialog, response: str) -> None:
-        if response == 'cancel':
-            return
-        if response == 'keep':
-            self._keep()
-        self._quit()
-        self.close()
-
-    def _quit(self) -> None:
-        self._stop_talk(now=True)
+        self._drop()
         self._closing = True
-        if self._tick:
-            GLib.source_remove(self._tick)
-            self._tick = 0
-        if self.recorder is not None:
-            self.recorder.cancel()
-            self.recorder = None
         if self.server is not None:
             server, self.server = self.server, None
             threading.Thread(target=server.stop, daemon=True).start()
         shutil.rmtree(self.folder, ignore_errors=True)
-
-
-def open_interpreter(window, person=None) -> None:
-    """One interpreter at a time, its model kept loaded: shown again, for
-    the person asked if what was said before is in the notes (otherwise
-    it stays as it is, to be kept or lost first)."""
-    current = getattr(window, 'interpreter', None)
-    if current is not None and not current._closing:
-        def who(row):
-            return None if row is None else row['id']
-        if who(current.person) != who(person) and \
-                len(current.turns) <= current._kept and \
-                current.listener is None and not current._busy:
-            current.set_person(person)
-        current.present()
-        return
-    window.interpreter = InterpreterWindow(window, person)
-    window.interpreter.present()

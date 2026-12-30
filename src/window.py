@@ -41,6 +41,7 @@ class CarnetWindow(Adw.ApplicationWindow):
     narrow = Gtk.Template.Child()
     stack = Gtk.Template.Child()
     header_bar = Gtk.Template.Child()
+    view = Gtk.Template.Child()
     toast_overlay = Gtk.Template.Child()
     checks_button = Gtk.Template.Child()
     checks_count = Gtk.Template.Child()
@@ -94,8 +95,9 @@ class CarnetWindow(Adw.ApplicationWindow):
         edit.connect('activate', lambda *_args: self.edit_project())
         self.add_action(edit)
         border = Gio.SimpleAction(name='border')
-        border.connect('activate', lambda *_args: BorderDialog(self).present(
-            self))
+        # Nothing recorded meanwhile: the project may leave the computer.
+        border.connect('activate', lambda *_args: self.notes.settle(
+            lambda: BorderDialog(self).present(self)))
         self.add_action(border)
         # Someone starts talking: one click (or Ctrl+T) from any tab.
         talk = Gio.SimpleAction(name='interpreter')
@@ -104,7 +106,6 @@ class CarnetWindow(Adw.ApplicationWindow):
         checks = Gio.SimpleAction(name='checks')
         checks.connect('activate', lambda *_args: self.media.open_checks())
         self.add_action(checks)
-        self.interpreter = None
         self.connect('close-request', self._on_close_request)
         # Nothing focused at first: the summary would show up selected.
         self.connect('map', lambda _win: GLib.idle_add(self._unfocus))
@@ -119,8 +120,13 @@ class CarnetWindow(Adw.ApplicationWindow):
             if count else _('Checks'))
 
     def open_interpreter(self, person=None) -> None:
-        from .interpreter_window import open_interpreter
-        open_interpreter(self, person)
+        """In the Notes, with someone if known."""
+        self.notes.interpret(person)
+
+    def show_bars(self, shown: bool) -> None:
+        """The tabs and the buttons over them."""
+        self.view.set_reveal_top_bars(shown)
+        self.view.set_reveal_bottom_bars(shown)
 
     def _unfocus(self) -> bool:
         self.set_focus(None)
@@ -271,6 +277,10 @@ class CarnetWindow(Adw.ApplicationWindow):
     def _on_close_request(self, _window) -> bool:
         """Do not lose what was typed just before closing."""
         self.flush()
+        if self.notes.recording is not None:
+            self.notes.settle(self.close)   # the memo kept, then closed
+            return True
+        self.notes.settle(lambda: None)
         return False
 
     def synced(self, report) -> None:

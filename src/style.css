@@ -226,21 +226,116 @@ row.task-done .title {
 }
 
 /* Notes: a quiet editor with a large title. */
+.note-pane {
+  padding: 24px 32px;
+}
+
 entry.note-title {
-  font-size: 1.6em;
+  font-size: 2em;
   font-weight: 800;
-  min-height: 48px;
+  min-height: 52px;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
 }
 
 textview.note-body,
 textview.note-body > text {
   background-color: transparent;
-  font-size: 1.05em;
+  font-size: 1.12em;
+}
+
+/* The day and time, over the note: text until the pointer is on it. */
+menubutton.note-when > button {
+  font-weight: normal;
+  margin-left: -10px;
+  padding: 0 10px;
+  color: alpha(currentColor, 0.7);
+}
+
+button.note-menu {
+  font-weight: normal;
+}
+
+/* The three ways to take a note, over the list. */
+button.note-way {
+  padding: 10px 4px;
+  border-radius: 12px;
+  font-size: 0.9em;
+}
+
+entry.note-search {
+  background: none;
+  box-shadow: none;
+}
+
+list.notes-list {
+  padding: 0 14px 14px 14px;
+}
+
+list.notes-list > row {
+  min-height: 42px;
+  padding: 0 14px;
+  margin: 1px 0;
+  border-radius: 11px;
+}
+
+list.notes-list > row:selected {
+  background-color: var(--card-bg-color);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+}
+
+list.notes-list > row:selected label:not(.note-time) {
+  font-weight: 600;
+}
+
+list.notes-list > row:selected .note-icon:not(.memo-recording) {
+  color: var(--accent-color);
+}
+
+.note-icon:not(.memo-recording),
+.note-time:not(.memo-recording) {
+  opacity: 0.7;
+}
+
+.note-time {
+  font-size: 0.88em;
 }
 
 .notes-day {
-  margin: 14px 10px 4px 10px;
-  color: var(--accent-color);
+  margin: 22px 14px 6px 14px;
+}
+
+button.mic-button {
+  min-width: 76px;
+  min-height: 76px;
+}
+
+button.mic-button.destructive-action {
+  background-color: var(--destructive-bg-color);
+  color: var(--destructive-fg-color);
+}
+
+button.sound-play {
+  min-width: 42px;
+  min-height: 42px;
+}
+
+.memo-time {
+  font-size: 5em;
+  font-weight: 300;
+}
+
+button.hear-again {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+}
+
+/* The microphone is open: red, on the tab too. */
+viewswitcher indicatorbin > indicator {
+  background-color: var(--destructive-bg-color);
 }
 
 /* Rich text toolbar of the notes. */
@@ -784,23 +879,12 @@ button.memo-play {
 
 /* The interpreter: the translation large, for the other person. */
 .interpreter-big {
-  font-size: 2.4em;
+  font-size: 3em;
   font-weight: 700;
 }
 
 .interpreter-said {
   font-size: 1.15em;
-}
-
-button.interpreter-voice {
-  padding: 14px 24px;
-  font-size: 1.1em;
-}
-
-/* Recording: filled, not the pale red that looks switched off. */
-button.interpreter-voice.destructive-action {
-  background-color: var(--destructive-bg-color);
-  color: var(--destructive-fg-color);
 }
 
 /* A face cut from a photo, in the media's panel. */

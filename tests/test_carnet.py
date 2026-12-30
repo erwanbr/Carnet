@@ -4038,8 +4038,7 @@ ok('English sentence below into French' in pr_ and 'English sentence: And the ri
 ok(_ip.clean('Translation: « Et le riz ? »') == 'Et le riz ?' and _ip.clean('\n Et le riz ?\n') == 'Et le riz ?' and _ip.clean('') == '', 'interpreter: the translation alone')
 ok(_ip.first_name(' Mohamed  Ag Alhassane') == 'Mohamed' and _ip.first_name('') == '', 'interpreter: a person called by their first name')
 en_ = _ip.entry([t1_, t2_], {_ip.ME: 'Awa', _ip.THEM: 'Amadou'})
-ok(en_.startswith('**10:05** · conversation through the interpreter (French – English)') and '**Awa:** Combien coûte le mil ?\n> How much is millet?' in en_ and '**Amadou:** A third more' in en_ and _ip.entry([]) == '', "interpreter: the conversation for the day's note")
-ok(_ip.add_to_body('', 'b') == 'b' and _ip.add_to_body('a\n', 'b') == 'a\n\nb', 'interpreter: added after the note')
+ok(en_.startswith('**10:05** · conversation through the interpreter (French – English)') and '**Awa**: Combien coûte le mil ?\n> How much is millet?' in en_ and '\n> A third more' in en_ and '**Amadou**: ' in en_ and _ip.entry([]) == '', "interpreter: the conversation for the day's note")
 ok(_ip.heard([(0, 900, ' Et le  riz'), (900, 1500, ' ?'), (1500, 1600, '  ')]) == 'Et le riz ?', 'interpreter: what whisper heard, in one line')
 # a conversation listened to: where a sentence ends, whose language it is
 from carnet import listener as _ls, listener_run as _lsr
@@ -5589,6 +5588,19 @@ if Gtk.init_check():
     ok('DONE' in _s.stdout and 'Traceback' not in _s.stderr, f"dashboard: to its end, no error {'' if 'DONE' in _s.stdout else _s.stdout[-500:]}{_s.stderr[-2000:] if 'Traceback' in _s.stderr else ''}")
 else:
     print('SKIP dashboard and maps (no display)')
+# the Notes: a note, a memo and a conversation beside the list
+if Gtk.init_check():
+    _nphome = tmp / 'notes_panel'; _nphome.mkdir()
+    _npenv = {**os.environ, 'HOME': str(_nphome), 'CARNET_DB': str(_nphome / 'carnet.db'), 'LANGUAGE': 'en', 'GSETTINGS_BACKEND': 'memory', 'GSK_RENDERER': 'cairo',
+              'TMPDIR': str(_nphome), 'PYTHONPATH': os.pathsep.join(p for p in sys.path if p),
+              **{f'XDG_{k}_HOME': str(_nphome / k.lower()) for k in ('DATA', 'CACHE', 'CONFIG')}}
+    for _k in ('DATA', 'CACHE', 'CONFIG'): (_nphome / _k.lower()).mkdir()
+    _np = subprocess.run([sys.executable, str(Path(__file__).with_name('notes_panel.py'))], env=_npenv, capture_output=True, text=True, timeout=120)
+    for _line in _np.stdout.splitlines():
+        if _line.startswith(('PASS ', 'FAIL ')): ok(_line.startswith('PASS'), _line[5:])
+    ok('DONE' in _np.stdout and 'Traceback' not in _np.stderr, f"notes: to its end, no error {_np.stderr[-2000:] if 'Traceback' in _np.stderr else ''}")
+else:
+    print('SKIP notes (no display)')
 # a window closed while its media wait to be copied onto a backup disk: the
 # copy under way ends, those of the other window follow
 if Gtk.init_check():

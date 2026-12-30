@@ -60,6 +60,7 @@ images.
 - **Budget** in any currency, with receipts attached and an expense report.
 - **Notes** in rich text, tied to a day, and **voice memos** transcribed on
   the computer; a note can be exported for LibreOffice or as Markdown.
+  Writing, recording and interpreting are all done beside the list.
 - **Files** for contracts, permits, scans, tracks, and everything else.
 - **People** met and/or interviewed: their role, phone, e-mail, social
   networks and languages. Their faces
@@ -69,7 +70,8 @@ images.
 - **Interpreter**: an offline conversation with someone who speaks another
   language, each sentence transcribed (Cohere Nano or Whisper) and
   translated (Gemma) on the computer. Started once, it listens to both and
-  finds who speaks by the language; it can be kept in the day's notes.
+  finds who speaks by the language; what is said is written in a note of
+  its own as it goes.
 - **Border mode**: a project can be sealed in an encrypted vault and removed
   from the computer before a checkpoint, optionally with a decoy opened by a
   second passphrase.

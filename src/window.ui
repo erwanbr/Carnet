@@ -16,7 +16,7 @@
       </object>
     </child>
     <property name="content">
-      <object class="AdwToolbarView">
+      <object class="AdwToolbarView" id="view">
         <child type="top">
           <object class="AdwHeaderBar" id="header_bar">
             <property name="title-widget">
@@ -69,13 +69,6 @@
                 <property name="icon-name">system-search-symbolic</property>
                 <property name="tooltip-text" translatable="yes">Search this project (Ctrl+Shift+F)</property>
                 <property name="action-name">app.search</property>
-              </object>
-            </child>
-            <child type="end">
-              <object class="GtkButton">
-                <property name="icon-name">carnet-interpreter-symbolic</property>
-                <property name="tooltip-text" translatable="yes">Interpreter (Ctrl+T)</property>
-                <property name="action-name">win.interpreter</property>
               </object>
             </child>
             <child type="end">

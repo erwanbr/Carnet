@@ -14,8 +14,8 @@ microphone, or found in a conversation listened to without a break (see
 does not know (the language given, not guessed: a short sentence is
 easily mistaken), and translated by Gemma,
 which llama.cpp's server keeps loaded for the time of the conversation,
-on a socket of this computer only (see `meaning`). The conversation can
-be kept in the day's note. The recordings are not kept. This module
+on a socket of this computer only (see `meaning`). The conversation has
+a note of its own. The recordings are not kept. This module
 does not import GTK.
 """
 
@@ -85,21 +85,26 @@ def clean(answer: str) -> str:
 # -- the conversation kept ----------------------------------------------------
 
 def entry(turns: list[Turn], names: dict[str, str] | None = None) -> str:
-    """A conversation as Markdown for the day's note: what each one said,
-    and its translation as a quotation."""
+    """A conversation as Markdown for its note: who speaks, then the
+    sentence in the reporter's language, and in the other's as a
+    quotation."""
     if not turns:
         return ''
     names = names or {}
     me = names.get(ME) or _('Me')
     them = names.get(THEM) or _('Them')
     first = turns[0].at.strftime('%H:%M')
-    pair = f'{language_label(turns[0].source)} – ' \
-        f'{language_label(turns[0].target)}' if turns[0].source else ''
+    codes = (turns[0].source, turns[0].target)
+    if turns[0].who == THEM:
+        codes = codes[::-1]
+    pair = f'{language_label(codes[0])} – {language_label(codes[1])}' \
+        if turns[0].source else ''
     parts = [f'**{first}** · ' + _('conversation through the interpreter')
              + (f' ({pair})' if pair else '')]
     for turn in turns:
-        speaker = me if turn.who == ME else them
-        parts.append(f'**{speaker}:** {turn.said}\n> {turn.translated}')
+        speaker, mine, theirs = (me, turn.said, turn.translated) \
+            if turn.who == ME else (them, turn.translated, turn.said)
+        parts.append(f'**{speaker}**: {mine}\n> {theirs}')
     return '\n\n'.join(parts)
 
 
@@ -107,10 +112,6 @@ def first_name(name: str) -> str:
     """What the buttons call someone: the first word of their name."""
     words = name.split()
     return words[0] if words else ''
-
-
-def add_to_body(body: str, text: str) -> str:
-    return f'{body.rstrip()}\n\n{text}' if body.strip() else text
 
 
 # -- llama.cpp's server, for a conversation ---------------------------------

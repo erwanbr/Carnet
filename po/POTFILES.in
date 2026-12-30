@@ -43,7 +43,7 @@ src/import_dialog.py
 src/import_report.py
 src/importer.py
 src/interpreter.py
-src/interpreter_window.py
+src/interpreter_pane.py
 src/listener.py
 src/languages.py
 src/lighttable.py
@@ -56,7 +56,7 @@ src/media_filter_bar.py
 src/media_question.py
 src/media_page.py
 src/media_panel.py
-src/memo_dialog.py
+src/memo_pane.py
 src/memo_player.py
 src/memo_voices.py
 src/notes_export.py

@@ -9,8 +9,8 @@
 The sound is recorded by GStreamer (the default microphone, Opus in an
 Ogg file), kept in the project's Files (folder "Voice memos"), then
 transcribed on this computer by whisper.cpp (see `transcription`); what
-was said goes into the day's note "Voice memos", after the time and
-length of the memo. When several people speak (see `speakers`), each
+was said goes into a note of its own, after the time and length of the
+memo (before December 2026, all those of a day shared one). When several people speak (see `speakers`), each
 turn has its line, after the name of who speaks. This module does not
 import GTK.
 """
@@ -61,13 +61,39 @@ def entry(when: datetime, seconds: float, text: str,
           problem: str = '') -> str:
     """The memo in the note (Markdown): its time and length, then what
     was said, or why it is not written down."""
-    head = _('**%(time)s** · voice memo, %(length)s') % {
-        'time': when.strftime('%H:%M'), 'length': length_text(seconds)}
+    start = head(when, seconds)
     if text.strip():
-        return f'{head}\n\n{text.strip()}'
+        return f'{start}\n\n{text.strip()}'
     if problem:
-        return f'{head}\n\n_{_("Not written down: %s") % problem}_'
-    return f'{head}\n\n_{_("Nothing was heard.")}_'
+        return f'{start}\n\n_{_("Not written down: %s") % problem}_'
+    return f'{start}\n\n_{_("Nothing was heard.")}_'
+
+
+def head(when: datetime, seconds: float) -> str:
+    """The first line of a memo in its note."""
+    return _('**%(time)s** · voice memo, %(length)s') % {
+        'time': when.strftime('%H:%M'), 'length': length_text(seconds)}
+
+
+def title(text: str, longest: int = 42) -> str:
+    """What a memo is called: its first sentence, or as many of its
+    words as fit."""
+    words = text.split()
+    chosen = ''
+    for word in words:
+        if chosen and len(chosen) + 1 + len(word) > longest:
+            return chosen.rstrip(',;:') + '…'
+        chosen = f'{chosen} {word}'.strip()
+        if word[-1] in '.!?…' and len(chosen) > 8:
+            break
+    return chosen.rstrip('.')
+
+
+def alone(lines: list[str]) -> bool:
+    """Whether the text of a note is one memo, or one conversation, and
+    nothing before it."""
+    return bool(lines) and is_head(lines[0]) and \
+        sum(map(is_head, lines)) == 1
 
 
 def conversation(parts: list[tuple[int, int, str]],

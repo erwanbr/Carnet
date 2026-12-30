@@ -374,10 +374,8 @@ class EndOfDayDialog(Adw.Dialog):
         self.show(scan=False)
 
     def _memo(self) -> None:
-        from .memo_dialog import MemoDialog
-        dialog = MemoDialog(self.window)
-        self._again_after(dialog)
-        dialog.present(self.window)
+        self.close()
+        self.window.notes.record_memo()
 
 
 def check(window, day: str, scan: bool = False) -> end_of_day.Checked:

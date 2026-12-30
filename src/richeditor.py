@@ -759,3 +759,48 @@ class FormatBar(Gtk.Box):
         for name, button in self._blocks.items():
             button.set_active(name == kind)
         self._syncing = False
+
+
+class SelectionBar(Gtk.Popover):
+    """The `FormatBar` of a view, over the text selected and only then:
+    nothing is between the reporter and the note while it is written."""
+
+    def __init__(self, view: RichTextView):
+        super().__init__(child=FormatBar(view), autohide=False,
+                         position=Gtk.PositionType.TOP, can_focus=False,
+                         css_classes=['selection-bar'])
+        self.view = view
+        self._source = 0
+        self.set_parent(view)
+        view.buffer.connect('notify::has-selection',
+                            lambda *_a: self._later())
+        view.connect('styles-changed', lambda _v: self._later())
+        view.connect('unmap', lambda _v: self.popdown())
+        focus = Gtk.EventControllerFocus()
+        focus.connect('leave', lambda _c: self._later())
+        view.add_controller(focus)
+
+    def _later(self) -> None:
+        # Once the selection is made, not at each letter of it.
+        if self._source:
+            GLib.source_remove(self._source)
+        self._source = GLib.timeout_add(200, self._sync)
+
+    def _sync(self) -> bool:
+        self._source = 0
+        bounds = self.view.buffer.get_selection_bounds()
+        if not bounds or not self.view.get_mapped() or \
+                not self.view.has_focus():
+            self.popdown()
+            return GLib.SOURCE_REMOVE
+        start, end = (self.view.get_iter_location(i) for i in bounds)
+        x, y = self.view.buffer_to_window_coords(
+            Gtk.TextWindowType.WIDGET, start.x, start.y)
+        spot = Gdk.Rectangle()
+        spot.x, spot.y = x, y
+        spot.width = max(1, end.x - start.x) if end.y == start.y else \
+            max(1, self.view.get_width() - x)
+        spot.height = start.height
+        self.set_pointing_to(spot)
+        self.popup()
+        return GLib.SOURCE_REMOVE
