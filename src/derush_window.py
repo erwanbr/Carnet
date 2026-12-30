@@ -50,7 +50,8 @@ KEYS = (
     ('Ctrl ← →', N_('Start, end')),
     ('J L', N_('Five seconds')), ('I O', N_('In, out')),
     ('M', N_('Marker')), ('⌫', N_('Remove what is here')),
-    ('G', N_('Day, place, person')), ('C', N_('Category')), ('1 … 9', N_('Tags')), ('T', N_('Another tag')),
+    ('G', N_('Day, place, person')), ('C', N_('Category')),
+    ('1 … 9', N_('Tags')), ('T', N_('Another tag')),
     ('W', N_('All the text')), ('⇧ ↑ ↓', N_('Sentences')),
     ('⏎', N_('Keep the sentence')), ('S', N_('Speed')), ('Z', N_('Undo')),
     ('F', N_('Full screen')))

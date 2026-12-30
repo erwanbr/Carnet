@@ -247,6 +247,7 @@ class ScopePopover(Gtk.Popover):
             margin_start=12) if row in self._titles else None)
 
     def _take_first(self) -> None:
+        self._fill()        # typed fast: not looked for yet
         row = self.rows.get_row_at_index(0)
         if self.entry.get_text().strip() and row is not None:
             self._take(row)
