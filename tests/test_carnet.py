@@ -4561,8 +4561,16 @@ import ast as _prast
 _prsrc = (Path(_xw.__file__).parent / 'application.py').read_text()
 _prfn = next(n for n in _prast.walk(_prast.parse(_prsrc)) if isinstance(n, _prast.FunctionDef) and n.name == '_on_mount_added')
 _prns = {}; exec(compile(_prast.Module([_prfn], []), 'application.py', 'exec'), _prns)
-_prsw = []; _prns['_on_mount_added'](types.SimpleNamespace(db=_prdb, writer=types.SimpleNamespace(sweep_soon=lambda *a: _prsw.append(a))), None, None)
-_prns['_on_mount_added'](types.SimpleNamespace(db=None, writer=None), None, None)
+_prsw = []; _prns['_on_mount_added'](types.SimpleNamespace(db=_prdb, writer=types.SimpleNamespace(sweep_soon=lambda *a: _prsw.append(a)), cloud=None), None, None)
+_prns['_on_mount_added'](types.SimpleNamespace(db=None, writer=None, cloud=None), None, None)
+from gi.repository import Gio as _prgio
+_prsent = []; _prself = types.SimpleNamespace(db=_prdb, writer=None, cloud=types.SimpleNamespace(soon=lambda: _prsent.append(1)))
+for _pruri in ('file:///run/media/someone/Disk', 'sftp://nas.invalid/', 'smb://nas.invalid/share'):
+    _prns['_on_mount_added'](_prself, None, types.SimpleNamespace(get_root=lambda: _prgio.File.new_for_uri(_pruri)))
+ok(len(_prsent) == 1, f'a disk plugged in: what waited for it is sent soon; a server mounted by the sending never starts one ({_prsent})')
+from carnet.cloud_service import CloudService as _PrCS
+_prran = []; _prcs = type('_C', (_PrCS,), {'run': lambda self, *a, **k: _prran.append((a, k))}).__new__(type('_C', (_PrCS,), {'run': lambda self, *a, **k: _prran.append((a, k))})); _prcs._delay = 0
+_prcs._delayed(); ok(_prran == [((), {})], f'a disk plugged in: an automatic sending, not a forced one: « Send automatically » and the network are respected ({_prran})')
 _prgone = _prroot.with_name(_prroot.name + '-away'); _prx = _prg(_prr); _prx.rating = 2; _prdb.save_media([_prx]); _prroot.rename(_prgone)
 _prmw.sweep(); _prmw.flush(); _prgone.rename(_prroot); _prmw.sweep(); _prmw.flush()
 ok(_prsw == [()] and _xw.read_values(_prroot / 'P.JPG.xmp').get('rating') == ['2'], 'XMP: a disk plugged in is looked at, what was sorted without it is written')

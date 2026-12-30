@@ -103,9 +103,9 @@ class App(CarnetApplication):
         ok(before==(db.get_setting(f'cloud:{p.uuid}'),db.get_setting(f'cloud_state:{p.uuid}')) and not calls,f'opening changes and sends nothing {calls}')
         # closed during a sending, then hidden dashboard
         d.open_storage(); start(); d.close_storage(); ok(c.running==p.uuid and d.exports.working.get_visible(),'closed during a sending: it goes on'); 
-        w.stack.set_visible_child_name('notes'); spin(1); ok(not w.cloud.watched and not w.cloud._timer,f'Dashboard hidden: nothing read {w.cloud._watchers} {d.get_mapped()}')
-        w.stack.set_visible_child_name('dashboard'); spin(.4); ok(w.cloud.watched and d.exports.working.get_visible(),'shown again')
-        d.open_storage(); spin(.2); w.set_visible(False); spin(.2); ok(not w.cloud.watched,'locked: nothing read'); w.present(); spin(.3); ok('storage' in w.cloud._watchers,'unlocked: followed again')
+        w.stack.set_visible_child_name('notes'); until(lambda:not w.cloud.watched); ok(not w.cloud.watched and not w.cloud._timer,f'Dashboard hidden: nothing read {w.cloud._watchers} {d.get_mapped()}')
+        w.stack.set_visible_child_name('dashboard'); until(lambda:w.cloud.watched); ok(w.cloud.watched and d.exports.working.get_visible(),'shown again')
+        d.open_storage(); spin(.2); w.set_visible(False); until(lambda:not w.cloud.watched); ok(not w.cloud.watched,'locked: nothing read'); w.present(); until(lambda:'storage' in w.cloud._watchers); ok('storage' in w.cloud._watchers,'unlocked: followed again')
         d.close_storage(); spin(.2); c.running=''; cl.save_destinations(db,[]); db.set_setting(f'cloud:{p.uuid}','{}')
         # a mirror: this computer receives the project from another one
         from carnet.cloud_service import own_mirror

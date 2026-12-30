@@ -342,11 +342,15 @@ class CarnetApplication(Adw.Application):
             self.writer.sweep()
         return GLib.SOURCE_CONTINUE
 
-    def _on_mount_added(self, *_args) -> None:
+    def _on_mount_added(self, _monitor, mount) -> None:
         """A disk plugged in: what its photos lack is written at once,
-        not at the next sweep (Carnet may be closed before)."""
+        not at the next sweep (Carnet may be closed before), and those
+        that waited for it are sent. Not for a server: the sending mounts
+        it itself, and would start again after each failure."""
         if self.writer is not None and self.db is not None:
             self.writer.sweep_soon()
+        if self.cloud is not None and mount.get_root().is_native():
+            self.cloud.soon()
 
     def _taken_from_files(self, projects: set[str], people: bool) -> None:
         """Media took what their files already said (written by another
