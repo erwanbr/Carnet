@@ -2445,21 +2445,35 @@ _mhdisk = Path(tempfile.mkdtemp()); (_mhdisk / 'Carnet' / _mhno.uuid).mkdir(pare
 _mhdb.set_setting('cloud_local:nas', str(_mhdisk))
 ok(_mhs.received(_mhno) is None, 'mirror here: a disk this computer sends to does not make it the mirror')
 if _OlGtk.init_check():
+    from carnet import cloud_service as _mhcs
     def _mhlook(project):
         page = _olpg.CloudPage(_OlNS(db=_mhdb, project=project, get_application=lambda: _mhapp, connect=lambda *_a: 0)); page.refresh(); return page
     _mhnames = lambda page: [page.server_row.get_model().get_string(i) for i in range(page.server_row.get_model().get_n_items())]
     _mhpage = _mhlook(_mhp)
-    ok(_mhpage.verdict.get_label() == 'This computer is the mirror' and _mhpage.verdict_detail.get_label().split('\n') == ['Another computer sends this project here', '1 media not received yet', '2 media of this computer are not sent anywhere'], f'mirror here: the Cloud tab says so, and what is not elsewhere ({_mhpage.verdict_detail.get_label()})')
+    _mhtell = lambda: (_mhpage.refresh(), (_mhpage.verdict.get_label(), _mhpage.verdict_detail.get_label().split('\n')))[1]
+    _mhown2 = '2 media of this computer are not sent anywhere'; _mhsays = _mhtell()
+    ok(_mhsays == ('Receiving from another computer…', ['1 media to come', _mhown2]) and _mhpage.bar.get_visible() and _mhpage.bar.get_fraction() == 0.75, f'mirror here: receiving, and what is not elsewhere ({_mhsays})')
+    import os as _mhos, time as _mhtime
+    _mhago = _mhtime.time() - 3600; _mhos.utime(_mhman, (_mhago, _mhago)); _mhsays = _mhtell()
+    ok(_mhsays[0] == '1 media not received yet' and _mhsays[1][0].startswith('Nothing came since ') and _mhsays[1][1] == _mhown2 and not _mhpage.bar.get_visible(), f'mirror here: nothing comes any more ({_mhsays})')
+    _mhvid = _mhown / _mhp.uuid / 'media' / 'V'; _mhvid.mkdir(parents=True); (_mhvid / '.big.MP4.part').write_bytes(b'x'); _mhsays = _mhtell()
+    ok(_mhsays[0].startswith('Receiving'), 'mirror here: a big file on its way counts, the manifest not written meanwhile'); (_mhvid / '.big.MP4.part').unlink()
+    _mhwas = _mhman.read_text(); _mhfull = json.loads(_mhwas); _mhfull['files'][_mhm[3].uuid] = {'size': 5}; _mhman.write_text(json.dumps(_mhfull))
+    _mhs.waiting = {_mhcs.NOT_KNOWN: 4}; ok(_mhtell()[0] == 'This computer is the mirror', 'mirror here: what waits for another project is not told here')
+    _mhs.waiting = {_mhcs.NO_FOLDER: 5}; _mhsays = _mhtell(); ok(_mhsays[0] == '1 media received waits to be filed' and 'disk' in _mhsays[1][0], f'mirror here: received, waiting to be filed ({_mhsays})')
+    _mhs.waiting = {}; (_mhroot / _mhm[3].rel_path).write_bytes(b'photo'); _mhsays = _mhtell()
+    ok(_mhsays == ('This computer is the mirror', ['Everything the other computer sends is here', _mhown2]), f'mirror here: all is here ({_mhsays})')
+    _mhpage._on_map(); _mhtimer = _mhpage._timer; _mhpage._stop_looking(); ok(_mhtimer and not _mhpage._timer, 'mirror here: looked at again only while the tab is shown')
+    (_mhroot / _mhm[3].rel_path).unlink(); _mhman.write_text(_mhwas); _mhpage.refresh()
     ok(_mhpage.sent_row.get_title() == 'Received' and _mhpage.sent_row.get_subtitle().split('\n')[0] == _olpg._files(2, 12) and _mhnames(_mhpage) == ['This computer (mirror)', 'NAS'] and not any(w.get_visible() for w in (_mhpage.send_button, _mhpage.add_button, _mhpage.what_row, _mhpage.failed_row, _mhpage.level)), f'mirror here: nothing to send is shown, another server can be chosen ({_mhnames(_mhpage)})')
     _mhpno = _mhlook(_mhno)
     ok(_mhpno.verdict.get_label() == 'Not copied to a server' and _mhnames(_mhpno) == ['None', 'Here', 'NAS'] and not _mhpno.send_button.get_visible() and not _mhpno.what_row.get_visible() and _mhpno.sent_row.get_title() == 'On this computer', 'mirror here: a project not received nor sent')
     _mhdb.set_setting(f'cloud:{_mhp.uuid}', json.dumps({'destination': 'nas', 'auto': False})); _mhpage.refresh()
-    ok(_mhpage.send_button.get_visible() and _mhpage.what_row.get_visible() and _mhpage.sent_row.get_title() == 'On NAS' and _mhpage.verdict.get_label() != 'This computer is the mirror' and _mhnames(_mhpage)[0] == 'This computer (mirror)', 'mirror here: a server chosen all the same, the tab sends there')
+    ok(_mhpage.send_button.get_visible() and _mhpage.what_row.get_visible() and _mhpage.sent_row.get_title() == 'On NAS' and _mhpage.verdict.get_label() != 'This computer is the mirror' and not _mhpage._mirror and _mhnames(_mhpage)[0] == 'This computer (mirror)', 'mirror here: a server chosen all the same, the tab sends there')
     _mhdb.set_setting(f'cloud:{_mhp.uuid}', '{}')
 # the tab sent from: each state, the switches, and nothing written nor sent
 # by looking at it
 if _OlGtk.init_check():
-    from carnet import cloud_service as _mhcs
     _mhkinds = [_Media(None, _mhno.id, _k, f'k.{_k}', f'k.{_k}', 5, f'kind{_k}', '', '2026-12-01T10:00:00') for _k in ('photo', 'video', 'audio')]
     _mhkroot = Path(tempfile.mkdtemp()); _mhdb.set_media_root(_mhno.uuid, str(_mhkroot))
     for _m in _mhkinds:
@@ -2475,6 +2489,9 @@ if _OlGtk.init_check():
     _mhat = '2026-12-01T10:00:00Z'; _mhone = {k: v for k, v in _mhnow.items() if k != _mhkinds[1].uuid}
     _mht = _mhstate(_mhnow, at=_mhat); ok(_mht[0] == 'Everything is on NAS' and _mht[1].startswith('Last sent: ') and _mht[2] == _olpg._files(4, 15) and not _mhpno.level.get_visible() and not _mhpno.send_button.get_visible(), f'cloud tab: all sent ({_mht})')
     _mht = _mhstate(_mhone, at=_mhat); ok(_mht[0] == '1 file is not on NAS yet' and _mht[1].endswith('not sent automatically') and _mht[2].startswith('3 of 4 files') and 'Last sent: ' in _mht[2] and _mhpno.level.get_visible() and _mhpno.send_button.get_sensitive(), f'cloud tab: some left to send ({_mht})')
+    ok(not _mhpno.alert.get_visible(), 'cloud tab: no check, no alarm')
+    for _mhcheck in ({'verified_at': _mhat, 'verified': {'missing': 3}}, {'verified_at': _mhat, 'verify_failed_at': _mhat, 'verify_error': 'No route'}):
+        _mht = _mhstate(_mhnow, **_mhcheck); ok(_mhpno.alert.get_visible() and ('3 files were missing' in _mht[2] or ('right size' in _mht[2] and 'No route' in _mht[2])), f'cloud tab: a check that found or failed is seen ({_mht[2]})')
     _mhs.why_waiting = lambda: 'No network'; _mht = _mhstate(_mhone); ok(_mht[1].endswith('No network') and 'Never sent' in _mht[2], f'cloud tab: why it waits ({_mht})')
     _mht = _mhstate(_mhone, error='No <b>route'); ok(_mht[0] == 'The copy to NAS is failing' and _mht[1] == 'No <b>route\nNo network' and _mhpno.verdict_detail.get_selectable(), f'cloud tab: failing ({_mht})'); _mhs.why_waiting = lambda: ''
     _mht = _mhstate(_mhone, failed={_mhkinds[1].uuid: 'refused'}); ok(_mht[0] == '1 file could not be sent' and _mhpno.failed_row.get_visible() and [r.get_title() for r in _mhpno._failed] == ['k.video'] and not _mhpno.verdict_detail.get_label().endswith('\n'), f'cloud tab: a file not sent, and why ({_mht})')
@@ -2484,11 +2501,11 @@ if _OlGtk.init_check():
     _mhs.running = ''; _mhs.progress = (0, 0); _mhpno.get_mapped = lambda: False
     _mhkept = lambda: json.loads(_mhdb.get_setting(f'cloud:{_mhno.uuid}'))
     _mhstate(_mhnow, {'photos': 'chosen', 'auto': True}); _mhtold = _mhpno.what_row.get_subtitle(); _mhpno.videos_row.set_active(False)
-    ok(_mhtold == 'Automatically · project data, chosen photos, videos, sounds' and _mhpno.photos_row.get_active() and _mhkept()['photos'] == 'chosen' and _mhkept()['videos'] is False, f'cloud tab: the chosen photos only, kept while the switch is not used ({_mhtold})')
+    ok(_mhtold == 'Automatically · chosen photos · videos · sounds' and _mhpno.photos_row.get_active() and _mhkept()['photos'] == 'chosen' and _mhkept()['videos'] is False, f'cloud tab: the chosen photos only, kept while the switch is not used ({_mhtold})')
     _mhpno.photos_row.set_active(False); _mhoff = _mhkept()['photos']; _mhsaid = _mhpno.what_row.get_subtitle(); _mhpno.photos_row.set_active(True)
     _mhpno.sounds_row.set_active(False); _mhquiet = _mhkept()['sounds'], _mhpno.what_row.get_subtitle(); _mhpno.sounds_row.set_active(True)
-    ok(_mhquiet == (False, 'Automatically · project data, photos') and _mhkept()['sounds'] is True, f'cloud tab: the sounds sent or not, by a switch ({_mhquiet})')
-    ok((_mhoff, _mhkept()['photos'], _mhsaid) == ('none', 'all', 'Automatically · project data, sounds'), f'cloud tab: the photos sent or not, by a switch ({_mhsaid})')
+    ok(_mhquiet == (False, 'Automatically · photos') and _mhkept()['sounds'] is True, f'cloud tab: the sounds sent or not, by a switch ({_mhquiet})')
+    ok((_mhoff, _mhkept()['photos'], _mhsaid) == ('none', 'all', 'Automatically · sounds'), f'cloud tab: the photos sent or not, by a switch ({_mhsaid})')
     _mhcalls.clear(); _mhset = _mhdb.set_setting; _mhwrote = []; _mhdb.set_setting = lambda *a: _mhwrote.append(a)
     for _mhq in (_mhp, _mhno):
         _mhlooked = _mhlook(_mhq); _mhlooked.what_row.set_expanded(True); _mhlooked.what_row.set_expanded(False); _mhlooked.failed_row.set_expanded(True); _mhlooked.refresh(); _mhlooked._on_received(_mhs)

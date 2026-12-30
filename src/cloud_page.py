@@ -16,20 +16,24 @@ Cloud.
 
 from __future__ import annotations
 
-from datetime import datetime
+import time
+from datetime import datetime, timezone
 from gettext import gettext as _
 from gettext import ngettext
+from pathlib import Path
 
 from gi.repository import Adw, GLib, Gtk
 
 from . import cloud_sync, disks
-from .cloud import PRIORITY
-from .cloud_service import PHOTOS, Received
+from .cloud import PRIORITY, local_media_folder
+from .cloud_service import NO_FOLDER, NOT_KNOWN, PHOTOS, Received
 from .dates import upper_first
 from .sync import device_id, list_devices
 from .widgets import follow
 
 
+RECEIVING_SECONDS = 10 * 60     # without anything new: no longer coming
+LOOK_SECONDS = 60               # what comes to a mirror, looked at again
 STYLES = ('dim-label', 'accent', 'error', 'warning', 'success')
 
 
@@ -64,15 +68,23 @@ def _when(stamp: str) -> str:
     return moment.astimezone().strftime('%x %H:%M')
 
 
+def _check_found(state: dict) -> int:
+    """How many files the last check found missing or wrong."""
+    found = state.get('verified')
+    return (found.get('missing') or 0) + (found.get('wrong') or 0) \
+        if isinstance(found, dict) else 0
+
+
+def _check_alarms(state: dict) -> bool:
+    return bool(_check_found(state) or state.get('verify_failed_at'))
+
+
 def _check_text(state: dict) -> str:
     """What the daily check of the server found (each file sent there, at
     its size: its content is not read), and the last one if it failed."""
     lines = []
     checked = _when(state.get('verified_at') or '')
-    found = state.get('verified') or {}
-    if not isinstance(found, dict):
-        found = {}
-    bad = (found.get('missing') or 0) + (found.get('wrong') or 0)
+    bad = _check_found(state)
     if checked:
         lines.append(
             ngettext('Checked %(when)s: %(count)d file was missing or of '
@@ -109,6 +121,7 @@ class CloudPage(Adw.Bin):
         self.window = window
         self._loading = False
         self._summary = None        # as last read, the files looked at
+        self._mirror = False        # shown as such
         self._left = 0              # files of the sending under way
         page = Adw.PreferencesPage()
         page.add(self._state_group())
@@ -120,7 +133,9 @@ class CloudPage(Adw.Bin):
             follow(window, service, 'changed', self._on_changed)
             follow(window, service, 'copies-changed', self._sent_more)
             follow(window, service, 'placing-changed', self._on_received)
-        self.connect('map', lambda _w: self.refresh())
+        self._timer = 0             # while a mirror's page is shown
+        self.connect('map', lambda _w: self._on_map())
+        self.connect('unmap', lambda _w: self._stop_looking())
 
     @property
     def service(self):
@@ -129,6 +144,22 @@ class CloudPage(Adw.Bin):
     @property
     def project(self):
         return self.window.project
+
+    def _on_map(self) -> None:
+        self.refresh()
+        if not self._timer:
+            self._timer = GLib.timeout_add_seconds(LOOK_SECONDS, self._look)
+
+    def _look(self) -> bool:
+        """On a mirror nothing tells when files stop coming."""
+        if self._mirror:
+            self._show_state()
+        return GLib.SOURCE_CONTINUE
+
+    def _stop_looking(self) -> None:
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
 
     # -- what is shown ----------------------------------------------------
 
@@ -181,6 +212,9 @@ class CloudPage(Adw.Bin):
         self.level.remove_offset_value(Gtk.LEVEL_BAR_OFFSET_FULL)
         self.percent = Gtk.Label(css_classes=['numeric', 'dim-label'],
                                  width_chars=5, xalign=1)
+        self.alert = Gtk.Image(icon_name='dialog-warning-symbolic',
+                               css_classes=['warning'], visible=False)
+        self.sent_row.add_suffix(self.alert)
         self.sent_row.add_suffix(self.level)
         self.sent_row.add_suffix(self.percent)
         group.add(self.sent_row)
@@ -234,7 +268,7 @@ class CloudPage(Adw.Bin):
 
     def _show_what(self, settings) -> None:
         """The settings of the sending, said on their folded row."""
-        kinds = [_('project data')]
+        kinds = []
         if settings.photos != 'none':
             kinds.append(_('chosen photos') if settings.photos == 'chosen'
                          else _('photos'))
@@ -244,7 +278,7 @@ class CloudPage(Adw.Bin):
             kinds.append(_('sounds'))
         self.what_row.set_subtitle(
             (_('Automatically') if settings.auto else _('By hand'))
-            + ' · ' + ', '.join(kinds))
+            + ' · ' + (' · '.join(kinds) or _('project data only')))
 
     # -- state ------------------------------------------------------------
 
@@ -316,6 +350,7 @@ class CloudPage(Adw.Bin):
                 older) % older)
         lines += [text for text in (last, _check_text(state)) if text]
         self.sent_row.set_subtitle('\n'.join(lines))
+        self.alert.set_visible(_check_alarms(state))
         self.level.set_value(summary.fraction)
         self.percent.set_label(f'{summary.fraction:.0%}')
         for widget in (self.level, self.percent):
@@ -328,6 +363,7 @@ class CloudPage(Adw.Bin):
         name = self._server_name()
         running = service.running == project.uuid
         received = None if name or running else service.received(project)
+        self._mirror = received is not None
         self._show_what(settings)
         self.what_row.set_visible(bool(name))
         state = service.state(project) if name else {}
@@ -391,6 +427,7 @@ class CloudPage(Adw.Bin):
     def _only_figures(self, title: str, text: str) -> None:
         self.sent_row.set_title(title)
         self.sent_row.set_subtitle(text)
+        self.alert.set_visible(False)
         self.level.set_visible(False)
         self.percent.set_visible(False)
 
@@ -398,30 +435,94 @@ class CloudPage(Adw.Bin):
         """This computer is where another one sends the project: nothing
         to send from here, what came is told."""
         project = self.project
-        came = _files(len(received.keys), received.bytes)
+        told = _files(len(received.keys), received.bytes)
         here = _files(summary.local_files, summary.local_bytes)
-        figures = [came, _('Last received: %s') % _when(received.at)]
-        if here != came:
+        figures = [told, _('Last received: %s') % _when(received.at)]
+        if here != told:
             figures.insert(1, _('On this computer: %s') % here)
         self._only_figures(_('Received'), '\n'.join(figures))
-        sender = self._sender()
-        lines = [_('%s sends this project here') % sender if sender
-                 else _('Another computer sends this project here')]
+        media = {m.uuid for m in self.window.db.media(project.id)}
         absent = self.service.gone_files(project)
-        coming = len(absent - received.keys)
-        if coming:
-            lines.append(ngettext('%d media not received yet',
-                                  '%d media not received yet', coming)
-                         % coming)
-        own = len({m.uuid for m in self.window.db.media(project.id)}
-                  - absent - received.keys)
+        came = {key for key in received.keys
+                if ':' not in key and key != 'project'}
+        coming = len(absent - came)
+        unfiled, why = self._unfiled(media, absent, came)
+        sender = self._sender()
+        active = self._last_activity(received)
+        lines = []
+        if unfiled:
+            style, icon = 'warning', 'dialog-warning-symbolic'
+            text = ngettext('%d media received waits to be filed',
+                            '%d media received wait to be filed',
+                            unfiled) % unfiled
+            lines.append(why)
+            if coming:
+                lines.append(ngettext('%d media to come',
+                                      '%d media to come', coming) % coming)
+        elif coming and time.time() - active < RECEIVING_SECONDS:
+            style, icon = 'accent', 'folder-download-symbolic'
+            text = _('Receiving from %s…') % sender if sender \
+                else _('Receiving from another computer…')
+            lines.append(ngettext('%d media to come', '%d media to come',
+                                  coming) % coming)
+        elif coming:
+            style, icon = 'warning', 'dialog-warning-symbolic'
+            text = ngettext('%d media not received yet',
+                            '%d media not received yet', coming) % coming
+            since = _when(datetime.fromtimestamp(
+                active, timezone.utc).isoformat())
+            lines.append(
+                _('Nothing came since %(when)s: see this page on '
+                  '%(computer)s') % {'when': since, 'computer': sender}
+                if sender else
+                _('Nothing came since %s: see this page on the other '
+                  'computer') % since)
+        else:
+            style, icon = 'success', 'computer-symbolic'
+            text = _('This computer is the mirror')
+            lines.append(_('Everything %s sends is here') % sender if sender
+                         else _('Everything the other computer sends is '
+                                'here'))
+        own = len(media - absent - came)
         if own:
             lines.append(ngettext(
                 '%d media of this computer is not sent anywhere',
                 '%d media of this computer are not sent anywhere', own)
                 % own)
-        self._tell('success', 'computer-symbolic',
-                   _('This computer is the mirror'), '\n'.join(lines))
+        self._tell(style, icon, text, '\n'.join(lines))
+        if style == 'accent':
+            self.bar.set_visible(True)
+            self.bar.set_fraction(1 - coming / len(media))
+
+    def _unfiled(self, media: set[str], absent: set[str],
+                 came: set[str]) -> tuple[int, str]:
+        """The media of this project received but not filed in this
+        computer's folders, and why (`CloudService.waiting` counts those
+        of every project)."""
+        waiting = self.service.waiting
+        found, reasons = 0, []
+        if waiting.get(NO_FOLDER) and absent & came:
+            found += len(absent & came)
+            reasons.append(_('The folder of their kind is not there (a disk '
+                             'unplugged?)'))
+        if waiting.get(NOT_KNOWN) and came - media:
+            found += len(came - media)
+            reasons.append(_('Their description has not been synchronised '
+                             'yet'))
+        return found, '\n'.join(reasons)
+
+    def _last_activity(self, received: Received) -> float:
+        """When something last came. The manifest is written only every
+        50 MB: a big video shows by its file being written."""
+        times = [datetime.fromisoformat(received.at).timestamp()]
+        for top in self.service.mirror_folders():
+            folder = local_media_folder(Path(top), self.project.uuid)
+            for partial in folder.rglob('.*.part'):
+                try:
+                    times.append(partial.stat().st_mtime)
+                except OSError:
+                    pass            # arrived meanwhile
+        return max(times)
 
     def _sender(self) -> str:
         """The name of the other computer, '' when there are several (or
