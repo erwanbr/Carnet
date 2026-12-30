@@ -203,7 +203,9 @@ class CloudPage(Adw.Bin):
                        'allows'))
         self.photos_row = Adw.SwitchRow(title=_('Photos'))
         self.videos_row = Adw.SwitchRow(title=_('Videos'))
-        for row in (self.auto_row, self.photos_row, self.videos_row):
+        self.sounds_row = Adw.SwitchRow(title=_('Sounds'))
+        for row in (self.auto_row, self.photos_row, self.videos_row,
+                    self.sounds_row):
             row.connect('notify::active', lambda *_a: self._save())
             self.what_row.add_row(row)
         self.what_row.add_row(Adw.ActionRow(
@@ -226,17 +228,20 @@ class CloudPage(Adw.Bin):
             settings.photos = PHOTOS[0] if self.photos_row.get_active() \
                 else 'none'
         settings.videos = self.videos_row.get_active()
+        settings.sounds = self.sounds_row.get_active()
         self.service.set_settings(self.project, settings)
         self._show_state()
 
     def _show_what(self, settings) -> None:
         """The settings of the sending, said on their folded row."""
-        kinds = [_('project data'), _('sounds')]
+        kinds = [_('project data')]
         if settings.photos != 'none':
             kinds.append(_('chosen photos') if settings.photos == 'chosen'
                          else _('photos'))
         if settings.videos:
             kinds.append(_('videos'))
+        if settings.sounds:
+            kinds.append(_('sounds'))
         self.what_row.set_subtitle(
             (_('Automatically') if settings.auto else _('By hand'))
             + ' · ' + ', '.join(kinds))
@@ -265,6 +270,7 @@ class CloudPage(Adw.Bin):
         self.auto_row.set_active(settings.auto)
         self.photos_row.set_active(settings.photos != 'none')
         self.videos_row.set_active(settings.videos)
+        self.sounds_row.set_active(settings.sounds)
         self._loading = False
         self._show_state()
 

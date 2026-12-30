@@ -534,6 +534,7 @@ class ProjectCloud:
     auto: bool = True
     photos: str = 'all'         # PHOTOS
     videos: bool = True
+    sounds: bool = True
 
 
 def store_passphrase(destination: Destination, passphrase: str) -> None:
@@ -629,7 +630,7 @@ class CloudService(GObject.Object):
         found = ProjectCloud(
             str(destination or ''), bool(data.get('auto', True)),
             data.get('photos') if data.get('photos') in PHOTOS else 'all',
-            bool(data.get('videos', True)))
+            bool(data.get('videos', True)), bool(data.get('sounds', True)))
         return found
 
     def default_destination(self) -> str:
@@ -762,6 +763,8 @@ class CloudService(GObject.Object):
                     continue
                 kind = 'video'
             elif item.kind == AUDIO:
+                if not settings.sounds:
+                    continue
                 kind = 'audio'
             else:
                 continue

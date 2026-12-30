@@ -2484,8 +2484,10 @@ if _OlGtk.init_check():
     _mhs.running = ''; _mhs.progress = (0, 0); _mhpno.get_mapped = lambda: False
     _mhkept = lambda: json.loads(_mhdb.get_setting(f'cloud:{_mhno.uuid}'))
     _mhstate(_mhnow, {'photos': 'chosen', 'auto': True}); _mhtold = _mhpno.what_row.get_subtitle(); _mhpno.videos_row.set_active(False)
-    ok(_mhtold == 'Automatically · project data, sounds, chosen photos, videos' and _mhpno.photos_row.get_active() and _mhkept()['photos'] == 'chosen' and _mhkept()['videos'] is False, f'cloud tab: the chosen photos only, kept while the switch is not used ({_mhtold})')
+    ok(_mhtold == 'Automatically · project data, chosen photos, videos, sounds' and _mhpno.photos_row.get_active() and _mhkept()['photos'] == 'chosen' and _mhkept()['videos'] is False, f'cloud tab: the chosen photos only, kept while the switch is not used ({_mhtold})')
     _mhpno.photos_row.set_active(False); _mhoff = _mhkept()['photos']; _mhsaid = _mhpno.what_row.get_subtitle(); _mhpno.photos_row.set_active(True)
+    _mhpno.sounds_row.set_active(False); _mhquiet = _mhkept()['sounds'], _mhpno.what_row.get_subtitle(); _mhpno.sounds_row.set_active(True)
+    ok(_mhquiet == (False, 'Automatically · project data, photos') and _mhkept()['sounds'] is True, f'cloud tab: the sounds sent or not, by a switch ({_mhquiet})')
     ok((_mhoff, _mhkept()['photos'], _mhsaid) == ('none', 'all', 'Automatically · project data, sounds'), f'cloud tab: the photos sent or not, by a switch ({_mhsaid})')
     _mhcalls.clear(); _mhset = _mhdb.set_setting; _mhwrote = []; _mhdb.set_setting = lambda *a: _mhwrote.append(a)
     for _mhq in (_mhp, _mhno):
@@ -2493,6 +2495,24 @@ if _OlGtk.init_check():
     _mhdb.set_setting = _mhset; ok(not _mhwrote and not _mhcalls, f'cloud tab: looking at it writes no setting and sends nothing ({_mhwrote}, {_mhcalls})')
     cl.save_destinations(_mhdb, []); _mhdb.set_setting(f'cloud:{_mhno.uuid}', '{}'); _mhpno.refresh()
     ok(_mhpno.add_button.get_visible() and not _mhpno.server_row.get_visible() and not _mhpno.what_row.get_visible() and _mhpno.verdict_detail.get_label() == 'None is set up yet', 'cloud tab: no server in Carnet, one can be added')
+# sounds not sent: those already on the server stay there, as the videos do
+_snd = Path(tempfile.mkdtemp()); _sndroot = Path(tempfile.mkdtemp()); _sndp = _mhdb.save_project(Project(None, 'Sounds')); _mhdb.set_media_root(_sndp.uuid, str(_sndroot))
+_sndm = [_Media(None, _sndp.id, _k, f's.{_k}', f's.{_k}', 5, f'snd{_k}', '', '2026-12-01T10:00:00') for _k in ('photo', 'audio')]
+for _m in _sndm:
+    (_sndroot / _m.rel_path).write_bytes(b'media')
+_mhdb.save_media(_sndm); _snddest = cl.Destination('snd', 'Snd', _snd.as_uri(), False); cl.save_destinations(_mhdb, [_snddest])
+def _sndset(**noted):
+    _mhdb.set_setting(f'cloud:{_sndp.uuid}', json.dumps({'destination': 'snd', **noted}))
+    return _mhs.items(_sndp, _mhs.settings(_sndp), None)
+_sndkinds = lambda items: sorted(i.kind for i in items)
+ok([_sndkinds(_sndset()), _sndkinds(_sndset(auto=True, photos='all', videos=True)), _sndkinds(_sndset(sounds=False)), _sndkinds(_sndset(sounds=True))] == [['audio', 'photo'], ['audio', 'photo'], ['photo'], ['audio', 'photo']], 'sounds: sent unless the switch says no, also with the settings of an earlier version')
+_sndsend = lambda items: cl.send_project(_snddest, None, cl.Manifest(_sndp.uuid, 'Sounds'), items, gone=_mhs.gone_files(_sndp))
+_sndfiles = lambda: json.loads((_snd / 'Carnet' / _sndp.uuid / 'manifest').read_text())['files']
+_sndall = _sndsend(_sndset()); _sndkey = _sndm[1].uuid; _sndentry = _sndfiles()[_sndkey]; _sndthere = _snd / 'Carnet' / _sndp.uuid / 'media' / 's.audio'
+(_sndroot / 's.photo').write_bytes(b'media, changed'); _sndoff = _sndsend(_sndset(sounds=False))
+ok(sorted(_sndall.sent) == sorted(m.uuid for m in _sndm) and _sndoff.sent == [_sndm[0].uuid] and _sndthere.read_bytes() == b'media' and _sndfiles()[_sndkey] == _sndentry and not _sndentry.get(cl.GONE), f'sounds: no longer sent, those on the server are neither removed, forgotten nor said gone ({_sndoff})')
+_sndcheck = cl.check_project(_snddest, None, _sndp.uuid); ok(not _sndcheck.bad and _sndkey in _sndcheck.listed, 'sounds: the daily check finds nothing wrong')
+ok(_sndsend(_sndset(sounds=True)).sent == [], 'sounds: sent again, those unchanged do not go twice')
 for _mhbad in ('{"files": ', '[]', '{"files": {"a": 1}}', '{"files": []}'):
     _mhman.write_text(_mhbad); ok(_mhs.received(_mhp) is None, f'mirror here: a damaged manifest breaks nothing ({_mhbad})')
 if _OlGtk.init_check():
