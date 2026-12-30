@@ -1443,7 +1443,8 @@ class WallWindow(Adw.Window):
                 counts[day] = counts.get(day, 0) + 1
         self.when.set_visible(len(counts) > 1 or bool(self._tray_day))
         self.tray_days.remove_all()
-        for day, name, count in [('', _('Every day'), len(days)), *(
+        for day, name, count in [
+                ('', _('Whole reportage'), len(days)), *(
                 (day, self._day_name(day), counts[day])
                 for day in sorted(counts))]:
             box = Gtk.Box(spacing=18)
