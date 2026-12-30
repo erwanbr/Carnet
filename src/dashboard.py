@@ -235,19 +235,33 @@ class DashboardPage(Gtk.ScrolledWindow):
             self.exports.show_alone()
 
     def _count_alone(self) -> None:
-        from .copies_dialog import servers_of
-        # Told on the action's row only, not as an alert.
-        self.alone = set(
-            self._looked.count(servers_of(self.window)).alone())
-        self._show_alone()
-
-    def _show_alone(self) -> None:
-        """On a mirror, what another computer sends is there too."""
-        page = getattr(self.window, 'cloud', None)
-        view = page.view() if page is not None else None
-        self.exports.alone = len(self.alone - view.came - view.absent
-                                 if view is not None else self.alone)
+        from .copies_dialog import alone_of, servers_of
+        before = self.alone
+        self.alone = alone_of(
+            self.window, self._looked.count(servers_of(self.window)))
+        # On the action's row, those a mirror waits for are told apart.
+        self.exports.alone = len(self.alone - self.awaited())
         self.exports.show_alone()
+        if self.alone != before:
+            self._report_soon()
+
+    def awaited(self) -> frozenset[str]:
+        """On a mirror, the media that have not come yet."""
+        page = getattr(self.window, 'cloud', None)
+        return page.view().absent if page is not None else frozenset()
+
+    def _report_soon(self) -> None:
+        """The copies told in the report of the day: once every few
+        seconds during a sending."""
+        if not getattr(self, '_report_pending', 0):
+            self._report_pending = GLib.timeout_add_seconds(
+                3, self._report_later)
+
+    def _report_later(self) -> bool:
+        self._report_pending = 0
+        if self.window.get_application() is not None and self._showing():
+            self.report.copies_changed()    # hidden: once shown again
+        return GLib.SOURCE_REMOVE
 
     def _sent_more(self, _service, uuid: str) -> None:
         """The server holds other media: counted from what was last
@@ -256,6 +270,7 @@ class DashboardPage(Gtk.ScrolledWindow):
                 getattr(self, '_looked', None) is None:
             return
         self._count_alone()
+        self._report_soon()
         dialog = getattr(self, 'copies_dialog', None)
         if dialog is not None:
             dialog.sent_more()
@@ -280,8 +295,16 @@ class DashboardPage(Gtk.ScrolledWindow):
         """What the Cloud's page says, on the row of Actions: read while
         the Dashboard is shown."""
         def told(_page, moved: bool) -> None:
-            if not moved:
-                self._show_alone()
+            if moved:
+                return
+            if getattr(self, '_looked', None) is None:
+                self.exports.show_alone()
+                return
+            before = self.alone
+            self._count_alone()
+            if self.alone != before:    # a mirror knows what came
+                self.report.copies_changed()
+                self.evening_soon()
         page.connect('told', told)
 
     def set_narrow(self, narrow: bool) -> None:

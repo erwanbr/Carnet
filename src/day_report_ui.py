@@ -168,6 +168,7 @@ class DayReportCard(Gtk.Box):
             return
         another = iso != self.day
         self.day, self.said = iso, said
+        self._files = None          # of that day, for its server
         self._built_for = ''
         self.sentence.set_markup(self._sentence(said))
         self._fill_strip(said)
@@ -391,9 +392,10 @@ class DayReportCard(Gtk.Box):
                      self._places_and_notes(said), self._spending(said)):
             if part is not None:
                 left.append(part)
-        for part in (self._cloud(), self._left()):
-            if part is not None:
-                right.append(part)
+        self._copies = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self._show_copies()
+        right.append(self._copies)
+        right.append(self._left())
         columns = Gtk.Box(spacing=32, homogeneous=not self.narrow,
                           orientation=Gtk.Orientation.VERTICAL
                           if self.narrow else Gtk.Orientation.HORIZONTAL)
@@ -402,6 +404,19 @@ class DayReportCard(Gtk.Box):
                 columns.append(column)
         if columns.get_first_child() is not None:
             self.journal.append(columns)
+
+    def _show_copies(self, again: bool = False) -> None:
+        clear_box(self._copies)
+        part = self._cloud(again)
+        self._copies.set_visible(part is not None)
+        if part is not None:
+            self._copies.append(part)
+
+    def copies_changed(self) -> None:
+        """Files arrived on the server, or on this mirror: only the
+        copies are told again."""
+        if self.day and self._built_for == self.day:
+            self._show_copies(again=True)
 
     def _go_media(self, kind=None, person=None, text='') -> None:
         self.window.stack.set_visible_child_name('media')
@@ -686,16 +701,23 @@ class DayReportCard(Gtk.Box):
         return {u for u, item in self.items.items()
                 if item.media.day == self.day}
 
-    def _cloud(self) -> Gtk.Widget | None:
+    def _cloud(self, again: bool = False) -> Gtk.Widget | None:
         """The copies and the Cloud for the media of that day: what
         exists in one place only, what is on the server, what is left
-        to send and how long it would take."""
+        to send and how long it would take. `again`, during a sending:
+        its files are not looked at anew."""
         from . import end_of_day
         from .end_of_day_window import _duration
         window = self.window
         day = self._day_uuids()
         rows = []
-        alone = day & set(getattr(self.dashboard, 'alone', set()))
+        awaited = day & self.dashboard.awaited()
+        alone = day & self.dashboard.alone - awaited
+        if awaited:
+            rows.append(('dialog-warning-symbolic', 'warning', ngettext(
+                '%d media not received yet', '%d media not received yet',
+                len(awaited)) % len(awaited), '',
+                self.dashboard.open_storage))
         if alone:
             rows.append(('dialog-warning-symbolic', 'error', ngettext(
                 '%d media of that day exists in one place only',
@@ -713,11 +735,16 @@ class DayReportCard(Gtk.Box):
             wrong = bool(state.get('error') or state.get('failed'))
             done = todo = 0
             unplugged = set()
-            for item in service.items(window.project, settings, None,
-                                      away=True):
-                if item.key.split(':')[0] not in day:
-                    continue
-                if same_signature(sent.get(item.key), item.signature):
+            running = service.running == window.project.uuid
+            if not (again and running and self._files is not None):
+                self._files = [item for item in service.items(
+                    window.project, settings, None, away=True)
+                    if item.key.split(':')[0] in day]
+            # The sending under way just put them there.
+            arrived = service.on_server(window.project) - sent.keys()
+            for item in self._files:
+                if item.key in arrived or same_signature(
+                        sent.get(item.key), item.signature):
                     done += item.size
                 else:
                     todo += item.size
@@ -746,7 +773,7 @@ class DayReportCard(Gtk.Box):
             elif not done:
                 rows.append(('dialog-information-symbolic', 'dim-label',
                              _('Nothing of that day to send'), '', cloud))
-        elif not alone:
+        elif not rows:
             return None
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         box.append(self._title(_('Copies and Cloud')))

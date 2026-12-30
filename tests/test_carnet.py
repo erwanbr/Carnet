@@ -3667,7 +3667,7 @@ if _ccgui:
     _ccpage = _ccwin.cloud = _ccpg.CloudPage(_ccwin); _ccdialog = _ccd.StorageDialog(_ccwin)
     _ccdash = _CSN(window=_ccwin, project=_ccp, copies_dialog=_ccdialog, _looked=_ccd.look_at(_ccwin),
                    exports=_CSN(alone=0, show_alone=lambda: _ccrow.append(_ccdash.exports.alone)))
-    _ccdash._count_alone = lambda: _cda.DashboardPage._count_alone(_ccdash); _ccdash._show_alone = lambda: _cda.DashboardPage._show_alone(_ccdash)
+    _ccdash._count_alone = lambda: _cda.DashboardPage._count_alone(_ccdash); _ccdash.alone = set(); _ccdash.awaited = lambda: _cda.DashboardPage.awaited(_ccdash); _ccdash._report_soon = lambda: None
     _ccsvc.connect('copies-changed', lambda s, u: _cda.DashboardPage._sent_more(_ccdash, s, u))
 _ccsent = []; _ccgate = threading.Event()
 _ccreal = (cl.send_file, cl.write_manifest, _ccs.TELL_MS, _ccd.look_at)

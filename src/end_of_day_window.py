@@ -17,7 +17,7 @@ from gettext import ngettext
 from gi.repository import Adw, GLib, Gtk
 
 from . import disks, end_of_day
-from .copies_dialog import count_of, open_storage, servers_of
+from .copies_dialog import alone_of, count_of, open_storage, servers_of
 from .dates import format_day, upper_first
 from .db import Note
 from .richtext import MARKDOWN
@@ -396,9 +396,8 @@ def check(window, day: str, scan: bool = False) -> end_of_day.Checked:
         unwritten=end_of_day.no_note(db, project.uuid, day),
         untracked=end_of_day.no_track(db, project.uuid, day))
     if today:
-        places = count_of(window, scan=scan).places
-        found.alone = sum(1 for i in today
-                          if places.get(i.media.uuid, 0) < 2)
+        alone = alone_of(window, count_of(window, scan=scan))
+        found.alone = sum(1 for i in today if i.media.uuid in alone)
     map_page = getattr(window, 'map', None)
     found.tracks = map_page is not None
     if map_page is not None:

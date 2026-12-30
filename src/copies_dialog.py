@@ -100,6 +100,14 @@ def count_of(window, scan: bool = False) -> copies.Count:
     return look_at(window, scan).count(servers_of(window))
 
 
+def alone_of(window, found: copies.Count) -> set[str]:
+    """The media in one place only. On a mirror, those another computer
+    sent are there too, unless it says it no longer has them."""
+    page = getattr(window, 'cloud', None)
+    came = page.view().came if page is not None else frozenset()
+    return set(found.alone()) - came
+
+
 @dataclass
 class Note:
     """What the row of Actions says, the window closed: the worst first,

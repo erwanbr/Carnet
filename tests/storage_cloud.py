@@ -1,5 +1,6 @@
 """Storage & Cloud in the real application: run by test_carnet.py, as its own
 process (it opens windows), with a home of its own."""
+from datetime import date
 import sys, os, time, traceback, json, gc, weakref, tempfile
 import gi
 gi.require_version('Gtk','4.0'); gi.require_version('Adw','1')
@@ -46,6 +47,16 @@ class App(CarnetApplication):
         ok(note()==('4 media in one place only',False,True,False),f'alone {note()}')
         d.open_storage(); spin(.4); g=d.copies_dialog
         ok(say()==('4 media in one place only','Add a server or a backup disk'),f'alone, nothing set up {say()}')
+        # the report of a past day (the first of these media): its copies
+        rep=d.report; rep.unfolded=True; d.calendar.selected=date(2026,12,1); rep.show_day('2026-12-01')
+        def texts(top):
+            kid=top.get_first_child()
+            while kid is not None:
+                if isinstance(kid,Gtk.Label): yield kid.get_label()
+                yield from texts(kid); kid=kid.get_next_sibling()
+        told=lambda: [t for t in texts(rep._copies) if t] if rep._copies.get_visible() else []
+        ALONE='1 media of that day exists in one place only'
+        ok(ALONE in told(),f'report: a media really in one place {told()}')
         # a server appears (Preferences closed)
         cl.save_destinations(db,[cl.Destination('nas','attic','sftp://nowhere.invalid/x',False)])
         calls=[]; real=self.cloud.run; 
@@ -71,6 +82,10 @@ class App(CarnetApplication):
         c.progress=(500,1000); c.emit('changed',p.uuid); ok(g.server_bar.get_fraction()==.5 and '500' in g.server_row.get_subtitle(),'it moves')
         c._arrived={m[0].uuid,m[1].uuid}; c._sending={x.uuid:'' for x in m}; c.emit('copies-changed',p.uuid)
         ok(g.server_held.get_label()=='2 of 4' and note()[0]=='2 media in one place only' and not looks,f'counted as they come, no disk read {g.server_held.get_label()} {looks}')
+        files=[]; ri=c.items; c.items=lambda *a,**k:(files.append(1),ri(*a,**k))[1]
+        c._arrived.discard(m[0].uuid); d._count_alone(); rep.show_day('2026-12-01'); files.clear(); before=told(); c._arrived.add(m[0].uuid); c._arrived.discard(m[1].uuid); c.emit('copies-changed',p.uuid); until(lambda: ALONE not in told()); del c.items
+        ok(ALONE in before and ALONE not in told() and any('sent to attic' in t for t in told()) and not files,f'report: during a sending, what arrived is no longer alone, no file read {before} {told()} {files}')
+        c._arrived.discard(m[0].uuid); c.emit('copies-changed',p.uuid); until(lambda: ALONE in told()); ok(ALONE in told(),f'report: still told while it is alone {told()}')
         c._arrived=set(); c.running=''; db.set_setting(f'cloud_state:{p.uuid}',json.dumps({'destination':'nas','sent':{},'failed':{m[0].uuid:'x',m[1].uuid:'y'}})); c.emit('changed',p.uuid); c.emit('copies-changed',p.uuid)
         ok(note()==('2 files could not be sent',True,False,False) and g.server_send.get_visible() and g.server_icon.get_icon_name()=='dialog-error-symbolic' and not g.server_bar.get_visible(),f'ends with failures {note()}')
         start(); ok(note()==('2 files could not be sent',True,False,True),f'a problem stays beside the wheel {note()}')
@@ -113,15 +128,16 @@ class App(CarnetApplication):
         for x in m[2:]: (root/x.rel_path).unlink()
         part=f/'media'/'.P2.NEF.part'; part.write_bytes(b'x'); w.cloud._sender=lambda:'laptop'; w.media.refresh(); spin(1.5); w.cloud.refresh(); spin(.5)
         ok(note()==('Receiving from laptop…',False,False,True),f'mirror receiving {note()}')
+        rep.show_day('2026-12-01'); ok(d.alone&{x.uuid for x in m[:2]}==set() and told()==[],f'report on a mirror: what the other computer sent is there too {told()}')
+        rep.show_day('2026-12-03'); ok('1 media not received yet' in told() and not any('one place' in t for t in told()),f'report on a mirror: what has not come yet {told()}')
+        from carnet.end_of_day_window import check as evening
+        ok(evening(w,'2026-12-01').alone==0 and evening(w,'2026-12-03').alone==1,'end of the day on a mirror: the same count')
+        whole=(f/'manifest').read_text(); gone=json.loads(whole); gone['files'][m[0].uuid][cl.GONE]=True; (f/'manifest').write_text(json.dumps(gone)); w.cloud.refresh(); rep.show_day('2026-12-01')
+        ok(ALONE in told() and evening(w,'2026-12-01').alone==1,f'report on a mirror: the other computer no longer has it, alone here {told()}'); (f/'manifest').write_text(whole); w.cloud.refresh()
         d.open_storage(); spin(.4); g=d.copies_dialog
         ok(say()==('Receiving from laptop…','2 media to come') and g.server_row.get_title()=='laptop' and g.server_row.get_subtitle()=='Sends its media here' and g._server_page.get_title()=='laptop' and g.server_held.get_label()=='2 of 4',f'mirror, the window {say()} {g.server_held.get_label()}')
         w.cloud._sender=lambda:''; w.cloud.refresh(); spin(.3); ok(g.server_row.get_title()=='Another computer' and g._server_page.get_title()=='Cloud','mirror of an unknown computer'); w.cloud._sender=lambda:'laptop'; w.cloud.refresh()
         (root/m[2].rel_path).write_bytes(b'photo'); w.media.refresh(); spin(1.5); w.cloud.refresh(); spin(.5); g.show()
-        def texts(top):
-            kid=top.get_first_child()
-            while kid is not None:
-                if isinstance(kid,Gtk.Label): yield kid.get_label()
-                yield from texts(kid); kid=kid.get_next_sibling()
         here=list(texts(g._disks))
         ok(g.server_held.get_label()=='2 of 4' and 'This computer' in here and '3 of 4' in here,f'mirror: what came, and what is here {g.server_held.get_label()} {here}')
         (root/m[2].rel_path).unlink(); w.media.refresh(); spin(1.5); w.cloud.refresh(); spin(.3)
