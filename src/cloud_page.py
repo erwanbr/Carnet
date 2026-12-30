@@ -16,24 +16,34 @@ Cloud.
 
 from __future__ import annotations
 
+import json
+import os
+import threading
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
-from . import cloud_sync, disks
-from .cloud import PRIORITY, local_media_folder
-from .cloud_service import NO_FOLDER, NOT_KNOWN, PHOTOS, Received
+from . import cloud_sync, disks, xmp
+from .cloud import (PRIORITY, local_media_folder, mirror_root,
+                    read_placed_here)
+from .cloud_service import (NO_FOLDER, NOT_KNOWN, PHOTOS, Received,
+                            own_mirrors)
 from .dates import upper_first
 from .sync import device_id, list_devices
 from .widgets import follow
 
 
-RECEIVING_SECONDS = 10 * 60     # without anything new: no longer coming
-LOOK_SECONDS = 60               # what comes to a mirror, looked at again
+LOOK_SECONDS = 3                # what comes to a mirror, looked at again
+COUNT_SECONDS = 60              # and all of the project counted again
+# Without anything new for so long, a mirror is no longer receiving:
+QUIET_SECONDS = 30              # after a file
+QUIET_LISTED_SECONDS = 10       # after the manifest: written last of all
+QUIET_PARTIAL_SECONDS = 2 * 60  # a file half there: checked, or cut
 STYLES = ('dim-label', 'accent', 'error', 'warning', 'success')
 
 
@@ -66,6 +76,10 @@ def _when(stamp: str) -> str:
     except ValueError:
         return ''
     return moment.astimezone().strftime('%x %H:%M')
+
+
+def _iso(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat()
 
 
 def _check_found(state: dict) -> int:
@@ -113,6 +127,114 @@ def _order_text() -> str:
         PRIORITY, key=PRIORITY.get) if kind in names))
 
 
+@dataclass
+class Coming:
+    """What is seen of a sending in the folder of a mirror: its manifest
+    is only written every 50 MB, and at the end."""
+
+    manifest: float = 0.0       # when it was written
+    # Whole files there the manifest does not list yet: key -> bytes.
+    files: dict[str, int] = field(default_factory=dict)
+    partial: float = 0.0        # when a file half there last grew
+    file: float = 0.0           # when a whole one last came
+    # When a sidecar already filed last changed: updated by the sending,
+    # or by a program here.
+    filed: float = 0.0
+
+    @property
+    def listed_at(self) -> str:
+        """As `Received.at`."""
+        return _iso(self.manifest)
+
+    @property
+    def at(self) -> str:
+        return _iso(max(self.manifest, self.file))
+
+    def busy(self, going: bool) -> bool:
+        """Is a sending under way (`going`: it was a moment ago)? Between
+        two files there is no more than a moment; when it ends or is
+        stopped the manifest comes last, when it is cut nothing does."""
+        now = time.time()
+        file = max(self.file, self.filed) if going else self.file
+        quiet = QUIET_SECONDS if file > self.manifest \
+            else QUIET_LISTED_SECONDS
+        return now - self.partial < QUIET_PARTIAL_SECONDS or \
+            now - max(self.manifest, file) < quiet
+
+
+def expected_files(media) -> dict[str, str]:
+    """The files another computer may send of these media: their path in
+    the project -> their key in the manifest."""
+    found = {}
+    for item in media:
+        found[item.rel_path] = item.uuid
+        path = Path(item.rel_path)
+        for sidecar in (xmp.sidecar_path(path),
+                        xmp.darktable_sidecar_path(path)):
+            found.setdefault(str(sidecar), f'{item.uuid}:{sidecar.name}')
+    return found
+
+
+def look_at_mirror(tops: list[Path], project: str,
+                   expected: dict[str, str]) -> Coming | None:
+    """What came of a project into the mirrors of this computer, by their
+    files (None: nothing ever did). Only reads the disk, in any thread."""
+    for top in tops:
+        folder = mirror_root(top) / project
+        try:
+            written = (folder / 'manifest').stat().st_mtime
+            files = json.loads((folder / 'manifest').read_bytes())['files']
+            # By their path too: of a RAW and its JPEG, one has the XMP.
+            listed = set(files) | {
+                expected.get(str(entry.get('path')).removeprefix('media/'))
+                for entry in files.values()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        seen = Coming(written)
+
+        def look(path: str, name: str, key: str | None) -> None:
+            partial = name.startswith('.') and name.endswith('.part')
+            if not partial and (key is None or key in listed):
+                return
+            try:
+                info = os.stat(path)
+            except OSError:
+                return              # placed or finished meanwhile
+            if partial:
+                seen.partial = max(seen.partial, info.st_mtime)
+            else:
+                seen.file = max(seen.file, info.st_mtime)
+                seen.files[key] = info.st_size
+
+        def look_in(place: str | Path) -> None:
+            try:
+                names = os.listdir(place)
+            except OSError:
+                return              # a disk unplugged
+            for name in names:
+                look(os.path.join(place, name), name, None)
+
+        look_in(folder)             # the project's data
+        received = local_media_folder(top, project)
+        for place, _folders, names in os.walk(received):
+            for name in names:
+                path = os.path.join(place, name)
+                look(path, name,
+                     expected.get(os.path.relpath(path, received)))
+        # The sidecars of the media already filed are updated there.
+        placed = read_placed_here(folder)
+        for place in {os.path.dirname(path) for path in placed.values()}:
+            look_in(place)
+        for key, path in placed.items():
+            if ':' in key:
+                try:
+                    seen.filed = max(seen.filed, os.stat(path).st_mtime)
+                except OSError:
+                    pass
+        return seen
+    return None
+
+
 class CloudPage(Adw.Bin):
     """A project's copy on a server."""
 
@@ -123,6 +245,16 @@ class CloudPage(Adw.Bin):
         self._summary = None        # as last read, the files looked at
         self._mirror = False        # shown as such
         self._left = 0              # files of the sending under way
+        # On a mirror, as last counted; what came since is looked at apart.
+        self._received: Received | None = None
+        self._media: set[str] = set()
+        self._absent: set[str] = set()
+        self._expected: dict[str, str] = {}
+        self._receiving = False     # as shown
+        self._from = ''             # the computer sending
+        self._changed_at = ''       # the project, when counted
+        self._counted = 0.0
+        self._looking = False
         page = Adw.PreferencesPage()
         page.add(self._state_group())
         page.add(self._figures_group())
@@ -133,7 +265,13 @@ class CloudPage(Adw.Bin):
             follow(window, service, 'changed', self._on_changed)
             follow(window, service, 'copies-changed', self._sent_more)
             follow(window, service, 'placing-changed', self._on_received)
-        self._timer = 0             # while a mirror's page is shown
+            # A disk or the network back (or gone): what waits is told anew.
+            self._volumes = Gio.VolumeMonitor.get()
+            for signal in ('mount-added', 'mount-removed'):
+                follow(window, self._volumes, signal, self._on_reachable)
+            follow(window, Gio.NetworkMonitor.get_default(),
+                   'network-changed', self._on_reachable)
+        self._timer = 0             # while the page is shown
         self.connect('map', lambda _w: self._on_map())
         self.connect('unmap', lambda _w: self._stop_looking())
 
@@ -150,11 +288,48 @@ class CloudPage(Adw.Bin):
         if not self._timer:
             self._timer = GLib.timeout_add_seconds(LOOK_SECONDS, self._look)
 
-    def _look(self) -> bool:
-        """On a mirror nothing tells when files stop coming."""
-        if self._mirror:
+    def _on_reachable(self, *_args) -> None:
+        if self.get_mapped():
             self._show_state()
+
+    def _look(self) -> bool:
+        """On a mirror nothing tells when files come or stop coming: its
+        folder is looked at, in a thread."""
+        service = self.service
+        if self._looking or service is None or service.running or \
+                self._server_name():
+            return GLib.SOURCE_CONTINUE
+        project = self.window.db.get_project(self.project.id)
+        if project is None:
+            return GLib.SOURCE_CONTINUE
+        if self._mirror and (
+                project.updated_at != self._changed_at
+                or time.monotonic() - self._counted > COUNT_SECONDS):
+            self._show_state()
+            return GLib.SOURCE_CONTINUE
+        self._looking = True
+        tops, expected = own_mirrors(self.window.db), self._expected
+
+        def work() -> None:
+            seen = None
+            try:
+                seen = look_at_mirror(tops, project.uuid, expected)
+            finally:
+                GLib.idle_add(self._looked, seen)
+
+        threading.Thread(target=work, daemon=True).start()
         return GLib.SOURCE_CONTINUE
+
+    def _looked(self, seen: Coming | None) -> bool:
+        self._looking = False
+        if not self._timer or self._server_name():
+            return GLib.SOURCE_REMOVE       # hidden, or a server chosen
+        if (seen is not None) != self._mirror or (
+                seen is not None and seen.listed_at != self._received.at):
+            self._show_state()              # more is listed: counted
+        elif seen is not None:
+            self._show_mirror(seen)
+        return GLib.SOURCE_REMOVE
 
     def _stop_looking(self) -> None:
         if self._timer:
@@ -376,7 +551,7 @@ class CloudPage(Adw.Bin):
         self.stop_button.set_visible(running)
         self.add_button.set_visible(False)
         if received is not None:
-            self._show_mirror(received, summary)
+            self._count_mirror(received)
             return
         if not name and not running:
             self._show_nowhere(summary)
@@ -431,24 +606,46 @@ class CloudPage(Adw.Bin):
         self.level.set_visible(False)
         self.percent.set_visible(False)
 
-    def _show_mirror(self, received: Received, summary) -> None:
+    def _count_mirror(self, received: Received) -> None:
+        """What a mirror has of the project, and what is there of it."""
+        db, project = self.window.db, self.project
+        fresh = db.get_project(project.id)
+        self._changed_at = fresh.updated_at if fresh is not None else ''
+        self._counted = time.monotonic()
+        media = db.media(project.id)
+        self._received = received
+        self._media = {m.uuid for m in media}
+        self._absent = self.service.gone_files(project)
+        self._expected = expected_files(media)
+        self._from = self._sender()
+        seen = look_at_mirror(own_mirrors(db), project.uuid,
+                              self._expected) or Coming()
+        self._show_mirror(seen)
+
+    def _show_mirror(self, seen: Coming) -> None:
         """This computer is where another one sends the project: nothing
-        to send from here, what came is told."""
-        project = self.project
-        told = _files(len(received.keys), received.bytes)
+        to send from here, what came is told. No file is read."""
+        received, summary = self._received, self._summary
+        media, absent, sender = self._media, self._absent, self._from
+        new = {key: size for key, size in seen.files.items()
+               if key not in received.keys}
+        told = _files(len(received.keys) + len(new),
+                      received.bytes + sum(new.values()))
         here = _files(summary.local_files, summary.local_bytes)
-        figures = [told, _('Last received: %s') % _when(received.at)]
+        since = _when(seen.at if seen.manifest else received.at)
+        figures = [told, _('Last received: %s') % since]
         if here != told:
             figures.insert(1, _('On this computer: %s') % here)
         self._only_figures(_('Received'), '\n'.join(figures))
-        media = {m.uuid for m in self.window.db.media(project.id)}
-        absent = self.service.gone_files(project)
         came = {key for key in received.keys
                 if ':' not in key and key != 'project'}
-        coming = len(absent - came)
+        coming = len(absent - came - new.keys())
         unfiled, why = self._unfiled(media, absent, came)
-        sender = self._sender()
-        active = self._last_activity(received)
+        # All is here, but files the manifest does not list still come.
+        more = bool(new or seen.partial or (
+            self._receiving and seen.filed > seen.manifest))
+        self._receiving = bool(coming or more) and not unfiled and \
+            seen.busy(self._receiving)
         lines = []
         if unfiled:
             style, icon = 'warning', 'dialog-warning-symbolic'
@@ -459,18 +656,17 @@ class CloudPage(Adw.Bin):
             if coming:
                 lines.append(ngettext('%d media to come',
                                       '%d media to come', coming) % coming)
-        elif coming and time.time() - active < RECEIVING_SECONDS:
+        elif self._receiving:
             style, icon = 'accent', 'folder-download-symbolic'
             text = _('Receiving from %s…') % sender if sender \
                 else _('Receiving from another computer…')
-            lines.append(ngettext('%d media to come', '%d media to come',
-                                  coming) % coming)
+            if coming:
+                lines.append(ngettext('%d media to come',
+                                      '%d media to come', coming) % coming)
         elif coming:
             style, icon = 'warning', 'dialog-warning-symbolic'
             text = ngettext('%d media not received yet',
                             '%d media not received yet', coming) % coming
-            since = _when(datetime.fromtimestamp(
-                active, timezone.utc).isoformat())
             lines.append(
                 _('Nothing came since %(when)s: see this page on '
                   '%(computer)s') % {'when': since, 'computer': sender}
@@ -483,14 +679,14 @@ class CloudPage(Adw.Bin):
             lines.append(_('Everything %s sends is here') % sender if sender
                          else _('Everything the other computer sends is '
                                 'here'))
-        own = len(media - absent - came)
+        own = len(media - absent - came - new.keys())
         if own:
             lines.append(ngettext(
                 '%d media of this computer is not sent anywhere',
                 '%d media of this computer are not sent anywhere', own)
                 % own)
         self._tell(style, icon, text, '\n'.join(lines))
-        if style == 'accent':
+        if style == 'accent' and coming:
             self.bar.set_visible(True)
             self.bar.set_fraction(1 - coming / len(media))
 
@@ -510,19 +706,6 @@ class CloudPage(Adw.Bin):
             reasons.append(_('Their description has not been synchronised '
                              'yet'))
         return found, '\n'.join(reasons)
-
-    def _last_activity(self, received: Received) -> float:
-        """When something last came. The manifest is written only every
-        50 MB: a big video shows by its file being written."""
-        times = [datetime.fromisoformat(received.at).timestamp()]
-        for top in self.service.mirror_folders():
-            folder = local_media_folder(Path(top), self.project.uuid)
-            for partial in folder.rglob('.*.part'):
-                try:
-                    times.append(partial.stat().st_mtime)
-                except OSError:
-                    pass            # arrived meanwhile
-        return max(times)
 
     def _sender(self) -> str:
         """The name of the other computer, '' when there are several (or

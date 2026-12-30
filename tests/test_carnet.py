@@ -2402,6 +2402,7 @@ ok(zsvc.summary(zstale).todo_files == 0, 'cloud: what was sent is not still to s
 # server, not absent
 from carnet import cloud_page as _olpg
 from gi.repository import Gtk as _OlGtk
+from gi.repository import GLib as _OlGLib
 _olp = zdb.save_project(Project(None, 'Older')); zdb.set_setting(f'cloud:{_olp.uuid}', _js.dumps({'destination': 'z'}))
 _olroot = Path(tempfile.mkdtemp()); zdb.set_media_root(_olp.uuid, str(_olroot))
 _olm = [_Media(None, _olp.id, 'photo', f'O{_i}.NEF', f'O{_i}.NEF', 5, f'older{_i}', '', f'2026-12-0{_i + 1}T10:00:00') for _i in range(2)]
@@ -2464,7 +2465,33 @@ if _OlGtk.init_check():
     _mhs.waiting = {}; (_mhroot / _mhm[3].rel_path).write_bytes(b'photo'); _mhsays = _mhtell()
     ok(_mhsays == ('This computer is the mirror', ['Everything the other computer sends is here', _mhown2]), f'mirror here: all is here ({_mhsays})')
     _mhpage._on_map(); _mhtimer = _mhpage._timer; _mhpage._stop_looking(); ok(_mhtimer and not _mhpage._timer, 'mirror here: looked at again only while the tab is shown')
-    (_mhroot / _mhm[3].rel_path).unlink(); _mhman.write_text(_mhwas); _mhpage.refresh()
+    # a sending starts, goes on and ends (or is cut) while the tab is open:
+    # shown at the next look, before the manifest says anything
+    def _mhnext():
+        _mhpage._look(); _mhend = _mhtime.time() + 10
+        while _mhpage._looking and _mhtime.time() < _mhend:
+            _OlGLib.MainContext.default().iteration(False); _mhtime.sleep(0.002)
+        return _mhpage.verdict.get_label(), _mhpage.verdict_detail.get_label().split('\n')[0], _mhpage.sent_row.get_subtitle().split('\n')[0]
+    def _mhaged(path, seconds):
+        _mhwhen = _mhtime.time() - seconds; _mhos.utime(path, (_mhwhen, _mhwhen))
+    (_mhroot / _mhm[3].rel_path).unlink(); _mhman.write_text(_mhwas); _mhaged(_mhman, 3600); _mhpage.refresh(); _mhpage._on_map()
+    _mhmedia = _mhman.parent / 'media'; _mhpart = _mhmedia / f'.{_mhm[3].rel_path}.part'; _mhthere = _mhmedia / _mhm[3].rel_path
+    _mhidle = _mhnext(); _mhpart.write_bytes(b'ph'); _mhstarted = _mhnext()
+    ok(_mhidle[0] == '1 media not received yet' and _mhstarted == ('Receiving from another computer…', '1 media to come', _olpg._files(2, 12)), f'mirror here: a sending that starts is seen while the tab is open ({_mhidle}, {_mhstarted})')
+    _mhaged(_mhpart, 60); ok(_mhnext()[0].startswith('Receiving'), 'mirror here: a big file being checked keeps it receiving')
+    _mhaged(_mhpart, 600); ok(_mhnext()[0] == '1 media not received yet', 'mirror here: cut in the middle of a file, no longer receiving')
+    _mhpart.rename(_mhthere); _mhthere.write_bytes(b'photo'); _mhside = _mhmedia / 'M3.xmp'; _mhside.write_bytes(b'<x/>'); (_mhmedia / 'stray.txt').write_bytes(b'?'); _mhcame = _mhnext()
+    ok(_mhcame[0].startswith('Receiving') and 'to come' not in _mhcame[1] and _mhcame[2] == _olpg._files(4, 21), f'mirror here: files counted as they come, before the manifest lists them, no other file ({_mhcame})')
+    _mhaged(_mhthere, 20); _mhaged(_mhside, 20); ok(_mhnext()[0].startswith('Receiving'), 'mirror here: between two files, still receiving')
+    _mhaged(_mhthere, 40); _mhaged(_mhside, 40); _mhcut = _mhnext()[0]; ok(not _mhcut.startswith('Receiving'), f'mirror here: cut between two files, no longer receiving ({_mhcut})')
+    _mhman.write_text(json.dumps({'files': {**json.loads(_mhwas)['files'], _mhm[3].uuid: {'size': 5, 'path': 'media/M3.NEF'}, f'{_mhm[3].uuid}:M3.xmp': {'size': 4, 'path': 'media/M3.xmp'}}})); _mhaged(_mhman, 12); _mhended = _mhnext()
+    ok(_mhended[0] == 'This computer is the mirror' and _mhended[2] == _olpg._files(4, 21), f'mirror here: the sending ended, said so without opening the tab again ({_mhended})')
+    _mhreads = []; _mhcount = _mhpage._count_mirror; _mhpage._count_mirror = lambda *_a: _mhreads.append(1); _mhnext(); _mhnext(); _mhpage._count_mirror = _mhcount
+    ok(not _mhreads, 'mirror here: nothing counted again while nothing changes')
+    _mhpage._look(); _mhpage._stop_looking(); _mhthen = _mhpage.verdict.get_label(); _mhpart.write_bytes(b'x')
+    while _mhpage._looking: _OlGLib.MainContext.default().iteration(False)
+    ok(_mhpage.verdict.get_label() == _mhthen, 'mirror here: a look that ends once the tab is hidden shows nothing')
+    import shutil as _mhsh; _mhsh.rmtree(_mhmedia); _mhman.write_text(_mhwas); _mhpage.refresh()
     ok(_mhpage.sent_row.get_title() == 'Received' and _mhpage.sent_row.get_subtitle().split('\n')[0] == _olpg._files(2, 12) and _mhnames(_mhpage) == ['This computer (mirror)', 'NAS'] and not any(w.get_visible() for w in (_mhpage.send_button, _mhpage.add_button, _mhpage.what_row, _mhpage.failed_row, _mhpage.level)), f'mirror here: nothing to send is shown, another server can be chosen ({_mhnames(_mhpage)})')
     _mhpno = _mhlook(_mhno)
     ok(_mhpno.verdict.get_label() == 'Not copied to a server' and _mhnames(_mhpno) == ['None', 'Here', 'NAS'] and not _mhpno.send_button.get_visible() and not _mhpno.what_row.get_visible() and _mhpno.sent_row.get_title() == 'On this computer', 'mirror here: a project not received nor sent')
@@ -2498,7 +2525,11 @@ if _OlGtk.init_check():
     _mhstate(_mhone); _mhs.running = _mhno.uuid; _mhs.progress = (2, 5); _mhpno.refresh(); _mhpno.get_mapped = lambda: True
     _mhs.progress = (4, 5); _mhsum = _mhs.summary; _mhs.summary = None; _mhpno._on_changed(_mhs, _mhno.uuid); _mhs.summary = _mhsum
     ok(_mhpno.verdict.get_label() == 'Sending to NAS…' and _mhpno.verdict_detail.get_label() == _olpg._files(1, 1).replace('file', 'file left') and abs(_mhpno.bar.get_fraction() - 0.8) < 0.01 and _mhpno.stop_button.get_visible() and not _mhpno.send_button.get_visible(), f'cloud tab: sending, followed without looking at the files again ({_mhpno.verdict_detail.get_label()})')
-    _mhs.running = ''; _mhs.progress = (0, 0); _mhpno.get_mapped = lambda: False
+    _mhs.running = ''; _mhs.emit('changed', _mhno.uuid); _mhpno._on_changed(_mhs, _mhno.uuid)
+    ok(_mhpno.verdict.get_label() == '1 file is not on NAS yet' and not _mhpno.stop_button.get_visible() and not _mhpno.bar.get_visible(), 'cloud tab: a sending stopped is seen while the tab is open')
+    _mhs.running = _mhno.uuid; _mhpno._on_changed(_mhs, _mhno.uuid); ok(_mhpno.verdict.get_label() == 'Sending to NAS…' and _mhpno.stop_button.get_visible(), 'cloud tab: a sending that starts is seen while the tab is open'); _mhs.running = ''
+    _mhs.why_waiting = lambda: 'No network'; _mhpno._on_reachable(); ok(_mhpno.verdict_detail.get_label().endswith('No network'), 'cloud tab: the network gone or a disk plugged in, told at once'); _mhs.why_waiting = lambda: ''
+    _mhs.progress = (0, 0); _mhpno.get_mapped = lambda: False
     _mhkept = lambda: json.loads(_mhdb.get_setting(f'cloud:{_mhno.uuid}'))
     _mhstate(_mhnow, {'photos': 'chosen', 'auto': True}); _mhtold = _mhpno.what_row.get_subtitle(); _mhpno.videos_row.set_active(False)
     ok(_mhtold == 'Automatically · chosen photos · videos · sounds' and _mhpno.photos_row.get_active() and _mhkept()['photos'] == 'chosen' and _mhkept()['videos'] is False, f'cloud tab: the chosen photos only, kept while the switch is not used ({_mhtold})')
