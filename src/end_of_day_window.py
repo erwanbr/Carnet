@@ -17,7 +17,7 @@ from gettext import ngettext
 from gi.repository import Adw, GLib, Gtk
 
 from . import disks, end_of_day
-from .copies_dialog import count_of, servers_of
+from .copies_dialog import count_of, open_storage, servers_of
 from .dates import format_day, upper_first
 from .db import Note
 from .richtext import MARKDOWN
@@ -302,10 +302,7 @@ class EndOfDayDialog(Adw.Dialog):
     # -- actions ----------------------------------------------------------
 
     def _back_up(self) -> None:
-        from .copies_dialog import CopiesDialog
-        dialog = CopiesDialog(self.window)
-        self._again_after(dialog)
-        dialog.present(self.window)
+        self._again_after(open_storage(self.window))
 
     def _light_table(self) -> None:
         page = self.window.media

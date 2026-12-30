@@ -756,9 +756,19 @@ picture.face-crop {
   -gtk-icon-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
 }
 
-/* A row of Actions with something waiting: its count in colour. */
-row.action-waiting .subtitle {
+/* On a row of Storage & Cloud: the theme's bars are 150 px wide. */
+progressbar.horizontal.short > trough {
+  min-width: 80px;
+}
+
+/* A row of Actions with something waiting or wrong, in colour. */
+row.action-warning .subtitle {
   color: @warning_color;
+  opacity: 1;
+}
+
+row.action-error .subtitle {
+  color: @error_color;
   opacity: 1;
 }
 

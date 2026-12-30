@@ -30,9 +30,9 @@ from .project_dialog import ProjectDialog
 
 @Gtk.Template(resource_path='/io/github/erwanbr/Carnet/window.ui')
 class CarnetWindow(Adw.ApplicationWindow):
-    """The project window: Dashboard, Map, Media, Budget, Notes, People, Files.
+    """The project window: Dashboard, Media, Budget, Notes, People, Files.
 
-    Alt+1 to Alt+7 switch between the tabs.
+    Alt+1 to Alt+6 switch between the tabs.
     """
 
     __gtype_name__ = 'CarnetWindow'
@@ -61,7 +61,9 @@ class CarnetWindow(Adw.ApplicationWindow):
         self.dashboard = DashboardPage(self)
         self.map = self.dashboard.map
         self.export = self.dashboard.exports
+        # Shown from the dashboard (Storage & Cloud).
         self.cloud = CloudPage(self)
+        self.dashboard.follow_cloud(self.cloud)
         pages = (
             (self.dashboard, 'dashboard', _('Dashboard'),
              'view-grid-symbolic'),
@@ -70,7 +72,6 @@ class CarnetWindow(Adw.ApplicationWindow):
             (self.notes, 'notes', _('Notes'), 'document-edit-symbolic'),
             (self.people, 'people', _('People'), 'system-users-symbolic'),
             (self.files, 'files', _('Files'), 'folder-symbolic'),
-            (self.cloud, 'cloud', _('Cloud'), 'network-server-symbolic'),
         )
         shortcuts = Gtk.ShortcutController(
             scope=Gtk.ShortcutScope.MANAGED)

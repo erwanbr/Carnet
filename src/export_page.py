@@ -15,8 +15,8 @@ Export is what leaves Carnet for others:
 - A PDF to offer the reportage to an editor (see `pitch` and
   `pitch_dialog`).
 
-Actions, above it, is the rest: the copies of the media, the border
-mode.
+Actions, above it, is the rest: Storage & Cloud (the copies of the
+media), the border mode.
 
 The cards have one line per entry; the settings of the exports (which
 photos, where the developed ones are, the PDF's summary and contact)
@@ -126,8 +126,8 @@ class ExportCard(Gtk.Box):
                          self).present(self.window))))),
                 (self.actions, (
                     ('copies', 'drive-harddisk-symbolic',
-                     _('Copies of the media…'),
-                     lambda: self.window.dashboard._open_copies()),
+                     GLib.markup_escape_text(_('Storage & Cloud…')),
+                     lambda: self.window.dashboard.open_storage()),
                     ('border', 'channel-secure-symbolic', _('Border mode…'),
                      lambda: self.window.activate_action('win.border'))))):
             rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
@@ -140,42 +140,27 @@ class ExportCard(Gtk.Box):
                 rows.append(row)
                 self.card_rows[key] = row
             card.append(rows)
-        self.update_actions()
+        self.working = Adw.Spinner(width_request=16, height_request=16,
+                                   valign=Gtk.Align.CENTER, visible=False)
+        self.card_rows['copies'].add_suffix(self.working)
+        self.show_alone()
         self.card_rows['border'].set_subtitle(
             _('Encrypt and hide it before a checkpoint'))
 
     alone = 0               # media in one place only (dashboard)
-    copying = ''            # a backup disk being filled (dashboard)
 
     def show_alone(self) -> None:
-        if self.copying:
-            self._row_note('copies', self.copying, False)
-            return
-        self._row_note('copies', ngettext(
-            '%d media in one place only', '%d media in one place only',
-            self.alone) % self.alone if self.alone else '', self.alone > 0)
-
-    def update_actions(self) -> None:
-        """Grey out the copies without media; say how many media are in
-        one place only."""
-        self.show_alone()
-        row = self.card_rows.get('copies')
-        if row is not None:
-            usable = bool(self.db.media(self.project.id))
-            row.set_sensitive(usable)
-            row.set_tooltip_text(
-                None if usable else _('No media in this project yet'))
-
-    def _row_note(self, key: str, text: str, warn: bool) -> None:
-        """A row of Actions says what waits there (a count, in colour)."""
-        row = self.card_rows.get(key)
-        if row is None:
-            return
-        row.set_subtitle(GLib.markup_escape_text(text))
-        if warn:
-            row.add_css_class('action-waiting')
-        else:
-            row.remove_css_class('action-waiting')
+        """What is wrong or under way, on the row of Storage & Cloud."""
+        from .copies_dialog import note_of
+        note = note_of(self.window, self.alone)
+        row = self.card_rows['copies']
+        row.set_subtitle(GLib.markup_escape_text(note.text))
+        for style in ('error', 'warning'):
+            if note.style == style:
+                row.add_css_class(f'action-{style}')
+            else:
+                row.remove_css_class(f'action-{style}')
+        self.working.set_visible(note.busy)
 
     def open_settings(self, over: Adw.Window | None = None) -> None:
         self.refresh()          # the folder may have changed since

@@ -4,7 +4,8 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The Cloud tab: where this project is copied, and how far it got.
+"""The Cloud of a project, opened from its row in Storage & Cloud (see
+`copies_dialog`): where it is copied, and how far it got.
 
 What there is to know first, in one sentence and its button; then the
 figures, what could not be sent, and the settings.
@@ -26,14 +27,12 @@ from gettext import gettext as _
 from gettext import ngettext
 from pathlib import Path
 
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from . import cloud_sync, disks, xmp
-from .cloud import (PRIORITY, local_media_folder, mirror_root,
-                    read_placed_here)
+from .cloud import local_media_folder, mirror_root, read_placed_here
 from .cloud_service import (NO_FOLDER, NOT_KNOWN, PHOTOS, Received,
                             own_mirrors)
-from .dates import upper_first
 from .sync import device_id, list_devices
 from .widgets import follow
 
@@ -115,16 +114,6 @@ def _check_text(state: dict) -> str:
                      % {'when': failed,
                         'error': state.get('verify_error') or '?'})
     return '\n'.join(lines)
-
-
-def _order_text() -> str:
-    """What is sent first, and last."""
-    names = {'project': _('the project’s data'), 'audio': _('sounds'),
-             'chosen': _('chosen photos (Export settings)'),
-             'sidecar': _('XMP files'), 'photo': _('other photos'),
-             'video': _('videos')}
-    return upper_first(', '.join(names[kind] for kind in sorted(
-        PRIORITY, key=PRIORITY.get) if kind in names))
 
 
 @dataclass
@@ -235,12 +224,84 @@ def look_at_mirror(tops: list[Path], project: str,
     return None
 
 
+class StateCard(Adw.PreferencesRow):
+    """One coloured sentence (green, orange, red, blue), what to know of
+    it under, a bar when something moves; `buttons` at its end."""
+
+    def __init__(self, *buttons: Gtk.Widget):
+        super().__init__(activatable=False, focusable=False)
+        self.icon = Gtk.Image(pixel_size=28, valign=Gtk.Align.CENTER)
+        self.verdict = Gtk.Label(xalign=0, wrap=True,
+                                 css_classes=['title-4'])
+        self.detail = Gtk.Label(xalign=0, wrap=True,
+                                css_classes=['dim-label'])
+        texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+                        hexpand=True, valign=Gtk.Align.CENTER)
+        texts.append(self.verdict)
+        texts.append(self.detail)
+        line = Gtk.Box(spacing=14)
+        for widget in (self.icon, texts, *buttons):
+            line.append(widget)
+        self.bar = Gtk.ProgressBar(visible=False)
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                       margin_top=14, margin_bottom=14, margin_start=14,
+                       margin_end=14)
+        card.append(line)
+        card.append(self.bar)
+        self.set_child(card)
+
+    def tell(self, style: str, icon: str, text: str, detail: str,
+             fraction: float | None = None) -> None:
+        for widget in (self.icon, self.verdict):
+            for name in STYLES:
+                widget.remove_css_class(name)
+            widget.add_css_class(style)
+        self.icon.set_from_icon_name(icon)
+        self.verdict.set_label(text)
+        self.detail.set_label(detail)
+        self.detail.set_visible(bool(detail))
+        self.detail.set_selectable(style == 'error')
+        self.bar.set_visible(fraction is not None)
+        self.bar.set_fraction(fraction or 0)
+
+
+@dataclass
+class View:
+    """What the Cloud page says, for those who say it shorter: the row
+    of its server, and the one of Actions."""
+
+    server: str = ''            # its name, '' for none
+    sending: bool = False
+    mirror: bool = False
+    receiving: bool = False
+    sender: str = ''            # who sends to this mirror, if known
+    line: str = ''              # of the server's row
+    failing: str = ''           # what went wrong
+    waits: str = ''             # what a mirror waits for
+    check: str = ''             # a check that found or failed
+    fraction: float | None = None       # of what is under way
+    came: frozenset[str] = frozenset()  # media another computer sent
+    absent: frozenset[str] = frozenset()        # and those to come
+
+
 class CloudPage(Adw.Bin):
-    """A project's copy on a server."""
+    """A project's copy on a server. The window keeps it: read while
+    someone shows what it says (`watch`), it tells them with `told`
+    (whether only the progress moved)."""
+
+    __gsignals__ = {
+        'told': (GObject.SignalFlags.RUN_LAST, None, (bool,)),
+    }
 
     def __init__(self, window, **kwargs):
         super().__init__(**kwargs)
         self.window = window
+        self._watchers: set[str] = set()
+        self._state: dict = {}      # of the sending, as last read
+        self._waiting = ''          # why nothing is sent now
+        self._auto = True
+        self._came: frozenset[str] = frozenset()
+        self.style = ''             # of the sentence shown
         self._loading = False
         self._summary = None        # as last read, the files looked at
         self._mirror = False        # shown as such
@@ -271,9 +332,7 @@ class CloudPage(Adw.Bin):
                 follow(window, self._volumes, signal, self._on_reachable)
             follow(window, Gio.NetworkMonitor.get_default(),
                    'network-changed', self._on_reachable)
-        self._timer = 0             # while the page is shown
-        self.connect('map', lambda _w: self._on_map())
-        self.connect('unmap', lambda _w: self._stop_looking())
+        self._timer = 0             # while it is watched
 
     @property
     def service(self):
@@ -283,13 +342,84 @@ class CloudPage(Adw.Bin):
     def project(self):
         return self.window.project
 
-    def _on_map(self) -> None:
-        self.refresh()
+    @property
+    def watched(self) -> bool:
+        return bool(self._watchers)
+
+    def watch(self, who: str) -> None:
+        """`who` shows what this page says: followed until `rest`."""
+        if self.service is None:
+            return
+        self._watchers.add(who)
         if not self._timer:
             self._timer = GLib.timeout_add_seconds(LOOK_SECONDS, self._look)
+        self.refresh()
+
+    def rest(self, who: str) -> None:
+        self._watchers.discard(who)
+        if not self._watchers and self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
+
+    def view(self) -> View:
+        """What was last read, in short: no file is looked at."""
+        service, summary = self.service, self._summary
+        if service is None or summary is None:
+            return View()
+        name = self._server_name()
+        found = View(name, service.running == self.project.uuid,
+                     self._mirror, self._mirror and self._receiving,
+                     self._from, came=self._came)
+        if self._mirror:
+            if self.style == 'warning':
+                found.waits = self.verdict.get_label()
+            found.absent = frozenset(self._absent)
+            if self.bar.get_visible():
+                found.fraction = self.bar.get_fraction()
+            return found
+        failed = len(self._state.get('failed') or {})
+        if self._state.get('error'):
+            found.failing = _('The copy to %s is failing') % name
+        elif failed:
+            found.failing = ngettext(
+                '%d file could not be sent', '%d files could not be sent',
+                failed) % failed
+        elif self._state.get('verify_failed_at'):
+            found.failing = _('The check of %s failed') % name
+        elif _check_found(self._state) and summary.todo_files:
+            bad = _check_found(self._state)     # until they are back
+            found.failing = ngettext(
+                '%(count)d file was missing on %(server)s',
+                '%(count)d files were missing on %(server)s', bad) \
+                % {'count': bad, 'server': name}
+        if _check_alarms(self._state):
+            found.check = _check_text(self._state)
+        if found.sending:
+            done, total = service.progress
+            found.fraction = done / total if total else 0.0
+            found.line = _('Sending… %s left') \
+                % GLib.format_size(total - done) if total > done \
+                else _('Sending…')
+        elif self._state.get('error'):
+            found.line = _('The copy is failing')
+        elif failed:
+            found.line = found.failing
+        elif summary.todo_files:
+            found.line = ngettext(
+                '%(count)d file left · %(size)s',
+                '%(count)d files left · %(size)s', summary.todo_files) % {
+                    'count': summary.todo_files,
+                    'size': GLib.format_size(summary.todo_bytes)}
+            why = self._waiting or ('' if self._auto else
+                                    _('not sent automatically'))
+            if why:
+                found.line += f'\n{why}'
+        else:
+            found.line = _('Everything is there')
+        return found
 
     def _on_reachable(self, *_args) -> None:
-        if self.get_mapped():
+        if self.watched:
             self._show_state()
 
     def _look(self) -> bool:
@@ -322,38 +452,25 @@ class CloudPage(Adw.Bin):
 
     def _looked(self, seen: Coming | None) -> bool:
         self._looking = False
-        if not self._timer or self._server_name():
+        if not self.watched or self._server_name():
             return GLib.SOURCE_REMOVE       # hidden, or a server chosen
         if (seen is not None) != self._mirror or (
                 seen is not None and seen.listed_at != self._received.at):
             self._show_state()              # more is listed: counted
         elif seen is not None:
             self._show_mirror(seen)
+            self.emit('told', False)
         return GLib.SOURCE_REMOVE
-
-    def _stop_looking(self) -> None:
-        if self._timer:
-            GLib.source_remove(self._timer)
-            self._timer = 0
 
     # -- what is shown ----------------------------------------------------
 
     def _state_group(self) -> Adw.PreferencesGroup:
         """At a glance: up to date (green), behind (orange), failing
         (red), sending (blue); and what to do about it."""
-        self.icon = Gtk.Image(pixel_size=28, valign=Gtk.Align.CENTER)
-        self.verdict = Gtk.Label(xalign=0, wrap=True,
-                                 css_classes=['title-4'])
-        self.verdict_detail = Gtk.Label(xalign=0, wrap=True,
-                                        css_classes=['dim-label'])
-        texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
-                        hexpand=True, valign=Gtk.Align.CENTER)
-        texts.append(self.verdict)
-        texts.append(self.verdict_detail)
         self.send_button = Gtk.Button(label=_('Send now'),
                                       valign=Gtk.Align.CENTER,
                                       css_classes=['suggested-action'])
-        self.send_button.connect('clicked', lambda _b: self._send())
+        self.send_button.connect('clicked', lambda _b: self.send())
         self.stop_button = Gtk.Button(label=_('Stop'),
                                       valign=Gtk.Align.CENTER)
         self.stop_button.connect('clicked', lambda _b: self.service.stop())
@@ -361,19 +478,13 @@ class CloudPage(Adw.Bin):
                                      valign=Gtk.Align.CENTER,
                                      action_name='app.preferences',
                                      css_classes=['suggested-action'])
-        line = Gtk.Box(spacing=14)
-        for widget in (self.icon, texts, self.send_button,
-                       self.stop_button, self.add_button):
-            line.append(widget)
-        self.bar = Gtk.ProgressBar(visible=False)
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                       margin_top=14, margin_bottom=14, margin_start=14,
-                       margin_end=14)
-        card.append(line)
-        card.append(self.bar)
+        self.card = StateCard(self.send_button, self.stop_button,
+                              self.add_button)
+        self.icon, self.bar = self.card.icon, self.card.bar
+        self.verdict, self.verdict_detail = self.card.verdict, \
+            self.card.detail
         group = Adw.PreferencesGroup()
-        group.add(Adw.PreferencesRow(child=card, activatable=False,
-                                     focusable=False))
+        group.add(self.card)
         return group
 
     def _figures_group(self) -> Adw.PreferencesGroup:
@@ -417,9 +528,6 @@ class CloudPage(Adw.Bin):
                     self.sounds_row):
             row.connect('notify::active', lambda *_a: self._save())
             self.what_row.add_row(row)
-        self.what_row.add_row(Adw.ActionRow(
-            title=_('Order'), subtitle=_order_text(), use_markup=False,
-            subtitle_lines=0, css_classes=['property']))
         group.add(self.what_row)
         return group
 
@@ -484,15 +592,16 @@ class CloudPage(Adw.Bin):
         self._show_state()
 
     def _on_changed(self, _service, uuid: str) -> None:
-        if uuid != self.project.uuid or not self.get_mapped():
+        if uuid != self.project.uuid or not self.watched:
             return
         if self.service.running == uuid and self.bar.get_visible():
             self._show_progress()       # only the progress moved
+            self.emit('told', True)
             return
         self._show_state()
 
     def _on_received(self, _service) -> None:
-        if self.get_mapped():
+        if self.watched:
             self.refresh()
 
     def _sent_more(self, _service, uuid: str) -> None:
@@ -500,7 +609,7 @@ class CloudPage(Adw.Bin):
         without looking at those of this computer again."""
         service = self.service
         if uuid != self.project.uuid or service.running != uuid or \
-                self._summary is None or not self.get_mapped():
+                self._summary is None or not self.watched:
             return      # once it is over, `changed` shows it all
         summary = service.followed(self.project, self._summary)
         self._show_sent(summary, service.state(self.project), True)
@@ -532,6 +641,10 @@ class CloudPage(Adw.Bin):
             widget.set_visible(bool(summary.todo_files) and not running)
 
     def _show_state(self) -> None:
+        self._read_state()
+        self.emit('told', False)
+
+    def _read_state(self) -> None:
         service = self.service
         project = self.project
         settings = service.settings(project)
@@ -541,7 +654,9 @@ class CloudPage(Adw.Bin):
         self._mirror = received is not None
         self._show_what(settings)
         self.what_row.set_visible(bool(name))
-        state = service.state(project) if name else {}
+        state = self._state = service.state(project) if name else {}
+        self._waiting, self._auto = '', settings.auto
+        self._came = frozenset()
         self._summary = service.summary(project)
         summary = service.followed(project, self._summary)
         self._show_failed(state.get('failed') or {})
@@ -559,6 +674,7 @@ class CloudPage(Adw.Bin):
         waiting = service.why_waiting()
         if not waiting and summary.away:
             waiting = disks.plug_to_send(set(summary.away.values()))
+        self._waiting = waiting
         # Under way again: what the last sending said is no longer so.
         error = '' if running else state.get('error') or ''
         at = _when(state.get('at') or '')
@@ -639,6 +755,7 @@ class CloudPage(Adw.Bin):
         self._only_figures(_('Received'), '\n'.join(figures))
         came = {key for key in received.keys
                 if ':' not in key and key != 'project'}
+        self._came = frozenset(came | {k for k in new if ':' not in k})
         coming = len(absent - came - new.keys())
         unfiled, why = self._unfiled(media, absent, came)
         # All is here, but files the manifest does not list still come.
@@ -773,18 +890,10 @@ class CloudPage(Adw.Bin):
         return False
 
     def _tell(self, style: str, icon: str, text: str, detail: str) -> None:
-        for widget in (self.icon, self.verdict):
-            for name in STYLES:
-                widget.remove_css_class(name)
-            widget.add_css_class(style)
-        self.icon.set_from_icon_name(icon)
-        self.verdict.set_label(text)
-        self.verdict_detail.set_label(detail)
-        self.verdict_detail.set_visible(bool(detail))
-        self.verdict_detail.set_selectable(style == 'error')
-        self.bar.set_visible(False)
+        self.style = style
+        self.card.tell(style, icon, text, detail)
 
-    def _send(self) -> None:
+    def send(self) -> None:
         self.window.flush()
         self.service.run(self.project, force=True)
         self._show_state()

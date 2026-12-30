@@ -2464,7 +2464,7 @@ if _OlGtk.init_check():
     _mhs.waiting = {_mhcs.NO_FOLDER: 5}; _mhsays = _mhtell(); ok(_mhsays[0] == '1 media received waits to be filed' and 'disk' in _mhsays[1][0], f'mirror here: received, waiting to be filed ({_mhsays})')
     _mhs.waiting = {}; (_mhroot / _mhm[3].rel_path).write_bytes(b'photo'); _mhsays = _mhtell()
     ok(_mhsays == ('This computer is the mirror', ['Everything the other computer sends is here', _mhown2]), f'mirror here: all is here ({_mhsays})')
-    _mhpage._on_map(); _mhtimer = _mhpage._timer; _mhpage._stop_looking(); ok(_mhtimer and not _mhpage._timer, 'mirror here: looked at again only while the tab is shown')
+    _mhpage.watch('a'); _mhpage.watch('b'); _mhpage.rest('a'); _mhtimer = _mhpage._timer; _mhpage.rest('b'); ok(_mhtimer and not _mhpage._timer, 'mirror here: looked at again only while someone shows it')
     # a sending starts, goes on and ends (or is cut) while the tab is open:
     # shown at the next look, before the manifest says anything
     def _mhnext():
@@ -2474,7 +2474,7 @@ if _OlGtk.init_check():
         return _mhpage.verdict.get_label(), _mhpage.verdict_detail.get_label().split('\n')[0], _mhpage.sent_row.get_subtitle().split('\n')[0]
     def _mhaged(path, seconds):
         _mhwhen = _mhtime.time() - seconds; _mhos.utime(path, (_mhwhen, _mhwhen))
-    (_mhroot / _mhm[3].rel_path).unlink(); _mhman.write_text(_mhwas); _mhaged(_mhman, 3600); _mhpage.refresh(); _mhpage._on_map()
+    (_mhroot / _mhm[3].rel_path).unlink(); _mhman.write_text(_mhwas); _mhaged(_mhman, 3600); _mhpage.watch('a')
     _mhmedia = _mhman.parent / 'media'; _mhpart = _mhmedia / f'.{_mhm[3].rel_path}.part'; _mhthere = _mhmedia / _mhm[3].rel_path
     _mhidle = _mhnext(); _mhpart.write_bytes(b'ph'); _mhstarted = _mhnext()
     ok(_mhidle[0] == '1 media not received yet' and _mhstarted == ('Receiving from another computer…', '1 media to come', _olpg._files(2, 12)), f'mirror here: a sending that starts is seen while the tab is open ({_mhidle}, {_mhstarted})')
@@ -2488,7 +2488,7 @@ if _OlGtk.init_check():
     ok(_mhended[0] == 'This computer is the mirror' and _mhended[2] == _olpg._files(4, 21), f'mirror here: the sending ended, said so without opening the tab again ({_mhended})')
     _mhreads = []; _mhcount = _mhpage._count_mirror; _mhpage._count_mirror = lambda *_a: _mhreads.append(1); _mhnext(); _mhnext(); _mhpage._count_mirror = _mhcount
     ok(not _mhreads, 'mirror here: nothing counted again while nothing changes')
-    _mhpage._look(); _mhpage._stop_looking(); _mhthen = _mhpage.verdict.get_label(); _mhpart.write_bytes(b'x')
+    _mhpage._look(); _mhpage.rest('a'); _mhthen = _mhpage.verdict.get_label(); _mhpart.write_bytes(b'x')
     while _mhpage._looking: _OlGLib.MainContext.default().iteration(False)
     ok(_mhpage.verdict.get_label() == _mhthen, 'mirror here: a look that ends once the tab is hidden shows nothing')
     import shutil as _mhsh; _mhsh.rmtree(_mhmedia); _mhman.write_text(_mhwas); _mhpage.refresh()
@@ -2522,14 +2522,14 @@ if _OlGtk.init_check():
     _mhs.why_waiting = lambda: 'No network'; _mht = _mhstate(_mhone); ok(_mht[1].endswith('No network') and 'Never sent' in _mht[2], f'cloud tab: why it waits ({_mht})')
     _mht = _mhstate(_mhone, error='No <b>route'); ok(_mht[0] == 'The copy to NAS is failing' and _mht[1] == 'No <b>route\nNo network' and _mhpno.verdict_detail.get_selectable(), f'cloud tab: failing ({_mht})'); _mhs.why_waiting = lambda: ''
     _mht = _mhstate(_mhone, failed={_mhkinds[1].uuid: 'refused'}); ok(_mht[0] == '1 file could not be sent' and _mhpno.failed_row.get_visible() and [r.get_title() for r in _mhpno._failed] == ['k.video'] and not _mhpno.verdict_detail.get_label().endswith('\n'), f'cloud tab: a file not sent, and why ({_mht})')
-    _mhstate(_mhone); _mhs.running = _mhno.uuid; _mhs.progress = (2, 5); _mhpno.refresh(); _mhpno.get_mapped = lambda: True
+    _mhstate(_mhone); _mhs.running = _mhno.uuid; _mhs.progress = (2, 5); _mhpno.refresh(); _mhpno._watchers.add('a')
     _mhs.progress = (4, 5); _mhsum = _mhs.summary; _mhs.summary = None; _mhpno._on_changed(_mhs, _mhno.uuid); _mhs.summary = _mhsum
     ok(_mhpno.verdict.get_label() == 'Sending to NAS…' and _mhpno.verdict_detail.get_label() == _olpg._files(1, 1).replace('file', 'file left') and abs(_mhpno.bar.get_fraction() - 0.8) < 0.01 and _mhpno.stop_button.get_visible() and not _mhpno.send_button.get_visible(), f'cloud tab: sending, followed without looking at the files again ({_mhpno.verdict_detail.get_label()})')
     _mhs.running = ''; _mhs.emit('changed', _mhno.uuid); _mhpno._on_changed(_mhs, _mhno.uuid)
     ok(_mhpno.verdict.get_label() == '1 file is not on NAS yet' and not _mhpno.stop_button.get_visible() and not _mhpno.bar.get_visible(), 'cloud tab: a sending stopped is seen while the tab is open')
     _mhs.running = _mhno.uuid; _mhpno._on_changed(_mhs, _mhno.uuid); ok(_mhpno.verdict.get_label() == 'Sending to NAS…' and _mhpno.stop_button.get_visible(), 'cloud tab: a sending that starts is seen while the tab is open'); _mhs.running = ''
     _mhs.why_waiting = lambda: 'No network'; _mhpno._on_reachable(); ok(_mhpno.verdict_detail.get_label().endswith('No network'), 'cloud tab: the network gone or a disk plugged in, told at once'); _mhs.why_waiting = lambda: ''
-    _mhs.progress = (0, 0); _mhpno.get_mapped = lambda: False
+    _mhs.progress = (0, 0); _mhpno._watchers.clear()
     _mhkept = lambda: json.loads(_mhdb.get_setting(f'cloud:{_mhno.uuid}'))
     _mhstate(_mhnow, {'photos': 'chosen', 'auto': True}); _mhtold = _mhpno.what_row.get_subtitle(); _mhpno.videos_row.set_active(False)
     ok(_mhtold == 'Automatically · chosen photos · videos · sounds' and _mhpno.photos_row.get_active() and _mhkept()['photos'] == 'chosen' and _mhkept()['videos'] is False, f'cloud tab: the chosen photos only, kept while the switch is not used ({_mhtold})')
@@ -3537,7 +3537,9 @@ try:
     _cp.copy_verified = _bkcopy; _bkgate.clear()
     _bkgui = _BGtk.init_check()
     if _bkgui:
-        from carnet.copies_dialog import CopiesDialog as _BCD
+        from carnet.copies_dialog import StorageDialog as _BCD
+        from carnet.cloud_page import CloudPage as _BCP
+        _bkwin.connect, _bkwin.disconnect = (lambda *_a: 0), (lambda *_a: None); _bkwin.cloud = _BCP(_bkwin)
         _bkdialog = _BCD(_bkwin)
     _bks.soon(_bkwin)
     ok(_bkwait(lambda: (_j := _bks.job(_bkp.uuid)) is not None and _j.copied == 1 and _bkapp.activity.tasks[0].detail == '1 of 3'), f'backup: starts by itself, says how far it is ({_bkcopied})')
@@ -3655,12 +3657,13 @@ def _ccwait(what, seconds=20):
 _ccgui = _CGtk.init_check()
 _ccrow = []
 if _ccgui:
-    _ccwin = _CSN(db=_ccdb, project=_ccp, get_application=lambda: _ccapp, dashboard=_CSN(),
+    _ccwin = _CSN(db=_ccdb, project=_ccp, get_application=lambda: _ccapp, dashboard=_CSN(), connect=lambda *_a: 0, disconnect=lambda *_a: None, flush=lambda: None,
                   media=_CSN(_items=[_CSN(media=m, raw=None, path=_ccroot / m.rel_path, available=True, linked=True) for m in _ccm]))
-    _ccdialog = _ccd.CopiesDialog(_ccwin)
+    from carnet import cloud_page as _ccpg
+    _ccpage = _ccwin.cloud = _ccpg.CloudPage(_ccwin); _ccdialog = _ccd.StorageDialog(_ccwin)
     _ccdash = _CSN(window=_ccwin, project=_ccp, copies_dialog=_ccdialog, _looked=_ccd.look_at(_ccwin),
                    exports=_CSN(alone=0, show_alone=lambda: _ccrow.append(_ccdash.exports.alone)))
-    _ccdash._count_alone = lambda: _cda.DashboardPage._count_alone(_ccdash)
+    _ccdash._count_alone = lambda: _cda.DashboardPage._count_alone(_ccdash); _ccdash._show_alone = lambda: _cda.DashboardPage._show_alone(_ccdash)
     _ccsvc.connect('copies-changed', lambda s, u: _cda.DashboardPage._sent_more(_ccdash, s, u))
 _ccsent = []; _ccgate = threading.Event()
 _ccreal = (cl.send_file, cl.write_manifest, _ccs.TELL_MS, _ccd.look_at)
@@ -3689,15 +3692,12 @@ try:
     _ccold = _ccs.replace(_ccbase, waiting={k: ('9:9', s) for k, (_g, s) in _ccbase.waiting.items()})
     ok(_ccsvc.followed(_ccp, _ccold).sent_files == 0, 'cloud: a file changed since the sending began is still to send')
     if _ccgui:
-        from carnet import cloud_page as _ccpg
-        _ccpage = _ccpg.CloudPage(_CSN(db=_ccdb, project=_ccp, get_application=lambda: _ccapp, connect=lambda *_a: 0, flush=lambda: None))
-        _ccpage.get_mapped = lambda: True; _ccpage._summary = _ccbase
+        _ccpage._summary = _ccbase
         _ccpage._sent_more(_ccsvc, _ccp.uuid)
         ok(_ccpage.sent_row.get_subtitle().startswith('3 of 5 files') and _ccpage.percent.get_label() == '50%' and _ccpage.verdict_detail.get_label().startswith('2 files left') and _ccpage.bar.get_visible() and not _ccpage.level.get_visible(), f'cloud: the tab follows the sending ({_ccpage.sent_row.get_subtitle()}, {_ccpage.percent.get_label()})')
-        _ccpage.get_mapped = lambda: False
     _ccsvc.items = _ccitems
     if _ccgui:
-        ok(_ccdialog._servers['Live'].get_label() == _ccdialog._held(2) and _ccdialog._summary.get_description() == _ccdialog._told(2) and _ccrow[-1] == 2,
+        ok(_ccdialog.server_held.get_label() == _ccdialog._held(2) and _ccdialog.card.verdict.get_label() == '2 media in one place only' and _ccdialog.card.detail.get_label() == 'On their way to Live' and _ccdialog.server_row.get_subtitle().startswith('Sending…') and _ccdialog.server_bar.get_visible() and _ccdialog.server_stop.get_visible() and _ccrow[-1] == 2,
            f'copies: the dialog and the Dashboard follow the sending, no file read again ({_ccrow})')
     _ccgate.set()
     ok(_ccwait(lambda: not _ccsvc.running) and set(_ccsvc.state(_ccp)['sent']) == {'project'} and _ccsvc.state(_ccp)['error'] == 'gone' and _cctold[-1][1] == 0,
@@ -3705,13 +3705,13 @@ try:
     cl.write_manifest = _ccreal[1]
     _ccsvc._end(); _ccsvc._send(_ccp, _ccsvc.settings(_ccp))
     ok(_ccwait(lambda: not _ccsvc.running) and len(_ccsvc.state(_ccp)['sent']) == 5 and _cctold[-1][1] == 4 and not _ccsvc._telling
-       and (not _ccgui or (_ccdialog._servers['Live'].get_label() == _ccdialog._held(4) and _ccrow[-1] == 0)), 'copies: all sent, all counted at once')
+       and (not _ccgui or (_ccdialog.server_held.get_label() == _ccdialog._held(4) and _ccrow[-1] == 0 and _ccdialog.card.verdict.get_label() == 'Every media is in two places at least' and _ccdialog.server_row.get_subtitle() == 'Everything is there' and not _ccdialog.server_bar.get_visible() and not _ccdialog.server_stop.get_visible())), 'copies: all sent, all counted at once')
 finally:
     cl.send_file, cl.write_manifest, _ccs.TELL_MS, _ccd.look_at = _ccreal; _ccgate.set()
 if _ccsvc._delay:
     _CGL.source_remove(_ccsvc._delay); _ccsvc._delay = 0
-# the disk of the media unplugged before all was sent: « Copies of the
-# media », the end of the day and the Cloud tab say the same as before
+# the disk of the media unplugged before all was sent: Storage & Cloud,
+# the end of the day and the page of the Cloud say the same as before
 from carnet import disks as _cud, end_of_day as _cue, end_of_day_window as _cuw
 _cust = _ccsvc.state(_ccp); _culeft = [_ccm[0].uuid, _ccm[2].uuid]
 _custate = lambda sent: _ccdb.set_setting(f'cloud_state:{_ccp.uuid}', _js.dumps({**_cust, 'sent': sent}))
@@ -5474,7 +5474,7 @@ class App(CarnetApplication):
         project = self.db.get_project(self.db.save_project(Project(None, 'Closed')).id)
         self.open_project(project)
         window = self.get_windows()[0]
-        window.stack.set_visible_child_name('cloud'); spin(0.5)
+        window.dashboard.open_storage(server=True); spin(0.5)
         told = []
         follow = window.cloud.service.followed
         self.cloud.followed = lambda *a: (told.append(1), follow(*a))[1]
@@ -5505,6 +5505,19 @@ print('LEFT')
        f"closed window: a sending or a disk no longer tells it anything {(_w.stdout + _w.stderr)[-3000:]}")
 else:
     print('SKIP closed window (no display)')
+# Storage & Cloud in the real application: its states, its row in Actions, a
+# sending followed live, the page lent and taken back, nothing left behind
+if Gtk.init_check():
+    _shome = tmp / 'storage_cloud'; _shome.mkdir()
+    _senv = {**os.environ, 'HOME': str(_shome), 'CARNET_DB': str(_shome / 'carnet.db'), 'LANGUAGE': 'en', 'GSETTINGS_BACKEND': 'memory',
+             'TMPDIR': str(_shome), 'PYTHONPATH': os.pathsep.join(p for p in sys.path if p),
+             **{f'XDG_{k}_HOME': str(_shome / k.lower()) for k in ('DATA', 'CACHE', 'CONFIG')}}
+    _s = subprocess.run([sys.executable, str(Path(__file__).with_name('storage_cloud.py'))], env=_senv, capture_output=True, text=True, timeout=120)
+    for _line in _s.stdout.splitlines():
+        if _line.startswith(('PASS ', 'FAIL ')): ok(_line.startswith('PASS'), 'storage: ' + _line[5:])
+    ok('DONE' in _s.stdout and 'Traceback' not in _s.stderr, f"storage: to its end, no error {'' if 'DONE' in _s.stdout else _s.stdout[-500:]}{_s.stderr[-2000:] if 'Traceback' in _s.stderr else ''}")
+else:
+    print('SKIP storage and cloud (no display)')
 # a window closed while its media wait to be copied onto a backup disk: the
 # copy under way ends, those of the other window follow
 if Gtk.init_check():

@@ -4,9 +4,10 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Where the media of a project exist (see `copies`): this computer, the
-external disk they are stored on (even unplugged), the Cloud's server,
-the backup disks, which `backup_service` fills by itself."""
+"""Storage & Cloud: where the media of a project exist (see `copies`).
+Its server (see `cloud_page`), this computer, the external disk they are
+stored on (even unplugged), the backup disks, which `backup_service`
+fills by itself."""
 
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from gettext import ngettext
 from gi.repository import Adw, GLib, Gtk
 
 from . import copies, disks
+from .cloud_page import StateCard, View
 from .media_panel import home_relative
 from .xmp import sidecar_paths
 
@@ -98,35 +100,281 @@ def count_of(window, scan: bool = False) -> copies.Count:
     return look_at(window, scan).count(servers_of(window))
 
 
-class CopiesDialog(Adw.Dialog):
-    """Each place and how many media it holds; the copies under way."""
+@dataclass
+class Note:
+    """What the row of Actions says, the window closed: the worst first,
+    and whether something is under way."""
+
+    text: str = ''
+    style: str = ''         # 'error', 'warning' or ''
+    busy: bool = False
+
+
+def note_of(window, alone: int) -> Note:
+    """`alone`: the media in one place only. No media is looked at."""
+    page = getattr(window, 'cloud', None)
+    view = page.view() if page is not None else View()
+    backup = getattr(window.get_application(), 'backup', None)
+    uuid = window.project.uuid
+    job = backup.job(uuid) if backup is not None else None
+    busy = view.sending or view.receiving or job is not None
+    if view.failing:
+        return Note(view.failing, 'error', busy)
+    failed = sum(len(backup.failed(disk.id, uuid))
+                 for disk in copies.load_disks(window.db)) \
+        if backup is not None else 0
+    if failed:
+        return Note(ngettext('%d media could not be copied',
+                             '%d media could not be copied',
+                             failed) % failed, 'error', busy)
+    if alone:
+        return Note(ngettext('%d media in one place only',
+                             '%d media in one place only', alone) % alone,
+                    'warning', busy)
+    if view.waits:
+        return Note(view.waits, 'warning', busy)
+    if view.sending:
+        return Note(_('Sending to %s…') % view.server if view.server
+                    else _('Sending…'), '', True)
+    if view.receiving:
+        return Note(_('Receiving from %s…') % view.sender if view.sender
+                    else _('Receiving from another computer…'), '', True)
+    if job is not None:
+        return Note(_('Copying to %s…') % job.disk.name, '', True)
+    return Note()
+
+
+def open_storage(window, server: bool = False) -> StorageDialog:
+    """Storage & Cloud, on its server's page if asked."""
+    window.dashboard.close_storage()    # one at a time: the page is lent
+    dialog = StorageDialog(window)
+    if server:
+        dialog.show_server()
+    dialog.present(window)
+    return dialog
+
+
+class StorageDialog(Adw.Dialog):
+    """Storage & Cloud: is every media in two places, the project's
+    server (its page opens from there), then each disk and how many media
+    it holds; the copies under way."""
 
     def __init__(self, window):
-        super().__init__(title=_('Copies of the media'), content_width=560)
+        super().__init__(title=_('Storage & Cloud'), content_width=560,
+                         content_height=620)
         self.window = window
         self.page = Adw.PreferencesPage()
         view = Adw.ToolbarView(content=self.page)
         view.add_top_bar(Adw.HeaderBar())
-        self.set_child(view)
-        self._groups: list[Adw.PreferencesGroup] = []
-        self._copying: dict[str, Adw.ActionRow] = {}    # by backup disk
+        self.nav = Adw.NavigationView()
+        self.nav.add(Adw.NavigationPage(child=view, tag='storage',
+                                        title=_('Storage & Cloud')))
+        # The window's own page of the Cloud, lent while this is open.
+        self.cloud = window.cloud
+        self._server_view = Adw.ToolbarView(content=self.cloud)
+        self._server_view.add_top_bar(Adw.HeaderBar())
+        self._server_page = Adw.NavigationPage(
+            child=self._server_view, tag='server', title=_('Cloud'))
+        self.nav.add(self._server_page)
+        self.set_child(self.nav)
         self.backup = getattr(window.get_application(), 'backup', None)
+        self.card = StateCard()
+        state = Adw.PreferencesGroup()
+        state.add(self.card)
+        self.page.add(state)
+        self.page.add(self._cloud_group())
+        self._disks: Adw.PreferencesGroup | None = None
+        self._copying: dict[str, Adw.ActionRow] = {}    # by backup disk
         self._shown: list = []
+        self._view = View()
+        self._followed: list = []
+        self.cloud.watch('storage')
         self.show()
         # A disk plugged in or out while it is open (see `look`).
         window.dashboard.copies_dialog = self
-        followed = [] if self.backup is None else [
-            self.backup.connect('changed', lambda *_a: self.show()),
-            self.backup.connect('progress',
-                                lambda *_a: self._show_progress())]
-
-        def closed(_dialog) -> None:
-            window.dashboard.copies_dialog = None
-            while followed:
-                self.backup.disconnect(followed.pop())
-        self.connect('closed', closed)
+        self._follow(self.cloud, 'told', self._on_told)
+        if self.backup is not None:
+            self._follow(self.backup, 'changed', lambda *_a: self.show())
+            self._follow(self.backup, 'progress',
+                         lambda *_a: self._show_progress())
+        # The window closed with this open: nothing says so to a dialog.
+        self._follow(window, 'unrealize', lambda *_a: self.let_go())
+        # Hidden with the window while Carnet is locked.
+        self.connect('map', lambda _d: self._on_map())
+        cloud = self.cloud          # it unmaps once closed
+        self.connect('unmap', lambda _d: cloud.rest('storage'))
+        self.connect('closed', lambda _d: self._on_closed())
         if self.backup is not None:
             self.backup.soon(window)
+
+    def _follow(self, source, signal: str, handler) -> None:
+        self._followed.append((source, source.connect(signal, handler)))
+
+    def _on_map(self) -> None:
+        if self._followed:
+            self.cloud.watch('storage')
+
+    def let_go(self) -> None:
+        """Closed: nothing is followed any more, the Cloud's page goes
+        back to the window."""
+        if not self._followed:
+            return
+        for source, handler in self._followed:
+            source.disconnect(handler)
+        self._followed = []
+        self.cloud.rest('storage')
+        self._server_view.set_content(None)
+        if self.window.dashboard.copies_dialog is self:
+            self.window.dashboard.copies_dialog = None
+
+    def _on_closed(self) -> None:
+        """Its widgets call back to it: let go of, or Python would keep
+        each dialog ever opened."""
+        self.let_go()
+        self.set_child(None)
+        for name, value in list(vars(self).items()):
+            if isinstance(value, Gtk.Widget) and value is not self.window:
+                delattr(self, name)
+        self._copying = {}
+
+    def show_server(self) -> None:
+        if self.nav.get_visible_page() is not self._server_page:
+            self.nav.push(self._server_page)
+
+    # -- the server -------------------------------------------------------
+
+    def _cloud_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title=_('Cloud'))
+        self.server_row = Adw.ActionRow(use_markup=False, subtitle_lines=0,
+                                        activatable=True)
+        self.server_row.connect('activated', lambda _r: self.show_server())
+        self.server_icon = Gtk.Image()
+        self.server_row.add_prefix(self.server_icon)
+        self.server_alert = Gtk.Image(icon_name='dialog-warning-symbolic',
+                                      css_classes=['warning'])
+        self.server_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER)
+        self.server_bar.add_css_class('short')
+        self.server_held = Gtk.Label(css_classes=['dim-label', 'numeric'])
+        self.server_stop = Gtk.Button(icon_name='process-stop-symbolic',
+                                      valign=Gtk.Align.CENTER,
+                                      tooltip_text=_('Stop'),
+                                      css_classes=['flat'])
+        self.server_stop.connect('clicked',
+                                 lambda _b: self.cloud.service.stop())
+        self.server_send = Gtk.Button(label=_('Send now'),
+                                      valign=Gtk.Align.CENTER)
+        self.server_send.connect('clicked', lambda _b: self.cloud.send())
+        for widget in (self.server_alert, self.server_bar, self.server_held,
+                       self.server_stop, self.server_send,
+                       Gtk.Image(icon_name='go-next-symbolic',
+                                 css_classes=['dim-label'])):
+            self.server_row.add_suffix(widget)
+        group.add(self.server_row)
+        self.add_server = Adw.ButtonRow(title=_('Add a server…'),
+                                        start_icon_name='list-add-symbolic',
+                                        action_name='app.preferences')
+        group.add(self.add_server)
+        return group
+
+    def _show_server_row(self) -> None:
+        """The server of the project, or this computer when another one
+        sends it here; without any, how to have one."""
+        view = self._view
+        service = self.cloud.service
+        some = service is not None and bool(service.destinations())
+        here = view.mirror and not view.server
+        self.server_row.set_visible(bool(view.server) or here or some
+                                    or view.sending)
+        self.add_server.set_visible(not self.server_row.get_visible())
+        self._server_page.set_title(view.server or _('Cloud'))
+        media = {m.uuid for m in self._looked.media}
+        if here:
+            title, line = _('This computer'), \
+                _('Mirror of %s') % view.sender if view.sender \
+                else _('Mirror of another computer')
+            self.server_held.set_label(self._held(len(media & view.came)))
+        elif view.server or view.sending:
+            title, line = view.server or _('Server'), view.line
+            self.server_held.set_label(self._held(
+                self._found.by_place.get(view.server, 0)))
+        else:
+            title, line = _('Not copied to a server'), ''
+        self.server_row.set_title(title)
+        self.server_row.set_subtitle(line)
+        self.server_held.set_visible(bool(media) and (
+            here or bool(view.server)))
+        # What goes on hides what went wrong before: told again at its end.
+        wrong = bool(view.failing) and not view.sending
+        self.server_icon.set_from_icon_name(
+            'dialog-error-symbolic' if wrong else
+            'computer-symbolic' if here else 'network-server-symbolic')
+        self.server_icon.set_css_classes(['error'] if wrong else [])
+        self.server_alert.set_visible(bool(view.check))
+        self.server_alert.set_tooltip_text(view.check or None)
+        self.server_stop.set_visible(view.sending)
+        self.server_send.set_visible(
+            wrong and self.cloud.send_button.get_visible())
+        self.server_send.set_sensitive(self.cloud.send_button.get_sensitive())
+        self._show_sending()
+
+    def _show_sending(self) -> None:
+        """The sending under way, in place."""
+        view = self._view
+        self.server_bar.set_visible(view.sending)
+        if view.sending:
+            self.server_row.set_subtitle(view.line)
+            self.server_bar.set_fraction(view.fraction or 0)
+
+    def _on_told(self, _page, moved: bool) -> None:
+        """The Cloud's page says something else (`moved`: only the
+        progress did). No file is read here."""
+        self._view = self.cloud.view()
+        if moved:
+            self._show_sending()
+        else:
+            self.sent_more()
+
+    # -- the card ---------------------------------------------------------
+
+    def _show_card(self) -> None:
+        view, media = self._view, self._looked.media
+        if view.mirror:             # as its own page says it
+            page = self.cloud
+            self.card.tell(page.style, page.icon.get_icon_name(),
+                           page.verdict.get_label(),
+                           page.verdict_detail.get_label(), view.fraction)
+            return
+        alone = set(self._found.alone())
+        if not media:
+            self.card.tell('dim-label', 'drive-harddisk-symbolic',
+                           _('No media in this project yet'), '')
+        elif not alone:
+            self.card.tell('success', 'object-select-symbolic',
+                           _('Every media is in two places at least'), '')
+        else:
+            self.card.tell('warning', 'dialog-warning-symbolic', ngettext(
+                '%d media in one place only', '%d media in one place only',
+                len(alone)) % len(alone), self._way_out(alone))
+
+    def _way_out(self, alone: set[str]) -> str:
+        """What comes for the media in one place only, or what to do."""
+        media, view = self._looked.media, self._view
+        away = {m.disk for m in media if m.away and m.uuid in alone}
+        if away:
+            names = disk_names(self.window.db, media)
+            return _('Plug in “%s” to copy its media') \
+                % '”, “'.join(names[root] for root in sorted(away))
+        if view.sending and view.server:
+            return _('On their way to %s') % view.server
+        job = self.backup.job(self.window.project.uuid) \
+            if self.backup is not None else None
+        if job is not None:
+            return _('On their way to %s') % job.disk.name
+        if not view.server and not copies.load_disks(self.window.db):
+            return _('Add a server or a backup disk')
+        return ''
+
+    # -- the disks --------------------------------------------------------
 
     def _state(self) -> list:
         """What the list depends on: where the media are, the disks."""
@@ -142,60 +390,36 @@ class CopiesDialog(Adw.Dialog):
     def sent_more(self) -> None:
         """The server holds other media (a sending goes on): only the
         numbers change, in place, from what was last looked at."""
-        servers = servers_of(self.window)
-        if list(servers) != list(self._servers):
-            self.show()             # another server
-            return
-        found = self._looked.count(servers)
-        for name, label in self._servers.items():
-            label.set_label(self._held(found.by_place.get(name, 0)))
-        self._summary.set_description(self._told(len(found.alone())))
+        self._found = self._looked.count(servers_of(self.window))
+        self._show_server_row()
+        self._show_card()
 
     def _held(self, held: int) -> str:
         return _('%(held)d of %(total)d') % {
             'held': held, 'total': len(self._looked.media)}
 
-    def _told(self, alone: int) -> str:
-        """How many media are in one place only, and what to plug in."""
-        if not alone:
-            return _('Every media exists in two places at least.')
-        text = ngettext('%d media exists in one place only.',
-                        '%d media exist in one place only.', alone) % alone
-        media = self._looked.media
-        away = {m.disk for m in media if m.away}
-        if away:
-            names = disk_names(self.window.db, media)
-            text += ' ' + _('Plug in “%s” to copy its media.') \
-                % '”, “'.join(names[root] for root in sorted(away))
-        return text
-
     def show(self) -> None:
-        for group in self._groups:
-            self.page.remove(group)
-        self._groups = []
-        self._shown = self._state()
         window = self.window
-        db, project = window.db, window.project
+        db = window.db
+        self._shown = self._state()
         self._looked = look_at(window, scan=True)
-        media = self._looked.media
-        servers = servers_of(window)
-        found = self._looked.count(servers)
+        self._view = self.cloud.view()
+        self.sent_more()
+        media, found = self._looked.media, self._found
         names = disk_names(db, media)
         away = {m.disk for m in media if m.away}
-        self._summary = Adw.PreferencesGroup(
-            description=self._told(len(found.alone())))
-        self._add(self._summary)
-        places = Adw.PreferencesGroup(title=_('Where they are'))
+        if self._disks is not None:
+            self.page.remove(self._disks)
+        self._disks = places = Adw.PreferencesGroup(title=_('Disks'))
 
         def row(title: str, held: int, subtitle: str = '',
-                icon: str = 'drive-harddisk-symbolic') -> Adw.ActionRow:
-            line = Adw.ActionRow(title=title, subtitle=subtitle)
+                icon: str = 'drive-harddisk-symbolic') -> None:
+            line = Adw.ActionRow(use_markup=False, title=title,
+                                 subtitle=subtitle)
             line.add_prefix(Gtk.Image(icon_name=icon))
-            line.held = Gtk.Label(label=self._held(held),
-                                  css_classes=['dim-label', 'numeric'])
-            line.add_suffix(line.held)
+            line.add_suffix(Gtk.Label(label=self._held(held),
+                                      css_classes=['dim-label', 'numeric']))
             places.add(line)
-            return line
 
         here = _('This computer')
         if found.by_place.get(here) or not names:
@@ -206,22 +430,14 @@ class CopiesDialog(Adw.Dialog):
             row(name, found.by_disk.get(root, 0),
                 _('Not plugged in: what it held last time')
                 if root in away else home_relative(Path(root)))
-        self._servers = {
-            name: row(name, found.by_place.get(name, 0),
-                      _('Sent by the Cloud'), 'network-server-symbolic').held
-            for name in servers}
-        self._add(places)
-        self._add(self._backups(found))
+        self._backups(places, found)
+        self.page.add(places)
 
-    def _backups(self, found: copies.Count) -> Adw.PreferencesGroup:
+    def _backups(self, group: Adw.PreferencesGroup,
+                 found: copies.Count) -> None:
         """The backup disks, and what goes on with each."""
         window = self.window
         db, project = window.db, window.project
-        group = Adw.PreferencesGroup(
-            title=_('Backup disks'),
-            description=_('Carnet copies the media of the open project onto '
-                          'them by itself: after each import, and when the '
-                          'disk is plugged in. Every copy is verified.'))
         known = disks.known_disks(db)
         self._copying = {}
         for disk in copies.load_disks(db):
@@ -236,8 +452,8 @@ class CopiesDialog(Adw.Dialog):
             text, button = self._disk_state(disk, disks.disk_at(
                 known, disk.path))
             if job is not None:
-                line.bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER,
-                                           width_request=90)
+                line.bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER)
+                line.bar.add_css_class('short')
                 line.add_suffix(line.bar)
                 self._copying[disk.id] = line
             line.add_suffix(line.held)
@@ -263,11 +479,15 @@ class CopiesDialog(Adw.Dialog):
             line.add_suffix(forget)
             group.add(line)
         self._show_progress()
-        add = Adw.ButtonRow(title=_('Add a backup disk…'),
-                            start_icon_name='list-add-symbolic')
+        add = Adw.ButtonRow(
+            title=_('Add a backup disk…'),
+            start_icon_name='list-add-symbolic',
+            tooltip_text=_('Carnet copies the media of the open project '
+                           'onto the backup disks by itself: after each '
+                           'import, and when the disk is plugged in. Every '
+                           'copy is verified.'))
         add.connect('activated', lambda _r: self._choose_disk())
         group.add(add)
-        return group
 
     def _disk_state(self, disk: copies.Disk, at) -> tuple[str, str]:
         """What is said of a backup disk, and its button ('': none)."""
@@ -306,10 +526,6 @@ class CopiesDialog(Adw.Dialog):
             line.bar.set_fraction(job.fraction)
             line.held.set_label(self._held(job.held + job.copied))
 
-    def _add(self, group: Adw.PreferencesGroup) -> None:
-        self.page.add(group)
-        self._groups.append(group)
-
     def _choose_disk(self) -> None:
         dialog = Gtk.FileDialog(title=_('Backup disk'))
 
@@ -327,7 +543,8 @@ class CopiesDialog(Adw.Dialog):
                 disks.remember(db, [path])
             if self.backup is not None:
                 self.backup.soon(self.window)
-            self.show()
+            if self._followed:      # still open
+                self.show()
 
         dialog.select_folder(self.window, None, chosen)
 

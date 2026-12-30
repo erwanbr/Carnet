@@ -119,7 +119,8 @@ images.
 - **Cloud**: the project copied to your own server (SSH,
   Nextcloud, Samba, FTP…) during the trip, encrypted when the server
   belongs to someone else, and synchronised between the field laptop
-  and the computer at home.
+  and the computer at home. Followed in Storage & Cloud, from the
+  Dashboard, with the copies on your disks.
 - **Copies**: Carnet knows where each media exists (this computer, the
   server, your backup disks) and copies the missing ones by itself onto
   each backup disk plugged in, verified; it warns you when a photo exists

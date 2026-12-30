@@ -191,12 +191,18 @@ class DashboardPage(Gtk.ScrolledWindow):
                                  tightening_threshold=1200, child=page))
 
         # Each time the dashboard is shown: notes may have been written.
-        self.connect('map', lambda _w: self.exports.update_actions())
+        self.connect('map', lambda _w: self._on_map())
+        self.connect('unmap', lambda _w: self.window.cloud.rest(
+            'dashboard'))
         self.refresh()
         self.calendar.select(default_day(self.project.start_date,
                                          self.project.end_date),
                              emit=False)
         self._show_day()
+
+    def _on_map(self) -> None:
+        self.exports.show_alone()
+        self.window.cloud.watch('dashboard')
 
     @property
     def db(self):
@@ -216,7 +222,6 @@ class DashboardPage(Gtk.ScrolledWindow):
         from .copies_dialog import look_at
         self._looked = look_at(self.window)
         self._count_alone()
-        self.exports.update_actions()
         dialog = getattr(self, 'copies_dialog', None)
         if dialog is not None:
             dialog.look()
@@ -224,22 +229,25 @@ class DashboardPage(Gtk.ScrolledWindow):
         if backup is not None:
             backup.soon(self.window)    # onto the disks, if any lacks
 
-    def _copying(self, backup, uuid: str) -> None:
+    def _copying(self, _backup, uuid: str) -> None:
         """A backup disk is being filled: said on the action's row."""
-        if uuid != self.project.uuid:
-            return
-        job = backup.job(uuid)
-        self.exports.copying = '' if job is None else \
-            _('Copying onto %(disk)s: %(count)s') % {
-                'disk': job.disk.name, 'count': backup.count_text(job)}
-        self.exports.show_alone()
+        if uuid == self.project.uuid:
+            self.exports.show_alone()
 
     def _count_alone(self) -> None:
         from .copies_dialog import servers_of
         # Told on the action's row only, not as an alert.
         self.alone = set(
             self._looked.count(servers_of(self.window)).alone())
-        self.exports.alone = len(self.alone)
+        self._show_alone()
+
+    def _show_alone(self) -> None:
+        """On a mirror, what another computer sends is there too."""
+        page = getattr(self.window, 'cloud', None)
+        view = page.view() if page is not None else None
+        self.exports.alone = len(self.alone - view.came - view.absent
+                                 if view is not None else self.alone)
+        self.exports.show_alone()
 
     def _sent_more(self, _service, uuid: str) -> None:
         """The server holds other media: counted from what was last
@@ -248,14 +256,33 @@ class DashboardPage(Gtk.ScrolledWindow):
                 getattr(self, '_looked', None) is None:
             return
         self._count_alone()
-        self.exports.show_alone()
         dialog = getattr(self, 'copies_dialog', None)
         if dialog is not None:
             dialog.sent_more()
 
-    def _open_copies(self) -> None:
-        from .copies_dialog import CopiesDialog
-        CopiesDialog(self.window).present(self.window)
+    def open_storage(self, server: bool = False) -> None:
+        """Storage & Cloud; `server`: on the page of its server."""
+        from .copies_dialog import open_storage
+        open_storage(self.window, server)
+
+    def close_storage(self) -> None:
+        dialog = getattr(self, 'copies_dialog', None)
+        if dialog is not None:
+            dialog.let_go()
+            dialog.force_close()
+
+    def servers_changed(self) -> None:
+        """The Preferences closed: a server added there, or removed."""
+        if self.window.cloud.watched:
+            self.window.cloud.refresh()
+
+    def follow_cloud(self, page) -> None:
+        """What the Cloud's page says, on the row of Actions: read while
+        the Dashboard is shown."""
+        def told(_page, moved: bool) -> None:
+            if not moved:
+                self._show_alone()
+        page.connect('told', told)
 
     def set_narrow(self, narrow: bool) -> None:
         """In one column, the agenda of the day comes first."""

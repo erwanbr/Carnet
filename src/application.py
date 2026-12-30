@@ -234,6 +234,9 @@ class CarnetApplication(Adw.Application):
                        and not isinstance(w, LockWindow)]
         new_window.present()
         for window in old_windows:
+            dashboard = getattr(window, 'dashboard', None)
+            if dashboard is not None:
+                dashboard.close_storage()   # else it alone would close
             window.close()
 
     def open_project(self, project: Project) -> None:
@@ -268,7 +271,8 @@ class CarnetApplication(Adw.Application):
         dashboard = getattr(window, 'dashboard', None)
         if dashboard is not None:
             dialog.connect('closed',
-                           lambda _d: dashboard.exports.show_agencies())
+                           lambda _d: (dashboard.exports.show_agencies(),
+                                       dashboard.servers_changed()))
         dialog.present(window)
 
     def flush_windows(self) -> None:

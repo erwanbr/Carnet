@@ -701,14 +701,16 @@ class DayReportCard(Gtk.Box):
                 '%d media of that day exists in one place only',
                 '%d media of that day exist in one place only',
                 len(alone)) % len(alone), _('Copy them now'),
-                self.dashboard._open_copies))
+                self.dashboard.open_storage))
         service = getattr(window.get_application(), 'cloud', None)
         settings = service.settings(window.project) \
             if service is not None else None
         destination = service.destination(settings.destination) \
             if settings is not None and settings.destination else None
         if destination is not None:
-            sent = service.state(window.project).get('sent') or {}
+            state = service.state(window.project)
+            sent = state.get('sent') or {}
+            wrong = bool(state.get('error') or state.get('failed'))
             done = todo = 0
             unplugged = set()
             for item in service.items(window.project, settings, None,
@@ -723,7 +725,7 @@ class DayReportCard(Gtk.Box):
                         unplugged.add(item.away)
 
             def cloud() -> None:
-                window.stack.set_visible_child_name('cloud')
+                self.dashboard.open_storage(server=wrong)
 
             if done:
                 rows.append(('object-select-symbolic', 'success',
