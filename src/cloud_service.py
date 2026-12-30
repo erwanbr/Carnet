@@ -517,6 +517,16 @@ class Summary:
 
 
 @dataclass
+class Received:
+    """What another computer sent of a project into the mirror of this
+    one: the keys of its files, their bytes, when it last did."""
+
+    keys: set[str]
+    bytes: int
+    at: str
+
+
+@dataclass
 class ProjectCloud:
     """How a project is sent (a setting of this computer)."""
 
@@ -553,7 +563,7 @@ class CloudService(GObject.Object):
     `copies-changed` (its server holds other files than before, see
     `on_server`: its uuid; once a second at most during a sending) and
     `placing-changed` (the media received waiting to be placed, `waiting`,
-    are no longer the same, or the mirror moved)."""
+    are no longer the same, some were placed, or the mirror moved)."""
 
     __gtype_name__ = 'CarnetCloudService'
     __gsignals__ = {
@@ -683,6 +693,29 @@ class CloudService(GObject.Object):
                 self._arrived_at == state['destination']:
             held |= self._arrived
         return held
+
+    def received(self, project: Project) -> Received | None:
+        """What another computer sent of a project here, when this one is
+        the mirror; None if nothing (or its manifest cannot be read).
+        Only this computer's own mirror: a disk where it copies its
+        projects itself is another matter (`mirror_folder`)."""
+        for top in own_mirrors(self.db):
+            manifest = cloud.mirror_root(top) / project.uuid / 'manifest'
+            try:
+                files = json.loads(manifest.read_bytes())['files']
+                written = manifest.stat().st_mtime
+                sizes = {key: entry.get('size') for key, entry
+                         in files.items() if not entry.get(cloud.GONE)}
+            except (OSError, ValueError, KeyError, TypeError,
+                    AttributeError):
+                continue
+            if files:
+                return Received(
+                    set(sizes),
+                    sum(s for s in sizes.values() if isinstance(s, int)),
+                    datetime.fromtimestamp(written, timezone.utc)
+                    .isoformat())
+        return None
 
     # -- what to send -----------------------------------------------------
 
@@ -1046,7 +1079,7 @@ class CloudService(GObject.Object):
         if moved:
             self.tell_where()       # the others follow it there
         # Only when something moved: a pass runs every minute.
-        if changed or moved:
+        if changed or moved or placed:
             self.emit('placing-changed')
         return GLib.SOURCE_REMOVE
 

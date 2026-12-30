@@ -19,8 +19,9 @@ from gettext import ngettext
 
 from gi.repository import Adw, GLib, Gtk
 
-from . import disks
-from .cloud_service import PHOTOS
+from . import cloud_sync, disks
+from .cloud_service import PHOTOS, Received
+from .sync import device_id, list_devices
 from .widgets import follow
 
 
@@ -88,6 +89,7 @@ class CloudPage(Adw.Bin):
         if service is not None:
             follow(window, service, 'changed', self._on_changed)
             follow(window, service, 'copies-changed', self._sent_more)
+            follow(window, service, 'placing-changed', self._on_received)
         self.connect('map', lambda _w: self.refresh())
 
     @property
@@ -221,16 +223,21 @@ class CloudPage(Adw.Bin):
         if service is None:
             return
         self._loading = True
-        destinations = service.destinations()
         settings = service.settings(self.project)
+        mirror = service.received(self.project) is not None
+        # This computer is no server for what it receives itself.
+        destinations = [d for d in service.destinations()
+                        if not mirror or d.id == settings.destination
+                        or not service.is_here(d)]
         self._ids = [''] + [d.id for d in destinations]
         self.server_row.set_model(Gtk.StringList.new(
-            [_('None')] + [d.name for d in destinations]))
+            [_('This computer (mirror)') if mirror else _('None')]
+            + [d.name for d in destinations]))
         self.server_row.set_selected(
             self._ids.index(settings.destination)
             if settings.destination in self._ids else 0)
-        self.server_row.set_visible(bool(destinations))
-        self.none_row.set_visible(not destinations)
+        self.server_row.set_visible(mirror or bool(destinations))
+        self.none_row.set_visible(not mirror and not destinations)
         self.auto_row.set_active(settings.auto)
         self.photos_row.set_selected(PHOTOS.index(settings.photos))
         self.videos_row.set_active(settings.videos)
@@ -249,6 +256,10 @@ class CloudPage(Adw.Bin):
                                           'total': GLib.format_size(total)})
             return
         self._show_state()
+
+    def _on_received(self, _service) -> None:
+        if self.get_mapped():
+            self.refresh()
 
     def _sent_more(self, _service, uuid: str) -> None:
         """Files arrived on the server (a sending goes on): counted
@@ -278,14 +289,25 @@ class CloudPage(Adw.Bin):
         project = self.project
         settings = service.settings(project)
         active = bool(settings.destination)
+        running = service.running == project.uuid
+        received = None if active or running else service.received(project)
         for row in (self.auto_row, self.photos_row, self.videos_row):
             row.set_sensitive(active)
-        running = service.running == project.uuid
+            row.set_visible(received is None)
+        for widget in (self.level, self.percent, self.todo_row):
+            widget.set_visible(received is None)
+        self.sent_row.set_title(_('On the server') if received is None
+                                else _('Received'))
+        self.last_row.set_title(_('Last sent') if received is None
+                                else _('Last received'))
         state = service.state(project)
         self._summary = service.summary(project)
         summary = service.followed(project, self._summary)
         self.local_row.set_subtitle(_files(summary.local_files,
                                            summary.local_bytes))
+        if received is not None:
+            self._show_mirror(received)
+            return
         self._show_sent(summary)
         todo, size = summary.todo_files, summary.todo_bytes
         waiting = service.why_waiting()
@@ -333,6 +355,45 @@ class CloudPage(Adw.Bin):
         self.send_button.set_sensitive(active and summary.can_send)
         self.stop_button.set_visible(running)
 
+    def _show_mirror(self, received: Received) -> None:
+        """This computer is where another one sends the project: nothing
+        to send from here, what came is told."""
+        service, project = self.service, self.project
+        self.sent_row.set_subtitle(_files(len(received.keys),
+                                          received.bytes))
+        self.last_row.set_subtitle(_when(received.at))
+        for widget in (self.verified_row, self.error_row, self.failed_row,
+                       self.send_button, self.stop_button):
+            widget.set_visible(False)
+        sender = self._sender()
+        lines = [_('%s sends this project here') % sender if sender
+                 else _('Another computer sends this project here')]
+        absent = service.gone_files(project)
+        coming = len(absent - received.keys)
+        if coming:
+            lines.append(ngettext('%d media not received yet',
+                                  '%d media not received yet', coming)
+                         % coming)
+        own = len({m.uuid for m in self.window.db.media(project.id)}
+                  - absent - received.keys)
+        if own:
+            lines.append(ngettext(
+                '%d media of this computer is not sent anywhere',
+                '%d media of this computer are not sent anywhere', own)
+                % own)
+        self._tell('success', _('This computer is the mirror'),
+                   '\n'.join(lines))
+
+    def _sender(self) -> str:
+        """The name of the other computer, '' when there are several (or
+        none known): the mirror does not say which one sends."""
+        db = self.window.db
+        sync = getattr(self.window.get_application(), 'sync', None)
+        destination = sync.destination if sync is not None else None
+        others = list_devices(cloud_sync.cache_dir(destination),
+                              device_id(db)) if destination else []
+        return others[0].name if len(others) == 1 else ''
+
     def _show_verdict(self, active: bool, running: bool, summary,
                       error: str, waiting: str) -> None:
         """One coloured sentence: is everything on the server?"""
@@ -370,6 +431,9 @@ class CloudPage(Adw.Bin):
             style, text = 'success', _('Up to date: everything is on the '
                                        'server')
             detail = ''
+        self._tell(style, text, detail)
+
+    def _tell(self, style: str, text: str, detail: str) -> None:
         for name in ('dim-label', 'accent', 'error', 'warning', 'success'):
             self.verdict.remove_css_class(name)
         self.verdict.add_css_class(style)

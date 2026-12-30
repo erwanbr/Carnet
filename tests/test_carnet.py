@@ -2426,6 +2426,41 @@ if _OlGtk.init_check():
         _olpage._show_sent(_s); _olpage._show_verdict(True, False, _s, '', '')
         _olsaid.append((_olpage.verdict.get_label(), _olpage.sent_row.get_subtitle().split('\n')[-1]))
     ok(_olsaid == [('1 file is not on the server yet', '1 more in an earlier version, to be updated'), ('2 files on the server are to be updated', '2 more in an earlier version, to be updated')], f'cloud: the tab tells the files to update from those absent ({_olsaid})')
+# this computer is the mirror of a project: another one sends it here
+_mhdb = Database(tmp / 'mirrorhere' / 'carnet.db'); _mhbase = Path(tempfile.mkdtemp()); _mhdb.set_setting('default_media_base', str(_mhbase))
+_mhp = _mhdb.save_project(Project(None, 'Received')); _mhno = _mhdb.save_project(Project(None, 'Not received'))
+_mhroot = Path(tempfile.mkdtemp()); _mhdb.set_media_root(_mhp.uuid, str(_mhroot))
+_mhm = [_Media(None, _mhp.id, 'photo', f'M{_i}.NEF', f'M{_i}.NEF', 5, f'mirror{_i}', '', f'2026-12-0{_i + 1}T10:00:00') for _i in range(4)]
+for _m in _mhm[:3]:         # the last one has not come yet
+    (_mhroot / _m.rel_path).write_bytes(b'photo')
+_mhdb.save_media(_mhm)
+_mhown = Path(_mhbase) / cl.MIRROR; (_mhown / _mhp.uuid).mkdir(parents=True); _mhman = _mhown / _mhp.uuid / 'manifest'
+_mhman.write_text(json.dumps({'files': {'project': {'size': 7}, _mhm[0].uuid: {'size': 5}, _mhm[1].uuid: {'size': 5, cl.GONE: True}}}))
+from carnet.cloud_service import CloudService as _MhS
+_mhapp = type('_A', (), {'db': _mhdb, 'sync': None})(); _mhs = _mhapp.cloud = _MhS(_mhapp)
+cl.save_destinations(_mhdb, [cl.Destination('here', 'Here', _mhown.as_uri(), False), cl.Destination('nas', 'NAS', 'sftp://nas/x', False)])
+_mhgot = _mhs.received(_mhp)
+ok(_mhgot.keys == {'project', _mhm[0].uuid} and _mhgot.bytes == 12 and _mhgot.at and _mhs.received(_mhno) is None, 'mirror here: what another computer sent, without what it no longer has; nothing for a project not received')
+_mhdisk = Path(tempfile.mkdtemp()); (_mhdisk / 'Carnet' / _mhno.uuid).mkdir(parents=True); (_mhdisk / 'Carnet' / _mhno.uuid / 'manifest').write_text(_mhman.read_text())
+_mhdb.set_setting('cloud_local:nas', str(_mhdisk))
+ok(_mhs.received(_mhno) is None, 'mirror here: a disk this computer sends to does not make it the mirror')
+if _OlGtk.init_check():
+    def _mhlook(project):
+        page = _olpg.CloudPage(_OlNS(db=_mhdb, project=project, get_application=lambda: _mhapp, connect=lambda *_a: 0)); page.refresh(); return page
+    _mhnames = lambda page: [page.server_row.get_model().get_string(i) for i in range(page.server_row.get_model().get_n_items())]
+    _mhpage = _mhlook(_mhp)
+    ok(_mhpage.verdict.get_label() == 'This computer is the mirror' and _mhpage.verdict_detail.get_label().split('\n') == ['Another computer sends this project here', '1 media not received yet', '2 media of this computer are not sent anywhere'], f'mirror here: the Cloud tab says so, and what is not elsewhere ({_mhpage.verdict_detail.get_label()})')
+    ok(_mhpage.sent_row.get_subtitle() == _olpg._files(2, 12) and _mhnames(_mhpage) == ['This computer (mirror)', 'NAS'] and not any(w.get_visible() for w in (_mhpage.send_button, _mhpage.todo_row, _mhpage.auto_row, _mhpage.photos_row, _mhpage.videos_row, _mhpage.level)), f'mirror here: nothing to send is shown, another server can be chosen ({_mhnames(_mhpage)})')
+    _mhpno = _mhlook(_mhno)
+    ok(_mhpno.verdict.get_label() == 'Not copied to a server' and _mhnames(_mhpno) == ['None', 'Here', 'NAS'] and _mhpno.send_button.get_visible(), 'mirror here: a project not received, as before')
+    _mhdb.set_setting(f'cloud:{_mhp.uuid}', json.dumps({'destination': 'nas', 'auto': False})); _mhpage.refresh()
+    ok(_mhpage.send_button.get_visible() and _mhpage.todo_row.get_visible() and _mhpage.auto_row.get_visible() and _mhpage.sent_row.get_title() == 'On the server' and _mhpage.verdict.get_label() != 'This computer is the mirror' and _mhnames(_mhpage)[0] == 'This computer (mirror)', 'mirror here: a server chosen all the same, the tab sends there')
+    _mhdb.set_setting(f'cloud:{_mhp.uuid}', '{}')
+for _mhbad in ('{"files": ', '[]', '{"files": {"a": 1}}', '{"files": []}'):
+    _mhman.write_text(_mhbad); ok(_mhs.received(_mhp) is None, f'mirror here: a damaged manifest breaks nothing ({_mhbad})')
+if _OlGtk.init_check():
+    _mhpage.refresh(); ok(_mhpage.verdict.get_label() == 'Not copied to a server', 'mirror here: nor does the tab')
+_mhdb.close()
 zdb.delete_project(_olp.id); _zitems.clear()
 _zitems.clear(); zsvc._end()
 ok(zsvc._send(zstale, _PC('z', True)) is False and not zsvc.running and not (zdb.path.parent / f'.cloud-{zstale.uuid}.zip').exists(), 'cloud: nothing to send, no backup made and left for nothing')
