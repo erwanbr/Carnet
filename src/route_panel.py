@@ -154,7 +154,7 @@ class RoutePanel(Gtk.Box):
     # -- every day --------------------------------------------------------
 
     def _fill_days(self, days: Counter) -> None:
-        self.overline.set_label(_('Every day'))
+        self.overline.set_label(_('Whole reportage'))
         self.title.set_label(ngettext('%d day on the map',
                                       '%d days on the map', len(days))
                              % len(days))

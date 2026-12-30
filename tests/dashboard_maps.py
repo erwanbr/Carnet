@@ -220,6 +220,9 @@ class App(CarnetApplication):
         spin(0.4)
         ok(len(page._tracks) == 1 and 'km' in page.panel.title.get_label(),
            f'maps: then shown ({page.panel.title.get_label()})')
+        ok(all(abs(lat - 16.98) < 0.02 for lat, _lon in page._area())
+           and len(page._area()) == 3,
+           'maps: a day is framed on its media, not on its whole track')
 
     def dialogs(self, window, who):
         for _turn in range(2):

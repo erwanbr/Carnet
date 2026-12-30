@@ -220,7 +220,7 @@ class MapPage(Gtk.Box):
         import_track.connect('clicked', lambda _b: self.choose_gpx())
         self.days = Adw.ToggleGroup()
         self.days.add(Adw.Toggle(name='one', label=_('One day')))
-        self.days.add(Adw.Toggle(name='all', label=_('Every day')))
+        self.days.add(Adw.Toggle(name='all', label=_('Whole reportage')))
         self.days.set_active_name('all')
         self.days.connect('notify::active-name', lambda *_a: self.set_day(
             self.its_day if self.days.get_active_name() == 'one' else None))
@@ -642,6 +642,10 @@ class MapPage(Gtk.Box):
     def _coordinates(self) -> list[tuple[float, float]]:
         found = [(i.media.latitude, i.media.longitude)
                  for i in self._photo_items]
+        # Of one day, its media rather than its whole track: hundreds of
+        # kilometres on the road would put its stops on one another.
+        if self.day is not None and found:
+            return found
         for _stored, track in self._tracks:
             found += [(p[1], p[2]) for p in track.points]
         # Of one day, the pins of the others are not what to look at.
