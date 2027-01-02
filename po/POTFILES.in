@@ -75,6 +75,7 @@ src/people_page.py
 src/pitch_dialog.py
 src/places.py
 src/models_page.py
+src/precull_view.py
 src/preferences.py
 src/project_dialog.py
 src/richeditor.py

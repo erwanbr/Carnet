@@ -143,6 +143,8 @@ carnet_sources = [
   'pitch.py',
   'pitch_dialog.py',
   'places.py',
+  'precull.py',
+  'precull_view.py',
   'preferences.py',
   'project_dialog.py',
   'resolve_rushes.py',

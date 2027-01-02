@@ -22,7 +22,7 @@ from pathlib import Path
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import (cohere, faces, gemma, geonames, locator_map, meaning,
-               photo_notes, speakers, transcription, translation)
+               photo_notes, precull, speakers, transcription, translation)
 from .transcript_window import language_name
 from .transcription_service import Data
 
@@ -122,9 +122,9 @@ def uses() -> list[Use]:
                 folder, meaning.MODEL.name, meaning.MODEL.magic)
             else [meaning.MODEL],
             lambda folder: _unlink(folder, meaning.MODEL), _llama),
-        Use(_('Faces'), 'YuNet, SFace', lambda _folder: faces.parts(),
-            faces.missing,
-            lambda folder: _unlink(folder, *faces.parts()),
+        Use(_('Faces'), 'YuNet, SFace, OCEC',
+            lambda _folder: [*faces.parts(), precull.EYES], precull.missing,
+            lambda folder: _unlink(folder, *faces.parts(), precull.EYES),
             lambda: '' if faces.available() else 'python3-opencv'),
         Use(_('Places and maps'), 'GeoNames, Natural Earth',
             lambda _folder: [GEONAMES, MAPS], _missing_places,

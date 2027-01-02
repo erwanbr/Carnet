@@ -41,7 +41,7 @@ ok([p.title for p in sorted(ps, key=lambda p: p.sort_key(today))] ==
 d = Database(tmp / 'a' / 'carnet.db')
 a = d.save_project(Project(None, 'Gaza', '2026-12-01', None, places=['Gaza'], tags=['guerre', 'Human rights']))
 b = d.save_project(Project(None, 'Paris', '2026-05-01', '2026-05-04', tags=['street']))
-d.save_project(Project(None, 'Futur', '2027-01-01'))
+d.save_project(Project(None, 'Futur', '2127-01-01'))
 ok([p.title for p in d.active_projects('2026-12-02')] == ['Gaza'], 'active_projects includes open-ended started project')
 ok(d.active_projects('2026-11-30') == [], 'not active before start')
 ok(len(a.uuid) == 32 and a.updated_at.endswith('Z') and '.' in a.updated_at, 'uuid + millisecond updated_at')
@@ -3443,6 +3443,30 @@ elif _cu.available():
     _s1, _s2 = _cu.sharpness(_sp), _cu.sharpness(_bp)
     ok(_s1 > 1.2 and _s2 < _cu.SOFT and _cu.sharpness(_fp) is None and _cu.sharpness(tmp / 'missing.jpg') is None, f'culling: sharp, blurred, flat (nothing to judge) ({_s1:.2f}, {_s2:.2f})')
     ok(_cu.soft({'a': 1.4, 'b': 0.6, 'c': 1.0, 'd': 1.35}, [[_cms[0]], [_cm('c', ''), _cm('d', '')]]) == {'b', 'c'}, 'culling: soft alone, or much softer than its burst\'s best')
+# pre-cull: what is suggested, what is left out and why
+from carnet import precull as _pc
+_pt = [_pc.base64.b64encode(bytes((i * k) % 256 for i in range(_pc.SIGNS ** 2 * 3))).decode() for k in (3, 3, 71)]
+_pms = [_cm('a', '2026-12-03T07:52:00'), _cm('b', '2026-12-03T07:52:00'), _cm('c', '2026-12-03T07:52:04'), _cm('d', '2026-12-03T07:52:06'),
+        _cm('e', '2026-12-03T08:00:00'), _cm('f', '2026-12-03T08:10:00', 3), _cm('g', '2026-12-03T08:20:00', -1), _cm('h', '2026-12-03T08:30:00'),
+        _cm('i', '2026-12-03T08:40:00'), _cm('j', '2026-12-03T08:50:00')]
+_pl = {'a': _pc.Look(1.5, 1.2, 0.1, tiny=_pt[0]), 'b': _pc.Look(1.4, 1.1, 0.9, tiny=_pt[0]), 'c': _pc.Look(1.5, 1.0, 0.9, tiny=_pt[1]), 'd': _pc.Look(1.5, tiny=_pt[2]),
+       'e': _pc.Look(1.5, 1.2, 0.05), 'f': _pc.Look(0.3), 'g': _pc.Look(1.5), 'h': _pc.Look(1.5, 0.4), 'i': _pc.Look(1.5, light=_pc.TOO_DARK)}
+_pv = _pc.choose(_pms, _pl, _pc.Criteria())
+ok({u: v.why for u, v in _pv.items()} == {'a': _pc.SHUT, 'b': _pc.BEST, 'c': _pc.BETTER, 'd': _pc.FINE, 'e': _pc.FINE, 'f': _pc.RATED, 'g': _pc.REJECT, 'h': _pc.SOFT, 'i': _pc.TOO_DARK, 'j': _pc.UNKNOWN},
+   f'pre-cull: best of a burst and of what looks the same, eyes open; alone, closed eyes stay; rated stay; unknown stays ({ {u: v.why for u, v in _pv.items()} })')
+ok(_pv['c'].better.uuid == 'b' and [m.uuid for m in _pv['a'].group] == ['a', 'b', 'c'] and {u for u, v in _pv.items() if v.suggested} == {'b', 'd', 'e', 'f', 'j'}, 'pre-cull: says which is better, and the group')
+_pv = _pc.choose(_pms, _pl, _pc.Criteria(burst=False, sharp=False, eyes=False, light=False))
+ok([u for u, v in _pv.items() if not v.suggested] == ['g'], 'pre-cull: nothing asked, only the rejects left out')
+_pcount = [sum(v.suggested for v in _pc.choose(_pms, _pl, _pc.Criteria(amount=n)).values()) for n in range(len(_pc.AMOUNTS))]
+ok(_pcount == sorted(_pcount), f'pre-cull: from fewer to more ({_pcount})')
+ok(_pc.Criteria.parse(_pc.Criteria(eyes=False, amount=4).dump()) == _pc.Criteria(eyes=False, amount=4) and _pc.Criteria.parse('[x') == _pc.Criteria.parse('{"amount": 9, "burst": 2}') == _pc.Criteria()
+   and _pc.Look.parse(_pl['a'].dump()) == _pl['a'] and _pc.Look.parse([1]) is None, 'pre-cull: criteria and looks kept')
+if _ilu.find_spec('PIL') and _cu.available():
+    import threading as _pth
+    _pfiles = {'s': (_sp, [1, 1]), 'b': (_bp, [1, 1]), 'n': (tmp / 'missing.jpg', [1, 1])}
+    _pdone = []
+    _plooks, _pfound = _pc.look_at(_pfiles, tmp / 'no-models', 2, _pth.Event(), _pdone.append)
+    ok(set(_plooks) == set(_pfound) == {'s', 'b'} and not _plooks['s'].soft and _plooks['b'].soft and not _plooks['s'].eyes_seen and sorted(_pdone) == [1, 2, 3], 'pre-cull: looked at without the models, one that cannot be read passed over')
 # the notes as one document
 from carnet import notes_export as _ne
 from carnet.richtext import parse_markdown as _pm
@@ -5601,6 +5625,18 @@ if Gtk.init_check():
     ok('DONE' in _np.stdout and 'Traceback' not in _np.stderr, f"notes: to its end, no error {_np.stderr[-2000:] if 'Traceback' in _np.stderr else ''}")
 else:
     print('SKIP notes (no display)')
+# Pre-cull in the light table
+if Gtk.init_check():
+    _pchome = tmp / 'precull_table'; _pchome.mkdir()
+    _pcenv = {**_npenv, 'HOME': str(_pchome), 'CARNET_DB': str(_pchome / 'carnet.db'), 'TMPDIR': str(_pchome),
+              **{f'XDG_{k}_HOME': str(_pchome / k.lower()) for k in ('DATA', 'CACHE', 'CONFIG')}}
+    for _k in ('DATA', 'CACHE', 'CONFIG'): (_pchome / _k.lower()).mkdir()
+    _np = subprocess.run([sys.executable, str(Path(__file__).with_name('precull_table.py'))], env=_pcenv, capture_output=True, text=True, timeout=120)
+    for _line in _np.stdout.splitlines():
+        if _line.startswith(('PASS ', 'FAIL ')): ok(_line.startswith('PASS'), _line[5:])
+    ok('DONE' in _np.stdout and 'Traceback' not in _np.stderr, f"pre-cull: to its end, no error {_np.stderr[-2000:] if 'Traceback' in _np.stderr else ''}")
+else:
+    print('SKIP pre-cull (no display)')
 # a window closed while its media wait to be copied onto a backup disk: the
 # copy under way ends, those of the other window follow
 if Gtk.init_check():

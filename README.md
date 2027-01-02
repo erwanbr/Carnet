@@ -81,7 +81,8 @@ images.
 - **Light table**: a dark, full-screen culling view with Lightroom-style
   keyboard shortcuts for stars, rejects and colour labels; bursts are
   stacked as one image, and blurry photos are flagged. Hard photos can be
-  blurred on the screen.
+  blurred on the screen. **Pre-cull** suggests a first choice of a day:
+  sharp, eyes open, well exposed, the best of each burst.
 - **Story wall**: arrange your photos on a wall, to find the order of the
   story.
 - **Metadata** written as the reporter works: XMP sidecars beside the
